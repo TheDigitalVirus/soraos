@@ -27,7 +27,9 @@
     `NET tcp echo` (ver `network.md`)
 15. `selftest::c5c()`: `hello` numa tarefa de app → `APP task`; dois apps em
     loop ao mesmo tempo (fuel calibrado para ~20 ticks) → `APP concurrent`
-16. `gate::done()` → sai do QEMU (código 33 = sucesso)
+16. `selftest::c5d()`: processos em ring 3 → `USER ring3`, `USER fault`,
+    `USER preempt`, `USER cleanup`
+17. `gate::done()` → sai do QEMU (código 33 = sucesso)
 
 ## Módulos
 | Módulo | Responsabilidade |
@@ -53,6 +55,8 @@
 | (crate) `sora-appvm` | runtime de apps: wasmi + ABI `sora:app` (ver `abi.md`) |
 | `net` | smoltcp sobre virtio-net, DHCP, TCP, DNS; tarefa `netd` (ver `network.md`) |
 | `apps` | apps em tarefas próprias: `load` (VFS), `spawn`, `wait` |
+| `arch::syscall` | entrada `int 0x80` (naked), `enter_user` (iretq para ring 3) |
+| `process` | processos em ring 3: espaço de endereçamento, syscalls, falhas, programas de teste |
 
 **Pilha e wasmi:** o wasmi precisa de ~32–64 KiB de pilha (medido em release).
 Desde a C5c cada app roda numa tarefa com pilha de 256 KiB (`stack::APP_STACK`);
@@ -66,6 +70,7 @@ o autoteste C4 ainda roda a conformance na `kmain` (256 KiB).
 | Heap do kernel (16 MiB) | `0x0000_4444_0000_0000` |
 | MMIO (sem cache, bump) | `0x0000_5555_0000_0000` |
 | Pilhas de tarefas (slots de 512 KiB; pilha no topo, resto é guard) | `0x0000_6666_0000_0000` |
+| Espaço de usuário (por processo; entrada P4 1) | `0x0000_0080_0000_0000` – `0x0000_00FF_FFFF_FFFF` |
 | Kernel, pilha, memória física, framebuffer | metade alta (dinâmico, bootloader) |
 
 `dynamic_range_start = 0xFFFF_8000_0000_0000` garante que o bootloader não use
@@ -78,7 +83,28 @@ a metade baixa. Novas regiões fixas do kernel vão na metade baixa.
 | 32 | timer LAPIC (periódico, 100 Hz, calibrado com o PIT) |
 | 33 | teclado PS/2 (IRQ ISA 1 → GSI via override → IOAPIC) |
 | 40–43 | linhas INTx PCI (virtio), uma por linha distinta |
+| 0x80 | syscalls de ring 3 (DPL 3) |
 | 0xFF | espúria do LAPIC |
+
+## Processos em ring 3 (C5d-1)
+- GDT: código/dados de kernel, dados/código de usuário (RPL 3), TSS.
+  TSS mutável: **RSP0** recebe o topo da pilha de kernel da próxima tarefa a
+  cada troca (`gdt::set_kernel_stack`); IST 0 continua para #DF.
+- Espaço de endereçamento: P4 própria com as entradas do kernel copiadas (sem
+  bit de usuário) e a **entrada P4 1** (`0x80_0000_0000..0x100_0000_0000`)
+  privada. Código em `USER_CODE` (`0x80_0000_0000`), pilha de 16 KiB abaixo de
+  `0xF0_0000_0000`. O kernel precisa ter todas as suas entradas P4 criadas
+  antes do primeiro processo (heap, MMIO e pilhas já existem no boot).
+- A tarefa do processo começa em ring 0 (`user_entry`) e salta com `iretq`.
+  A troca de tarefa carrega o CR3 da próxima (kernel = CR3 da `kmain`).
+- Syscalls por `int 0x80`: `rax` = número, `rdi/rsi/rdx` = argumentos.
+  0 `exit`, 1 `log(ptr,len)`, 2 `yield`, 3 `getpid`. Ponteiros validados
+  página a página (presentes + usuário) antes de copiar.
+- #PF/#GP/#UD com CS em ring 3 → `process::fault_current` (só o processo morre).
+- `process::kill`, `process::wait`; o `reap` libera pilha e espaço
+  (`free_address_space`). Contadores `live_frames`/`live_spaces` para os gates.
+- Ainda **não** há carregador ELF: os testes usam código de máquina escrito à
+  mão (`process::programs`). O runtime WASM continua em ring 0 até a C5d-2.
 
 ## Locks (ordem para evitar deadlock)
 `MMIO` → `MAPPER` → `FRAMES` → heap. `PORT` (serial), `CONSOLE` (fb), `SCHED`

@@ -5,11 +5,13 @@
 //!   32     timer do LAPIC
 //!   33     teclado PS/2 (IRQ 1 via IOAPIC)
 //!   40–43  linhas de IRQ de dispositivos PCI (virtio), ver `drivers::virtio::irq`
+//!   0x80   syscalls de ring 3 (DPL 3), ver `arch::syscall`
 //!   0xFF   interrupção espúria do LAPIC
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use spin::Lazy;
+use x86_64::PrivilegeLevel;
 use x86_64::registers::control::Cr2;
 use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame, PageFaultErrorCode};
 
@@ -21,6 +23,7 @@ pub const KEYBOARD_VECTOR: u8 = 33;
 pub const SPURIOUS_VECTOR: u8 = 0xFF;
 /// Vetores para as linhas de IRQ PCI (uma por linha distinta, até 4).
 pub const PCI_LINE_VECTORS: [u8; 4] = [40, 41, 42, 43];
+pub const SYSCALL_VECTOR: u8 = 0x80;
 
 static BREAKPOINTS: AtomicU64 = AtomicU64::new(0);
 
@@ -44,6 +47,14 @@ static IDT: Lazy<InterruptDescriptorTable> = Lazy::new(|| {
     idt[PCI_LINE_VECTORS[1]].set_handler_fn(pci_line1);
     idt[PCI_LINE_VECTORS[2]].set_handler_fn(pci_line2);
     idt[PCI_LINE_VECTORS[3]].set_handler_fn(pci_line3);
+    // SAFETY: `int80_entry` é um handler naked que salva tudo e termina em iretq.
+    unsafe {
+        idt[SYSCALL_VECTOR]
+            .set_handler_addr(x86_64::VirtAddr::new(
+                super::syscall::int80_entry as *const () as u64,
+            ))
+            .set_privilege_level(PrivilegeLevel::Ring3);
+    }
     idt
 });
 
@@ -62,16 +73,30 @@ extern "x86-interrupt" fn breakpoint(_frame: InterruptStackFrame) {
     BREAKPOINTS.fetch_add(1, Ordering::SeqCst);
 }
 
+/// A falha veio de ring 3? Então só o processo morre.
+fn from_user(frame: &InterruptStackFrame) -> bool {
+    frame.code_segment.rpl() == PrivilegeLevel::Ring3
+}
+
 extern "x86-interrupt" fn invalid_opcode(frame: InterruptStackFrame) {
+    if from_user(&frame) {
+        crate::process::fault_current("#UD instrução inválida");
+    }
     panic!("#UD instrução inválida\n{frame:#?}");
 }
 
 extern "x86-interrupt" fn general_protection(frame: InterruptStackFrame, code: u64) {
+    if from_user(&frame) {
+        crate::process::fault_current("#GP proteção geral");
+    }
     panic!("#GP proteção geral (código {code:#x})\n{frame:#?}");
 }
 
 extern "x86-interrupt" fn page_fault(frame: InterruptStackFrame, code: PageFaultErrorCode) {
     let addr = Cr2::read_raw();
+    if from_user(&frame) {
+        crate::process::fault_current("#PF acesso inválido à memória");
+    }
     if let Some(slot) = crate::sched::stack::guard_slot(addr) {
         panic!(
             "#PF estouro de pilha da tarefa {slot} ({}) em {addr:#x}\n{frame:#?}",

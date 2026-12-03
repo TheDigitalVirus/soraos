@@ -2,6 +2,17 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-03 — C5d-1 (processos em ring 3)
+- GDT com segmentos de usuário; TSS mutável com RSP0 atualizado a cada troca.
+- `arch::syscall`: entrada `int 0x80` (naked, salva todos os GPRs) e `enter_user`.
+- `process`: espaço de endereçamento por processo (entrada P4 1 privada),
+  syscalls `exit`/`log`/`yield`/`getpid` com validação de ponteiros, falhas em
+  ring 3 encerram só o processo, `kill`/`wait`, liberação no `reap`.
+- `sched`: CR3 por tarefa, `spawn_user`, `kill`, `kernel_cr3`.
+- Programas de teste em código de máquina (`process::programs`).
+- Gates `USER ring3`, `USER fault`, `USER preempt`, `USER cleanup` (44 no total).
+- C5c verificada (40/40).
+
 ## 2026-12-03 — C5c (apps em tarefas próprias)
 - `sched`: pilhas de tamanho variável (slots de 512 KiB, pilha no topo,
   resto como guard); `spawn_with(nome, pilha, fn(u64), arg)`; trampolim passa

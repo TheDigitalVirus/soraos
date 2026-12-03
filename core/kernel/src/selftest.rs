@@ -633,3 +633,80 @@ pub fn c5c() {
         gate::fail("APP concurrent", "os apps não rodaram ao mesmo tempo");
     }
 }
+
+// --- C5d-1 --------------------------------------------------------------------
+
+pub fn c5d() {
+    use crate::process::{self, Exit, programs};
+
+    // 1. Um processo em ring 3 faz syscalls (log, exit) e termina com código 42.
+    let hello = process::spawn("ring3-hello", &programs::hello())
+        .ok()
+        .and_then(|id| process::wait(id, 500));
+    match hello {
+        Some((Exit::Exited(42), logs)) if logs.iter().any(|l| l == "Olá do Ring 3!") => {
+            gate::pass("USER ring3");
+        }
+        other => {
+            kprintln!("ring3-hello: {other:?}");
+            gate::fail(
+                "USER ring3",
+                "o processo não registrou a mensagem ou não saiu com 42",
+            );
+        }
+    }
+
+    // 2. Falhas em ring 3 encerram só o processo.
+    let faults = [
+        ("ring3-pf", programs::fault_memory(), "#PF"),
+        ("ring3-gp", programs::fault_privileged(), "#GP"),
+    ];
+    let mut ok = true;
+    for (name, code, expected) in faults {
+        let r = process::spawn(name, &code)
+            .ok()
+            .and_then(|id| process::wait(id, 500));
+        let good = matches!(&r, Some((Exit::Faulted(reason), _)) if reason.starts_with(expected));
+        kprintln!("{name}: {:?}", r.map(|(e, _)| e));
+        ok &= good;
+    }
+    if ok {
+        gate::pass("USER fault");
+    } else {
+        gate::fail("USER fault", "falha em ring 3 não foi contida corretamente");
+    }
+
+    // 3. Um processo em laço infinito (sem syscalls) é preemptado: a kmain
+    //    volta a rodar. Depois é morto e liberado.
+    match process::spawn("ring3-spin", &programs::spin()) {
+        Ok(id) => {
+            let before = crate::sched::switches();
+            crate::sched::sleep_ticks(10);
+            let switched = crate::sched::switches() - before;
+            let killed = process::kill(id);
+            let result = process::wait(id, 500);
+            if killed && switched > 0 && matches!(result, Some((Exit::Killed, _))) {
+                gate::pass("USER preempt");
+            } else {
+                kprintln!("ring3-spin: killed={killed} trocas={switched} {result:?}");
+                gate::fail(
+                    "USER preempt",
+                    "processo em ring 3 não foi preemptado/morto",
+                );
+            }
+        }
+        Err(e) => {
+            kprintln!("ring3-spin: {e}");
+            gate::fail("USER preempt", "não foi possível criar o processo");
+        }
+    }
+
+    // 4. Todos os espaços de endereçamento foram liberados.
+    let (frames, spaces) = (process::live_frames(), process::live_spaces());
+    kprintln!("processos: {spaces} espaço(s) vivo(s), {frames} frame(s) em uso");
+    if frames == 0 && spaces == 0 {
+        gate::pass("USER cleanup");
+    } else {
+        gate::fail("USER cleanup", "memória de processo não foi liberada");
+    }
+}

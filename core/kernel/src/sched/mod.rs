@@ -17,7 +17,10 @@ pub mod workqueue;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use spin::Mutex;
+use x86_64::PhysAddr;
 use x86_64::instructions::interrupts::{self, without_interrupts};
+use x86_64::registers::control::{Cr3, Cr3Flags};
+use x86_64::structures::paging::PhysFrame;
 
 use crate::kprintln;
 
@@ -44,6 +47,8 @@ struct Task {
     /// Tamanho da pilha própria (slot em `stack`); 0 = sem pilha própria
     /// (a tarefa 0 usa a do bootloader).
     stack_size: u64,
+    /// CR3 do processo (0 = espaço do kernel).
+    cr3: u64,
 }
 
 struct Scheduler {
@@ -57,12 +62,15 @@ static SCHED: Mutex<Scheduler> = Mutex::new(Scheduler {
 });
 
 static SWITCHES: AtomicU64 = AtomicU64::new(0);
+/// CR3 do kernel (o da tarefa `kmain`), usado por todas as tarefas de kernel.
+static KERNEL_CR3: AtomicU64 = AtomicU64::new(0);
 static REAPED: AtomicU64 = AtomicU64::new(0);
 
 /// Identificador de tarefa (índice na tabela).
 pub type TaskId = usize;
 
 pub fn init() {
+    KERNEL_CR3.store(Cr3::read().0.start_address().as_u64(), Ordering::SeqCst);
     without_interrupts(|| {
         let mut s = SCHED.lock();
         s.tasks[0] = Some(Task {
@@ -70,6 +78,7 @@ pub fn init() {
             state: State::Running,
             rsp: 0,
             stack_size: 0,
+            cr3: 0,
         });
         s.current = 0;
     });
@@ -102,6 +111,32 @@ pub fn spawn_with(
     entry: fn(u64),
     arg: u64,
 ) -> Result<TaskId, &'static str> {
+    spawn_inner(name, stack_size, entry, arg, 0)
+}
+
+/// Cria a tarefa de um processo de usuário: roda com o CR3 `cr3`. O espaço
+/// de endereçamento é liberado (`process::free_address_space`) no `reap`.
+pub fn spawn_user(
+    name: &'static str,
+    stack_size: u64,
+    entry: fn(u64),
+    arg: u64,
+    cr3: u64,
+) -> Result<TaskId, &'static str> {
+    spawn_inner(name, stack_size, entry, arg, cr3)
+}
+
+pub fn kernel_cr3() -> u64 {
+    KERNEL_CR3.load(Ordering::SeqCst)
+}
+
+fn spawn_inner(
+    name: &'static str,
+    stack_size: u64,
+    entry: fn(u64),
+    arg: u64,
+    cr3: u64,
+) -> Result<TaskId, &'static str> {
     // Reserva o slot (com IRQs desligadas), mapeia a pilha fora do lock
     // (mapear aloca frames e tabelas: não pode rodar com SCHED travado).
     let id = without_interrupts(|| {
@@ -112,6 +147,7 @@ pub fn spawn_with(
             state: State::Blocked, // ainda não executável
             rsp: 0,
             stack_size,
+            cr3,
         });
         Some(id)
     })
@@ -208,6 +244,24 @@ pub fn sleep_if(ticks: u64, cond: impl FnOnce() -> bool) {
     });
 }
 
+/// Mata uma tarefa que não seja a atual. A limpeza (pilha, espaço de
+/// endereçamento) acontece no `reap`. Retorna se a tarefa existia.
+pub fn kill(id: TaskId) -> bool {
+    without_interrupts(|| {
+        let mut s = SCHED.lock();
+        if id == s.current || id == 0 {
+            return false;
+        }
+        match s.tasks.get_mut(id).and_then(Option::as_mut) {
+            Some(t) if !matches!(t.state, State::Dead | State::Reaping) => {
+                t.state = State::Dead;
+                true
+            }
+            _ => false,
+        }
+    })
+}
+
 /// Acorda uma tarefa bloqueada ou dormindo. Seguro em contexto de interrupção.
 pub fn wake(id: TaskId) {
     without_interrupts(|| {
@@ -276,7 +330,24 @@ fn schedule() {
         s.current = next;
 
         let old: *mut u64 = &mut s.tasks[cur].as_mut().expect("tarefa atual existe").rsp;
-        let new = s.tasks[next].as_ref().expect("existe").rsp;
+        let t = s.tasks[next].as_ref().expect("existe");
+        let new = t.rsp;
+        // Pilha de kernel para interrupções vindas de ring 3 e espaço de
+        // endereçamento da próxima tarefa.
+        if t.stack_size > 0 {
+            crate::arch::gdt::set_kernel_stack(stack::top(next));
+        }
+        let cr3 = if t.cr3 != 0 {
+            t.cr3
+        } else {
+            KERNEL_CR3.load(Ordering::Relaxed)
+        };
+        if Cr3::read().0.start_address().as_u64() != cr3 {
+            let frame = PhysFrame::containing_address(PhysAddr::new(cr3));
+            // SAFETY: `cr3` é a P4 do kernel ou de um processo, que contém
+            // todos os mapeamentos do kernel (inclusive esta pilha e este código).
+            unsafe { Cr3::write(frame, Cr3Flags::empty()) };
+        }
         (old, new)
         // o lock é liberado aqui, antes da troca
     };
@@ -311,14 +382,19 @@ fn reap() {
                         })
                     )
             })?;
-            let size = s.tasks[id].as_ref().map_or(0, |t| t.stack_size);
+            let (size, cr3) = s.tasks[id]
+                .as_ref()
+                .map_or((0, 0), |t| (t.stack_size, t.cr3));
             // Marca como "em liberação" para ninguém reutilizar o slot ainda.
             s.tasks[id].as_mut().expect("existe").state = State::Reaping;
-            Some((id, size))
+            Some((id, size, cr3))
         });
-        let Some((id, size)) = dead else { return };
+        let Some((id, size, cr3)) = dead else { return };
         if size > 0 {
             stack::unmap(id, size);
+        }
+        if cr3 != 0 {
+            crate::process::free_address_space(cr3);
         }
         without_interrupts(|| SCHED.lock().tasks[id] = None);
         REAPED.fetch_add(1, Ordering::Relaxed);

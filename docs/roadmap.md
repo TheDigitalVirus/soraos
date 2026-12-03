@@ -34,8 +34,9 @@ Este arquivo é o resumo operacional. Status atual em `STATUS.md`.
 | C4 | wasmi + host da ABI (`CONF a0`) | ✅ |
 | C5 | rede: virtio-net + smoltcp (DHCP, TCP) | ✅ |
 | C5b | IRQs do virtio (disco e rede dormem até a interrupção) | ✅ |
-| C5c | tarefas de app com pilha própria (apps fora da `kmain`) | implementada, gates ⏳ |
-| C5d | runtime WASM em Ring 3 / isolamento por processo | — |
+| C5c | tarefas de app com pilha própria (apps fora da `kmain`) | ✅ |
+| C5d-1 | ring 3: GDT de usuário, espaço por processo, syscalls `int 0x80`, isolamento de falhas | ✅ |
+| C5d-2 | carregador ELF + runtime WASM como processo de usuário | — |
 | C6 | compositor sw (`CONF a1`) | — |
 | C7 | WebGPU sw | — |
 | C8 | spike Venus → serviço de GPU | — |

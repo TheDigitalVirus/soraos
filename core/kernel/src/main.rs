@@ -1,6 +1,6 @@
 //! SORAOS Core — kernel.
 //!
-//! Fase atual: C5c (apps em tarefas próprias, concorrentes e preemptados).
+//! Fase atual: C5d-1 (processos em ring 3: espaço próprio, syscalls, isolamento).
 //! Ordem de inicialização documentada em `docs/kernel.md`.
 
 #![no_std]
@@ -16,6 +16,7 @@ mod fs;
 mod gate;
 mod mm;
 mod net;
+mod process;
 mod qemu;
 mod sched;
 mod selftest;
@@ -168,7 +169,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // --- Apps em tarefas próprias -------------------------------------------
     selftest::c5c();
 
-    kprintln!("SORAOS Core pronto (fase C5c).");
+    // --- Ring 3 -------------------------------------------------------------------
+    selftest::c5d();
+
+    kprintln!("SORAOS Core pronto (fase C5d-1).");
     gate::done();
 }
 

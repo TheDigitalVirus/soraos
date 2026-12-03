@@ -7,7 +7,7 @@
 |---|---|---|
 | A — ABI/apps | A0 ✅ | próximo: **A1** (`sora:gfx`, `sora:input`, WASI mínimo) |
 | L — Linux Edition | L0 ✅ | próximo: **L1** (compositor Smithay + Vulkan) |
-| C — Core | C0–C5b ✅, **C5c implementada, aguardando gates** | próximo: verificar C5c → **C5d** (Ring 3) |
+| C — Core | C0–C5d-1 ✅ | próximo: **C5d-2** (ELF + runtime WASM em ring 3) |
 
 ## Verificado
 | O quê | Onde | Resultado |
@@ -15,9 +15,8 @@
 | `cargo test -p sora-host-common -p sorad` (11 testes, conformance A0) | nuvem + máquina do usuário | ✅ |
 | `cargo xtask run-app hello` | máquina do usuário | ✅ |
 | `cargo xtask gates all` — C0 + C1 + C2 (20) | máquina do usuário | ✅ |
-| `cargo xtask test` — C0–C5b (38 gates, 26 testes do host) | máquina do usuário | ✅ |
-| Kernel C5c: clippy | nuvem (stable + `RUSTC_BOOTSTRAP`) | ✅ |
-| `cargo xtask test` — C5c (+2 = 40 gates) | máquina do usuário | ⏳ pendente |
+| `cargo xtask test` — C0–C5c (40 gates, 26 testes do host) | máquina do usuário | ✅ |
+| `cargo xtask test` — C0–C5d-1 (44 gates) | máquina do usuário | ✅ |
 
 ## Gates do Core (`core/gates.txt`)
 | Gate | Fase | Status |
@@ -33,14 +32,14 @@
 | `CONF a0`, `WASM hello` | C4 | ✅ |
 | `NET up`, `NET dhcp`, `NET tcp echo` | C5 | ✅ |
 | `VIRTIO irq`, `NET irq` | C5b | ✅ |
-| `APP task`, `APP concurrent` | C5c | ⏳ |
+| `APP task`, `APP concurrent` | C5c | ✅ |
+| `USER ring3`, `USER fault`, `USER preempt`, `USER cleanup` | C5d-1 | ✅ |
 
 ## Próximos passos
-1. Usuário roda `cargo xtask test` (inclui `gates all`); corrigir o que falhar.
 2. Decisão do usuário: **fortalecer a fundação do Core antes dos detalhes**,
-   na ordem C5b (IRQs) ✅ → C5c (tarefas de app) → **C5d** (runtime em Ring 3:
-   GDT com segmentos de usuário, tabelas de página por processo, syscalls,
-   runtime WASM como processo isolado).
+   na ordem C5b ✅ → C5c ✅ → C5d-1 (ring 3 básico) → **C5d-2**: carregador
+   ELF, binário de usuário em Rust (`no_std`, alocador próprio via syscall de
+   memória) rodando o `sora-appvm`, com syscalls para ler o `.wasm` e registrar logs.
    Também na fila: heap crescente, SMP.
 3. Depois: **A1** (`sora:gfx`, `sora:input`, WASI) e **L1** (compositor).
 
@@ -56,5 +55,7 @@
 - Calibração depende do PIT; máquinas sem PIT precisarão de HPET/TSC.
 - `sysimg` ainda sem assinatura (C9).
 - FAT32: só nomes 8.3, sem cache, API de arquivo inteiro; `DATA` serializa todo acesso a `/data`.
-- `appvm`: só mundos planos (ADR-008). Apps rodam em Ring 0 (isolamento só pelo
-  sandbox WASM) — Ring 3 é a C5d.
+- `appvm`: só mundos planos (ADR-008). Apps WASM ainda rodam em ring 0
+  (isolamento só pelo sandbox WASM) — ring 3 para eles é a C5d-2.
+- Processos: sem ELF; syscalls com IF desligado; entradas P4 do kernel criadas
+  depois de um processo não aparecem nele; sem SMAP/SMEP.

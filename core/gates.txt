@@ -59,3 +59,9 @@ NET irq
 # C5c — apps em tarefas próprias
 APP task
 APP concurrent
+
+# C5d-1 — processos em ring 3
+USER ring3
+USER fault
+USER preempt
+USER cleanup
