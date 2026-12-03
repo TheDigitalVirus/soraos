@@ -10,8 +10,9 @@
 | PIT (só calibração do LAPIC) | `arch/apic.rs` | C2 | ✅ |
 | PCI (enumeração, portas 0xCF8/0xCFC) | `drivers/pci.rs` | C3a | ✅ |
 | virtio HAL (DMA contíguo + bounce buffers) | `drivers/virtio/hal.rs` | C3a | ✅ |
-| virtio-blk (+ `read_sectors`/`write_sectors`) | `drivers/virtio/mod.rs` | C3a | ✅ |
-| virtio-net (smoltcp via `net::device`) | `drivers/virtio/mod.rs`, `net/device.rs` | C3a/C5 | ✅ init, ⏳ pilha |
+| virtio-blk (+ `read_sectors`/`write_sectors`, I/O por IRQ) | `drivers/virtio/mod.rs` | C3a/C5b | ✅ / ⏳ IRQ |
+| virtio-net (smoltcp via `net::device`) | `drivers/virtio/mod.rs`, `net/device.rs` | C3a/C5/C5b | ✅ / ⏳ IRQ |
+| IRQs virtio (INTx → IOAPIC, ISR lido sem lock) | `drivers/virtio/irq.rs` | C5b | ⏳ `VIRTIO irq`, `NET irq` |
 | virtio-input (só init; eventos com `sora:input`) | `drivers/virtio/mod.rs` | C3a | ✅ |
 | virtio-gpu 2D | — | C6 | detectada, sem driver |
 | NVMe, AHCI, xHCI (USB) | — | C10 | planejado (essencial p/ resgate em hardware real) |
@@ -31,8 +32,17 @@
 - **pci:** mecanismo #1 por portas (funciona sem ECAM, ex.: QEMU `pc`).
   Reaproveita os tipos `PciRoot`/`ConfigurationAccess` do `virtio-drivers`.
   Varre os 256 barramentos.
-- **virtio:** crate `virtio-drivers` 0.13, transporte PCI moderno, **polling**
-  (sem IRQ ainda). O probe liga `MEMORY_SPACE | BUS_MASTER`. HAL: DMA em frames
+- **virtio:** crate `virtio-drivers` 0.13, transporte PCI moderno. O probe liga
+  `MEMORY_SPACE | BUS_MASTER`.
+- **IRQs virtio (C5b):** o `virtio-drivers` não programa MSI-X, então usamos a
+  linha INTx do registrador PCI 0x3C, roteada pelo IOAPIC (vetores 40–43, uma
+  por linha distinta) com polaridade/disparo do override da MADT (sem override:
+  borda/ativo alto, que nunca causa tempestade). O handler lê o **ISR** de cada
+  dispositivo da linha direto pelo MMIO (lock-free; a leitura desarma o nível),
+  marca pendência e acorda a tarefa que espera (`irq::wait`). Discos usam a API
+  não bloqueante (`*_blocks_nb`) e dormem até a IRQ, com prazo de 1 tick como
+  reserva — se o roteamento falhar, tudo continua por polling. `lock_blk()` cede
+  a CPU em vez de girar. HAL: DMA em frames
   contíguos (`alloc_contiguous`), `share`/`unshare` com bounce buffers (heap
   não é contíguo fisicamente), MMIO via `map_mmio`.
 

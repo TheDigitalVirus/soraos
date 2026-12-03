@@ -74,6 +74,7 @@ a metade baixa. Novas regiões fixas do kernel vão na metade baixa.
 | 0–31 | exceções (#DF usa IST 0) |
 | 32 | timer LAPIC (periódico, 100 Hz, calibrado com o PIT) |
 | 33 | teclado PS/2 (IRQ ISA 1 → GSI via override → IOAPIC) |
+| 40–43 | linhas INTx PCI (virtio), uma por linha distinta |
 | 0xFF | espúria do LAPIC |
 
 ## Locks (ordem para evitar deadlock)
@@ -89,7 +90,8 @@ interrompida pode estar com o lock do heap/`MAPPER`/`FRAMES`).
 - Troca de contexto: só registradores callee-saved (kernel é soft-float, sem SSE).
   Tarefa nova começa no trampolim, que liga interrupções e chama a entrada.
 - `exit()` marca `Dead`; a `idle` libera a pilha (`reap`) fora de IRQ.
-- API: `spawn`, `exit`, `yield_now`, `sleep_ticks`, `block_if`, `wake`.
+- API: `spawn`, `exit`, `yield_now`, `sleep_ticks`, `sleep_if`, `block_if`,
+  `wake` (acorda `Blocked` ou `Sleeping`), `current`.
 - Estouro de pilha → #DF (IST) → mensagem com a tarefa culpada via CR2.
 - Work queue: `workqueue::push(fn(u64), arg)` (seguro em IRQ) → `kworker`.
 

@@ -4,6 +4,7 @@
 //!   0–31   exceções
 //!   32     timer do LAPIC
 //!   33     teclado PS/2 (IRQ 1 via IOAPIC)
+//!   40–43  linhas de IRQ de dispositivos PCI (virtio), ver `drivers::virtio::irq`
 //!   0xFF   interrupção espúria do LAPIC
 
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -18,6 +19,8 @@ use crate::kprintln;
 pub const TIMER_VECTOR: u8 = 32;
 pub const KEYBOARD_VECTOR: u8 = 33;
 pub const SPURIOUS_VECTOR: u8 = 0xFF;
+/// Vetores para as linhas de IRQ PCI (uma por linha distinta, até 4).
+pub const PCI_LINE_VECTORS: [u8; 4] = [40, 41, 42, 43];
 
 static BREAKPOINTS: AtomicU64 = AtomicU64::new(0);
 
@@ -37,6 +40,10 @@ static IDT: Lazy<InterruptDescriptorTable> = Lazy::new(|| {
     idt[TIMER_VECTOR].set_handler_fn(timer);
     idt[KEYBOARD_VECTOR].set_handler_fn(keyboard);
     idt[SPURIOUS_VECTOR].set_handler_fn(spurious);
+    idt[PCI_LINE_VECTORS[0]].set_handler_fn(pci_line0);
+    idt[PCI_LINE_VECTORS[1]].set_handler_fn(pci_line1);
+    idt[PCI_LINE_VECTORS[2]].set_handler_fn(pci_line2);
+    idt[PCI_LINE_VECTORS[3]].set_handler_fn(pci_line3);
     idt
 });
 
@@ -99,6 +106,25 @@ extern "x86-interrupt" fn timer(_frame: InterruptStackFrame) {
 
 extern "x86-interrupt" fn keyboard(_frame: InterruptStackFrame) {
     crate::drivers::ps2::on_irq();
+    super::apic::eoi();
+}
+
+// Linhas PCI: o handler lê o ISR de cada dispositivo da linha (o que desarma
+// a interrupção por nível) antes do EOI.
+extern "x86-interrupt" fn pci_line0(_frame: InterruptStackFrame) {
+    crate::drivers::virtio::irq::on_line(0);
+    super::apic::eoi();
+}
+extern "x86-interrupt" fn pci_line1(_frame: InterruptStackFrame) {
+    crate::drivers::virtio::irq::on_line(1);
+    super::apic::eoi();
+}
+extern "x86-interrupt" fn pci_line2(_frame: InterruptStackFrame) {
+    crate::drivers::virtio::irq::on_line(2);
+    super::apic::eoi();
+}
+extern "x86-interrupt" fn pci_line3(_frame: InterruptStackFrame) {
+    crate::drivers::virtio::irq::on_line(3);
     super::apic::eoi();
 }
 

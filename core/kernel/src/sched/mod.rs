@@ -167,16 +167,38 @@ pub fn block_if(cond: impl FnOnce() -> bool) {
     });
 }
 
-/// Acorda uma tarefa bloqueada. Seguro em contexto de interrupção.
+/// Dorme até `ticks` ticks **ou** até um `wake`, se `cond()` for verdadeira
+/// (teste e sono atômicos em relação a interrupções).
+pub fn sleep_if(ticks: u64, cond: impl FnOnce() -> bool) {
+    let until = crate::arch::apic::ticks() + ticks;
+    without_interrupts(|| {
+        if cond() {
+            let mut s = SCHED.lock();
+            let cur = s.current;
+            if let Some(t) = s.tasks[cur].as_mut() {
+                t.state = State::Sleeping { until };
+            }
+            drop(s);
+            schedule();
+        }
+    });
+}
+
+/// Acorda uma tarefa bloqueada ou dormindo. Seguro em contexto de interrupção.
 pub fn wake(id: TaskId) {
     without_interrupts(|| {
         let mut s = SCHED.lock();
         if let Some(t) = s.tasks.get_mut(id).and_then(Option::as_mut)
-            && t.state == State::Blocked
+            && matches!(t.state, State::Blocked | State::Sleeping { .. })
         {
             t.state = State::Ready;
         }
     });
+}
+
+/// Identificador da tarefa atual.
+pub fn current() -> TaskId {
+    without_interrupts(|| SCHED.lock().current)
 }
 
 /// Chamado pelo handler do timer, depois do EOI, com interrupções desligadas.

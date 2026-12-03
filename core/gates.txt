@@ -51,3 +51,7 @@ WASM hello
 NET up
 NET dhcp
 NET tcp echo
+
+# C5b — interrupções do virtio
+VIRTIO irq
+NET irq

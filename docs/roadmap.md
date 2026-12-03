@@ -32,7 +32,10 @@ Este arquivo é o resumo operacional. Status atual em `STATUS.md`.
 | C3a | PCI, virtio blk/net/input, `sysimg` RO verificada | ✅ |
 | C3b | VFS mínimo + FAT32 gravável | ✅ |
 | C4 | wasmi + host da ABI (`CONF a0`) | ✅ |
-| C5 | rede: virtio-net + smoltcp (DHCP, TCP) | implementada, gates ⏳ |
+| C5 | rede: virtio-net + smoltcp (DHCP, TCP) | ✅ |
+| C5b | IRQs do virtio (disco e rede dormem até a interrupção) | implementada, gates ⏳ |
+| C5c | tarefas de app com pilha própria (apps fora da `kmain`) | — |
+| C5d | runtime WASM em Ring 3 / isolamento por processo | — |
 | C6 | compositor sw (`CONF a1`) | — |
 | C7 | WebGPU sw | — |
 | C8 | spike Venus → serviço de GPU | — |

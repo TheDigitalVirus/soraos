@@ -5,7 +5,8 @@
   resposta automática a ping). Sem IPv6 por enquanto.
 - `net::device::VirtioNetDevice`: adaptador virtio-net → `smoltcp::phy::Device`
   (dispositivo num `RefCell`, tokens de RX/TX compartilham). MTU 1514.
-- Tarefa **`netd`**: `poll` a cada tick (10 ms). virtio ainda em polling (sem IRQ).
+- Tarefa **`netd`**: dorme até a IRQ do virtio-net ou o prazo do smoltcp
+  (`poll_delay`), no máximo 0,5 s (C5b).
 - DHCP: endereço, rota padrão e primeiro servidor DNS (`net::config()`).
 - API do kernel (síncrona, por ticks): `wait_configured`, `tcp_exchange`
   (conecta, envia, lê N bytes, aborta), `resolve` (registro A).
@@ -26,6 +27,5 @@ O servidor de eco é um thread do `xtask` (`start_echo_server`, porta
 diagnóstico — depende da internet do host, então não é gate.
 
 ## Próximos passos
-- IRQ do virtio-net (acordar a `netd` em vez de polling).
 - `wasi:sockets` para apps (A1+), com capability `net`.
 - Utilitários de resgate: cliente HTTP, servidor HTTP para exportar arquivos.

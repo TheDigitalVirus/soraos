@@ -123,6 +123,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
                 );
             }
             gate::pass("ACPI madt");
+            arch::acpi::store(m.clone());
             m
         }
         Err(e) => {

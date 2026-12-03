@@ -1,6 +1,7 @@
 //! Pilha de rede do Core: smoltcp sobre virtio-net (fase C5).
 //!
-//! - Tarefa `netd` faz `poll` a cada tick (10 ms) — virtio ainda em polling.
+//! - Tarefa `netd` dorme até a próxima IRQ do virtio-net ou até o prazo que o
+//!   smoltcp pedir (`poll_delay`), limitado a `NETD_MAX_SLEEP` ticks.
 //! - DHCPv4 configura endereço, rota padrão e servidores DNS.
 //! - API síncrona simples para o kernel: `tcp_exchange`, `resolve`.
 //!   Sockets para apps entram com `wasi:sockets` (A1+).
@@ -42,6 +43,8 @@ pub struct Ipv4Config {
 }
 
 static STACK: Mutex<Option<Stack>> = Mutex::new(None);
+/// Maior intervalo entre dois `poll` da `netd`, mesmo sem tráfego (0,5 s).
+const NETD_MAX_SLEEP: u64 = 50;
 static NEXT_PORT: AtomicU16 = AtomicU16::new(49152);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,18 +94,28 @@ pub fn init() -> Result<[u8; 6], Error> {
 }
 
 fn netd() {
+    let irq = crate::drivers::virtio::net_irq();
     loop {
-        poll();
-        sched::sleep_ticks(1);
+        let delay = poll();
+        crate::drivers::virtio::irq::wait(irq, delay);
     }
 }
 
 /// Processa pacotes e eventos de DHCP. Chamado pela `netd` (e pelas funções
-/// bloqueantes, para acelerar respostas).
-pub fn poll() {
+/// bloqueantes, para acelerar respostas). Retorna em quantos ticks o smoltcp
+/// precisa de um novo `poll` (no máximo `NETD_MAX_SLEEP`).
+pub fn poll() -> u64 {
     let mut guard = STACK.lock();
-    let Some(s) = guard.as_mut() else { return };
-    s.iface.poll(now(), &mut s.dev, &mut s.sockets);
+    let Some(s) = guard.as_mut() else {
+        return NETD_MAX_SLEEP;
+    };
+    let t = now();
+    s.iface.poll(t, &mut s.dev, &mut s.sockets);
+    let delay = s
+        .iface
+        .poll_delay(t, &s.sockets)
+        .map_or(NETD_MAX_SLEEP, |d| d.total_millis().div_ceil(apic::TICK_MS))
+        .clamp(1, NETD_MAX_SLEEP);
 
     let event = s.sockets.get_mut::<dhcpv4::Socket>(s.dhcp).poll();
     match event {
@@ -137,6 +150,7 @@ pub fn poll() {
         }
         None => {}
     }
+    delay
 }
 
 pub fn config() -> Option<Ipv4Config> {

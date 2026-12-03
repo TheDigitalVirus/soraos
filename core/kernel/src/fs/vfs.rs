@@ -101,7 +101,7 @@ fn resolve(path: &str) -> Result<Target<'_>, Error> {
 
 /// Procura o disco de dados (FAT32 `SORADATA`) e monta em `/data`.
 pub fn mount_data() -> Result<(), Error> {
-    let disks = virtio::BLK.lock().len();
+    let disks = virtio::disk_count();
     for index in 0..disks {
         let Some(sectors) = virtio::disk_sectors(index) else {
             continue;

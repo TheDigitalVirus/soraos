@@ -6,7 +6,19 @@
 
 use alloc::vec::Vec;
 
+use spin::Once;
 use x86_64::VirtAddr;
+
+static MADT: Once<Madt> = Once::new();
+
+/// Guarda a MADT para uso posterior (roteamento de IRQs de dispositivos).
+pub fn store(madt: Madt) {
+    MADT.call_once(|| madt);
+}
+
+pub fn madt() -> Option<&'static Madt> {
+    MADT.get()
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct Cpu {
@@ -46,6 +58,11 @@ impl Madt {
             .find(|o| o.isa_irq == irq)
             .map(|o| (o.gsi, o.flags))
             .unwrap_or((irq as u32, 0))
+    }
+
+    /// Existe override explícito para a IRQ ISA?
+    pub fn has_override(&self, irq: u8) -> bool {
+        self.overrides.iter().any(|o| o.isa_irq == irq)
     }
 }
 

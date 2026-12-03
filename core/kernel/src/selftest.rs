@@ -225,28 +225,43 @@ pub fn c3() {
 
     blk_rw();
     sysimg();
+
+    // As leituras/escritas acima esperaram por interrupção (C5b).
+    let irqs = virtio::blk_irq_count();
+    kprintln!(
+        "virtio: {} linha(s) de IRQ roteada(s), {irqs} IRQ(s) de disco",
+        s.irq_lines
+    );
+    if irqs > 0 {
+        gate::pass("VIRTIO irq");
+    } else {
+        gate::fail(
+            "VIRTIO irq",
+            "nenhuma interrupção de disco (I/O caiu no polling)",
+        );
+    }
 }
 
 fn blk_rw() {
-    use crate::drivers::virtio::{BLK, SECTOR};
+    use crate::drivers::virtio::{self, SECTOR};
 
-    let mut blk = BLK.lock();
     let mut header = [0u8; SECTOR];
-    let scratch = (0..blk.len())
-        .find(|&i| blk[i].dev.read_blocks(0, &mut header).is_ok() && &header[..8] == SCRATCH_MAGIC);
-    let Some(d) = scratch.map(|i| &mut blk[i]) else {
+    let scratch = (0..virtio::disk_count()).find(|&i| {
+        virtio::read_sectors(i, 0, &mut header).is_ok() && &header[..8] == SCRATCH_MAGIC
+    });
+    let Some(d) = scratch else {
         gate::fail("BLK rw", "disco de rascunho (SORASCRT) não encontrado");
         return;
     };
-    kprintln!("blk: disco de rascunho em {}", d.df);
+    kprintln!("blk: disco de rascunho = disco {d}");
 
     let seed = apic::ticks() as u8;
     let pattern: [u8; SECTOR] = core::array::from_fn(|i| (i as u8).wrapping_mul(31) ^ seed);
     let mut back = [0u8; SECTOR];
-    let ok = d.dev.write_blocks(1, &pattern).is_ok()
-        && d.dev.read_blocks(1, &mut back).is_ok()
+    let ok = virtio::write_sectors(d, 1, &pattern).is_ok()
+        && virtio::read_sectors(d, 1, &mut back).is_ok()
         && back == pattern
-        && d.dev.read_blocks(0, &mut header).is_ok()
+        && virtio::read_sectors(d, 0, &mut header).is_ok()
         && &header[..8] == SCRATCH_MAGIC;
     if ok {
         gate::pass("BLK rw");
@@ -504,7 +519,16 @@ pub fn c5() {
 
     let ping = b"SORAOS-PING\n";
     match net::tcp_exchange(HOST, ECHO_PORT, ping, ping.len(), 500) {
-        Ok(reply) if reply == ping => gate::pass("NET tcp echo"),
+        Ok(reply) if reply == ping => {
+            gate::pass("NET tcp echo");
+            let irqs = crate::drivers::virtio::irq::count(crate::drivers::virtio::net_irq());
+            kprintln!("[net] {irqs} IRQ(s) de rede");
+            if irqs > 0 {
+                gate::pass("NET irq");
+            } else {
+                gate::fail("NET irq", "nenhuma interrupção do virtio-net");
+            }
+        }
         Ok(reply) => {
             kprintln!("[net] eco diferente: {:?}", core::str::from_utf8(&reply));
             gate::fail("NET tcp echo", "resposta diferente do enviado");

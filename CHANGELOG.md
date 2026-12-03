@@ -2,6 +2,19 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-03 — C5b (interrupções do virtio)
+- `drivers::virtio::irq`: INTx via IOAPIC (vetores 40–43), ISR lido direto
+  pelo MMIO no handler (lock-free), `wait` com reserva por polling.
+- Disco: `read_sectors`/`write_sectors` com a API não bloqueante do
+  `virtio-drivers`, dormindo até a IRQ; `lock_blk()` cede a CPU.
+  `sysimg`, VFS e autotestes passam a usar esse caminho.
+- Rede: `netd` dorme até a IRQ ou o `poll_delay` do smoltcp (máx. 0,5 s).
+- `sched`: `sleep_if`, `current`; `wake` também acorda tarefas dormindo.
+- `acpi`: MADT guardada (`acpi::madt()`), `has_override`; `apic::route_gsi`.
+- Gates `VIRTIO irq`, `NET irq` (38 no total).
+- Roadmap: fundação antes dos detalhes (C5b → C5c → C5d).
+- C5 verificada (36/36).
+
 ## 2026-12-03 — C5 (rede do Core)
 - `net`: smoltcp 0.14 sobre virtio-net (`net::device`), tarefa `netd`
   (poll a cada tick), DHCPv4, `tcp_exchange`, `resolve` (DNS).

@@ -23,7 +23,7 @@ use alloc::vec::Vec;
 use sha2::{Digest, Sha256};
 use spin::Mutex;
 
-use crate::drivers::virtio::{BLK, SECTOR};
+use crate::drivers::virtio::{self, SECTOR};
 
 pub const MAGIC: &[u8; 8] = b"SORAIMG1";
 const VERSION: u32 = 1;
@@ -61,15 +61,10 @@ fn read_at(disk: usize, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
     let sectors = (last - first + 1) as usize;
     let mut buf = vec![0u8; sectors * SECTOR];
 
-    let mut blk = BLK.lock();
-    let d = blk.get_mut(disk).ok_or(Error::Io)?;
-    if last >= d.sectors {
+    if last >= virtio::disk_sectors(disk).ok_or(Error::Io)? {
         return Err(Error::Corrupt("leitura além do fim do disco"));
     }
-    d.dev
-        .read_blocks(first as usize, &mut buf)
-        .map_err(|_| Error::Io)?;
-    drop(blk);
+    virtio::read_sectors(disk, first, &mut buf).map_err(|_| Error::Io)?;
 
     let start = (offset - first * SECTOR as u64) as usize;
     Ok(buf[start..start + len as usize].to_vec())
@@ -117,7 +112,7 @@ fn parse_index(raw: &[u8], count: u32) -> Result<Vec<Entry>, Error> {
 /// Procura um disco com `sysimg`, verifica o índice e monta.
 /// Retorna o número de arquivos.
 pub fn mount() -> Result<usize, Error> {
-    let disks = BLK.lock().len();
+    let disks = virtio::disk_count();
     for disk in 0..disks {
         let Ok(header) = read_at(disk, 0, SECTOR as u64) else {
             continue;

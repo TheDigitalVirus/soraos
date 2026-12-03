@@ -183,9 +183,15 @@ fn ioapic_write(base: VirtAddr, reg: u32, value: u32) {
     }
 }
 
-/// Roteia uma IRQ ISA (0–15) para `vector` no LAPIC deste processador.
+/// Roteia uma IRQ ISA (0–15) para `vector` no LAPIC deste processador,
+/// com polaridade/disparo do override da MADT (padrão ISA: borda, ativo alto).
 pub fn route_isa_irq(madt: &Madt, irq: u8, vector: u8) {
     let (gsi, flags) = madt.isa_irq(irq);
+    route_gsi(madt, gsi, flags, vector);
+}
+
+/// Roteia um GSI para `vector`. `flags` no formato MPS INTI da MADT.
+pub fn route_gsi(madt: &Madt, gsi: u32, flags: u16, vector: u8) {
     let Some(ioapic) = madt
         .io_apics
         .iter()
