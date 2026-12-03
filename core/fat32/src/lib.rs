@@ -1,0 +1,451 @@
+//! FAT32 para o SORAOS Core: montar, ler, escrever, listar, criar diretórios,
+//! remover e formatar.
+//!
+//! - `no_std` + `alloc`; testado no host com um disco em memória.
+//! - Setores de 512 bytes. Nomes **8.3** apenas (sem LFN): entradas LFN de
+//!   outros sistemas são ignoradas na leitura. Comparação sem diferença de
+//!   maiúsculas/minúsculas; nomes são gravados em maiúsculas.
+//! - API de arquivo inteiro (`read_file`/`write_file`). Leitura parcial e
+//!   handles vêm quando a ABI (WASI filesystem) precisar.
+//! - Sem cache: cada operação lê/grava os setores necessários.
+//! - Datas gravadas como zero; FSInfo marcado como "desconhecido".
+
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+#[cfg(test)]
+extern crate std;
+
+mod dir;
+mod format;
+mod name;
+
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+pub use dir::DirEntry;
+pub use format::format;
+use dir::RawEntry;
+
+pub const SECTOR: usize = 512;
+const EOC: u32 = 0x0FFF_FFF8; // >= isto: fim de cadeia
+const EOC_WRITE: u32 = 0x0FFF_FFFF;
+const BAD: u32 = 0x0FFF_FFF7;
+const ATTR_DIR: u8 = 0x10;
+
+/// Dispositivo de blocos com setores de 512 bytes.
+pub trait BlockDevice {
+    fn read(&mut self, lba: u64, buf: &mut [u8]) -> core::result::Result<(), IoError>;
+    fn write(&mut self, lba: u64, buf: &[u8]) -> core::result::Result<(), IoError>;
+    fn sectors(&self) -> u64;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IoError;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    Io,
+    NotFat32,
+    Unsupported(&'static str),
+    Corrupt(&'static str),
+    NotFound,
+    NotADirectory,
+    IsADirectory,
+    AlreadyExists,
+    DirectoryNotEmpty,
+    InvalidName,
+    NoSpace,
+}
+
+impl From<IoError> for Error {
+    fn from(_: IoError) -> Self {
+        Error::Io
+    }
+}
+
+pub type Result<T> = core::result::Result<T, Error>;
+
+fn u16_at(b: &[u8], at: usize) -> u16 {
+    u16::from_le_bytes([b[at], b[at + 1]])
+}
+fn u32_at(b: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
+}
+
+/// Um volume FAT32 montado.
+pub struct Fat32<D: BlockDevice> {
+    dev: D,
+    spc: u32,
+    fat_start: u64,
+    fat_size: u64,
+    num_fats: u64,
+    data_start: u64,
+    clusters: u32,
+    root: u32,
+    label: String,
+    /// Onde começar a procurar cluster livre.
+    hint: u32,
+}
+
+impl<D: BlockDevice> Fat32<D> {
+    /// Lê o setor de boot e valida que é um FAT32 com setores de 512 B.
+    pub fn mount(mut dev: D) -> Result<Self> {
+        let mut bs = [0u8; SECTOR];
+        dev.read(0, &mut bs)?;
+        if bs[510] != 0x55 || bs[511] != 0xAA || &bs[82..90] != b"FAT32   " {
+            return Err(Error::NotFat32);
+        }
+        if u16_at(&bs, 11) as usize != SECTOR {
+            return Err(Error::Unsupported("setor diferente de 512 bytes"));
+        }
+        let spc = bs[13] as u32;
+        let reserved = u16_at(&bs, 14) as u64;
+        let num_fats = bs[16] as u64;
+        let total = u32_at(&bs, 32) as u64;
+        let fat_size = u32_at(&bs, 36) as u64;
+        let root = u32_at(&bs, 44);
+        if spc == 0 || !spc.is_power_of_two() || num_fats == 0 || fat_size == 0 {
+            return Err(Error::Corrupt("BPB inválido"));
+        }
+        let data_start = reserved + num_fats * fat_size;
+        if total <= data_start || total > dev.sectors() {
+            return Err(Error::Corrupt("tamanho do volume inválido"));
+        }
+        let clusters = ((total - data_start) / spc as u64) as u32;
+        let label = String::from(core::str::from_utf8(&bs[71..82]).unwrap_or("").trim_end());
+        Ok(Self {
+            dev,
+            spc,
+            fat_start: reserved,
+            fat_size,
+            num_fats,
+            data_start,
+            clusters,
+            root,
+            label,
+            hint: 2,
+        })
+    }
+
+    /// Rótulo do volume (BPB).
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    pub fn cluster_size(&self) -> usize {
+        self.spc as usize * SECTOR
+    }
+
+    /// Devolve o dispositivo (para desmontar).
+    pub fn into_inner(self) -> D {
+        self.dev
+    }
+
+    // --- clusters e FAT --------------------------------------------------------
+
+    fn valid_cluster(&self, c: u32) -> bool {
+        c >= 2 && c < self.clusters + 2
+    }
+
+    fn cluster_lba(&self, c: u32) -> u64 {
+        self.data_start + (c as u64 - 2) * self.spc as u64
+    }
+
+    fn fat_get(&mut self, c: u32) -> Result<u32> {
+        let off = c as u64 * 4;
+        let mut s = [0u8; SECTOR];
+        self.dev.read(self.fat_start + off / SECTOR as u64, &mut s)?;
+        Ok(u32_at(&s, (off % SECTOR as u64) as usize) & 0x0FFF_FFFF)
+    }
+
+    fn fat_set(&mut self, c: u32, value: u32) -> Result<()> {
+        let off = c as u64 * 4;
+        let at = (off % SECTOR as u64) as usize;
+        for copy in 0..self.num_fats {
+            let lba = self.fat_start + copy * self.fat_size + off / SECTOR as u64;
+            let mut s = [0u8; SECTOR];
+            self.dev.read(lba, &mut s)?;
+            let old = u32_at(&s, at);
+            let new = (old & 0xF000_0000) | (value & 0x0FFF_FFFF);
+            s[at..at + 4].copy_from_slice(&new.to_le_bytes());
+            self.dev.write(lba, &s)?;
+        }
+        Ok(())
+    }
+
+    /// Cadeia de clusters a partir de `first` (vazia se `first == 0`).
+    fn chain(&mut self, first: u32) -> Result<Vec<u32>> {
+        let mut out = Vec::new();
+        let mut c = first;
+        while c != 0 && c < EOC {
+            if !self.valid_cluster(c) || c == BAD {
+                return Err(Error::Corrupt("cadeia de clusters inválida"));
+            }
+            if out.len() > self.clusters as usize {
+                return Err(Error::Corrupt("ciclo na cadeia de clusters"));
+            }
+            out.push(c);
+            c = self.fat_get(c)?;
+        }
+        Ok(out)
+    }
+
+    fn alloc_cluster(&mut self) -> Result<u32> {
+        let total = self.clusters;
+        for i in 0..total {
+            let c = 2 + (self.hint - 2 + i) % total;
+            if self.fat_get(c)? == 0 {
+                self.fat_set(c, EOC_WRITE)?;
+                self.hint = c + 1;
+                if self.hint >= total + 2 {
+                    self.hint = 2;
+                }
+                return Ok(c);
+            }
+        }
+        Err(Error::NoSpace)
+    }
+
+    /// Aloca `n` clusters encadeados. Em caso de falta de espaço, libera o
+    /// que já tinha alocado.
+    fn alloc_chain(&mut self, n: usize) -> Result<Vec<u32>> {
+        let mut chain = Vec::with_capacity(n);
+        for _ in 0..n {
+            match self.alloc_cluster() {
+                Ok(c) => {
+                    if let Some(&prev) = chain.last() {
+                        self.fat_set(prev, c)?;
+                    }
+                    chain.push(c);
+                }
+                Err(e) => {
+                    if let Some(&first) = chain.first() {
+                        self.free_chain(first)?;
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        Ok(chain)
+    }
+
+    fn free_chain(&mut self, first: u32) -> Result<()> {
+        for c in self.chain(first)? {
+            self.fat_set(c, 0)?;
+            self.hint = self.hint.min(c);
+        }
+        Ok(())
+    }
+
+    fn read_cluster(&mut self, c: u32, buf: &mut [u8]) -> Result<()> {
+        let lba = self.cluster_lba(c);
+        for (i, chunk) in buf.chunks_mut(SECTOR).enumerate() {
+            self.dev.read(lba + i as u64, chunk)?;
+        }
+        Ok(())
+    }
+
+    fn write_cluster(&mut self, c: u32, buf: &[u8]) -> Result<()> {
+        let lba = self.cluster_lba(c);
+        for (i, chunk) in buf.chunks(SECTOR).enumerate() {
+            self.dev.write(lba + i as u64, chunk)?;
+        }
+        Ok(())
+    }
+
+    fn zero_cluster(&mut self, c: u32) -> Result<()> {
+        let zero = vec![0u8; self.cluster_size()];
+        self.write_cluster(c, &zero)
+    }
+
+    // --- caminhos ---------------------------------------------------------------
+
+    /// Resolve um caminho até a entrada. `/` não tem entrada (é a raiz).
+    fn lookup(&mut self, path: &str) -> Result<Option<RawEntry>> {
+        let mut dir = self.root;
+        let mut found = None;
+        for comp in path.split('/').filter(|c| !c.is_empty()) {
+            if let Some(e) = &found {
+                let e: &RawEntry = e;
+                if !e.is_dir() {
+                    return Err(Error::NotADirectory);
+                }
+                dir = e.first_cluster_or(self.root);
+            }
+            let name = name::to_83(comp)?;
+            found = Some(self.find_in(dir, &name)?.ok_or(Error::NotFound)?);
+        }
+        Ok(found)
+    }
+
+    /// Cluster do diretório em `path` (a raiz é `/`).
+    fn dir_cluster(&mut self, path: &str) -> Result<u32> {
+        match self.lookup(path)? {
+            None => Ok(self.root),
+            Some(e) if e.is_dir() => Ok(e.first_cluster_or(self.root)),
+            Some(_) => Err(Error::NotADirectory),
+        }
+    }
+
+    fn split_parent(path: &str) -> Result<(&str, &str)> {
+        let trimmed = path.trim_end_matches('/');
+        let (parent, leaf) = match trimmed.rfind('/') {
+            Some(i) => (&trimmed[..i], &trimmed[i + 1..]),
+            None => ("", trimmed),
+        };
+        if leaf.is_empty() {
+            return Err(Error::InvalidName);
+        }
+        Ok((if parent.is_empty() { "/" } else { parent }, leaf))
+    }
+
+    // --- API pública ------------------------------------------------------------
+
+    pub fn exists(&mut self, path: &str) -> Result<bool> {
+        match self.lookup(path) {
+            Ok(_) => Ok(true),
+            Err(Error::NotFound) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Lista o diretório `path` (sem `.` e `..`).
+    pub fn list(&mut self, path: &str) -> Result<Vec<DirEntry>> {
+        let dir = self.dir_cluster(path)?;
+        Ok(self
+            .entries(dir)?
+            .into_iter()
+            .filter(|e| !e.is_dot())
+            .map(|e| e.public())
+            .collect())
+    }
+
+    /// Lê um arquivo inteiro.
+    pub fn read_file(&mut self, path: &str) -> Result<Vec<u8>> {
+        let e = self.lookup(path)?.ok_or(Error::IsADirectory)?;
+        if e.is_dir() {
+            return Err(Error::IsADirectory);
+        }
+        let size = e.size as usize;
+        let mut out = Vec::with_capacity(size);
+        let mut buf = vec![0u8; self.cluster_size()];
+        for c in self.chain(e.first_cluster())? {
+            if out.len() >= size {
+                break;
+            }
+            self.read_cluster(c, &mut buf)?;
+            let take = (size - out.len()).min(buf.len());
+            out.extend_from_slice(&buf[..take]);
+        }
+        if out.len() != size {
+            return Err(Error::Corrupt("cadeia menor que o tamanho do arquivo"));
+        }
+        Ok(out)
+    }
+
+    /// Cria ou substitui um arquivo com `data`. O diretório pai precisa existir.
+    pub fn write_file(&mut self, path: &str, data: &[u8]) -> Result<()> {
+        let (parent, leaf) = Self::split_parent(path)?;
+        let name = name::to_83(leaf)?;
+        let dir = self.dir_cluster(parent)?;
+
+        let existing = self.find_in(dir, &name)?;
+        if let Some(e) = &existing
+            && e.is_dir()
+        {
+            return Err(Error::IsADirectory);
+        }
+
+        // Grava os dados novos primeiro; só depois troca a entrada e libera a
+        // cadeia antiga (uma falha no meio não perde o arquivo anterior).
+        let cs = self.cluster_size();
+        let chain = self.alloc_chain(data.len().div_ceil(cs))?;
+        let mut buf = vec![0u8; cs];
+        for (c, chunk) in chain.iter().zip(data.chunks(cs)) {
+            buf[..chunk.len()].copy_from_slice(chunk);
+            buf[chunk.len()..].fill(0);
+            self.write_cluster(*c, &buf)?;
+        }
+        let first = chain.first().copied().unwrap_or(0);
+
+        match existing {
+            Some(mut e) => {
+                let old = e.first_cluster();
+                e.set_first_cluster(first);
+                e.size = data.len() as u32;
+                self.store_entry(&e)?;
+                if old != 0 {
+                    self.free_chain(old)?;
+                }
+            }
+            None => {
+                let e = RawEntry::new(name, 0x20, first, data.len() as u32);
+                if let Err(err) = self.insert_entry(dir, e) {
+                    if first != 0 {
+                        self.free_chain(first)?;
+                    }
+                    return Err(err);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Cria um diretório. O pai precisa existir.
+    pub fn mkdir(&mut self, path: &str) -> Result<()> {
+        let (parent, leaf) = Self::split_parent(path)?;
+        let name = name::to_83(leaf)?;
+        let pdir = self.dir_cluster(parent)?;
+        if self.find_in(pdir, &name)?.is_some() {
+            return Err(Error::AlreadyExists);
+        }
+        let c = self.alloc_cluster()?;
+        self.zero_cluster(c)?;
+        let dot = RawEntry::new(*b".          ", ATTR_DIR, c, 0);
+        // ".." aponta para 0 quando o pai é a raiz (convenção FAT).
+        let parent_ref = if pdir == self.root { 0 } else { pdir };
+        let dotdot = RawEntry::new(*b"..         ", ATTR_DIR, parent_ref, 0);
+        let mut buf = vec![0u8; self.cluster_size()];
+        buf[..32].copy_from_slice(&dot.encode());
+        buf[32..64].copy_from_slice(&dotdot.encode());
+        self.write_cluster(c, &buf)?;
+        if let Err(e) = self.insert_entry(pdir, RawEntry::new(name, ATTR_DIR, c, 0)) {
+            self.free_chain(c)?;
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// Remove um arquivo ou diretório vazio.
+    pub fn remove(&mut self, path: &str) -> Result<()> {
+        let e = self.lookup(path)?.ok_or(Error::InvalidName)?; // não remove a raiz
+        if e.is_dir() {
+            let c = e.first_cluster_or(self.root);
+            if self.entries(c)?.iter().any(|x| !x.is_dot()) {
+                return Err(Error::DirectoryNotEmpty);
+            }
+        }
+        self.delete_entry(&e)?;
+        if e.first_cluster() != 0 {
+            self.free_chain(e.first_cluster())?;
+        }
+        Ok(())
+    }
+
+    /// Clusters livres (varre a FAT inteira).
+    pub fn free_clusters(&mut self) -> Result<u32> {
+        let mut free = 0;
+        for c in 2..self.clusters + 2 {
+            if self.fat_get(c)? == 0 {
+                free += 1;
+            }
+        }
+        Ok(free)
+    }
+}
+
+#[cfg(test)]
+mod tests;

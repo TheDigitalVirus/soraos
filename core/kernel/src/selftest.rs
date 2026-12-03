@@ -293,3 +293,181 @@ fn sysimg() {
         }
     }
 }
+
+// --- C3b ----------------------------------------------------------------------
+
+pub fn c3b() {
+    use crate::fs::vfs::{self, Error};
+
+    // /sys via VFS: leitura, listagem e recusa de escrita.
+    let motd = vfs::read("/sys/etc/motd");
+    let listed = vfs::list("/sys/etc").is_ok_and(|l| l.iter().any(|e| e.name == "motd"));
+    let ro = vfs::write("/sys/etc/x", b"x") == Err(Error::ReadOnly);
+    let nomount = vfs::read("/outro/x") == Err(Error::NoMount);
+    if motd.is_ok() && listed && ro && nomount {
+        gate::pass("VFS sys");
+    } else {
+        gate::fail("VFS sys", "leitura/listagem de /sys ou proteções falharam");
+    }
+
+    if let Err(e) = vfs::mount_data() {
+        kprintln!("vfs: /data indisponível: {e:?}");
+        gate::fail("FS data mount", "disco FAT32 SORADATA não encontrado");
+        return;
+    }
+    gate::pass("FS data mount");
+
+    // Escrita, leitura, listagem e remoção em /data.
+    let rw = (|| -> Result<bool, Error> {
+        if !vfs::exists("/data/test")? {
+            vfs::mkdir("/data/test")?;
+        }
+        let payload: alloc::vec::Vec<u8> = (0..3000u32).map(|i| (i % 251) as u8).collect();
+        vfs::write("/data/test/rw.bin", &payload)?;
+        let back = vfs::read("/data/test/rw.bin")?;
+        let listed = vfs::list("/data/test")?
+            .iter()
+            .any(|e| e.name == "rw.bin" && e.size == 3000);
+        vfs::remove("/data/test/rw.bin")?;
+        let gone = !vfs::exists("/data/test/rw.bin")?;
+        Ok(back == payload && listed && gone)
+    })();
+    match rw {
+        Ok(true) => gate::pass("FS data rw"),
+        Ok(false) => gate::fail("FS data rw", "conteúdo, listagem ou remoção incorretos"),
+        Err(e) => {
+            kprintln!("vfs: {e:?}");
+            gate::fail("FS data rw", "erro de E/S no FAT32");
+        }
+    }
+
+    // Contador de boots: prova que /data persiste entre execuções.
+    let count = vfs::read("/data/boot.cnt")
+        .ok()
+        .and_then(|b| core::str::from_utf8(&b).ok()?.trim().parse::<u64>().ok())
+        .unwrap_or(0)
+        + 1;
+    let text = alloc::format!("{count}\n");
+    match vfs::write("/data/boot.cnt", text.as_bytes()).and_then(|_| vfs::read("/data/boot.cnt")) {
+        Ok(back) if back == text.as_bytes() => {
+            kprintln!("data: boot nº {count} neste disco de dados");
+            gate::pass("FS data persist");
+        }
+        _ => gate::fail(
+            "FS data persist",
+            "não foi possível atualizar /data/boot.cnt",
+        ),
+    }
+}
+
+// --- C4 -----------------------------------------------------------------------
+
+/// Executa um app e imprime os logs como a Linux Edition (`[app] Nível: msg`).
+fn run_app(
+    manifest: &sora_host_common::Manifest,
+    wasm: &[u8],
+    fuel: u64,
+) -> Option<sora_appvm::Report> {
+    match sora_appvm::run(manifest, wasm, fuel) {
+        Ok(r) => {
+            for (level, msg) in &r.logs {
+                kprintln!("[{}] {level:?}: {msg}", manifest.name);
+            }
+            Some(r)
+        }
+        Err(e) => {
+            kprintln!("[{}] não carregou: {e:?}", manifest.name);
+            None
+        }
+    }
+}
+
+pub fn c4() {
+    use sora_appvm::Status;
+    use sora_host_common::Manifest;
+
+    use crate::fs::vfs;
+
+    // Conformance A0: os mesmos componentes e expectativas da Linux Edition
+    // (`linux/sorad/tests/conformance_a0.rs`).
+    let manifest = |caps: &str| {
+        Manifest::parse(&alloc::format!(
+            "name = \"conf-hello\"\nversion = \"0.1.0\"\nabi = \"0.1.0\"\ncapabilities = [{caps}]"
+        ))
+        .expect("manifesto de teste válido")
+    };
+    let load = |name: &str| vfs::read(&alloc::format!("/sys/conformance/a0/{name}")).ok();
+
+    /// (arquivo, capabilities, fuel, verificação do resultado)
+    type Case = (
+        &'static str,
+        &'static str,
+        u64,
+        fn(&sora_appvm::Report) -> bool,
+    );
+    let cases: [Case; 4] = [
+        ("hello.wasm", "\"log\"", 1_000_000, |r| {
+            r.status == Status::Ok
+                && r.logs
+                    .iter()
+                    .map(|(_, m)| m.as_str())
+                    .eq(["hello from conformance", "conf-hello"])
+        }),
+        ("hello.wasm", "", 1_000_000, |r| {
+            r.status == Status::CapabilityDenied("log")
+        }),
+        ("error.wasm", "", 1_000_000, |r| {
+            r.status == Status::AppError("boom".into())
+        }),
+        ("spin.wasm", "", 100_000, |r| {
+            r.status == Status::FuelExhausted
+        }),
+    ];
+    let mut ok = true;
+    for (file, caps, fuel, check) in cases {
+        let passed = load(file)
+            .and_then(|wasm| run_app(&manifest(caps), &wasm, fuel))
+            .is_some_and(|r| {
+                let good = check(&r);
+                kprintln!(
+                    "conf a0: {file} caps=[{caps}] → {:?} ({} fuel)",
+                    r.status,
+                    r.fuel_used
+                );
+                good
+            });
+        ok &= passed;
+    }
+    if ok {
+        gate::pass("CONF a0");
+    } else {
+        gate::fail(
+            "CONF a0",
+            "algum caso da conformance A0 divergiu da Linux Edition",
+        );
+    }
+
+    // O app `hello` de verdade (Rust + sora-sdk), o mesmo `.wasm` da Linux Edition.
+    let hello = vfs::read("/sys/apps/hello/app.toml")
+        .ok()
+        .and_then(|t| Manifest::parse(core::str::from_utf8(&t).ok()?).ok())
+        .zip(vfs::read("/sys/apps/hello/hello.wasm").ok());
+    let Some((manifest, wasm)) = hello else {
+        gate::fail(
+            "WASM hello",
+            "/sys/apps/hello ausente ou manifesto inválido",
+        );
+        return;
+    };
+    match run_app(&manifest, &wasm, sora_appvm::DEFAULT_FUEL) {
+        Some(r) if r.status == Status::Ok && r.logs.iter().any(|(_, m)| m.contains("Core")) => {
+            kprintln!("hello: {} KiB, {} fuel", wasm.len() / 1024, r.fuel_used);
+            gate::pass("WASM hello");
+        }
+        Some(r) => {
+            kprintln!("hello: {:?}", r.status);
+            gate::fail("WASM hello", "o app não terminou com sucesso no Core");
+        }
+        None => gate::fail("WASM hello", "o app não carregou"),
+    }
+}

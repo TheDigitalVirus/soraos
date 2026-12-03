@@ -1,6 +1,6 @@
 //! SORAOS Core — kernel.
 //!
-//! Fase atual: C3a (PCI, virtio blk/net/input, sysimg somente leitura).
+//! Fase atual: C4 (runtime WASM: apps `sora:app` com wasmi).
 //! Ordem de inicialização documentada em `docs/kernel.md`.
 
 #![no_std]
@@ -153,8 +153,13 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
 
     // --- Dispositivos e armazenamento -------------------------------------
     selftest::c3();
+    selftest::c3b();
 
-    kprintln!("SORAOS Core pronto (fase C3a).");
+    // --- Apps WASM ------------------------------------------------------------
+    // Rodam na pilha da kmain (256 KiB): o wasmi precisa de ~64 KiB.
+    selftest::c4();
+
+    kprintln!("SORAOS Core pronto (fase C4).");
     gate::done();
 }
 

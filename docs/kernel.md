@@ -20,7 +20,10 @@
 11. `selftest::c3()`: PCI → virtio → `BLK rw` (só no disco `SORASCRT`) →
     `sysimg` → `PCI enum`, `VIRTIO blk`, `NET virtio`, `INPUT virtio`, `BLK rw`,
     `FS sysimg mount`, `FS sysimg verify`
-12. `gate::done()` → sai do QEMU (código 33 = sucesso)
+12. `selftest::c3b()`: VFS → `VFS sys`, `FS data mount`, `FS data rw`, `FS data persist`
+13. `selftest::c4()`: conformance A0 lida de `/sys/conformance/a0/` → `CONF a0`;
+    app `/sys/apps/hello` (Rust) → `WASM hello`. Apps rodam na pilha da `kmain`.
+14. `gate::done()` → sai do QEMU (código 33 = sucesso)
 
 ## Módulos
 | Módulo | Responsabilidade |
@@ -42,6 +45,12 @@
 | `sched::workqueue` | fila fixa de trabalho adiado + tarefa `kworker` |
 | `selftest` | autotestes do boot → gates |
 | `fs::sysimg` | imagem de sistema RO verificada por SHA-256 (ver `storage.md`) |
+| `fs::vfs` | montagens `/sys` (sysimg) e `/data` (FAT32 via crate `sora-fat32`) |
+| (crate) `sora-appvm` | runtime de apps: wasmi + ABI `sora:app` (ver `abi.md`) |
+
+**Pilha e wasmi:** o wasmi precisa de ~32–64 KiB de pilha (medido em release).
+Pilhas de tarefa têm 64 KiB; por isso os apps rodam na `kmain` (256 KiB) até
+existirem tarefas de app com pilha maior.
 | `drivers::*` | ver `drivers.md` |
 
 ## Memória virtual
@@ -82,5 +91,4 @@ interrompida pode estar com o lock do heap/`MAPPER`/`FRAMES`).
 - Work queue: `workqueue::push(fn(u64), arg)` (seguro em IRQ) → `kworker`.
 
 ## Próximas fases
-- **C3b:** VFS mínimo + FAT32 gravável.
-- **C4:** wasmi + host `sora:app` (via `host-common`) → gate `CONF a0`.
+- **C5:** rede (virtio-net + smoltcp).

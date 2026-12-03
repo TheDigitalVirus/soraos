@@ -36,3 +36,13 @@ INPUT virtio
 BLK rw
 FS sysimg mount
 FS sysimg verify
+
+# C3b — VFS + FAT32
+VFS sys
+FS data mount
+FS data rw
+FS data persist
+
+# C4 — runtime WASM (prova da tese: mesmo app nas duas edições)
+CONF a0
+WASM hello

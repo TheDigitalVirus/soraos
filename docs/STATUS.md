@@ -7,7 +7,7 @@
 |---|---|---|
 | A — ABI/apps | A0 ✅ | próximo: **A1** (`sora:gfx`, `sora:input`, WASI mínimo) |
 | L — Linux Edition | L0 ✅ | próximo: **L1** (compositor Smithay + Vulkan) |
-| C — Core | C0–C2 ✅, **C3a implementada, aguardando gates** | próximo: verificar C3a → **C3b** (VFS + FAT32) |
+| C — Core | C0–C3b ✅, **C4 implementada, aguardando gates** | próximo: verificar C4 → **C5** (rede) ou **A1** |
 
 ## Verificado
 | O quê | Onde | Resultado |
@@ -15,9 +15,10 @@
 | `cargo test -p sora-host-common -p sorad` (11 testes, conformance A0) | nuvem + máquina do usuário | ✅ |
 | `cargo xtask run-app hello` | máquina do usuário | ✅ |
 | `cargo xtask gates all` — C0 + C1 + C2 (20) | máquina do usuário | ✅ |
-| `cargo test -p xtask` (sysimg ida e volta) | nuvem | ✅ |
-| Kernel C3a: clippy | nuvem (stable + `RUSTC_BOOTSTRAP`) | ✅ |
-| `cargo xtask gates all` — C3a (+7 = 27) | máquina do usuário | ⏳ pendente |
+| `cargo xtask test` — C0–C3b (31 gates) | máquina do usuário | ✅ |
+| `cargo test -p sora-appvm` (conformance A0 no runtime do Core, 6 testes) | nuvem | ✅ |
+| Kernel C4: clippy | nuvem (stable + `RUSTC_BOOTSTRAP`) | ✅ |
+| `cargo xtask test` — C4 (+2 = 33 gates) | máquina do usuário | ⏳ pendente |
 
 ## Gates do Core (`core/gates.txt`)
 | Gate | Fase | Status |
@@ -27,15 +28,18 @@
 | `ACPI madt`, `APIC init`, `APIC timer`, `KBD ps2` | C1 | ✅ |
 | `APIC calibrated`, `SCHED init`, `SCHED sleep` | C2 | ✅ |
 | `STACK guard`, `SCHED preempt`, `SCHED reap`, `WQ drain` | C2 | ✅ |
-| `PCI enum`, `VIRTIO blk`, `NET virtio`, `INPUT virtio` | C3a | ⏳ |
-| `BLK rw`, `FS sysimg mount`, `FS sysimg verify` | C3a | ⏳ |
+| `PCI enum`, `VIRTIO blk`, `NET virtio`, `INPUT virtio` | C3a | ✅ |
+| `BLK rw`, `FS sysimg mount`, `FS sysimg verify` | C3a | ✅ |
+| `VFS sys`, `FS data mount`, `FS data rw`, `FS data persist` | C3b | ✅ |
+| `CONF a0`, `WASM hello` | C4 | ⏳ |
 
 ## Próximos passos
 1. Usuário roda `cargo xtask test` (inclui `gates all`); corrigir o que falhar.
-2. **C3b:** VFS mínimo (`/sys` → sysimg, `/data` → FAT32) + FAT32 com escrita
-   num disco de dados marcado. Referência: KPIO `storage/src/fs/fat32.rs`.
-3. Depois: **C4** (wasmi + ABI → `CONF a0`) — a prova da tese das duas edições.
-4. **A1 + L1** podem começar em paralelo.
+2. Escolher a próxima frente (a tese das duas edições está provada com C4):
+   - **A1** (ABI): `sora:gfx` + `sora:input` + WASI mínimo — exige evoluir o
+     `appvm` para resources/WASI (ver ADR-008).
+   - **L1** (Linux Edition): compositor Smithay + Vulkan.
+   - **C5** (Core): rede com virtio-net + smoltcp.
 
 ## Problemas conhecidos / dívidas
 - virtio em polling (sem IRQ); bounce buffer em todo I/O (uma cópia extra).
@@ -46,3 +50,5 @@
 - PS/2 ausente em hardware real faz o gate `KBD ps2` falhar (ok no QEMU).
 - Calibração depende do PIT; máquinas sem PIT precisarão de HPET/TSC.
 - `sysimg` ainda sem assinatura (C9).
+- FAT32: só nomes 8.3, sem cache, API de arquivo inteiro; `DATA` serializa todo acesso a `/data`.
+- `appvm`: só mundos planos (ADR-008); apps rodam na `kmain`, um por vez, sem preempção entre apps (fuel limita).

@@ -15,7 +15,9 @@ Adicionar gate: chamar `gate::pass/fail` no kernel + linha em `core/gates.txt`
 `conformance/<marco>/` contém apps de teste (hoje em WAT, canonical ABI à mão)
 que **toda edição** precisa executar igual.
 - Linux Edition: `linux/sorad/tests/conformance_a0.rs` (`cargo test -p sorad`).
-- Core: gate `CONF a0` quando o wasmi existir (C4).
+- Core (host): `core/appvm/tests/conformance_a0.rs` (`cargo test -p sora-appvm`).
+- Core (QEMU): gate `CONF a0` — o `xtask` coloca os componentes em
+  `/sys/conformance/a0/` e o kernel confere as mesmas expectativas.
 
 | Marco | Casos |
 |---|---|
@@ -23,7 +25,9 @@ que **toda edição** precisa executar igual.
 
 ## Unitários
 `cargo test -p sora-host-common` (manifesto, compatibilidade de ABI).
-`cargo test -p xtask` (gerador da `sysimg`, relido com as regras do kernel).
+`cargo test -p xtask` (gerador da `sysimg` relido com as regras do kernel; disco de dados).
+`cargo test -p sora-fat32` (FAT32 com disco em memória: formatar, ler/escrever,
+diretórios, crescimento de diretório, nomes inválidos, disco cheio, remontagem).
 
 ## CI
 `.github/workflows/ci.yml`: fmt, clippy (`-D warnings`), testes, `run-app hello`,

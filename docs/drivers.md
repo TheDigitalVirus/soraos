@@ -8,11 +8,11 @@
 | PS/2 (8042) + teclado | `drivers/ps2.rs` | C1 | ✅ |
 | LAPIC/IOAPIC | `arch/apic.rs` | C1 | ✅ |
 | PIT (só calibração do LAPIC) | `arch/apic.rs` | C2 | ✅ |
-| PCI (enumeração, portas 0xCF8/0xCFC) | `drivers/pci.rs` | C3a | ⏳ `PCI enum` |
-| virtio HAL (DMA contíguo + bounce buffers) | `drivers/virtio/hal.rs` | C3a | ⏳ |
-| virtio-blk | `drivers/virtio/mod.rs` | C3a | ⏳ `VIRTIO blk`, `BLK rw` |
-| virtio-net (só init + MAC; pilha na C5) | `drivers/virtio/mod.rs` | C3a | ⏳ `NET virtio` |
-| virtio-input (só init; eventos com `sora:input`) | `drivers/virtio/mod.rs` | C3a | ⏳ `INPUT virtio` |
+| PCI (enumeração, portas 0xCF8/0xCFC) | `drivers/pci.rs` | C3a | ✅ |
+| virtio HAL (DMA contíguo + bounce buffers) | `drivers/virtio/hal.rs` | C3a | ✅ |
+| virtio-blk (+ `read_sectors`/`write_sectors`) | `drivers/virtio/mod.rs` | C3a | ✅ |
+| virtio-net (só init + MAC; pilha na C5) | `drivers/virtio/mod.rs` | C3a | ✅ |
+| virtio-input (só init; eventos com `sora:input`) | `drivers/virtio/mod.rs` | C3a | ✅ |
 | virtio-gpu 2D | — | C6 | detectada, sem driver |
 | NVMe, AHCI, xHCI (USB) | — | C10 | planejado (essencial p/ resgate em hardware real) |
 | virtio-gpu 3D (Venus) | — | C8 | spike |

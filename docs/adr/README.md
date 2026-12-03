@@ -9,6 +9,7 @@
 | 005 | Core: UEFI primeiro, `bootloader 0.11.17`, imagens via `Command` (sem bindeps), wasmi no kernel (Ring 3 depois) | Aceita |
 | 006 | Raiz imutável + atualizações A/B assinadas nas duas edições | Aceita |
 | 007 | A0 sem WASI: o mundo `sora:app` importa só `log` e `host`; WASI entra em A1+ | Aceita |
+| 008 | Core roda componentes extraindo o módulo principal e implementando a ABI canônica à mão (wasmi) | Aceita |
 
 ---
 
@@ -39,3 +40,16 @@ Sistema somente leitura, verificado por hash. Atualizações em slots A/B assina
 **Contexto.** Componentes com imports WASI exigem um adapter e um alvo `wasm32-wasip2`. O Core ainda não tem WASI.
 **Decisão.** O primeiro mundo (`sora:app@0.1.0`) só importa `log` e `host`. Apps compilam para `wasm32-unknown-unknown` + wit-bindgen e são convertidos em componente pelo `xtask`.
 **Consequência.** Um app A0 roda em qualquer host que implemente duas funções. WASI entra no marco A1, com conformance própria.
+
+## ADR-008 — Componentes no Core sem component model
+**Contexto.** O wasmi (interpretador `no_std` do Core) não implementa o
+component model; o wasmtime sim. Os apps são componentes.
+**Decisão.** `core/appvm` lê o **mesmo `.wasm`**: percorre as seções do
+componente, extrai o módulo core que exporta `run` e implementa diretamente
+os imports de `sora:app` na ABI canônica (strings via `cabi_realloc`,
+retornos indiretos por ponteiro). Módulos core puros também são aceitos.
+**Consequência.** Funciona para mundos planos (sem resources, sem WASI).
+Quando a ABI ganhar resources ou WASI (A1+), o `appvm` precisará de um
+instanciador de componentes de verdade (ou de shims). A conformance roda nas
+duas edições e detecta divergências. Despacho do wasmi: `portable-dispatch`
+(o padrão usa tail calls, que estouram a pilha sem otimização).

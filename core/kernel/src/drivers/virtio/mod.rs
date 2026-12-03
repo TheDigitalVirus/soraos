@@ -49,6 +49,31 @@ pub struct Summary {
     pub input_names: Vec<String>,
 }
 
+/// Lê setores do disco `disk` (índice em `BLK`).
+pub fn read_sectors(disk: usize, lba: u64, buf: &mut [u8]) -> Result<(), ()> {
+    let mut blk = BLK.lock();
+    let d = blk.get_mut(disk).ok_or(())?;
+    if lba + (buf.len() / SECTOR) as u64 > d.sectors {
+        return Err(());
+    }
+    d.dev.read_blocks(lba as usize, buf).map_err(|_| ())
+}
+
+/// Grava setores no disco `disk`. Só use em discos autorizados
+/// (ver `docs/storage.md`).
+pub fn write_sectors(disk: usize, lba: u64, buf: &[u8]) -> Result<(), ()> {
+    let mut blk = BLK.lock();
+    let d = blk.get_mut(disk).ok_or(())?;
+    if lba + (buf.len() / SECTOR) as u64 > d.sectors {
+        return Err(());
+    }
+    d.dev.write_blocks(lba as usize, buf).map_err(|_| ())
+}
+
+pub fn disk_sectors(disk: usize) -> Option<u64> {
+    BLK.lock().get(disk).map(|d| d.sectors)
+}
+
 fn transport(df: DeviceFunction) -> Option<PciTransport> {
     let mut guard = pci::PCI.lock();
     let root = guard.as_mut()?;

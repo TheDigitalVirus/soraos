@@ -12,9 +12,9 @@ jobs:
       - name: fmt
         run: cargo fmt --all --check
       - name: clippy
-        run: cargo clippy -p sora-host-common -p sorad -p xtask -- -D warnings
+        run: cargo clippy -p sora-host-common -p sorad -p xtask -p sora-fat32 -p sora-appvm --tests -- -D warnings
       - name: testes + conformance A0
-        run: cargo test -p sora-host-common -p sorad -p xtask
+        run: cargo test -p sora-host-common -p sorad -p xtask -p sora-fat32 -p sora-appvm
       - name: app hello
         run: cargo xtask run-app hello
       - name: gates do Core (UEFI + BIOS)

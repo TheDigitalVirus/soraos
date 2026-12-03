@@ -10,7 +10,7 @@
 │  sora:input, sora:ipc, sora:storage, wasi:webgpu          │
 ├───────────────────────────┬──────────────────────────────┤
 │  Host Linux (std)         │  Host Core (no_std)          │
-│  linux/sorad: wasmtime    │  core/kernel: wasmi (C4)     │
+│  linux/sorad: wasmtime    │  core/appvm: wasmi (C4)      │
 │  compositor Smithay (L1)  │  compositor sw (C6)          │
 │  wgpu/Vulkan-Mesa (L4)    │  WebGPU sw (C7) → Venus (C8) │
 ├───────────────────────────┴──────────────────────────────┤

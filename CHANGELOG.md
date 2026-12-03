@@ -2,6 +2,28 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-03 — C4 (runtime WASM do Core) — o mesmo app nas duas edições
+- `core/appvm` (crate `sora-appvm`, `no_std`): wasmi 2.0.5 (`libm`, `validate`,
+  `portable-dispatch`); extrai o módulo principal do componente e implementa
+  `sora:app` na ABI canônica; fuel, limite de memória, capabilities.
+  6 testes no host com os componentes da conformance A0.
+- Kernel: `selftest::c4` roda a conformance A0 e o app `hello` (Rust) a partir
+  de `/sys`. Gates `CONF a0` e `WASM hello` (33 no total).
+- `xtask`: a `sysimg` inclui `/apps/hello/` (compilado) e `/conformance/a0/*.wasm`.
+- ADR-008. Medição: wasmi precisa de ~32–64 KiB de pilha (release).
+- C3b verificada (31/31).
+
+## 2026-12-03 — C3b (VFS + FAT32 do Core)
+- `core/fat32` (crate `sora-fat32`): FAT32 `no_std` com leitura, escrita,
+  diretórios, remoção e formatação; nomes 8.3; 9 testes no host.
+- `fs::vfs`: montagens `/sys` (sysimg, só leitura) e `/data` (FAT32 `SORADATA`).
+  O FAT32 só é montado com o rótulo `SORADATA`.
+- `drivers::virtio`: `read_sectors`, `write_sectors`, `disk_sectors`.
+- `xtask`: disco de dados `data.img` (64 MiB, persistente, formatado com o
+  mesmo crate); comando `reset-data`; `test` e CI incluem `sora-fat32`.
+- `/data/boot.cnt` conta boots (prova de persistência).
+- 4 gates novos (31 no total). C3a verificada (27/27).
+
 ## 2026-12-03 — C3a (dispositivos e sysimg do Core)
 - C3 dividida em C3a (dispositivos + sysimg) e C3b (VFS + FAT32).
 - `drivers::pci`: enumeração por portas 0xCF8/0xCFC (todos os barramentos).

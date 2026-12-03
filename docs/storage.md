@@ -29,13 +29,30 @@ dados : cada arquivo alinhado a 512 B
   `index_hash`).
 - Teste do gerador: `cargo test -p xtask` (relê com as regras do kernel).
 
+## FAT32 (`core/fat32`, crate `sora-fat32`)
+- `no_std` + `alloc`, `#![forbid(unsafe_code)]`, testado no host (`cargo test -p sora-fat32`).
+- Trait `BlockDevice` (setores de 512 B): kernel usa `VirtioDisk`, xtask usa `FileDisk`.
+- Suporta: montar, `read_file`, `write_file` (cria/substitui), `list`, `mkdir`,
+  `remove` (arquivo ou diretório vazio), `exists`, `free_clusters`, `format`.
+- **Só nomes 8.3** (sem LFN; entradas LFN alheias são ignoradas). Datas zeradas.
+  FSInfo marcado como desconhecido. Sem cache.
+- `write_file` grava os dados novos antes de trocar a entrada e só então libera
+  a cadeia antiga; falta de espaço desfaz a alocação.
+
+## VFS (`core/kernel/src/fs/vfs.rs`)
+| Ponto | Sistema | Escrita |
+|---|---|---|
+| `/sys` | sysimg (diretórios implícitos pelos caminhos) | não (`ReadOnly`) |
+| `/data` | FAT32 com rótulo `SORADATA` | sim |
+Caminho fora das montagens → `NoMount`. API de arquivo inteiro: `read`, `write`,
+`list`, `mkdir`, `remove`, `exists`. Ordem de locks: `DATA` → `BLK`.
+
 ## Discos no QEMU (`xtask`)
 | Disco | Dispositivo | Uso |
 |---|---|---|
 | boot (UEFI/BIOS) | `ide-hd`, `bootindex=0` | bootloader + kernel |
-| `sysimg.img` | `virtio-blk-pci`, readonly | sistema |
+| `sysimg.img` | `virtio-blk-pci`, readonly | `/sys` |
 | `scratch.img` (1 MiB, recriado a cada boot) | `virtio-blk-pci` | gate `BLK rw` |
+| `data.img` (64 MiB FAT32 `SORADATA`, **persistente**) | `virtio-blk-pci` | `/data` |
 
-## Próximo (C3b)
-VFS mínimo (montagens `/sys` → sysimg, `/data` → FAT32) + FAT32 com escrita
-(referência: KPIO `storage/src/fs/fat32.rs`) num terceiro disco de dados.
+`cargo xtask reset-data` recria o disco de dados. `/data/boot.cnt` conta os boots.

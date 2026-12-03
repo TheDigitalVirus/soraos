@@ -51,7 +51,7 @@ pub fn build(name: &str) -> Result<PathBuf> {
 ///
 /// O wit-bindgen já embute os metadados do mundo; reembutimos a partir de
 /// `wit/sora-app` para garantir que o app use exatamente a ABI deste repositório.
-fn componentize(mut module: Vec<u8>) -> Result<Vec<u8>> {
+pub fn componentize(mut module: Vec<u8>) -> Result<Vec<u8>> {
     let mut resolve = Resolve::default();
     let (pkg, _) = resolve.push_dir(root().join("wit/sora-app"))?;
     let world = resolve.select_world(&[pkg], Some("app"))?;
@@ -61,6 +61,28 @@ fn componentize(mut module: Vec<u8>) -> Result<Vec<u8>> {
         .validate(true)
         .encode()
         .context("gerando componente")
+}
+
+/// Componentes da conformance A0 (WAT → componente), para a `sysimg` do Core.
+pub fn conformance_a0() -> Result<Vec<(String, Vec<u8>)>> {
+    ["hello", "error", "spin"]
+        .iter()
+        .map(|name| {
+            let wat = root().join(format!("conformance/a0/{name}.wat"));
+            let module = wat::parse_file(&wat).with_context(|| format!("lendo {}", wat.display()))?;
+            Ok((format!("/conformance/a0/{name}.wasm"), componentize(module)?))
+        })
+        .collect()
+}
+
+/// Arquivos de um app pronto (`target/apps/<nome>`) com caminhos de `sysimg`.
+pub fn sysimg_files(name: &str) -> Result<Vec<(String, Vec<u8>)>> {
+    let dir = build(name)?;
+    let mut out = Vec::new();
+    for file in ["app.toml".to_string(), format!("{name}.wasm")] {
+        out.push((format!("/apps/{name}/{file}"), std::fs::read(dir.join(&file))?));
+    }
+    Ok(out)
 }
 
 /// Compila o app e executa com o `sorad`.

@@ -18,7 +18,9 @@ passo) e `CHANGELOG.md`. Se a mudança alterou uma área, atualizar o doc dela.
   Para checar o kernel ali:
   `cd core/kernel && RUSTC_BOOTSTRAP=1 cargo clippy --target x86_64-unknown-linux-gnu`
   (valida tipos/APIs; **não** substitui `cargo xtask gates`).
-  O `xtask` não compila em stable (o crate `bootloader` exige nightly).
+  O `xtask` não compila em stable (o crate `bootloader` exige nightly);
+  para checá-lo, copie o repo e substitua o crate por um stub.
+  Crates `no_std` do Core (ex.: `core/fat32`) rodam `cargo test` normalmente.
 - Máquina do usuário: repositório em `Documents\GitHub\rust\soraos`, nightly +
   QEMU. Gates e `run-app` só são verificados lá — marque em `docs/STATUS.md`
   o que foi verificado e por quem.

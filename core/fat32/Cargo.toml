@@ -1,0 +1,8 @@
+[package]
+name = "sora-fat32"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "FAT32 (8.3, leitura e escrita) no_std para o SORAOS Core. Testável no host."
+
+[dependencies]

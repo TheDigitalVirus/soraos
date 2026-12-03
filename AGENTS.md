@@ -36,12 +36,14 @@
 | `core/kernel/` | kernel Core | `docs/kernel.md`, `docs/drivers.md` |
 | `core/gates.txt` | gates esperados no boot | `docs/testing.md` |
 | `core/rootfs/` | conteúdo da `sysimg` | `docs/storage.md` |
+| `core/fat32/` | FAT32 `no_std` (kernel + xtask), testado no host | `docs/storage.md` |
+| `core/appvm/` | runtime de apps do Core (wasmi + ABI canônica), testado no host | `docs/abi.md` |
 | `xtask/` | build, imagens, QEMU, gates, apps | `docs/testing.md` |
 | `docs/` | arquitetura, roadmap, ADRs, status | `docs/architecture.md` |
 
 ## Comandos
 ```sh
-cargo test -p sora-host-common -p sorad -p xtask   # unit + conformance A0 + sysimg
+cargo test -p sora-host-common -p sorad -p xtask -p sora-fat32 -p sora-appvm   # unit + conformance (2 edições) + sysimg + FAT32
 cargo xtask run-app hello                 # app de exemplo no sorad
 cargo xtask gates all                     # Core: boot UEFI+BIOS no QEMU + gates
 cargo xtask qemu uefi                     # Core com janela
@@ -54,6 +56,8 @@ Toolchain: nightly (via `rust-toolchain.toml`), alvos `x86_64-unknown-none` e
 - Documentação, comentários e mensagens ao usuário: **português**.
   Identificadores de código: inglês.
 - Commits: `<área>: <o quê>` (ex.: `core/mm: alocador de frames por bitmap`).
+- Lógica do Core que não depende de hardware (FS, parsers) vai em crate `no_std`
+  separado e testável no host (ex.: `core/fat32`).
 - Crates do kernel: preferir poucas dependências; `x86_64` **sem** a feature
   `nightly` (quebra em Rust recente), com `instructions` + `abi_x86_interrupt`.
 

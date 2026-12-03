@@ -35,6 +35,7 @@ pub struct Images {
     pub bios: PathBuf,
     pub sysimg: PathBuf,
     pub scratch: PathBuf,
+    pub data: PathBuf,
 }
 
 fn out_dir() -> PathBuf {
@@ -75,6 +76,7 @@ pub fn build_images() -> Result<Images> {
         bios: out.join("soraos-bios.img"),
         sysimg: out.join("sysimg.img"),
         scratch: out.join("scratch.img"),
+        data: out.join("data.img"),
     };
     bootloader::UefiBoot::new(&kernel)
         .create_disk_image(&images.uefi)
@@ -82,8 +84,14 @@ pub fn build_images() -> Result<Images> {
     bootloader::BiosBoot::new(&kernel)
         .create_disk_image(&images.bios)
         .context("criando imagem BIOS")?;
-    let n = crate::sysimg::build(&images.sysimg).context("criando sysimg")?;
+    // Conteúdo extra da sysimg: apps compilados + componentes de conformance.
+    let mut extra = crate::apps::sysimg_files("hello").context("compilando apps/hello")?;
+    extra.extend(crate::apps::conformance_a0()?);
+    let n = crate::sysimg::build(&images.sysimg, extra).context("criando sysimg")?;
     crate::sysimg::scratch(&images.scratch).context("criando disco de rascunho")?;
+    if crate::sysimg::data(&images.data, false)? {
+        eprintln!("xtask: disco de dados FAT32 criado em {}", images.data.display());
+    }
     eprintln!("xtask: imagens em {} (sysimg com {n} arquivos)", out.display());
     Ok(images)
 }
@@ -113,6 +121,10 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool) -> Result<Command> {
     cmd.arg("-drive")
         .arg(format!("if=none,id=scratch,format=raw,file={}", images.scratch.display()));
     cmd.args(["-device", "virtio-blk-pci,drive=scratch"]);
+    // Disco de dados FAT32 (SORADATA), persistente: montado em /data.
+    cmd.arg("-drive")
+        .arg(format!("if=none,id=data,format=raw,file={}", images.data.display()));
+    cmd.args(["-device", "virtio-blk-pci,drive=data"]);
     cmd.args(["-netdev", "user,id=n0", "-device", "virtio-net-pci,netdev=n0"]);
     cmd.args(["-device", "virtio-keyboard-pci"]);
     match fw {

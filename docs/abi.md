@@ -21,12 +21,26 @@ capabilities = ["log"]
 Parser em `host-common/src/manifest.rs` (subconjunto de TOML, sem deps, `no_std`).
 Campo desconhecido ou capability desconhecida = erro.
 
+## Implementações da ABI
+| Edição | Onde | Como |
+|---|---|---|
+| Linux | `linux/sorad` | wasmtime + `bindgen!` (component model nativo) |
+| Core | `core/appvm` (crate `sora-appvm`, `no_std`) | wasmi; extrai o módulo principal do componente e implementa a ABI canônica à mão (ADR-008) |
+
+ABI canônica usada pelo `appvm` (A0):
+- `log(level: i32, ptr: i32, len: i32)`
+- `get-info(retptr: i32)` → record em `retptr`: `edition u8 @0`, `abi ptr/len @4/@8`,
+  `app-name ptr/len @12/@16`; strings alocadas no app via `cabi_realloc(0,0,1,len)`.
+- `run() -> i32` (ponteiro): `disc u8 @0` (0 ok, 1 err), `err ptr/len @4/@8`;
+  depois chama `cabi_post_run` se existir.
+- Limites: fuel por execução, memória linear ≤ 64 MiB, strings ≤ 64 KiB.
+
 ## Como adicionar uma interface/capability
 1. WIT em `wit/` (nova interface ou nova versão do pacote).
 2. Variante em `host-common::Capability` (+ `parse`/`as_str`).
 3. Apps de teste em `conformance/<marco>/` + teste no `sorad`.
-4. Implementar no `sorad` **e** no Core (ou registrar em `STATUS.md` que o Core
-   ainda não tem, com gate `CONF <marco>` pendente).
+4. Implementar no `sorad` **e** no `core/appvm` (ABI canônica à mão), com o
+   mesmo caso de conformance nos testes dos dois e no gate `CONF <marco>`.
 5. Wrappers no `sora-sdk`.
 
 ## Escrevendo um app
