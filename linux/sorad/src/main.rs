@@ -4,7 +4,8 @@ use std::process::ExitCode;
 use sorad::Runtime;
 
 fn usage() -> ExitCode {
-    eprintln!("uso: sorad run <diretório-do-app | arquivo.wasm> [--fuel N]");
+    eprintln!("uso: sorad run <diretório-do-app | arquivo.wasm> [--fuel N] [--frames DIR]");
+    eprintln!("  --frames DIR  grava o último quadro de cada superfície em DIR/<app>-<n>.ppm");
     ExitCode::from(2)
 }
 
@@ -31,23 +32,54 @@ fn main() -> ExitCode {
         }
     }
 
-    match runtime.run_path(&PathBuf::from(path)) {
-        Ok(out) => match out.result {
-            Ok(()) => {
-                eprintln!(
-                    "sorad: app terminou com sucesso (fuel usado: {})",
-                    out.fuel_used
-                );
-                ExitCode::SUCCESS
-            }
-            Err(msg) => {
-                eprintln!("sorad: app retornou erro: {msg}");
-                ExitCode::from(1)
-            }
+    let frames_dir = match args.iter().position(|a| a == "--frames") {
+        Some(i) => match args.get(i + 1) {
+            Some(d) => Some(PathBuf::from(d)),
+            None => return usage(),
         },
+        None => None,
+    };
+
+    let app_name = sorad::locate_app(&PathBuf::from(path))
+        .map(|(m, _)| m.name)
+        .unwrap_or_else(|_| "app".into());
+    match runtime.run_path(&PathBuf::from(path)) {
+        Ok(out) => {
+            for f in &out.frames {
+                eprintln!(
+                    "sorad: superfície {} \"{}\" {}x{}, {} present(s)",
+                    f.surface, f.title, f.width, f.height, f.presents
+                );
+                if let Some(dir) = &frames_dir {
+                    let file = dir.join(format!("{app_name}-{}.ppm", f.surface));
+                    let written = std::fs::create_dir_all(dir)
+                        .and_then(|_| std::fs::write(&file, f.to_ppm()));
+                    match written {
+                        Ok(()) => eprintln!("sorad: quadro gravado em {}", file.display()),
+                        Err(e) => {
+                            eprintln!("sorad: não foi possível gravar {}: {e}", file.display())
+                        }
+                    }
+                }
+            }
+            report(out.result, out.fuel_used)
+        }
         Err(e) => {
             eprintln!("sorad: {e:#}");
             ExitCode::from(3)
+        }
+    }
+}
+
+fn report(result: Result<(), String>, fuel_used: u64) -> ExitCode {
+    match result {
+        Ok(()) => {
+            eprintln!("sorad: app terminou com sucesso (fuel usado: {fuel_used})");
+            ExitCode::SUCCESS
+        }
+        Err(msg) => {
+            eprintln!("sorad: app retornou erro: {msg}");
+            ExitCode::from(1)
         }
     }
 }

@@ -6,7 +6,7 @@
 //! ```toml
 //! name = "hello"
 //! version = "0.1.0"
-//! abi = "0.1.0"
+//! abi = "0.2.0"
 //! capabilities = ["log"]
 //! ```
 
@@ -20,12 +20,18 @@ use core::fmt;
 pub enum Capability {
     /// `sora:app/log`
     Log,
+    /// `sora:app/surface`
+    Gfx,
+    /// `sora:app/input`
+    Input,
 }
 
 impl Capability {
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "log" => Some(Self::Log),
+            "gfx" => Some(Self::Gfx),
+            "input" => Some(Self::Input),
             _ => None,
         }
     }
@@ -33,6 +39,8 @@ impl Capability {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Log => "log",
+            Self::Gfx => "gfx",
+            Self::Input => "input",
         }
     }
 }
@@ -195,7 +203,7 @@ mod tests {
         # manifesto de teste
         name = "hello"
         version = "0.1.0"
-        abi = "0.1.0"
+        abi = "0.2.0"
         capabilities = ["log"]
     "#;
 
@@ -207,6 +215,14 @@ mod tests {
     }
 
     #[test]
+    fn gui_capabilities() {
+        let src = OK.replace("[\"log\"]", "[\"log\", \"gfx\", \"input\"]");
+        let m = Manifest::parse(&src).unwrap();
+        assert!(m.has(Capability::Gfx) && m.has(Capability::Input));
+        assert_eq!(Manifest::parse(&m.to_toml()).unwrap(), m);
+    }
+
+    #[test]
     fn toml_roundtrip() {
         let m = Manifest::parse(OK).unwrap();
         assert_eq!(Manifest::parse(&m.to_toml()).unwrap(), m);
@@ -215,7 +231,7 @@ mod tests {
     #[test]
     fn empty_capabilities() {
         let m =
-            Manifest::parse("name = \"a\"\nversion = \"1\"\nabi = \"0.1.0\"\ncapabilities = []")
+            Manifest::parse("name = \"a\"\nversion = \"1\"\nabi = \"0.2.0\"\ncapabilities = []")
                 .unwrap();
         assert!(!m.has(Capability::Log));
     }
@@ -232,14 +248,14 @@ mod tests {
     #[test]
     fn rejects_missing_field() {
         assert_eq!(
-            Manifest::parse("name = \"a\"\nabi = \"0.1.0\""),
+            Manifest::parse("name = \"a\"\nabi = \"0.2.0\""),
             Err(ManifestError::MissingField("version"))
         );
     }
 
     #[test]
     fn rejects_incompatible_abi() {
-        let src = OK.replace("abi = \"0.1.0\"", "abi = \"0.9.0\"");
+        let src = OK.replace("abi = \"0.2.0\"", "abi = \"0.9.0\"");
         assert!(matches!(
             Manifest::parse(&src),
             Err(ManifestError::IncompatibleAbi(_))

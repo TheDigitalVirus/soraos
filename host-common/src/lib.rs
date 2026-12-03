@@ -15,7 +15,7 @@ pub mod manifest;
 pub use manifest::{Capability, Manifest, ManifestError};
 
 /// Versão da ABI `sora:app` implementada por este host.
-pub const ABI_VERSION: &str = "0.1.0";
+pub const ABI_VERSION: &str = "0.2.0";
 
 /// Verifica se um app que declara `required` pode rodar num host com `ABI_VERSION`.
 ///
@@ -37,9 +37,10 @@ mod tests {
 
     #[test]
     fn abi_compat() {
-        assert!(abi_compatible("0.1.0"));
-        assert!(abi_compatible("0.1.7"));
-        assert!(!abi_compatible("0.2.0"));
+        assert!(abi_compatible("0.2.0"));
+        assert!(abi_compatible("0.2.7"));
+        assert!(!abi_compatible("0.1.0"), "0.1 → 0.2 quebrou a ABI (ADR-009)");
+        assert!(!abi_compatible("0.3.0"));
         assert!(!abi_compatible("lixo"));
     }
 }

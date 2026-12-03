@@ -6,7 +6,7 @@
 │  Apps SORAOS (.wasm componentes)                         │
 ├──────────────────────────────────────────────────────────┤
 │  ABI SORAOS (wit/) — contrato estável e versionado       │
-│  hoje: sora:app@0.1.0   futuro: WASI p2, sora:gfx,       │
+│  hoje: sora:app@0.2.0 (log, host, surface, input) · futuro: WASI       │
 │  sora:input, sora:ipc, sora:storage, wasi:webgpu          │
 ├───────────────────────────┬──────────────────────────────┤
 │  Host Linux (std)         │  Host Core (no_std)          │

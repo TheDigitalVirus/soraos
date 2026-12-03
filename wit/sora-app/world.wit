@@ -1,8 +1,12 @@
-/// ABI de apps do SORAOS — marco A0.
+/// ABI de apps do SORAOS — versão 0.2.0 (marcos A0 + A1).
 ///
 /// Este é o contrato entre apps (.wasm) e qualquer edição do SORAOS
 /// (Linux Edition ou Core). Um app nunca deve depender de nada fora daqui.
-package sora:app@0.1.0;
+///
+/// Convenção (ADR-009): objetos do host (superfícies) são identificados por
+/// números `u32`, não por `resource` do WIT. Assim o mundo continua "plano" e
+/// o runtime do Core (wasmi, sem component model) consegue implementá-lo.
+package sora:app@0.2.0;
 
 /// Registro de mensagens do app. Requer a capability `log`.
 interface log {
@@ -36,11 +40,68 @@ interface host {
     get-info: func() -> info;
 }
 
-/// O mundo que todo app SORAOS implementa.
+/// Superfícies 2D (janelas). Requer a capability `gfx`.
+///
+/// O app desenha numa memória própria e entrega os pixels com `present`.
+/// Formato único: BGRA8 (4 bytes por pixel, linha a linha, sem preenchimento).
+interface surface {
+    record rect {
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+    }
+
+    /// Cria uma superfície `width`×`height` (1..=8192). Retorna o identificador.
+    create: func(title: string, width: u32, height: u32) -> result<u32, string>;
+
+    /// Entrega o conteúdo inteiro da superfície (`width * height * 4` bytes) e
+    /// as regiões que mudaram (lista vazia = superfície inteira).
+    present: func(surface: u32, pixels: list<u8>, damage: list<rect>) -> result<_, string>;
+
+    /// Destrói a superfície. Identificadores inválidos são ignorados.
+    destroy: func(surface: u32);
+}
+
+/// Eventos de entrada. Requer a capability `input`.
+interface input {
+    enum event-kind {
+        key-down,
+        key-up,
+        pointer-move,
+        pointer-down,
+        pointer-up,
+        /// O usuário pediu para fechar a superfície.
+        close,
+    }
+
+    record event {
+        kind: event-kind,
+        /// Superfície que tem o foco (0 = nenhuma).
+        surface: u32,
+        /// Tecla (código de uso HID) ou botão do ponteiro.
+        code: u32,
+        /// Posição do ponteiro na superfície, em pixels.
+        x: s32,
+        y: s32,
+    }
+
+    /// Próximo evento pendente, se houver. Não bloqueia.
+    poll: func() -> option<event>;
+}
+
+/// Mundo mínimo: todo app SORAOS implementa.
 world app {
     import log;
     import host;
 
     /// Ponto de entrada do app. Retornar `err` encerra o app com falha.
     export run: func() -> result<_, string>;
+}
+
+/// Mundo de apps gráficos: o mínimo + superfícies + entrada.
+world gui-app {
+    include app;
+    import surface;
+    import input;
 }

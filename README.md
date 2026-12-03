@@ -13,7 +13,7 @@ O mesmo `.wasm` roda nas duas. A suíte em `conformance/` garante isso.
 ## Estrutura
 
 ```
-wit/sora-app/     ABI de apps (WIT) — sora:app@0.1.0
+wit/sora-app/     ABI de apps (WIT) — sora:app@0.2.0
 host-common/      lógica de host no_std (manifesto, capabilities) — usada pelas duas edições
 sdk/sora-sdk/     SDK para escrever apps em Rust
 apps/hello/       primeiro app
@@ -39,6 +39,7 @@ cargo xtask help
 # Linux Edition / apps
 cargo test -p sora-host-common -p sorad   # unit + conformance A0
 cargo xtask run-app hello                 # compila apps/hello e roda no sorad
+cargo xtask run-app gradient --frames target/frames   # app gráfico (quadros em PPM)
 
 # SORAOS Core
 cargo xtask gates all     # boot UEFI e BIOS no QEMU, sem janela, e verifica os gates
@@ -51,7 +52,7 @@ cargo xtask test
 Saída esperada do `run-app hello`:
 
 ```
-[hello] Info: Olá do app 'hello'! Rodando no SORAOS Linux Edition (ABI 0.1.0).
+[hello] Info: Olá do app 'hello'! Rodando no SORAOS Linux Edition (ABI 0.2.0).
 ```
 
 ## Estado

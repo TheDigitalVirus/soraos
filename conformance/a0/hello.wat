@@ -7,8 +7,8 @@
 ;;
 ;; Escrito em WAT (canonical ABI à mão) para não depender de toolchain wasm.
 (module
-  (import "sora:app/log@0.1.0" "log" (func $log (param i32 i32 i32)))
-  (import "sora:app/host@0.1.0" "get-info" (func $info (param i32)))
+  (import "sora:app/log@0.2.0" "log" (func $log (param i32 i32 i32)))
+  (import "sora:app/host@0.2.0" "get-info" (func $info (param i32)))
 
   (memory (export "memory") 1)
   (global $heap (mut i32) (i32.const 4096))

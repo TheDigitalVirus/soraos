@@ -106,7 +106,9 @@ pub fn sysimg_files(name: &str) -> Result<Vec<(String, Vec<u8>)>> {
 }
 
 /// Compila o app e executa com o `sorad`.
-pub fn run(name: &str) -> Result<()> {
+pub fn run(name: &str, extra: &[String]) -> Result<()> {
     let dir = build(name)?;
-    crate::cargo(&["run", "-p", "sorad", "--", "run", dir.to_str().unwrap()])
+    let mut args = vec!["run", "-p", "sorad", "--", "run", dir.to_str().unwrap()];
+    args.extend(extra.iter().map(String::as_str));
+    crate::cargo(&args)
 }

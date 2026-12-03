@@ -1,7 +1,16 @@
 //! `sorad`: executa apps SORAOS (componentes WASM) sobre Linux.
 //!
-//! Implementa a ABI `sora:app` (ver `wit/sora-app/world.wit`) usando wasmtime.
+//! Implementa a ABI `sora:app@0.2.0` (ver `wit/sora-app/world.wit`) com
+//! wasmtime. O linker cobre o mundo `gui-app` (superconjunto de `app`), então
+//! apps gráficos e não gráficos rodam do mesmo jeito.
+//!
+//! Gráficos (L0/A1a): **headless** — as superfícies ficam em memória e os
+//! quadros apresentados são devolvidos em [`RunOutcome::frames`] (e podem ser
+//! gravados como PPM pela CLI). O compositor real vem na L1.
 
+mod gfx;
+
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
@@ -9,16 +18,20 @@ use sora_host_common::{ABI_VERSION, Capability, Manifest};
 use wasmtime::component::{Component, HasSelf, Linker};
 use wasmtime::{Config, Engine, Store};
 
+pub use gfx::Frame;
+
 wasmtime::component::bindgen!({
     path: "../../wit/sora-app",
-    world: "app",
+    world: "gui-app",
     // Funções importadas podem retornar erro (trap) — usado quando o app
     // chama algo sem ter a capability correspondente.
     imports: { default: trappable },
 });
 
 use sora::app::host::{Edition, Info};
-use sora::app::log::Level;
+pub use sora::app::input::{Event, EventKind};
+pub use sora::app::log::Level;
+use sora::app::surface::Rect;
 
 /// Combustível padrão por execução (limita loops infinitos).
 pub const DEFAULT_FUEL: u64 = 1_000_000_000;
@@ -30,17 +43,26 @@ pub struct AppState {
     pub logs: Vec<(Level, String)>,
     /// Se `true`, imprime os logs em stderr.
     echo: bool,
+    surfaces: gfx::Surfaces,
+    events: VecDeque<Event>,
+}
+
+impl AppState {
+    fn require(&self, cap: Capability, iface: &str) -> wasmtime::Result<()> {
+        if !self.manifest.has(cap) {
+            wasmtime::bail!(
+                "app '{}' chamou {iface} sem a capability '{}'",
+                self.manifest.name,
+                cap.as_str()
+            );
+        }
+        Ok(())
+    }
 }
 
 impl sora::app::log::Host for AppState {
     fn log(&mut self, level: Level, message: String) -> wasmtime::Result<()> {
-        if !self.manifest.has(Capability::Log) {
-            wasmtime::bail!(
-                "app '{}' chamou sora:app/log sem a capability '{}'",
-                self.manifest.name,
-                Capability::Log.as_str()
-            );
-        }
+        self.require(Capability::Log, "sora:app/log")?;
         if self.echo {
             eprintln!("[{}] {:?}: {}", self.manifest.name, level, message);
         }
@@ -59,6 +81,45 @@ impl sora::app::host::Host for AppState {
     }
 }
 
+impl sora::app::surface::Host for AppState {
+    fn create(
+        &mut self,
+        title: String,
+        width: u32,
+        height: u32,
+    ) -> wasmtime::Result<Result<u32, String>> {
+        self.require(Capability::Gfx, "sora:app/surface")?;
+        Ok(self.surfaces.create(title, width, height))
+    }
+
+    fn present(
+        &mut self,
+        surface: u32,
+        pixels: Vec<u8>,
+        damage: Vec<Rect>,
+    ) -> wasmtime::Result<Result<(), String>> {
+        self.require(Capability::Gfx, "sora:app/surface")?;
+        let damage: Vec<(u32, u32, u32, u32)> = damage
+            .iter()
+            .map(|r| (r.x, r.y, r.width, r.height))
+            .collect();
+        Ok(self.surfaces.present(surface, pixels, &damage))
+    }
+
+    fn destroy(&mut self, surface: u32) -> wasmtime::Result<()> {
+        self.require(Capability::Gfx, "sora:app/surface")?;
+        self.surfaces.destroy(surface);
+        Ok(())
+    }
+}
+
+impl sora::app::input::Host for AppState {
+    fn poll(&mut self) -> wasmtime::Result<Option<Event>> {
+        self.require(Capability::Input, "sora:app/input")?;
+        Ok(self.events.pop_front())
+    }
+}
+
 /// Resultado de uma execução.
 #[derive(Debug)]
 pub struct RunOutcome {
@@ -66,6 +127,8 @@ pub struct RunOutcome {
     pub result: Result<(), String>,
     pub logs: Vec<(Level, String)>,
     pub fuel_used: u64,
+    /// Último quadro apresentado de cada superfície criada (em ordem de criação).
+    pub frames: Vec<Frame>,
 }
 
 /// Runtime reutilizável (um `Engine` para vários apps).
@@ -83,7 +146,7 @@ impl Runtime {
         config.consume_fuel(true);
         let engine = Engine::new(&config)?;
         let mut linker = Linker::new(&engine);
-        App::add_to_linker::<_, HasSelf<_>>(&mut linker, |s| s)?;
+        GuiApp::add_to_linker::<_, HasSelf<_>>(&mut linker, |s| s)?;
         Ok(Self {
             engine,
             linker,
@@ -97,6 +160,16 @@ impl Runtime {
     /// Um trap (erro de execução, capability negada, combustível esgotado)
     /// é retornado como `Err` — nunca derruba o processo `sorad`.
     pub fn run_bytes(&self, manifest: Manifest, wasm: &[u8]) -> Result<RunOutcome> {
+        self.run_with_events(manifest, wasm, Vec::new())
+    }
+
+    /// Como [`run_bytes`](Self::run_bytes), com eventos de entrada já na fila.
+    pub fn run_with_events(
+        &self,
+        manifest: Manifest,
+        wasm: &[u8],
+        events: Vec<Event>,
+    ) -> Result<RunOutcome> {
         let component = Component::new(&self.engine, wasm)
             .map_err(anyhow::Error::from)
             .context("componente inválido")?;
@@ -106,11 +179,13 @@ impl Runtime {
                 manifest,
                 logs: Vec::new(),
                 echo: self.echo_logs,
+                surfaces: gfx::Surfaces::default(),
+                events: events.into(),
             },
         );
         store.set_fuel(self.fuel)?;
 
-        let app = App::instantiate(&mut store, &component, &self.linker)
+        let app = GuiApp::instantiate(&mut store, &component, &self.linker)
             .map_err(anyhow::Error::from)
             .context("falha ao instanciar o app")?;
         let result = app
@@ -124,6 +199,7 @@ impl Runtime {
             result,
             logs: state.logs,
             fuel_used,
+            frames: state.surfaces.into_frames(),
         })
     }
 

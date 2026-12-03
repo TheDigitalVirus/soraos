@@ -23,7 +23,8 @@ Core (kernel próprio):
 
 Apps / Linux Edition:
   app <nome>             compila apps/<nome> para wasm e gera o componente
-  run-app <nome>         compila o app e executa com o sorad
+  run-app <nome> [args]  compila o app e executa com o sorad (args vão para o sorad,
+                         ex.: --frames target/frames)
 
 Geral:
   test                   testes (host-common, sorad, xtask, fat32, appvm) + gates all
@@ -62,7 +63,7 @@ fn run(args: &[String]) -> Result<()> {
             Ok(())
         }
         "app" => apps::build(required(arg1, "nome do app")?).map(|_| ()),
-        "run-app" => apps::run(required(arg1, "nome do app")?),
+        "run-app" => apps::run(required(arg1, "nome do app")?, &args[2..]),
         "test" => {
             cargo(&[
                 "test", "-p", "sora-host-common", "-p", "sorad", "-p", "xtask", "-p", "sora-fat32",

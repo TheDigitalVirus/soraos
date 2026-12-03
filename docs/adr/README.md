@@ -10,6 +10,7 @@
 | 006 | Raiz imutável + atualizações A/B assinadas nas duas edições | Aceita |
 | 007 | A0 sem WASI: o mundo `sora:app` importa só `log` e `host`; WASI entra em A1+ | Aceita |
 | 008 | Core roda componentes extraindo o módulo principal e implementando a ABI canônica à mão (wasmi) | Aceita |
+| 009 | ABI 0.2.0: gráficos/entrada com identificadores `u32` (sem `resource`); quebra 0.1 → 0.2 | Aceita |
 
 ---
 
@@ -53,3 +54,15 @@ Quando a ABI ganhar resources ou WASI (A1+), o `appvm` precisará de um
 instanciador de componentes de verdade (ou de shims). A conformance roda nas
 duas edições e detecta divergências. Despacho do wasmi: `portable-dispatch`
 (o padrão usa tail calls, que estouram a pilha sem otimização).
+
+## ADR-009 — ABI 0.2.0: gráficos e entrada sem `resource`
+**Contexto.** A1 precisa de objetos do host (superfícies). O WIT oferece
+`resource`, mas o runtime do Core (ADR-008) só implementa mundos planos.
+**Decisão.** Superfícies são identificadas por `u32` (`create` → id,
+`present(id, …)`, `destroy(id)`); entrada é uma fila consultada por `poll`.
+Novas interfaces `surface` e `input` no pacote `sora:app@0.2.0`, com o mundo
+`gui-app` = `app` + `surface` + `input`. A versão sobe de 0.1 para 0.2 agora
+(fase 0.x: minor diferente = incompatível), porque todos os apps ainda são
+compilados a partir do código no repositório.
+**Consequência.** Mesma ABI implementável nas duas edições sem component model
+no Core. Se um dia migrarmos para `resource`, será uma nova versão da ABI.

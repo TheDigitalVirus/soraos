@@ -23,7 +23,7 @@ fn component(name: &str) -> Vec<u8> {
 
 fn manifest(caps: &str) -> Manifest {
     Manifest::parse(&format!(
-        "name = \"conf-hello\"\nversion = \"0.1.0\"\nabi = \"0.1.0\"\ncapabilities = [{caps}]"
+        "name = \"conf-hello\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [{caps}]"
     ))
     .unwrap()
 }

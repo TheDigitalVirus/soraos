@@ -2,6 +2,18 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-03 — A1a (gráficos e entrada na ABI, Linux Edition)
+- **ABI 0.2.0** (ADR-009): interfaces `surface` (create/present/destroy, ids
+  `u32`) e `input` (`poll`), mundo `gui-app`. 0.1 → 0.2 é incompatível; todos
+  os manifestos, a conformance A0 e o `appvm` foram atualizados.
+- `host-common`: capabilities `gfx` e `input`.
+- `sorad`: mundo `gui-app`; superfícies headless (`gfx.rs`, 2 testes);
+  `run_with_events`; `RunOutcome::frames`; CLI `--frames DIR` (PPM).
+- Conformance A1 (5 casos) passando na Linux Edition.
+- SDK: `gfx::Surface`, `input::poll`; app `apps/gradient`.
+- `xtask run-app <app> [args]` repassa argumentos ao `sorad`.
+- C5e verificada (48/48).
+
 ## 2026-12-03 — C5e (heap crescente, SMEP/SMAP)
 - `mm::heap`: alocador global crescente (16 MiB iniciais, blocos ≥ 4 MiB, até 1 GiB).
 - `map_mmio` solta o `MAPPER` antes de alocar (regra: sem alocação com

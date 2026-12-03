@@ -19,9 +19,10 @@ que **toda edição** precisa executar igual.
 - Core (QEMU): gate `CONF a0` — o `xtask` coloca os componentes em
   `/sys/conformance/a0/` e o kernel confere as mesmas expectativas.
 
-| Marco | Casos |
-|---|---|
-| A0 | hello (log + get-info), hello sem capability (trap), error (`err("boom")`), spin (fuel) |
+| Marco | Casos | Linux | Core |
+|---|---|---|---|
+| A0 | hello (log + get-info), hello sem capability (trap), error (`err("boom")`), spin (fuel) | ✅ | ✅ (`CONF a0`) |
+| A1 | draw (pixels exatos), draw sem `gfx` (trap), badpresent (`err`), input com evento, input sem evento | ✅ | ⏳ (A1b) |
 
 ## Unitários
 `cargo test -p sora-host-common` (manifesto, compatibilidade de ABI).

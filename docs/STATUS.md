@@ -5,9 +5,9 @@
 ## Fase atual
 | Trilha | Fase | Situação |
 |---|---|---|
-| A — ABI/apps | A0 ✅ | próximo: **A1** (`sora:gfx`, `sora:input`, WASI mínimo) |
+| A — ABI/apps | A0 ✅, **A1a implementada** (ABI 0.2.0) | próximo: verificar A1a → **A1b** (gráficos no Core) |
 | L — Linux Edition | L0 ✅ | próximo: **L1** (compositor Smithay + Vulkan) |
-| C — Core | C0–C5d-2 ✅, **C5e implementada, aguardando gates** | próximo: verificar C5e → **A1** (ou SMP / syscalls com IRQ) |
+| C — Core | C0–C5e ✅ | próximo: **C6** (compositor) junto com a A1b |
 
 ## Verificado
 | O quê | Onde | Resultado |
@@ -21,8 +21,9 @@
 | Carregador ELF sobre o runtime real (PIE estático, 1500 realocações) | nuvem (harness) | ✅ |
 | Kernel e `appvm-user` C5d-2: clippy | nuvem | ✅ |
 | `cargo xtask test` — C0–C5d-2 (45 gates) | máquina do usuário | ✅ |
-| Kernel C5e: clippy | nuvem | ✅ |
-| `cargo xtask test` — C5e (+3 = 48 gates) | máquina do usuário | ⏳ pendente |
+| `cargo xtask test` — C0–C5e (48 gates) | máquina do usuário | ✅ |
+| Conformance A1 no `sorad` (5) + testes do host (29) | nuvem | ✅ |
+| `cargo xtask test` + `run-app gradient` com ABI 0.2.0 | máquina do usuário | ⏳ pendente |
 
 ## Gates do Core (`core/gates.txt`)
 | Gate | Fase | Status |
@@ -41,7 +42,7 @@
 | `APP task`, `APP concurrent` | C5c | ✅ |
 | `USER ring3`, `USER fault`, `USER preempt`, `USER cleanup` | C5d-1 | ✅ |
 | `APP ring3` (e `APP task`/`APP concurrent` agora em ring 3) | C5d-2 | ✅ |
-| `MM heap grow`, `CPU smep smap`, `CPU user isolation` | C5e | ⏳ |
+| `MM heap grow`, `CPU smep smap`, `CPU user isolation` | C5e | ✅ |
 
 ## Próximos passos
 1. Fundação do Core: C5b ✅ → C5c ✅ → C5d-1 ✅ → C5d-2 ✅.

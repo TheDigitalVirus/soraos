@@ -1,21 +1,30 @@
 # ABI de apps
 
-## Estado: `sora:app@0.1.0` (marco A0)
-Arquivo: `wit/sora-app/world.wit`.
+## Estado: `sora:app@0.2.0` (marcos A0 + A1a)
+Arquivo: `wit/sora-app/world.wit`. Mundos: `app` (mínimo) e `gui-app` (= `app` +
+`surface` + `input`). Objetos do host por identificador `u32` (ADR-009).
 
 | Interface | Função | Capability |
 |---|---|---|
-| `sora:app/log` | `log(level, message)` | `log` |
-| `sora:app/host` | `get-info() -> info { edition, abi-version, app-name }` | — |
+| `log` | `log(level, message)` | `log` |
+| `host` | `get-info() -> info { edition, abi-version, app-name }` | — |
+| `surface` | `create(title, w, h) -> result<u32, string>` | `gfx` |
+| `surface` | `present(id, pixels: list<u8>, damage: list<rect>) -> result<_, string>` | `gfx` |
+| `surface` | `destroy(id)` | `gfx` |
+| `input` | `poll() -> option<event { kind, surface, code, x, y }>` | `input` |
 | export | `run() -> result<_, string>` | — |
 
-A0 não usa WASI (ADR-007): apps compilam para `wasm32-unknown-unknown`.
+Sem WASI ainda (ADR-007): apps compilam para `wasm32-unknown-unknown`.
+Regras de `surface` (iguais nas duas edições): dimensões 1..=8192, até 16
+superfícies vivas, `present` com exatamente `w*h*4` bytes BGRA8, dano dentro
+da superfície; violações são `err`, não trap. Sem capability = trap.
 
 ## Manifesto (`app.toml`)
 ```toml
 name = "hello"
 version = "0.1.0"
-abi = "0.1.0"          # major.minor precisa bater com o host (fase 0.x)
+abi = "0.2.0"          # major.minor precisa bater com o host (fase 0.x)
+capabilities = ["log", "gfx", "input"]   # conforme o que o app usa
 capabilities = ["log"]
 ```
 Parser em `host-common/src/manifest.rs` (subconjunto de TOML, sem deps, `no_std`).
@@ -24,8 +33,8 @@ Campo desconhecido ou capability desconhecida = erro.
 ## Implementações da ABI
 | Edição | Onde | Como |
 |---|---|---|
-| Linux | `linux/sorad` | wasmtime + `bindgen!` (component model nativo) |
-| Core | `core/appvm` (crate `sora-appvm`, `no_std`) | wasmi; extrai o módulo principal do componente e implementa a ABI canônica à mão (ADR-008) |
+| Linux | `linux/sorad` | wasmtime + `bindgen!` do mundo `gui-app`; gráficos headless (A1a) |
+| Core | `core/appvm` (crate `sora-appvm`, `no_std`) | wasmi; extrai o módulo principal do componente e implementa a ABI canônica à mão (ADR-008). **Só `log` e `host` por enquanto** — `surface`/`input` na A1b/C6 |
 
 ABI canônica usada pelo `appvm` (A0):
 - `log(level: i32, ptr: i32, len: i32)`
@@ -59,7 +68,9 @@ sora_sdk::export_app!(Hello);
 ## Roadmap da ABI
 | Marco | Conteúdo |
 |---|---|
-| A1 | `sora:gfx` (superfície 2D + present), `sora:input`, WASI cli/clocks/random |
+| A1a | `surface` + `input` (ABI 0.2.0), SDK, `apps/gradient`, conformance A1 no Linux ✅ |
+| A1b | `surface`/`input` no Core (`appvm` + compositor C6), `CONF a1` |
+| A1c | WASI cli/clocks/random |
 | A2 | shell/editor portados do MOROS |
 | A3 | `sora:storage` (discos brutos, só com capability) + apps de resgate |
 | A4 | `sora:ipc` + desktop shell em WASM |

@@ -1,4 +1,4 @@
-# Conformance A0 — `sora:app@0.1.0`
+# Conformance A0 — `sora:app@0.2.0` (mundo `app`)
 
 Apps de teste que **toda edição** do SORAOS precisa executar com o mesmo resultado.
 

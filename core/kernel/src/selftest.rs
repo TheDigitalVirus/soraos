@@ -407,7 +407,7 @@ pub fn c4() {
     // (`linux/sorad/tests/conformance_a0.rs`).
     let manifest = |caps: &str| {
         Manifest::parse(&alloc::format!(
-            "name = \"conf-hello\"\nversion = \"0.1.0\"\nabi = \"0.1.0\"\ncapabilities = [{caps}]"
+            "name = \"conf-hello\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [{caps}]"
         ))
         .expect("manifesto de teste válido")
     };
@@ -588,7 +588,7 @@ pub fn c5c() {
     };
     let manifest = |name: &str| {
         Manifest::parse(&alloc::format!(
-            "name = \"{name}\"\nversion = \"0.1.0\"\nabi = \"0.1.0\"\ncapabilities = []"
+            "name = \"{name}\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = []"
         ))
         .expect("manifesto de teste válido")
     };

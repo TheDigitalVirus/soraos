@@ -148,7 +148,7 @@ fn linker(engine: &Engine) -> Result<Linker<State>, wasmi::Error> {
 
     // sora:app/log.log(level, message)
     linker.func_wrap(
-        "sora:app/log@0.1.0",
+        "sora:app/log@0.2.0",
         "log",
         |caller: Caller<'_, State>, level: i32, ptr: i32, len: i32| -> Result<(), wasmi::Error> {
             if !caller.data().caps.contains(&Capability::Log) {
@@ -165,7 +165,7 @@ fn linker(engine: &Engine) -> Result<Linker<State>, wasmi::Error> {
 
     // sora:app/host.get-info() -> info  (retorno indireto via ponteiro)
     linker.func_wrap(
-        "sora:app/host@0.1.0",
+        "sora:app/host@0.2.0",
         "get-info",
         |mut caller: Caller<'_, State>, ret: i32| -> Result<(), wasmi::Error> {
             let name = caller.data().app_name.clone();

@@ -1,7 +1,8 @@
 # Gráficos e GUI
 
-Estado: **nada implementado ainda** além do console de texto do Core
-(`drivers/fb.rs`), que não faz parte da GUI.
+Estado: **A1a** — ABI `surface`/`input` definida (0.2.0, ADR-009) e implementada
+na Linux Edition em modo **headless** (`linux/sorad/src/gfx.rs`). Core: ainda só
+o console de texto (`drivers/fb.rs`), que não faz parte da GUI.
 
 ## Decisões
 - Apps desenham por duas interfaces da ABI:
@@ -22,7 +23,28 @@ Estado: **nada implementado ainda** além do console de texto do Core
 | `wasi:webgpu` | wgpu sobre Vulkan/Mesa (L4) | rasterizador sw (C7) → Venus em VM (C8) |
 | Entrada | libinput/evdev | PS/2, virtio-input, USB HID (C10) |
 
-## Rascunho de `sora:gfx` (A1, a definir)
+## ABI (ver `abi.md` e `wit/sora-app/world.wit`)
+- `surface.create(title, w, h) -> result<u32, string>`, `present(id, pixels,
+  damage) -> result<_, string>`, `destroy(id)`. BGRA8, sem preenchimento de linha.
+- `input.poll() -> option<event>`; `event { kind, surface, code, x, y }`,
+  `kind` ∈ key-down/up, pointer-move/down/up, close.
+- Limites e validações iguais nas duas edições: `MAX_SURFACES` 16, `MAX_DIM` 8192.
+
+## Linux Edition (A1a, headless)
+`sorad` guarda o último quadro de cada superfície (`RunOutcome::frames`);
+`sorad run <app> --frames DIR` grava PPMs. Eventos podem ser injetados
+(`Runtime::run_with_events`) — usado pela conformance A1.
+Ex.: `cargo xtask run-app gradient --frames target/frames`.
+
+## Próximos passos
+- **A1b/C6 (Core):** `surface`/`input` no `appvm` (ABI canônica à mão) +
+  syscalls de gráficos para o runtime em ring 3 + compositor por software no
+  framebuffer + eventos do PS/2 e virtio-input → `CONF a1`.
+- **L1 (Linux):** compositor Smithay + Vulkan no lugar do headless.
+- Pendências de desenho: evitar a cópia de `present` (memória compartilhada),
+  vsync/callbacks de quadro, DPI, `resize`.
+
+## Rascunho antigo (substituído pelo ADR-009)
 ```wit
 interface surface {
   resource surface {
