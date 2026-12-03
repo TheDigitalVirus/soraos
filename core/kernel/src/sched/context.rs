@@ -32,11 +32,13 @@ pub unsafe extern "sysv64" fn switch_context(old_rsp: *mut u64, new_rsp: u64) {
     )
 }
 
-/// Primeira instrução de uma tarefa nova: `r12` contém a função de entrada.
+/// Primeira instrução de uma tarefa nova: `r12` = função de entrada,
+/// `r13` = argumento.
 #[unsafe(naked)]
 unsafe extern "sysv64" fn trampoline() -> ! {
     naked_asm!(
         "mov rdi, r12",
+        "mov rsi, r13",
         "call {entry}",
         "ud2",
         entry = sym super::task_entry,
@@ -47,15 +49,15 @@ unsafe extern "sysv64" fn trampoline() -> ! {
 /// "retorne" para o trampolim. Retorna o `rsp` inicial.
 ///
 /// Layout (endereços crescentes a partir do rsp retornado):
-/// `r15 r14 r13 r12=entry rbp rbx | ret=trampolim | 0 (retorno falso)`
+/// `r15 r14 r13=arg r12=entry rbp rbx | ret=trampolim | 0 (retorno falso)`
 ///
 /// # Safety
 /// `top` deve ser o topo (exclusivo) de uma pilha mapeada e alinhada a 16.
-pub unsafe fn init_stack(top: u64, entry: fn()) -> u64 {
+pub unsafe fn init_stack(top: u64, entry: fn(u64), arg: u64) -> u64 {
     let frame: [u64; 8] = [
         0,                         // r15
         0,                         // r14
-        0,                         // r13
+        arg,                       // r13
         entry as *const () as u64, // r12
         0,                         // rbp
         0,                         // rbx

@@ -41,8 +41,9 @@ struct Task {
     name: &'static str,
     state: State,
     rsp: u64,
-    /// Tem pilha própria (slot em `stack`)? A tarefa 0 usa a do bootloader.
-    owns_stack: bool,
+    /// Tamanho da pilha própria (slot em `stack`); 0 = sem pilha própria
+    /// (a tarefa 0 usa a do bootloader).
+    stack_size: u64,
 }
 
 struct Scheduler {
@@ -68,7 +69,7 @@ pub fn init() {
             name: "kmain",
             state: State::Running,
             rsp: 0,
-            owns_stack: false,
+            stack_size: 0,
         });
         s.current = 0;
     });
@@ -76,8 +77,31 @@ pub fn init() {
     workqueue::init();
 }
 
-/// Cria uma tarefa de kernel que executa `entry`. Ao retornar, a tarefa termina.
+/// Cria uma tarefa de kernel (pilha de 64 KiB) que executa `entry`.
+/// Ao retornar, a tarefa termina.
 pub fn spawn(name: &'static str, entry: fn()) -> Result<TaskId, &'static str> {
+    spawn_with(
+        name,
+        stack::KERNEL_STACK,
+        call_unit,
+        entry as *const () as u64,
+    )
+}
+
+/// Adapta `fn()` para a entrada `fn(u64)`.
+fn call_unit(f: u64) {
+    // SAFETY: `f` veio de um `fn()` em `spawn`.
+    let f: fn() = unsafe { core::mem::transmute::<usize, fn()>(f as usize) };
+    f();
+}
+
+/// Cria uma tarefa com pilha de `stack_size` bytes que executa `entry(arg)`.
+pub fn spawn_with(
+    name: &'static str,
+    stack_size: u64,
+    entry: fn(u64),
+    arg: u64,
+) -> Result<TaskId, &'static str> {
     // Reserva o slot (com IRQs desligadas), mapeia a pilha fora do lock
     // (mapear aloca frames e tabelas: não pode rodar com SCHED travado).
     let id = without_interrupts(|| {
@@ -87,18 +111,18 @@ pub fn spawn(name: &'static str, entry: fn()) -> Result<TaskId, &'static str> {
             name,
             state: State::Blocked, // ainda não executável
             rsp: 0,
-            owns_stack: true,
+            stack_size,
         });
         Some(id)
     })
     .ok_or("tabela de tarefas cheia")?;
 
-    if let Err(e) = stack::map(id) {
+    if let Err(e) = stack::map(id, stack_size) {
         without_interrupts(|| SCHED.lock().tasks[id] = None);
         return Err(e);
     }
     // SAFETY: a pilha do slot `id` acabou de ser mapeada; o topo é alinhado.
-    let rsp = unsafe { context::init_stack(stack::top(id), entry) };
+    let rsp = unsafe { context::init_stack(stack::top(id), entry, arg) };
 
     without_interrupts(|| {
         let mut s = SCHED.lock();
@@ -110,11 +134,11 @@ pub fn spawn(name: &'static str, entry: fn()) -> Result<TaskId, &'static str> {
 }
 
 /// Ponto de entrada comum (chamado pelo trampolim).
-extern "sysv64" fn task_entry(entry: usize) -> ! {
-    // SAFETY: `entry` foi gravado por `init_stack` a partir de um `fn()` válido.
-    let entry: fn() = unsafe { core::mem::transmute::<usize, fn()>(entry) };
+extern "sysv64" fn task_entry(entry: usize, arg: u64) -> ! {
+    // SAFETY: `entry` foi gravado por `init_stack` a partir de um `fn(u64)`.
+    let entry: fn(u64) = unsafe { core::mem::transmute::<usize, fn(u64)>(entry) };
     interrupts::enable();
-    entry();
+    entry(arg);
     exit();
 }
 
@@ -287,14 +311,14 @@ fn reap() {
                         })
                     )
             })?;
-            let owns = s.tasks[id].as_ref().is_some_and(|t| t.owns_stack);
+            let size = s.tasks[id].as_ref().map_or(0, |t| t.stack_size);
             // Marca como "em liberação" para ninguém reutilizar o slot ainda.
             s.tasks[id].as_mut().expect("existe").state = State::Reaping;
-            Some((id, owns))
+            Some((id, size))
         });
-        let Some((id, owns)) = dead else { return };
-        if owns {
-            stack::unmap(id);
+        let Some((id, size)) = dead else { return };
+        if size > 0 {
+            stack::unmap(id, size);
         }
         without_interrupts(|| SCHED.lock().tasks[id] = None);
         REAPED.fetch_add(1, Ordering::Relaxed);

@@ -34,6 +34,8 @@ ABI canônica usada pelo `appvm` (A0):
 - `run() -> i32` (ponteiro): `disc u8 @0` (0 ok, 1 err), `err ptr/len @4/@8`;
   depois chama `cabi_post_run` se existir.
 - Limites: fuel por execução, memória linear ≤ 64 MiB, strings ≤ 64 KiB.
+- No kernel, cada app roda numa tarefa própria (`apps::spawn`, pilha de 256 KiB),
+  preemptada como qualquer tarefa.
 
 ## Como adicionar uma interface/capability
 1. WIT em `wit/` (nova interface ou nova versão do pacote).

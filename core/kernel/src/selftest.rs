@@ -105,7 +105,7 @@ fn preempt_guard_reap() {
     };
 
     // Guard page abaixo da pilha não mapeada; topo da pilha mapeado.
-    let guard_ok = !paging::is_mapped(VirtAddr::new(stack::guard_addr(a)))
+    let guard_ok = !paging::is_mapped(VirtAddr::new(stack::guard_addr(a, stack::KERNEL_STACK)))
         && paging::is_mapped(VirtAddr::new(stack::top(a) - 8));
     if guard_ok {
         gate::pass("STACK guard");
@@ -546,5 +546,90 @@ pub fn c5() {
     match net::resolve("example.com", 300) {
         Ok(ip) => kprintln!("[net] DNS: example.com = {ip}"),
         Err(e) => kprintln!("[net] DNS indisponível ({e:?}) — normal sem internet"),
+    }
+}
+
+// --- C5c ----------------------------------------------------------------------
+
+pub fn c5c() {
+    use sora_appvm::Status;
+    use sora_host_common::Manifest;
+
+    use crate::apps;
+
+    // 1. O app `hello` numa tarefa própria (pilha de 256 KiB).
+    let hello = apps::load("/sys/apps/hello")
+        .and_then(|(m, w)| apps::spawn(m, w, sora_appvm::DEFAULT_FUEL))
+        .ok()
+        .and_then(|id| apps::wait(id, 1000));
+    match hello {
+        Some(f) if f.result.as_ref().is_ok_and(|r| r.status == Status::Ok) => {
+            gate::pass("APP task")
+        }
+        other => {
+            kprintln!("app hello: {other:?}");
+            gate::fail(
+                "APP task",
+                "o app não terminou com sucesso na própria tarefa",
+            );
+        }
+    }
+
+    // 2. Dois apps em loop infinito ao mesmo tempo. Sem preempção entre apps,
+    //    o segundo só começaria depois que o primeiro terminasse; com ela, os
+    //    intervalos de execução se sobrepõem.
+    let Ok(spin) = crate::fs::vfs::read("/sys/conformance/a0/spin.wasm") else {
+        gate::fail("APP concurrent", "spin.wasm ausente");
+        return;
+    };
+    let manifest = |name: &str| {
+        Manifest::parse(&alloc::format!(
+            "name = \"{name}\"\nversion = \"0.1.0\"\nabi = \"0.1.0\"\ncapabilities = []"
+        ))
+        .expect("manifesto de teste válido")
+    };
+
+    // Calibra o fuel para cada app durar ~20 ticks sozinho (a velocidade do
+    // interpretador varia muito entre QEMU com e sem aceleração).
+    const PROBE_FUEL: u64 = 2_000_000;
+    let probe = apps::spawn(manifest("spin-probe"), spin.clone(), PROBE_FUEL)
+        .ok()
+        .and_then(|id| apps::wait(id, 3000));
+    let Some(probe) = probe else {
+        gate::fail("APP concurrent", "o app de calibração não terminou");
+        return;
+    };
+    let per_tick = PROBE_FUEL / (probe.finished - probe.started).max(1);
+    let fuel = (per_tick * 20).clamp(PROBE_FUEL, 2_000_000_000);
+
+    let a = apps::spawn(manifest("spin-a"), spin.clone(), fuel);
+    let b = apps::spawn(manifest("spin-b"), spin, fuel);
+    let (Ok(a), Ok(b)) = (a, b) else {
+        gate::fail("APP concurrent", "não foi possível iniciar os dois apps");
+        return;
+    };
+    let (Some(fa), Some(fb)) = (apps::wait(a, 6000), apps::wait(b, 6000)) else {
+        gate::fail("APP concurrent", "os apps não terminaram em 60 s");
+        return;
+    };
+    let exhausted = |f: &apps::Finished| {
+        f.result
+            .as_ref()
+            .is_ok_and(|r| r.status == Status::FuelExhausted)
+    };
+    let overlap = fa.started < fb.finished && fb.started < fa.finished;
+    kprintln!(
+        "apps: fuel {fuel} cada; {} ticks {}..{}, {} ticks {}..{}",
+        fa.name,
+        fa.started,
+        fa.finished,
+        fb.name,
+        fb.started,
+        fb.finished
+    );
+    if exhausted(&fa) && exhausted(&fb) && overlap {
+        gate::pass("APP concurrent");
+    } else {
+        gate::fail("APP concurrent", "os apps não rodaram ao mesmo tempo");
     }
 }

@@ -2,6 +2,16 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-03 — C5c (apps em tarefas próprias)
+- `sched`: pilhas de tamanho variável (slots de 512 KiB, pilha no topo,
+  resto como guard); `spawn_with(nome, pilha, fn(u64), arg)`; trampolim passa
+  o argumento em `r13`.
+- `apps`: `load` (manifesto + `.wasm` do VFS), `spawn` (tarefa com 256 KiB),
+  `wait`; registra ticks de início/fim de cada app.
+- `mm::paging::try_is_mapped` (para handlers de falha).
+- Gates `APP task`, `APP concurrent` (40 no total).
+- C5b verificada (38/38).
+
 ## 2026-12-03 — C5b (interrupções do virtio)
 - `drivers::virtio::irq`: INTx via IOAPIC (vetores 40–43), ISR lido direto
   pelo MMIO no handler (lock-free), `wait` com reserva por polling.

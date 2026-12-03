@@ -55,3 +55,7 @@ NET tcp echo
 # C5b — interrupções do virtio
 VIRTIO irq
 NET irq
+
+# C5c — apps em tarefas próprias
+APP task
+APP concurrent

@@ -25,7 +25,9 @@
     app `/sys/apps/hello` (Rust) → `WASM hello`. Apps rodam na pilha da `kmain`.
 14. `selftest::c5()`: `net::init` (+ tarefa `netd`) → `NET up`, `NET dhcp`,
     `NET tcp echo` (ver `network.md`)
-15. `gate::done()` → sai do QEMU (código 33 = sucesso)
+15. `selftest::c5c()`: `hello` numa tarefa de app → `APP task`; dois apps em
+    loop ao mesmo tempo (fuel calibrado para ~20 ticks) → `APP concurrent`
+16. `gate::done()` → sai do QEMU (código 33 = sucesso)
 
 ## Módulos
 | Módulo | Responsabilidade |
@@ -50,10 +52,11 @@
 | `fs::vfs` | montagens `/sys` (sysimg) e `/data` (FAT32 via crate `sora-fat32`) |
 | (crate) `sora-appvm` | runtime de apps: wasmi + ABI `sora:app` (ver `abi.md`) |
 | `net` | smoltcp sobre virtio-net, DHCP, TCP, DNS; tarefa `netd` (ver `network.md`) |
+| `apps` | apps em tarefas próprias: `load` (VFS), `spawn`, `wait` |
 
 **Pilha e wasmi:** o wasmi precisa de ~32–64 KiB de pilha (medido em release).
-Pilhas de tarefa têm 64 KiB; por isso os apps rodam na `kmain` (256 KiB) até
-existirem tarefas de app com pilha maior.
+Desde a C5c cada app roda numa tarefa com pilha de 256 KiB (`stack::APP_STACK`);
+o autoteste C4 ainda roda a conformance na `kmain` (256 KiB).
 | `drivers::*` | ver `drivers.md` |
 
 ## Memória virtual
@@ -62,7 +65,7 @@ existirem tarefas de app com pilha maior.
 | Identidade (bootloader, contexto de boot) | < 4 GiB |
 | Heap do kernel (16 MiB) | `0x0000_4444_0000_0000` |
 | MMIO (sem cache, bump) | `0x0000_5555_0000_0000` |
-| Pilhas de tarefas (slots de 128 KiB: guard 4 KiB + pilha 64 KiB) | `0x0000_6666_0000_0000` |
+| Pilhas de tarefas (slots de 512 KiB; pilha no topo, resto é guard) | `0x0000_6666_0000_0000` |
 | Kernel, pilha, memória física, framebuffer | metade alta (dinâmico, bootloader) |
 
 `dynamic_range_start = 0xFFFF_8000_0000_0000` garante que o bootloader não use
@@ -90,7 +93,10 @@ interrompida pode estar com o lock do heap/`MAPPER`/`FRAMES`).
 - Troca de contexto: só registradores callee-saved (kernel é soft-float, sem SSE).
   Tarefa nova começa no trampolim, que liga interrupções e chama a entrada.
 - `exit()` marca `Dead`; a `idle` libera a pilha (`reap`) fora de IRQ.
-- API: `spawn`, `exit`, `yield_now`, `sleep_ticks`, `sleep_if`, `block_if`,
+- Pilhas: `KERNEL_STACK` 64 KiB (`spawn`), `APP_STACK` 256 KiB, máx. 508 KiB
+  (`spawn_with(nome, pilha, fn(u64), arg)`). Abaixo da pilha, o slot fica sem
+  mapeamento (guard); falhas ali são reportadas como estouro da tarefa.
+- API: `spawn`, `spawn_with`, `exit`, `yield_now`, `sleep_ticks`, `sleep_if`, `block_if`,
   `wake` (acorda `Blocked` ou `Sleeping`), `current`.
 - Estouro de pilha → #DF (IST) → mensagem com a tarefa culpada via CR2.
 - Work queue: `workqueue::push(fn(u64), arg)` (seguro em IRQ) → `kworker`.

@@ -82,6 +82,13 @@ pub fn unmap_and_free(start: VirtAddr, pages: u64) {
     }
 }
 
+/// Como [`is_mapped`], mas sem travar (`None` se o `MAPPER` estiver ocupado).
+/// Para handlers de falha.
+pub fn try_is_mapped(addr: VirtAddr) -> Option<bool> {
+    let guard = MAPPER.try_lock()?;
+    Some(guard.as_ref()?.translate_addr(addr).is_some())
+}
+
 /// O endereço virtual está mapeado?
 pub fn is_mapped(addr: VirtAddr) -> bool {
     let guard = MAPPER.lock();

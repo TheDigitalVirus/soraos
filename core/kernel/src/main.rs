@@ -1,6 +1,6 @@
 //! SORAOS Core — kernel.
 //!
-//! Fase atual: C5 (rede: virtio-net + smoltcp, DHCP, TCP).
+//! Fase atual: C5c (apps em tarefas próprias, concorrentes e preemptados).
 //! Ordem de inicialização documentada em `docs/kernel.md`.
 
 #![no_std]
@@ -9,6 +9,7 @@
 
 extern crate alloc;
 
+mod apps;
 mod arch;
 mod drivers;
 mod fs;
@@ -164,7 +165,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // --- Rede -------------------------------------------------------------------
     selftest::c5();
 
-    kprintln!("SORAOS Core pronto (fase C5).");
+    // --- Apps em tarefas próprias -------------------------------------------
+    selftest::c5c();
+
+    kprintln!("SORAOS Core pronto (fase C5c).");
     gate::done();
 }
 
