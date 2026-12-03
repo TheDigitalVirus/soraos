@@ -4,9 +4,10 @@
 | Driver | Arquivo | Fase | Estado |
 |---|---|---|---|
 | Serial COM1 (16550) | `serial.rs` (raiz) | C0 | ✅ |
-| Console framebuffer | `drivers/fb.rs` | C1 | ⏳ gate `FB console` |
-| PS/2 (8042) + teclado | `drivers/ps2.rs` | C1 | ⏳ gate `KBD ps2` |
-| LAPIC/IOAPIC | `arch/apic.rs` | C1 | ⏳ gates `APIC *` |
+| Console framebuffer | `drivers/fb.rs` | C1 | ✅ |
+| PS/2 (8042) + teclado | `drivers/ps2.rs` | C1 | ✅ |
+| LAPIC/IOAPIC | `arch/apic.rs` | C1 | ✅ |
+| PIT (só calibração do LAPIC) | `arch/apic.rs` | C2 | ⏳ gate `APIC calibrated` |
 | PCI (enumeração) | — | C3 | planejado |
 | virtio-blk / net / input / gpu-2D | — (crate `virtio-drivers`) | C3 | planejado |
 | NVMe, AHCI, xHCI (USB) | — | C10 | planejado (essencial p/ resgate em hardware real) |
@@ -20,7 +21,7 @@
   ligada) numa fila SPSC lock-free; `read_scancode()` consome.
   Decodificação/layout entra com `sora:input` (A1/C6).
 - **apic:** 8259 remapeado (0x20/0x28) e mascarado. LAPIC: SVR=0x1FF, timer
-  periódico div 16, contagem 0x100000 (sem calibração). IOAPIC: respeita
+  periódico div 16 a 100 Hz, calibrado medindo 10 ms no canal 2 do PIT (modo 0). IOAPIC: respeita
   polaridade/disparo dos overrides da MADT; destino = LAPIC atual.
 
 ### Regras para drivers do Core

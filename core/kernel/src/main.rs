@@ -1,6 +1,6 @@
 //! SORAOS Core — kernel.
 //!
-//! Fase atual: C1 (núcleo: GDT/IDT, memória, heap, ACPI, APIC, PS/2, console).
+//! Fase atual: C2 (timer calibrado, tarefas, preempção, work queue).
 //! Ordem de inicialização documentada em `docs/kernel.md`.
 
 #![no_std]
@@ -14,10 +14,9 @@ mod drivers;
 mod gate;
 mod mm;
 mod qemu;
+mod sched;
+mod selftest;
 mod serial;
-
-use alloc::boxed::Box;
-use alloc::vec::Vec;
 
 use bootloader_api::config::{BootloaderConfig, Mapping};
 use bootloader_api::{BootInfo, entry_point};
@@ -94,7 +93,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         Ok(()) => gate::pass("MM frames"),
         Err(e) => gate::fail("MM frames", e),
     }
-    heap_self_test();
+    selftest::heap();
 
     // --- ACPI + APIC -------------------------------------------------------
     let madt = boot_info
@@ -145,35 +144,14 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         Err(e) => gate::fail("KBD ps2", e),
     }
 
-    // --- Interrupções ligadas: timer ----------------------------------------
+    // --- Escalonador + interrupções ligadas ---------------------------------
+    sched::init();
+    gate::pass("SCHED init");
     x86_64::instructions::interrupts::enable();
-    if arch::apic::wait_ticks(5, 2_000_000_000) {
-        gate::pass("APIC timer");
-    } else {
-        gate::fail("APIC timer", "nenhum tick do timer LAPIC");
-    }
+    selftest::c2();
 
-    kprintln!("SORAOS Core pronto (fase C1).");
+    kprintln!("SORAOS Core pronto (fase C2).");
     gate::done();
-}
-
-fn heap_self_test() {
-    let b = Box::new(0x5052_u64);
-    let mut v: Vec<u64> = Vec::new();
-    for i in 0..10_000 {
-        v.push(i);
-    }
-    // 1 MiB de uma vez: força o heap a usar várias páginas.
-    let big = alloc::vec![0xA5_u8; 1024 * 1024];
-    let ok = *b == 0x5052
-        && v.iter().sum::<u64>() == 10_000 * 9_999 / 2
-        && big.iter().all(|&x| x == 0xA5);
-    drop(big);
-    if ok {
-        gate::pass("MM heap");
-    } else {
-        gate::fail("MM heap", "conteúdo incorreto após alocação");
-    }
 }
 
 #[panic_handler]

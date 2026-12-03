@@ -6,7 +6,8 @@ use spin::Mutex;
 use x86_64::registers::control::Cr3;
 use x86_64::structures::paging::mapper::MapToError;
 use x86_64::structures::paging::{
-    Mapper, OffsetPageTable, Page, PageTable, PageTableFlags, PhysFrame, Size4KiB,
+    FrameDeallocator, Mapper, OffsetPageTable, Page, PageTable, PageTableFlags, PhysFrame,
+    Size4KiB, Translate,
 };
 use x86_64::{PhysAddr, VirtAddr};
 
@@ -58,6 +59,28 @@ pub fn map_new(
         };
     }
     Ok(())
+}
+
+/// Desmapeia `pages` páginas a partir de `start` e devolve os frames ao
+/// alocador. Páginas já desmapeadas são ignoradas.
+pub fn unmap_and_free(start: VirtAddr, pages: u64) {
+    let mut guard = MAPPER.lock();
+    let mapper = guard.as_mut().expect("paginação não inicializada");
+    let first = Page::<Size4KiB>::containing_address(start);
+    for page in Page::range(first, first + pages) {
+        if let Ok((frame, flush)) = mapper.unmap(page) {
+            flush.flush();
+            // SAFETY: o frame foi alocado por `map_new` e não está mais mapeado.
+            unsafe { GlobalFrames.deallocate_frame(frame) };
+        }
+    }
+}
+
+/// O endereço virtual está mapeado?
+pub fn is_mapped(addr: VirtAddr) -> bool {
+    let guard = MAPPER.lock();
+    let mapper = guard.as_ref().expect("paginação não inicializada");
+    mapper.translate_addr(addr).is_some()
 }
 
 /// Mapeia uma região de MMIO física, sem cache. Retorna o endereço virtual

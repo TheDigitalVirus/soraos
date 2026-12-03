@@ -2,6 +2,19 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-03 — C2 (tarefas e preempção do Core)
+- Timer do LAPIC calibrado com o canal 2 do PIT; periódico a 100 Hz (`apic::HZ`).
+- `sched`: escalonador round-robin preemptivo com tabela fixa (64 tarefas, sem
+  alocação no caminho do timer); `switch_context` em naked asm; trampolim;
+  tarefas `kmain`, `idle` (libera pilhas mortas + `hlt`) e `kworker`.
+- `sched::stack`: pilhas de 64 KiB com guard page, região `0x6666_0000_0000`.
+- Handlers de #PF/#DF identificam estouro de pilha pela guard page (CR2).
+- `sched::workqueue`: fila fixa de 256 itens, segura em IRQ.
+- `mm::paging`: `unmap_and_free`, `is_mapped`.
+- `selftest.rs`: autotestes do boot separados do `main`.
+- 7 gates novos (20 no total).
+- C1 verificada na máquina do usuário (13/13 gates, UEFI e BIOS).
+
 ## 2026-12-03 — C1 (núcleo do Core) + documentação de contexto
 - **core/kernel (C1):**
   - GDT + TSS com pilha IST para double fault.

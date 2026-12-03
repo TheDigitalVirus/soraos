@@ -64,19 +64,37 @@ extern "x86-interrupt" fn general_protection(frame: InterruptStackFrame, code: u
 }
 
 extern "x86-interrupt" fn page_fault(frame: InterruptStackFrame, code: PageFaultErrorCode) {
-    let addr = Cr2::read();
-    panic!("#PF falha de página em {addr:?} ({code:?})\n{frame:#?}");
+    let addr = Cr2::read_raw();
+    if let Some(slot) = crate::sched::stack::guard_slot(addr) {
+        panic!(
+            "#PF estouro de pilha da tarefa {slot} ({}) em {addr:#x}\n{frame:#?}",
+            crate::sched::task_name(slot)
+        );
+    }
+    panic!("#PF falha de página em {addr:#x} ({code:?})\n{frame:#?}");
 }
 
 extern "x86-interrupt" fn double_fault(frame: InterruptStackFrame, _code: u64) -> ! {
-    panic!("#DF double fault\n{frame:#?}");
+    // Um estouro de pilha vira #DF (a CPU não consegue empilhar o #PF);
+    // CR2 ainda guarda o endereço da falha original.
+    let addr = Cr2::read_raw();
+    if let Some(slot) = crate::sched::stack::guard_slot(addr) {
+        panic!(
+            "#DF estouro de pilha da tarefa {slot} ({}) em {addr:#x}\n{frame:#?}",
+            crate::sched::task_name(slot)
+        );
+    }
+    panic!("#DF double fault (CR2={addr:#x})\n{frame:#?}");
 }
 
 // --- IRQs -------------------------------------------------------------------
 
 extern "x86-interrupt" fn timer(_frame: InterruptStackFrame) {
-    super::apic::on_timer_tick();
+    let now = super::apic::on_timer_tick();
+    // EOI antes de trocar de tarefa: senão o LAPIC segura novos ticks até a
+    // tarefa interrompida voltar a rodar.
     super::apic::eoi();
+    crate::sched::on_tick(now);
 }
 
 extern "x86-interrupt" fn keyboard(_frame: InterruptStackFrame) {

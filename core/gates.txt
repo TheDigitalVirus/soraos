@@ -18,3 +18,12 @@ ACPI madt
 APIC init
 KBD ps2
 APIC timer
+
+# C2 — tarefas e preempção
+APIC calibrated
+SCHED init
+SCHED sleep
+STACK guard
+SCHED preempt
+SCHED reap
+WQ drain

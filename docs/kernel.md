@@ -12,9 +12,12 @@
    `BOOT memory-map`, `MM frames`, `MM heap`
 6. ACPI MADT → `ACPI madt`
 7. APIC (8259 off, LAPIC on, timer) → `APIC init`
+7a. (dentro de `apic::init`) timer calibrado com o PIT, periódico a `HZ`=100
 8. PS/2 + rota IRQ 1 no IOAPIC → `KBD ps2`
-9. `sti` + espera 5 ticks → `APIC timer`
-10. `gate::done()` → sai do QEMU (código 33 = sucesso)
+9. `sched::init` (tarefa 0 = kmain, `idle`, `kworker`) → `SCHED init`
+10. `sti` + `selftest::c2()` → `APIC calibrated`, `APIC timer`, `SCHED sleep`,
+    `STACK guard`, `SCHED preempt`, `SCHED reap`, `WQ drain`
+11. `gate::done()` → sai do QEMU (código 33 = sucesso)
 
 ## Módulos
 | Módulo | Responsabilidade |
@@ -30,6 +33,11 @@
 | `mm::frame` | alocador de frames por bitmap (`FRAMES`, `GlobalFrames`) |
 | `mm::paging` | `OffsetPageTable` (`MAPPER`), `map_new`, `map_mmio` |
 | `mm::heap` | `#[global_allocator]` |
+| `sched` | escalonador round-robin preemptivo, tabela fixa de 64 tarefas |
+| `sched::context` | `switch_context` (naked asm), trampolim, pilha inicial |
+| `sched::stack` | slots de pilha com guard page |
+| `sched::workqueue` | fila fixa de trabalho adiado + tarefa `kworker` |
+| `selftest` | autotestes do boot → gates |
 | `drivers::*` | ver `drivers.md` |
 
 ## Memória virtual
@@ -38,6 +46,7 @@
 | Identidade (bootloader, contexto de boot) | < 4 GiB |
 | Heap do kernel (16 MiB) | `0x0000_4444_0000_0000` |
 | MMIO (sem cache, bump) | `0x0000_5555_0000_0000` |
+| Pilhas de tarefas (slots de 128 KiB: guard 4 KiB + pilha 64 KiB) | `0x0000_6666_0000_0000` |
 | Kernel, pilha, memória física, framebuffer | metade alta (dinâmico, bootloader) |
 
 `dynamic_range_start = 0xFFFF_8000_0000_0000` garante que o bootloader não use
@@ -47,15 +56,27 @@ a metade baixa. Novas regiões fixas do kernel vão na metade baixa.
 | Vetor | Origem |
 |---|---|
 | 0–31 | exceções (#DF usa IST 0) |
-| 32 | timer LAPIC (periódico, não calibrado) |
+| 32 | timer LAPIC (periódico, 100 Hz, calibrado com o PIT) |
 | 33 | teclado PS/2 (IRQ ISA 1 → GSI via override → IOAPIC) |
 | 0xFF | espúria do LAPIC |
 
 ## Locks (ordem para evitar deadlock)
-`MMIO` → `MAPPER` → `FRAMES` → heap. `PORT` (serial) e `CONSOLE` (fb) só com
-interrupções desligadas; `CONSOLE` usa `try_lock`.
+`MMIO` → `MAPPER` → `FRAMES` → heap. `PORT` (serial), `CONSOLE` (fb), `SCHED`
+e a fila da work queue só com interrupções desligadas; `CONSOLE` usa `try_lock`.
+**O handler do timer não pode alocar nem mapear memória** (a tarefa
+interrompida pode estar com o lock do heap/`MAPPER`/`FRAMES`).
+
+## Escalonador (C2)
+- Round-robin preemptivo: cada tick (10 ms) chama `sched::on_tick` depois do
+  EOI; acorda tarefas `Sleeping` e troca para a próxima `Ready`.
+- Estados: `Ready`, `Running`, `Sleeping{until}`, `Blocked`, `Dead`, `Reaping`.
+- Troca de contexto: só registradores callee-saved (kernel é soft-float, sem SSE).
+  Tarefa nova começa no trampolim, que liga interrupções e chama a entrada.
+- `exit()` marca `Dead`; a `idle` libera a pilha (`reap`) fora de IRQ.
+- API: `spawn`, `exit`, `yield_now`, `sleep_ticks`, `block_if`, `wake`.
+- Estouro de pilha → #DF (IST) → mensagem com a tarefa culpada via CR2.
+- Work queue: `workqueue::push(fn(u64), arg)` (seguro em IRQ) → `kworker`.
 
 ## Próximas fases
-- **C2:** calibração do timer, tarefas de kernel, preempção, work queue.
 - **C3:** PCI, virtio (blk/net/input/gpu 2D), `sysimg` RO + FAT32 RW.
 - **C4:** wasmi + host `sora:app` (via `host-common`) → gate `CONF a0`.

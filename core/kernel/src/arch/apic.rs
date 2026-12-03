@@ -1,7 +1,7 @@
 //! LAPIC (timer, EOI) e IOAPIC (roteamento de IRQs), com o 8259 desligado.
 //!
-//! O timer do LAPIC ainda não é calibrado (a frequência real depende da CPU).
-//! A calibração com PIT/HPET entra na fase C2, junto com o escalonador.
+//! O timer do LAPIC é calibrado contra o canal 2 do PIT (8254) e programado
+//! em modo periódico a `HZ` interrupções por segundo.
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -10,7 +10,7 @@ use x86_64::VirtAddr;
 
 use super::acpi::Madt;
 use super::idt::{SPURIOUS_VECTOR, TIMER_VECTOR};
-use super::port::{io_wait, outb};
+use super::port::{inb, io_wait, outb};
 use crate::mm;
 
 // Registradores do LAPIC (offsets em bytes).
@@ -19,13 +19,21 @@ const LAPIC_EOI: usize = 0xB0;
 const LAPIC_SVR: usize = 0xF0;
 const LAPIC_LVT_TIMER: usize = 0x320;
 const LAPIC_TIMER_INITIAL: usize = 0x380;
+const LAPIC_TIMER_CURRENT: usize = 0x390;
 const LAPIC_TIMER_DIVIDE: usize = 0x3E0;
 
 const TIMER_PERIODIC: u32 = 1 << 17;
-const TIMER_INITIAL_COUNT: u32 = 0x0010_0000;
+const LVT_MASKED: u32 = 1 << 16;
+
+/// Frequência do tick do sistema (interrupções do timer por segundo).
+pub const HZ: u64 = 100;
+/// Duração de um tick em milissegundos.
+pub const TICK_MS: u64 = 1000 / HZ;
 
 static LAPIC: Once<VirtAddr> = Once::new();
 static TICKS: AtomicU64 = AtomicU64::new(0);
+/// Contagens do timer do LAPIC (divisor 16) por tick, medidas na calibração.
+static COUNTS_PER_TICK: Once<u32> = Once::new();
 
 fn lapic_read(reg: usize) -> u32 {
     let base = *LAPIC.get().expect("LAPIC não inicializado");
@@ -74,11 +82,62 @@ pub fn init(madt: &Madt) -> Result<(), &'static str> {
     // Habilita o LAPIC com o vetor espúrio.
     lapic_write(LAPIC_SVR, 0x100 | SPURIOUS_VECTOR as u32);
 
-    // Timer periódico, divisor 16.
+    // Timer: calibra contra o PIT e programa periódico a HZ.
+    let per_10ms = calibrate_with_pit()?;
+    let per_tick = (per_10ms as u64 * TICK_MS / 10) as u32;
+    if per_tick == 0 {
+        return Err("calibração do timer resultou em zero");
+    }
+    COUNTS_PER_TICK.call_once(|| per_tick);
     lapic_write(LAPIC_TIMER_DIVIDE, 0x3);
     lapic_write(LAPIC_LVT_TIMER, TIMER_VECTOR as u32 | TIMER_PERIODIC);
-    lapic_write(LAPIC_TIMER_INITIAL, TIMER_INITIAL_COUNT);
+    lapic_write(LAPIC_TIMER_INITIAL, per_tick);
     Ok(())
+}
+
+/// Contagens do LAPIC por tick (para o gate `APIC calibrated` e diagnóstico).
+pub fn counts_per_tick() -> u32 {
+    COUNTS_PER_TICK.get().copied().unwrap_or(0)
+}
+
+/// Mede quantas contagens o timer do LAPIC (divisor 16) avança em 10 ms,
+/// usando o canal 2 do PIT em modo 0 como referência.
+fn calibrate_with_pit() -> Result<u32, &'static str> {
+    const PIT_HZ: u32 = 1_193_182;
+    const COUNT_10MS: u16 = (PIT_HZ / 100) as u16;
+    const SPINS: u64 = 500_000_000;
+
+    lapic_write(LAPIC_TIMER_DIVIDE, 0x3);
+    lapic_write(LAPIC_LVT_TIMER, LVT_MASKED | TIMER_VECTOR as u32);
+
+    // SAFETY: programação padrão do canal 2 do 8254 via porta 0x61 (gate) e
+    // 0x42/0x43; o alto-falante fica desligado (bit 1 = 0).
+    unsafe {
+        let ctrl = inb(0x61) & !0b11;
+        outb(0x61, ctrl); // gate baixo
+        outb(0x43, 0b1011_0000); // canal 2, lo/hi, modo 0, binário
+        outb(0x42, (COUNT_10MS & 0xFF) as u8);
+        outb(0x42, (COUNT_10MS >> 8) as u8);
+
+        lapic_write(LAPIC_TIMER_INITIAL, u32::MAX);
+        outb(0x61, ctrl | 1); // gate alto: começa a contar
+
+        let mut done = false;
+        for _ in 0..SPINS {
+            if inb(0x61) & 0x20 != 0 {
+                done = true;
+                break;
+            }
+            core::hint::spin_loop();
+        }
+        let elapsed = u32::MAX - lapic_read(LAPIC_TIMER_CURRENT);
+        lapic_write(LAPIC_TIMER_INITIAL, 0);
+        outb(0x61, ctrl);
+        if !done {
+            return Err("PIT não sinalizou o fim da contagem");
+        }
+        Ok(elapsed)
+    }
 }
 
 pub fn local_apic_id() -> u8 {
@@ -89,8 +148,9 @@ pub fn eoi() {
     lapic_write(LAPIC_EOI, 0);
 }
 
-pub fn on_timer_tick() {
-    TICKS.fetch_add(1, Ordering::Relaxed);
+/// Chamado pelo handler do timer (com interrupções desligadas).
+pub fn on_timer_tick() -> u64 {
+    TICKS.fetch_add(1, Ordering::Relaxed) + 1
 }
 
 pub fn ticks() -> u64 {
