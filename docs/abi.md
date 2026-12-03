@@ -34,7 +34,7 @@ Campo desconhecido ou capability desconhecida = erro.
 | Edição | Onde | Como |
 |---|---|---|
 | Linux | `linux/sorad` | wasmtime + `bindgen!` do mundo `gui-app`; gráficos headless (A1a) |
-| Core | `core/appvm` (crate `sora-appvm`, `no_std`) | wasmi; extrai o módulo principal do componente e implementa a ABI canônica à mão (ADR-008). **Só `log` e `host` por enquanto** — `surface`/`input` na A1b/C6 |
+| Core | `core/appvm` (crate `sora-appvm`, `no_std`) | wasmi; extrai o módulo principal do componente e implementa a ABI canônica à mão (ADR-008). `log`, `host`, `surface`, `input`; gráficos e entrada via trait `Platform` (`Syscalls` no ring 3, `Headless` nos testes) |
 
 ABI canônica usada pelo `appvm` (A0):
 - `log(level: i32, ptr: i32, len: i32)`
@@ -69,7 +69,7 @@ sora_sdk::export_app!(Hello);
 | Marco | Conteúdo |
 |---|---|
 | A1a | `surface` + `input` (ABI 0.2.0), SDK, `apps/gradient`, conformance A1 no Linux ✅ |
-| A1b | `surface`/`input` no Core (`appvm` + compositor C6), `CONF a1` |
+| A1b | `surface`/`input` no Core (`appvm` + compositor C6), `CONF a1` — implementada |
 | A1c | WASI cli/clocks/random |
 | A2 | shell/editor portados do MOROS |
 | A3 | `sora:storage` (discos brutos, só com capability) + apps de resgate |

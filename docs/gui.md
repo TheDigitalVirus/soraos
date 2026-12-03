@@ -1,8 +1,10 @@
 # Gráficos e GUI
 
-Estado: **A1a** — ABI `surface`/`input` definida (0.2.0, ADR-009) e implementada
-na Linux Edition em modo **headless** (`linux/sorad/src/gfx.rs`). Core: ainda só
-o console de texto (`drivers/fb.rs`), que não faz parte da GUI.
+Estado: **A1b/C6** — ABI `surface`/`input` (0.2.0, ADR-009) nas duas edições.
+Linux Edition: **headless** (L1 trará Smithay + Vulkan). Core: compositor por
+software no framebuffer (`core/kernel/src/gui.rs`) e teclado via `inputd`.
+As regras (limites, validação de `present`) ficam em `host-common/src/gfx.rs`,
+iguais nas duas edições.
 
 ## Decisões
 - Apps desenham por duas interfaces da ABI:
@@ -36,10 +38,28 @@ o console de texto (`drivers/fb.rs`), que não faz parte da GUI.
 (`Runtime::run_with_events`) — usado pela conformance A1.
 Ex.: `cargo xtask run-app gradient --frames target/frames`.
 
+## Core (C6)
+Caminho de um quadro: app → `appvm` (ring 3, `Platform = Syscalls`) →
+syscall `gfx_present` → kernel copia e valida (`host_common::gfx::Surfaces`,
+por processo) → `gui::present` → framebuffer.
+- **Compositor (`gui.rs`)**: cada superfície vira janela com borda e barra de
+  título (fonte do console), em cascata (8 posições). A primeira janela suspende
+  o console da tela (`fb::suspend_console`; o log segue na serial). Foco = janela
+  mais nova. `destroy` e a liberação do processo (`sched::reap` →
+  `gui::forget_owner`) redesenham a tela.
+- **Autoverificação**: após cada `present`, o primeiro pixel do conteúdo é lido
+  do framebuffer e comparado (gate `GUI compositor`).
+- **Entrada (`input.rs`)**: PS/2 scancode set 1 (com E0) e virtio-input (evdev)
+  → usos HID; a tarefa `inputd` (a cada tick) entrega `key-down`/`key-up` ao
+  processo da janela em foco (`process::push_event`, fila de até 256).
+- **Defesa em profundidade**: o kernel guarda as capabilities do manifesto e
+  recusa `gfx`/`input` sem elas, mesmo que o runtime falhe (gate `SYS cap check`).
+- Locks: `PROCS` → `GUI` → framebuffer.
+
 ## Próximos passos
-- **A1b/C6 (Core):** `surface`/`input` no `appvm` (ABI canônica à mão) +
-  syscalls de gráficos para o runtime em ring 3 + compositor por software no
-  framebuffer + eventos do PS/2 e virtio-input → `CONF a1`.
+- Core: ponteiro (virtio-tablet/PS/2 mouse), foco por clique, `close` pela barra
+  de título, blit por linha (hoje pixel a pixel), damage parcial, sair do kernel
+  para um serviço/app de shell (A4).
 - **L1 (Linux):** compositor Smithay + Vulkan no lugar do headless.
 - Pendências de desenho: evitar a cópia de `present` (memória compartilhada),
   vsync/callbacks de quadro, DPI, `resize`.

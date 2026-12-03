@@ -41,7 +41,9 @@ fn sections(b: &[u8]) -> impl Iterator<Item = Result<(u8, &[u8]), ExtractError>>
         let id = b[at];
         at += 1;
         let item = leb_u32(b, &mut at).and_then(|len| {
-            let end = at.checked_add(len as usize).ok_or(ExtractError::Malformed)?;
+            let end = at
+                .checked_add(len as usize)
+                .ok_or(ExtractError::Malformed)?;
             let body = b.get(at..end).ok_or(ExtractError::Malformed)?;
             at = end;
             Ok((id, body))
@@ -91,7 +93,10 @@ pub fn main_module(wasm: &[u8]) -> Result<&[u8], ExtractError> {
     }
     for section in sections(wasm) {
         let (id, body) = section?;
-        if id == SECTION_CORE_MODULE && body.get(..8).is_some_and(|h| h[..4] == *MAGIC) && exports_run(body)? {
+        if id == SECTION_CORE_MODULE
+            && body.get(..8).is_some_and(|h| h[..4] == *MAGIC)
+            && exports_run(body)?
+        {
             return Ok(body);
         }
     }

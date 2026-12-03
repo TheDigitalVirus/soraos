@@ -73,3 +73,10 @@ APP ring3
 MM heap grow
 CPU smep smap
 CPU user isolation
+# C6 — compositor, entrada e conformance A1 em ring 3
+INPUT translate
+SYS cap check
+CONF a1
+GUI compositor
+GUI gradient
+INPUT inputd

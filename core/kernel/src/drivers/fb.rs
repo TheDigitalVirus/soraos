@@ -1,70 +1,50 @@
-//! Console de texto no framebuffer do bootloader.
+//! Framebuffer do bootloader: console de texto (diagnóstico) e [`Canvas`]
+//! para o compositor (`gui`).
 //!
-//! Fonte: `noto-sans-mono-bitmap` (16 px, com Latin-1 para acentos).
-//! É um console de diagnóstico; o compositor gráfico da ABI `sora:gfx`
-//! é outro componente (fase C6, ver `docs/gui.md`).
+//! Fonte: `noto-sans-mono-bitmap` (16 px, com Latin-1 para acentos). Quando o
+//! compositor assume a tela, o console é suspenso (`suspend_console`); a
+//! saída de diagnóstico continua na serial.
 
 use core::fmt::{self, Write};
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use bootloader_api::info::{FrameBufferInfo, PixelFormat};
 use noto_sans_mono_bitmap::{FontWeight, RasterHeight, get_raster, get_raster_width};
 use spin::Mutex;
+use x86_64::instructions::interrupts::without_interrupts;
 
 const WEIGHT: FontWeight = FontWeight::Regular;
 const HEIGHT: RasterHeight = RasterHeight::Size16;
-const CHAR_W: usize = get_raster_width(WEIGHT, HEIGHT);
-const CHAR_H: usize = HEIGHT.val();
+pub const CHAR_W: usize = get_raster_width(WEIGHT, HEIGHT);
+pub const CHAR_H: usize = HEIGHT.val();
 const LINE_GAP: usize = 2;
 const LINE_H: usize = CHAR_H + LINE_GAP;
 const MARGIN: usize = 8;
 
-const BG: (u8, u8, u8) = (10, 14, 32);
-const FG: (u8, u8, u8) = (205, 220, 255);
+const BG: Rgb = (10, 14, 32);
+const FG: Rgb = (205, 220, 255);
 
-pub struct Console {
+pub type Rgb = (u8, u8, u8);
+
+/// Acesso de desenho ao framebuffer.
+pub struct Canvas {
     buf: &'static mut [u8],
     info: FrameBufferInfo,
-    x: usize,
-    y: usize,
 }
 
-static CONSOLE: Mutex<Option<Console>> = Mutex::new(None);
-
-pub fn init(buf: &'static mut [u8], info: FrameBufferInfo) {
-    let mut c = Console {
-        buf,
-        info,
-        x: MARGIN,
-        y: MARGIN,
-    };
-    c.clear();
-    *CONSOLE.lock() = Some(c);
-}
-
-/// Chamado por `kprint!` (com interrupções desligadas). Usa `try_lock`
-/// para nunca travar se o console já estiver em uso (ex.: pânico no meio
-/// de uma escrita).
-pub fn print(args: fmt::Arguments) {
-    if let Some(mut guard) = CONSOLE.try_lock()
-        && let Some(c) = guard.as_mut()
-    {
-        let _ = c.write_fmt(args);
+impl Canvas {
+    pub fn width(&self) -> usize {
+        self.info.width
     }
-}
 
-impl Console {
-    fn clear(&mut self) {
-        let (w, h) = (self.info.width, self.info.height);
-        for y in 0..h {
-            for x in 0..w {
-                self.put(x, y, BG);
-            }
+    pub fn height(&self) -> usize {
+        self.info.height
+    }
+
+    pub fn put(&mut self, x: usize, y: usize, (r, g, b): Rgb) {
+        if x >= self.info.width || y >= self.info.height {
+            return;
         }
-        self.x = MARGIN;
-        self.y = MARGIN;
-    }
-
-    fn put(&mut self, x: usize, y: usize, (r, g, b): (u8, u8, u8)) {
         let bpp = self.info.bytes_per_pixel;
         let off = (y * self.info.stride + x) * bpp;
         let Some(px) = self.buf.get_mut(off..off + bpp) else {
@@ -78,29 +58,53 @@ impl Console {
         }
     }
 
-    fn newline(&mut self) {
-        self.x = MARGIN;
-        self.y += LINE_H;
-        if self.y + LINE_H + MARGIN > self.info.height {
-            self.scroll();
+    /// Lê um pixel (para autotestes do compositor).
+    pub fn get(&self, x: usize, y: usize) -> Option<Rgb> {
+        if x >= self.info.width || y >= self.info.height {
+            return None;
+        }
+        let bpp = self.info.bytes_per_pixel;
+        let off = (y * self.info.stride + x) * bpp;
+        let px = self.buf.get(off..off + bpp)?;
+        match self.info.pixel_format {
+            PixelFormat::Rgb => Some((px[0], px[1], px[2])),
+            PixelFormat::Bgr => Some((px[2], px[1], px[0])),
+            PixelFormat::U8 => Some((px[0], px[0], px[0])),
+            _ => None,
         }
     }
 
-    fn scroll(&mut self) {
-        let row_bytes = self.info.stride * self.info.bytes_per_pixel;
-        let shift = LINE_H * row_bytes;
-        let used = self.info.height * row_bytes;
-        self.buf.copy_within(shift..used, 0);
-        let (w, h) = (self.info.width, self.info.height);
-        for y in h - LINE_H..h {
-            for x in 0..w {
-                self.put(x, y, BG);
+    pub fn fill_rect(&mut self, x: usize, y: usize, w: usize, h: usize, c: Rgb) {
+        let x_end = (x + w).min(self.info.width);
+        let y_end = (y + h).min(self.info.height);
+        for yy in y..y_end {
+            for xx in x..x_end {
+                self.put(xx, yy, c);
             }
         }
-        self.y -= LINE_H;
     }
 
-    fn draw_char(&mut self, c: char) {
+    /// Copia uma imagem BGRA8 (`w`×`h`) para (`x`, `y`), recortando na tela.
+    pub fn blit_bgra(&mut self, x: usize, y: usize, w: usize, h: usize, pixels: &[u8]) {
+        for row in 0..h {
+            let yy = y + row;
+            if yy >= self.info.height {
+                break;
+            }
+            for col in 0..w {
+                let xx = x + col;
+                if xx >= self.info.width {
+                    break;
+                }
+                let i = (row * w + col) * 4;
+                if let Some(p) = pixels.get(i..i + 3) {
+                    self.put(xx, yy, (p[2], p[1], p[0]));
+                }
+            }
+        }
+    }
+
+    fn draw_char(&mut self, x: usize, y: usize, c: char, fg: Rgb, bg: Rgb) {
         let raster = get_raster(c, WEIGHT, HEIGHT)
             .or_else(|| get_raster('?', WEIGHT, HEIGHT))
             .expect("'?' existe na fonte");
@@ -109,13 +113,89 @@ impl Console {
                 let blend =
                     |f: u8, b: u8| (b as i32 + (f as i32 - b as i32) * a as i32 / 255) as u8;
                 let color = if a == 0 {
-                    BG
+                    bg
                 } else {
-                    (blend(FG.0, BG.0), blend(FG.1, BG.1), blend(FG.2, BG.2))
+                    (blend(fg.0, bg.0), blend(fg.1, bg.1), blend(fg.2, bg.2))
                 };
-                self.put(self.x + dx, self.y + dy, color);
+                self.put(x + dx, y + dy, color);
             }
         }
+    }
+
+    /// Escreve uma linha de texto (sem quebra), recortando em `max_w` pixels.
+    pub fn draw_text(&mut self, x: usize, y: usize, text: &str, fg: Rgb, bg: Rgb, max_w: usize) {
+        let mut cx = x;
+        for c in text.chars() {
+            if cx + CHAR_W > x + max_w {
+                break;
+            }
+            self.draw_char(cx, y, c, fg, bg);
+            cx += CHAR_W;
+        }
+    }
+}
+
+struct Console {
+    canvas: Canvas,
+    x: usize,
+    y: usize,
+}
+
+static CONSOLE: Mutex<Option<Console>> = Mutex::new(None);
+static SUSPENDED: AtomicBool = AtomicBool::new(false);
+
+pub fn init(buf: &'static mut [u8], info: FrameBufferInfo) {
+    let mut canvas = Canvas { buf, info };
+    canvas.fill_rect(0, 0, info.width, info.height, BG);
+    *CONSOLE.lock() = Some(Console {
+        canvas,
+        x: MARGIN,
+        y: MARGIN,
+    });
+}
+
+/// Para de escrever o console na tela (o compositor assumiu).
+pub fn suspend_console() {
+    SUSPENDED.store(true, Ordering::SeqCst);
+}
+
+/// Executa `f` com o canvas do framebuffer (se existir).
+pub fn with_canvas<R>(f: impl FnOnce(&mut Canvas) -> R) -> Option<R> {
+    without_interrupts(|| CONSOLE.lock().as_mut().map(|c| f(&mut c.canvas)))
+}
+
+/// Chamado por `kprint!` (com interrupções desligadas). Usa `try_lock`
+/// para nunca travar se o console já estiver em uso (ex.: pânico no meio
+/// de uma escrita).
+pub fn print(args: fmt::Arguments) {
+    if SUSPENDED.load(Ordering::Relaxed) {
+        return;
+    }
+    if let Some(mut guard) = CONSOLE.try_lock()
+        && let Some(c) = guard.as_mut()
+    {
+        let _ = c.write_fmt(args);
+    }
+}
+
+impl Console {
+    fn newline(&mut self) {
+        self.x = MARGIN;
+        self.y += LINE_H;
+        if self.y + LINE_H + MARGIN > self.canvas.info.height {
+            self.scroll();
+        }
+    }
+
+    fn scroll(&mut self) {
+        let info = self.canvas.info;
+        let row_bytes = info.stride * info.bytes_per_pixel;
+        let shift = LINE_H * row_bytes;
+        let used = info.height * row_bytes;
+        self.canvas.buf.copy_within(shift..used, 0);
+        self.canvas
+            .fill_rect(0, info.height - LINE_H, info.width, LINE_H, BG);
+        self.y -= LINE_H;
     }
 }
 
@@ -126,10 +206,10 @@ impl Write for Console {
                 '\n' => self.newline(),
                 '\r' => self.x = MARGIN,
                 c => {
-                    if self.x + CHAR_W + MARGIN > self.info.width {
+                    if self.x + CHAR_W + MARGIN > self.canvas.info.width {
                         self.newline();
                     }
-                    self.draw_char(c);
+                    self.canvas.draw_char(self.x, self.y, c, FG, BG);
                     self.x += CHAR_W;
                 }
             }

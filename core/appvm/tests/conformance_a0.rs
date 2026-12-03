@@ -18,7 +18,12 @@ fn component(name: &str) -> Vec<u8> {
     let (pkg, _) = resolve.push_dir(repo_root().join("wit/sora-app")).unwrap();
     let world = resolve.select_world(&[pkg], Some("app")).unwrap();
     embed_component_metadata(&mut module, &resolve, world, StringEncoding::UTF8, false).unwrap();
-    ComponentEncoder::default().module(&module).unwrap().validate(true).encode().unwrap()
+    ComponentEncoder::default()
+        .module(&module)
+        .unwrap()
+        .validate(true)
+        .encode()
+        .unwrap()
 }
 
 fn manifest(caps: &str) -> Manifest {
@@ -65,5 +70,8 @@ fn infinite_loop_is_stopped_by_fuel() {
 
 #[test]
 fn rejects_garbage() {
-    assert!(matches!(run(&manifest(""), b"nada", 10), Err(LoadError::Extract(_))));
+    assert!(matches!(
+        run(&manifest(""), b"nada", 10),
+        Err(LoadError::Extract(_))
+    ));
 }

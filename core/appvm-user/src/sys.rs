@@ -9,15 +9,77 @@ const SYS_MEM_GROW: u64 = 5;
 const SYS_INPUT_LEN: u64 = 6;
 const SYS_INPUT_READ: u64 = 7;
 const SYS_RESULT: u64 = 8;
+const SYS_GFX_CREATE: u64 = 9;
+const SYS_GFX_PRESENT: u64 = 10;
+const SYS_GFX_DESTROY: u64 = 11;
+const SYS_INPUT_POLL: u64 = 12;
+const SYS_LAST_ERROR: u64 = 13;
 
 fn syscall(n: u64, a: u64, b: u64) -> i64 {
+    syscall5(n, a, b, 0, 0, 0)
+}
+
+/// Até 5 argumentos: rdi, rsi, rdx, r10, r8.
+fn syscall5(n: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> i64 {
     let ret: i64;
     // SAFETY: `int 0x80` entra no kernel, que valida os argumentos; o kernel
     // preserva todos os registradores exceto `rax` (retorno).
     unsafe {
-        asm!("int 0x80", inlateout("rax") n as i64 => ret, in("rdi") a, in("rsi") b, options(nostack));
+        asm!(
+            "int 0x80",
+            inlateout("rax") n as i64 => ret,
+            in("rdi") a, in("rsi") b, in("rdx") c, in("r10") d, in("r8") e,
+            options(nostack)
+        );
     }
     ret
+}
+
+/// Mensagem do último erro de syscall deste processo.
+pub fn last_error() -> alloc::string::String {
+    let mut buf = [0u8; 512];
+    let n = syscall(SYS_LAST_ERROR, buf.as_mut_ptr() as u64, buf.len() as u64).max(0) as usize;
+    alloc::string::String::from_utf8_lossy(&buf[..n.min(buf.len())]).into_owned()
+}
+
+pub fn gfx_create(title: &str, width: u32, height: u32) -> Result<u32, alloc::string::String> {
+    let wh = (width as u64) << 32 | height as u64;
+    let r = syscall5(
+        SYS_GFX_CREATE,
+        title.as_ptr() as u64,
+        title.len() as u64,
+        wh,
+        0,
+        0,
+    );
+    if r > 0 {
+        Ok(r as u32)
+    } else {
+        Err(last_error())
+    }
+}
+
+/// `damage`: registros de 16 bytes (x, y, largura, altura em u32 LE).
+pub fn gfx_present(id: u32, pixels: &[u8], damage: &[u8]) -> Result<(), alloc::string::String> {
+    let r = syscall5(
+        SYS_GFX_PRESENT,
+        id as u64,
+        pixels.as_ptr() as u64,
+        pixels.len() as u64,
+        damage.as_ptr() as u64,
+        (damage.len() / 16) as u64,
+    );
+    if r == 0 { Ok(()) } else { Err(last_error()) }
+}
+
+pub fn gfx_destroy(id: u32) {
+    syscall(SYS_GFX_DESTROY, id as u64, 0);
+}
+
+/// Evento de 20 bytes: kind, surface, code, x, y (u32/i32 LE). `None` se vazio.
+pub fn input_poll() -> Option<[u8; 20]> {
+    let mut ev = [0u8; 20];
+    (syscall(SYS_INPUT_POLL, ev.as_mut_ptr() as u64, 0) == 1).then_some(ev)
 }
 
 pub fn exit(code: i64) -> ! {

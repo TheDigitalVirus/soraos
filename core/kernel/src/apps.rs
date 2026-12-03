@@ -14,6 +14,7 @@ use alloc::vec::Vec;
 use sora_appvm::wire;
 use sora_appvm::{LoadError, Report};
 use sora_host_common::Manifest;
+use sora_host_common::gfx::{Frame, InputEvent};
 use spin::{Mutex, Once};
 
 use crate::fs::vfs;
@@ -43,6 +44,8 @@ pub struct Finished {
     pub finished: u64,
     /// Anel de privilégio em que o runtime rodou (3 = processo de usuário).
     pub ring: u8,
+    /// Último quadro de cada superfície que o app criou (C6).
+    pub frames: Vec<Frame>,
 }
 
 static JOBS: Mutex<Vec<Option<Job>>> = Mutex::new(Vec::new());
@@ -67,6 +70,16 @@ pub fn load(dir: &str) -> Result<(Manifest, Vec<u8>), &'static str> {
 
 /// Inicia o app num processo novo de ring 3.
 pub fn spawn(manifest: Manifest, wasm: Vec<u8>, fuel: u64) -> Result<JobId, &'static str> {
+    spawn_with_events(manifest, wasm, fuel, Vec::new())
+}
+
+/// Como [`spawn`], com eventos de entrada já na fila do processo.
+pub fn spawn_with_events(
+    manifest: Manifest,
+    wasm: Vec<u8>,
+    fuel: u64,
+    events: Vec<InputEvent>,
+) -> Result<JobId, &'static str> {
     let image = process::elf::load(runtime_elf()?, RUNTIME_STACK)?;
     let input = wire::encode_input(&manifest.to_toml(), fuel, &wasm);
     drop(wasm);
@@ -79,7 +92,12 @@ pub fn spawn(manifest: Manifest, wasm: Vec<u8>, fuel: u64) -> Result<JobId, &'st
         .iter()
         .position(Option::is_none)
         .ok_or("tabela de apps cheia")?;
-    let task = process::spawn_image("app", &image, Some(input))?;
+    let opts = process::Spawn {
+        input: Some(input),
+        caps: manifest.capabilities.clone(),
+        events,
+    };
+    let task = process::spawn_image("app", &image, opts)?;
     jobs[id] = Some(Job {
         name: manifest.name,
         task,
@@ -102,6 +120,7 @@ pub fn wait(id: JobId, timeout_ticks: u64) -> Option<Finished> {
             started: o.started,
             finished: o.finished,
             ring: o.ring,
+            frames: done.frames,
         },
         None => {
             // O runtime morreu sem entregar resultado (falha em ring 3, pânico...).
@@ -115,6 +134,7 @@ pub fn wait(id: JobId, timeout_ticks: u64) -> Option<Finished> {
                 started: 0,
                 finished: 0,
                 ring: 3,
+                frames: done.frames,
             }
         }
     };

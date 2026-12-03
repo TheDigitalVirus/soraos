@@ -122,7 +122,6 @@ pub fn on_irq() {
 }
 
 /// Próximo scancode recebido, se houver.
-#[allow(dead_code)] // consumido a partir da fase C6 (sora:input)
 pub fn read_scancode() -> Option<u8> {
     let tail = TAIL.load(Ordering::Relaxed);
     if tail == HEAD.load(Ordering::Acquire) {

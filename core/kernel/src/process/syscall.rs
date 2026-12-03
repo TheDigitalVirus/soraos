@@ -11,6 +11,14 @@
 //! | 6 | `input_len` | — | tamanho da entrada anexada pelo kernel |
 //! | 7 | `input_read` | rdi = ptr, rsi = len | bytes copiados |
 //! | 8 | `result` | rdi = ptr, rsi = len (≤ 4 MiB) | 0 |
+//! | 9 | `gfx_create` | rdi = título, rsi = len, rdx = largura<<32 \| altura | id (> 0) |
+//! | 10 | `gfx_present` | rdi = id, rsi = pixels, rdx = len, r10 = rects, r8 = nº de rects | 0 |
+//! | 11 | `gfx_destroy` | rdi = id | 0 |
+//! | 12 | `input_poll` | rdi = ptr p/ 20 bytes (kind, surface, code, x, y) | 1 = evento, 0 = vazio |
+//! | 13 | `last_error` | rdi = ptr, rsi = len | bytes copiados da mensagem do último erro |
+//!
+//! Gráficos e entrada exigem as capabilities `gfx`/`input` do manifesto (o
+//! kernel confere, além do runtime). Em erro, a mensagem fica em `last_error`.
 //!
 //! Erros são negativos: `-1` argumento inválido, `-12` sem memória,
 //! `-38` syscall inexistente.
@@ -34,6 +42,15 @@ pub const SYS_MEM_GROW: u64 = 5;
 pub const SYS_INPUT_LEN: u64 = 6;
 pub const SYS_INPUT_READ: u64 = 7;
 pub const SYS_RESULT: u64 = 8;
+pub const SYS_GFX_CREATE: u64 = 9;
+pub const SYS_GFX_PRESENT: u64 = 10;
+pub const SYS_GFX_DESTROY: u64 = 11;
+pub const SYS_INPUT_POLL: u64 = 12;
+pub const SYS_LAST_ERROR: u64 = 13;
+
+/// Maior `present` aceito (64 MiB, o limite de memória de um app).
+const MAX_PIXELS: u64 = 64 * 1024 * 1024;
+const MAX_RECTS: u64 = 4096;
 
 const EINVAL: i64 = -1;
 const ENOMEM: i64 = -12;
@@ -78,7 +95,71 @@ pub fn handle(r: &mut Regs) -> i64 {
             }
             None => EINVAL,
         },
+        SYS_GFX_CREATE => {
+            let r = copy_from_user(r.rdi, r.rsi, 1024)
+                .and_then(|b| String::from_utf8(b).ok())
+                .ok_or_else(|| String::from("título inválido"))
+                .and_then(|t| super::gfx_create(&t, (r.rdx >> 32) as u32, r.rdx as u32));
+            fail_or(r, |id| id as i64)
+        }
+        SYS_GFX_PRESENT => {
+            let pixels = copy_from_user(r.rsi, r.rdx, MAX_PIXELS);
+            let rects = (r.r8 <= MAX_RECTS)
+                .then(|| copy_from_user(r.r10, r.r8 * 16, MAX_RECTS * 16))
+                .flatten();
+            let res = match (pixels, rects) {
+                (Some(px), Some(raw)) => {
+                    let u = |b: &[u8], i: usize| {
+                        u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]])
+                    };
+                    let damage: alloc::vec::Vec<_> = raw
+                        .chunks_exact(16)
+                        .map(|c| (u(c, 0), u(c, 4), u(c, 8), u(c, 12)))
+                        .collect();
+                    super::gfx_present(r.rdi as u32, px, &damage)
+                }
+                _ => Err("ponteiros de present inválidos".into()),
+            };
+            fail_or(res, |()| 0)
+        }
+        SYS_GFX_DESTROY => {
+            super::gfx_destroy(r.rdi as u32);
+            0
+        }
+        SYS_INPUT_POLL => match super::input_poll() {
+            Ok(Some(ev)) => {
+                let mut rec = [0u8; 20];
+                rec[0..4].copy_from_slice(&(ev.kind as u32).to_le_bytes());
+                rec[4..8].copy_from_slice(&ev.surface.to_le_bytes());
+                rec[8..12].copy_from_slice(&ev.code.to_le_bytes());
+                rec[12..16].copy_from_slice(&ev.x.to_le_bytes());
+                rec[16..20].copy_from_slice(&ev.y.to_le_bytes());
+                if copy_to_user(r.rdi, &rec) { 1 } else { EINVAL }
+            }
+            Ok(None) => 0,
+            Err(e) => fail_or::<()>(Err(e), |()| 0),
+        },
+        SYS_LAST_ERROR => {
+            let msg = super::last_error();
+            let n = (r.rsi as usize).min(msg.len());
+            if copy_to_user(r.rdi, &msg.as_bytes()[..n]) {
+                n as i64
+            } else {
+                EINVAL
+            }
+        }
         _ => ENOSYS,
+    }
+}
+
+/// Em erro, guarda a mensagem (lida com `last_error`) e devolve -1.
+fn fail_or<T>(r: Result<T, String>, ok: impl FnOnce(T) -> i64) -> i64 {
+    match r {
+        Ok(v) => ok(v),
+        Err(msg) => {
+            super::set_last_error(msg);
+            EINVAL
+        }
     }
 }
 
@@ -130,6 +211,9 @@ fn user_range_ok(ptr: u64, len: u64, write: bool) -> bool {
 
 /// Copia `data` para a memória do processo, validando faixa e permissões.
 fn copy_to_user(ptr: u64, data: &[u8]) -> bool {
+    if data.is_empty() {
+        return true;
+    }
     if !user_range_ok(ptr, data.len() as u64, true) {
         return false;
     }
@@ -143,6 +227,11 @@ fn copy_to_user(ptr: u64, data: &[u8]) -> bool {
 
 /// Copia `len` bytes da memória do processo, validando faixa e permissões.
 fn copy_from_user(ptr: u64, len: u64, max: u64) -> Option<alloc::vec::Vec<u8>> {
+    // Lista vazia: o Rust/a ABI canônica passam um ponteiro "pendurado"
+    // (alinhado, não nulo, sem memória atrás). Nada a copiar, nada a validar.
+    if len == 0 {
+        return Some(alloc::vec::Vec::new());
+    }
     if len > max || !user_range_ok(ptr, len, false) {
         return None;
     }

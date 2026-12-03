@@ -32,7 +32,9 @@ pub fn format<D: BlockDevice>(dev: &mut D, label: &str, volume_id: u32) -> Resul
     let data_start = RESERVED as u64 + NUM_FATS as u64 * fat_size;
     let clusters = (total.saturating_sub(data_start)) / spc as u64;
     if clusters < MIN_CLUSTERS {
-        return Err(Error::Unsupported("volume pequeno demais para FAT32 (mín. ~33 MiB)"));
+        return Err(Error::Unsupported(
+            "volume pequeno demais para FAT32 (mín. ~33 MiB)",
+        ));
     }
 
     let mut label_bytes = [b' '; 11];

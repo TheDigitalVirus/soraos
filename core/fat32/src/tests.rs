@@ -13,7 +13,10 @@ impl BlockDevice for MemDisk {
     }
     fn write(&mut self, lba: u64, buf: &[u8]) -> core::result::Result<(), IoError> {
         let at = lba as usize * SECTOR;
-        self.0.get_mut(at..at + buf.len()).ok_or(IoError)?.copy_from_slice(buf);
+        self.0
+            .get_mut(at..at + buf.len())
+            .ok_or(IoError)?
+            .copy_from_slice(buf);
         Ok(())
     }
     fn sectors(&self) -> u64 {
@@ -38,7 +41,10 @@ fn format_and_mount() {
 #[test]
 fn rejects_small_and_non_fat() {
     let mut small = MemDisk(vec![0; 8 * 1024 * 1024]);
-    assert!(matches!(format(&mut small, "X", 1), Err(Error::Unsupported(_))));
+    assert!(matches!(
+        format(&mut small, "X", 1),
+        Err(Error::Unsupported(_))
+    ));
     assert_eq!(Fat32::mount(small).err(), Some(Error::NotFat32));
 }
 
@@ -100,7 +106,8 @@ fn directory_grows_beyond_one_cluster() {
     let mut fs = fresh();
     // 512 B por cluster = 16 entradas; 40 arquivos forçam a raiz a crescer.
     for i in 0..40 {
-        fs.write_file(&alloc::format!("/f{i}.txt"), &[i as u8]).unwrap();
+        fs.write_file(&alloc::format!("/f{i}.txt"), &[i as u8])
+            .unwrap();
     }
     assert_eq!(fs.list("/").unwrap().len(), 40);
     assert_eq!(fs.read_file("/f39.txt").unwrap(), [39]);
@@ -113,7 +120,14 @@ fn directory_grows_beyond_one_cluster() {
 #[test]
 fn invalid_names() {
     let mut fs = fresh();
-    for bad in ["/nome-longo-demais.txt", "/a.text", "/.oculto", "/a b", "/", "/ç.txt"] {
+    for bad in [
+        "/nome-longo-demais.txt",
+        "/a.text",
+        "/.oculto",
+        "/a b",
+        "/",
+        "/ç.txt",
+    ] {
         assert!(fs.write_file(bad, b"x").is_err(), "{bad}");
     }
     assert_eq!(fs.read_file("/nada"), Err(Error::NotFound));

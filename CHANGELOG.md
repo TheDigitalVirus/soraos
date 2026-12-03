@@ -2,6 +2,26 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-03 — A1b + C6 (gráficos e entrada no Core)
+- `host-common::gfx`: regras de superfície/eventos compartilhadas pelas duas
+  edições (saíram do `sorad`); `Surfaces::frame`.
+- `appvm`: `surface`/`input` na ABI canônica; trait `Platform` (`NoPlatform`,
+  `Headless`, e no ring 3 `Syscalls`); `run_with`. Conformance A1 headless (5).
+- Kernel: syscalls 9–13 (`gfx_create`, `gfx_present`, `gfx_destroy`,
+  `input_poll`, `last_error`) com checagem de capability **também no kernel**;
+  `process::Spawn` (caps, eventos iniciais); `Finished::frames`.
+- `gui`: compositor por software (janelas em cascata, barra de título, foco na
+  mais nova, autoverificação lendo o framebuffer); `fb::Canvas`,
+  `suspend_console`. Janelas somem quando o processo é liberado.
+- `input`: scancode set 1 (com E0) e evdev → HID; tarefa `inputd` entrega à
+  janela em foco.
+- `apps::spawn_with_events`; sysimg com `apps/gradient` e conformance A1.
+- Gates `INPUT translate`, `SYS cap check`, `CONF a1`, `GUI compositor`,
+  `GUI gradient`, `INPUT inputd` (54 no total).
+- A1a verificada (48/48 + `run-app gradient`).
+- Correção (1ª rodada, 52/54): cópias de/para usuário com tamanho 0 não validam o
+  ponteiro (lista vazia de `damage` vem com ponteiro pendurado).
+
 ## 2026-12-03 — A1a (gráficos e entrada na ABI, Linux Edition)
 - **ABI 0.2.0** (ADR-009): interfaces `surface` (create/present/destroy, ids
   `u32`) e `input` (`poll`), mundo `gui-app`. 0.1 → 0.2 é incompatível; todos

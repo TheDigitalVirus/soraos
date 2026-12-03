@@ -90,14 +90,22 @@ pub fn build_images() -> Result<Images> {
         .context("criando imagem BIOS")?;
     // Conteúdo extra da sysimg: apps compilados + componentes de conformance.
     let mut extra = crate::apps::sysimg_files("hello").context("compilando apps/hello")?;
+    extra.extend(crate::apps::sysimg_files("gradient").context("compilando apps/gradient")?);
     extra.extend(crate::apps::conformance_a0()?);
+    extra.extend(crate::apps::conformance_a1()?);
     extra.push(crate::apps::runtime_elf().context("compilando o runtime de ring 3")?);
     let n = crate::sysimg::build(&images.sysimg, extra).context("criando sysimg")?;
     crate::sysimg::scratch(&images.scratch).context("criando disco de rascunho")?;
     if crate::sysimg::data(&images.data, false)? {
-        eprintln!("xtask: disco de dados FAT32 criado em {}", images.data.display());
+        eprintln!(
+            "xtask: disco de dados FAT32 criado em {}",
+            images.data.display()
+        );
     }
-    eprintln!("xtask: imagens em {} (sysimg com {n} arquivos)", out.display());
+    eprintln!(
+        "xtask: imagens em {} (sysimg com {n} arquivos)",
+        out.display()
+    );
     Ok(images)
 }
 
@@ -146,8 +154,10 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool) -> Result<Command> {
         Firmware::Uefi => &images.uefi,
         Firmware::Bios => &images.bios,
     };
-    cmd.arg("-drive")
-        .arg(format!("if=none,id=boot,format=raw,file={}", boot.display()));
+    cmd.arg("-drive").arg(format!(
+        "if=none,id=boot,format=raw,file={}",
+        boot.display()
+    ));
     cmd.args(["-device", "ide-hd,drive=boot,bootindex=0"]);
     // Dispositivos virtio (C3a): sysimg (somente leitura), rascunho, rede, teclado.
     cmd.arg("-drive").arg(format!(
@@ -155,14 +165,23 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool) -> Result<Command> {
         images.sysimg.display()
     ));
     cmd.args(["-device", "virtio-blk-pci,drive=sys"]);
-    cmd.arg("-drive")
-        .arg(format!("if=none,id=scratch,format=raw,file={}", images.scratch.display()));
+    cmd.arg("-drive").arg(format!(
+        "if=none,id=scratch,format=raw,file={}",
+        images.scratch.display()
+    ));
     cmd.args(["-device", "virtio-blk-pci,drive=scratch"]);
     // Disco de dados FAT32 (SORADATA), persistente: montado em /data.
-    cmd.arg("-drive")
-        .arg(format!("if=none,id=data,format=raw,file={}", images.data.display()));
+    cmd.arg("-drive").arg(format!(
+        "if=none,id=data,format=raw,file={}",
+        images.data.display()
+    ));
     cmd.args(["-device", "virtio-blk-pci,drive=data"]);
-    cmd.args(["-netdev", "user,id=n0", "-device", "virtio-net-pci,netdev=n0"]);
+    cmd.args([
+        "-netdev",
+        "user,id=n0",
+        "-device",
+        "virtio-net-pci,netdev=n0",
+    ]);
     cmd.args(["-device", "virtio-keyboard-pci"]);
     match fw {
         Firmware::Uefi => {

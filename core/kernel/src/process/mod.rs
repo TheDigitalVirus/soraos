@@ -21,9 +21,13 @@ pub mod elf;
 pub mod programs;
 pub mod syscall;
 
+use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicUsize, Ordering};
+
+use sora_host_common::Capability;
+use sora_host_common::gfx::{Frame, InputEvent, Surfaces};
 
 use spin::Mutex;
 use x86_64::instructions::interrupts::without_interrupts;
@@ -87,7 +91,25 @@ struct Proc {
     input: Option<Vec<u8>>,
     output: Option<Vec<u8>>,
     heap_end: u64,
+    /// Capabilities do app (o kernel também confere, além do runtime).
+    caps: Vec<Capability>,
+    surfaces: Surfaces,
+    events: VecDeque<InputEvent>,
+    last_error: String,
 }
+
+/// Opções de criação de processo.
+#[derive(Default)]
+pub struct Spawn {
+    /// Dados entregues pela syscall `input_read`.
+    pub input: Option<Vec<u8>>,
+    pub caps: Vec<Capability>,
+    /// Eventos de entrada já na fila ao começar (testes, conformance).
+    pub events: Vec<InputEvent>,
+}
+
+/// Mais eventos pendentes por processo (o excesso é descartado).
+const MAX_EVENTS: usize = 256;
 
 /// Resultado de `wait`.
 #[derive(Debug)]
@@ -95,6 +117,8 @@ pub struct Finished {
     pub exit: Exit,
     pub logs: Vec<String>,
     pub output: Option<Vec<u8>>,
+    /// Último quadro de cada superfície que o processo criou.
+    pub frames: Vec<Frame>,
 }
 
 static PROCS: Mutex<Vec<Option<Proc>>> = Mutex::new(Vec::new());
@@ -271,15 +295,11 @@ fn user_entry(entry: u64) {
 
 /// Cria um processo que executa `code` (código de máquina x86-64 plano).
 pub fn spawn(name: &'static str, code: &[u8]) -> Result<TaskId, &'static str> {
-    spawn_image(name, &Image::flat(code), None)
+    spawn_image(name, &Image::flat(code), Spawn::default())
 }
 
 /// Cria um processo a partir de uma imagem, com uma entrada opcional.
-pub fn spawn_image(
-    name: &'static str,
-    img: &Image,
-    input: Option<Vec<u8>>,
-) -> Result<TaskId, &'static str> {
+pub fn spawn_image(name: &'static str, img: &Image, opts: Spawn) -> Result<TaskId, &'static str> {
     let cr3 = new_address_space(img)?;
     let entry = img.entry;
     // Sem interrupções, o processo não roda antes de estar na tabela.
@@ -299,9 +319,13 @@ pub fn spawn_image(
             name,
             exit: Exit::Running,
             logs: Vec::new(),
-            input,
+            input: opts.input,
             output: None,
             heap_end: USER_HEAP_START,
+            caps: opts.caps,
+            surfaces: Surfaces::default(),
+            events: opts.events.into_iter().collect(),
+            last_error: String::new(),
         });
         Ok(id)
     })
@@ -356,6 +380,7 @@ pub fn wait(id: TaskId, timeout_ticks: u64) -> Option<Finished> {
                 exit: p.exit,
                 logs: p.logs,
                 output: p.output,
+                frames: p.surfaces.into_frames(),
             });
         }
         sched::sleep_ticks(1);
@@ -379,6 +404,88 @@ pub(crate) fn input_bytes() -> Option<Vec<u8>> {
 
 pub(crate) fn set_output(data: Vec<u8>) {
     with_current(|p| p.output = Some(data));
+}
+
+pub(crate) fn set_last_error(msg: String) {
+    with_current(|p| p.last_error = msg);
+}
+
+pub(crate) fn last_error() -> String {
+    with_current(|p| p.last_error.clone()).unwrap_or_default()
+}
+
+fn require(p: &Proc, cap: Capability) -> Result<(), String> {
+    if p.caps.contains(&cap) {
+        Ok(())
+    } else {
+        Err(alloc::format!(
+            "capability '{}' negada pelo kernel",
+            cap.as_str()
+        ))
+    }
+}
+
+/// `surface.create` do processo atual: valida, registra e abre a janela.
+pub(crate) fn gfx_create(title: &str, w: u32, h: u32) -> Result<u32, String> {
+    let owner = sched::current();
+    with_current(|p| {
+        require(p, Capability::Gfx)?;
+        let id = p.surfaces.create(title.into(), w, h)?;
+        crate::gui::create(owner, id, title, w, h);
+        Ok(id)
+    })
+    .unwrap_or_else(|| Err("sem processo".into()))
+}
+
+/// `surface.present` do processo atual.
+pub(crate) fn gfx_present(
+    id: u32,
+    pixels: Vec<u8>,
+    damage: &[(u32, u32, u32, u32)],
+) -> Result<(), String> {
+    let owner = sched::current();
+    with_current(|p| {
+        require(p, Capability::Gfx)?;
+        p.surfaces.present(id, pixels, damage)?;
+        if let Some(f) = p.surfaces.frame(id) {
+            crate::gui::present(owner, id, &f.pixels);
+        }
+        Ok(())
+    })
+    .unwrap_or_else(|| Err("sem processo".into()))
+}
+
+pub(crate) fn gfx_destroy(id: u32) {
+    let owner = sched::current();
+    with_current(|p| {
+        if require(p, Capability::Gfx).is_ok() {
+            p.surfaces.destroy(id);
+            crate::gui::destroy(owner, id);
+        }
+    });
+}
+
+/// `input.poll` do processo atual.
+pub(crate) fn input_poll() -> Result<Option<InputEvent>, String> {
+    with_current(|p| {
+        require(p, Capability::Input)?;
+        Ok(p.events.pop_front())
+    })
+    .unwrap_or_else(|| Err("sem processo".into()))
+}
+
+/// Entrega um evento a um processo (se ele tiver a capability `input`).
+pub fn push_event(id: TaskId, ev: InputEvent) -> bool {
+    without_interrupts(|| {
+        let mut procs = PROCS.lock();
+        match procs.get_mut(id).and_then(Option::as_mut) {
+            Some(p) if p.caps.contains(&Capability::Input) && p.events.len() < MAX_EVENTS => {
+                p.events.push_back(ev);
+                true
+            }
+            _ => false,
+        }
+    })
 }
 
 /// Mapeia mais `bytes` (em páginas) no fim do heap do processo atual, no

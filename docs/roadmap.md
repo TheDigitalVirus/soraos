@@ -8,7 +8,7 @@ Este arquivo é o resumo operacional. Status atual em `STATUS.md`.
 |---|---|---|
 | A0 | `sora:app` + SDK + `hello` + conformance | ✅ |
 | A1a | `surface` + `input` (ABI 0.2.0), SDK, `gradient`, conformance A1 no Linux | implementada, verificação ⏳ |
-| A1b | `surface`/`input` no Core + compositor (`CONF a1`) | — |
+| A1b | `surface`/`input` no Core + compositor (`CONF a1`) | implementada |
 | A1c | WASI cli/clocks/random | — |
 | A2 | shell/editor/utilitários do MOROS em WASM | — |
 | A3 | `sora:storage` + apps de resgate (GPT/MBR, FAT32/ext4/NTFS RO) | — |
@@ -40,7 +40,7 @@ Este arquivo é o resumo operacional. Status atual em `STATUS.md`.
 | C5d-1 | ring 3: GDT de usuário, espaço por processo, syscalls `int 0x80`, isolamento de falhas | ✅ |
 | C5d-2 | carregador ELF + runtime WASM como processo de usuário | ✅ |
 | C5e | heap do kernel crescente + SMEP/SMAP | ✅ |
-| C6 | compositor sw (`CONF a1`) | — |
+| C6 | compositor sw (`CONF a1`) | implementada |
 | C7 | WebGPU sw | — |
 | C8 | spike Venus → serviço de GPU | — |
 | C9 | `sysimg` A/B assinado | — |

@@ -23,7 +23,10 @@ fn collect(dir: &Path, base: &Path, out: &mut Vec<(String, PathBuf)>) -> Result<
         if path.is_dir() {
             collect(&path, base, out)?;
         } else {
-            let rel = path.strip_prefix(base)?.to_string_lossy().replace('\\', "/");
+            let rel = path
+                .strip_prefix(base)?
+                .to_string_lossy()
+                .replace('\\', "/");
             out.push((format!("/{rel}"), path));
         }
     }
@@ -51,7 +54,10 @@ pub fn build(out: &Path, extra: Vec<(String, Vec<u8>)>) -> Result<usize> {
         entries.into_iter().map(|(p, d)| ((p, ()), d)).unzip();
 
     // Índice: precisa dos offsets, que dependem do tamanho do índice.
-    let index_len: u64 = files.iter().map(|(p, _)| 2 + p.len() as u64 + 8 + 8 + 32).sum();
+    let index_len: u64 = files
+        .iter()
+        .map(|(p, _)| 2 + p.len() as u64 + 8 + 8 + 32)
+        .sum();
     let index_off = SECTOR;
     let mut data_off = align(index_off + index_len);
 
@@ -158,7 +164,10 @@ mod tests {
         let img = std::fs::read(&out).unwrap();
 
         assert_eq!(&img[..8], MAGIC);
-        assert_eq!(u32::from_le_bytes(img[12..16].try_into().unwrap()) as usize, n);
+        assert_eq!(
+            u32::from_le_bytes(img[12..16].try_into().unwrap()) as usize,
+            n
+        );
         let (off, len) = (u64_at(&img, 16) as usize, u64_at(&img, 24) as usize);
         let index = &img[off..off + len];
         assert_eq!(Sha256::digest(index).as_slice(), &img[32..64]);
@@ -167,11 +176,16 @@ mod tests {
         let mut paths = Vec::new();
         for _ in 0..n {
             let plen = u16::from_le_bytes(index[at..at + 2].try_into().unwrap()) as usize;
-            let path = std::str::from_utf8(&index[at + 2..at + 2 + plen]).unwrap().to_string();
+            let path = std::str::from_utf8(&index[at + 2..at + 2 + plen])
+                .unwrap()
+                .to_string();
             at += 2 + plen;
             let (doff, dlen) = (u64_at(index, at) as usize, u64_at(index, at + 8) as usize);
             assert_eq!(doff % SECTOR as usize, 0, "dados alinhados a 512");
-            assert_eq!(Sha256::digest(&img[doff..doff + dlen]).as_slice(), &index[at + 16..at + 48]);
+            assert_eq!(
+                Sha256::digest(&img[doff..doff + dlen]).as_slice(),
+                &index[at + 16..at + 48]
+            );
             at += 48;
             paths.push(path);
         }
@@ -185,7 +199,11 @@ mod tests {
         let out = std::env::temp_dir().join("soraos-data-test.img");
         assert!(data(&out, true).unwrap());
         assert!(!data(&out, false).unwrap(), "não recria disco existente");
-        let file = std::fs::OpenOptions::new().read(true).write(true).open(&out).unwrap();
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&out)
+            .unwrap();
         let mut fs = sora_fat32::Fat32::mount(FileDisk(file, DATA_SIZE / SECTOR)).unwrap();
         assert_eq!(fs.label(), DATA_LABEL);
         fs.write_file("/x.txt", b"ok").unwrap();

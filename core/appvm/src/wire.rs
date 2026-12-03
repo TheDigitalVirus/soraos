@@ -231,7 +231,10 @@ mod tests {
     #[test]
     fn input_roundtrip() {
         let buf = encode_input("name = \"x\"", 42, b"\0asm");
-        assert_eq!(decode_input(&buf), Some(("name = \"x\"", 42, &b"\0asm"[..])));
+        assert_eq!(
+            decode_input(&buf),
+            Some(("name = \"x\"", 42, &b"\0asm"[..]))
+        );
         assert_eq!(decode_input(&buf[..buf.len() - 1]), None);
     }
 
@@ -262,7 +265,12 @@ mod tests {
             LoadError::Invalid("x".into()),
             LoadError::MissingExport("run"),
         ] {
-            let o = Outcome { result: Err(err), started: 1, finished: 2, ring: 3 };
+            let o = Outcome {
+                result: Err(err),
+                started: 1,
+                finished: 2,
+                ring: 3,
+            };
             assert_eq!(decode_outcome(&encode_outcome(&o)), Some(o));
         }
     }

@@ -54,7 +54,8 @@ pub fn build(name: &str) -> Result<PathBuf> {
 pub fn componentize(mut module: Vec<u8>) -> Result<Vec<u8>> {
     let mut resolve = Resolve::default();
     let (pkg, _) = resolve.push_dir(root().join("wit/sora-app"))?;
-    let world = resolve.select_world(&[pkg], Some("app"))?;
+    // `gui-app` inclui `app`: serve para os componentes A0 e A1.
+    let world = resolve.select_world(&[pkg], Some("gui-app"))?;
     embed_component_metadata(&mut module, &resolve, world, StringEncoding::UTF8, false)?;
     ComponentEncoder::default()
         .module(&module)?
@@ -85,12 +86,25 @@ pub fn runtime_elf() -> Result<(String, Vec<u8>)> {
 
 /// Componentes da conformance A0 (WAT → componente), para a `sysimg` do Core.
 pub fn conformance_a0() -> Result<Vec<(String, Vec<u8>)>> {
-    ["hello", "error", "spin"]
+    conformance("a0", &["hello", "error", "spin"])
+}
+
+/// Componentes da conformance A1 (gráficos e entrada) para a sysimg.
+pub fn conformance_a1() -> Result<Vec<(String, Vec<u8>)>> {
+    conformance("a1", &["draw", "badpresent", "input"])
+}
+
+fn conformance(suite: &str, names: &[&str]) -> Result<Vec<(String, Vec<u8>)>> {
+    names
         .iter()
         .map(|name| {
-            let wat = root().join(format!("conformance/a0/{name}.wat"));
-            let module = wat::parse_file(&wat).with_context(|| format!("lendo {}", wat.display()))?;
-            Ok((format!("/conformance/a0/{name}.wasm"), componentize(module)?))
+            let wat = root().join(format!("conformance/{suite}/{name}.wat"));
+            let module =
+                wat::parse_file(&wat).with_context(|| format!("lendo {}", wat.display()))?;
+            Ok((
+                format!("/conformance/{suite}/{name}.wasm"),
+                componentize(module)?,
+            ))
         })
         .collect()
 }
@@ -100,7 +114,10 @@ pub fn sysimg_files(name: &str) -> Result<Vec<(String, Vec<u8>)>> {
     let dir = build(name)?;
     let mut out = Vec::new();
     for file in ["app.toml".to_string(), format!("{name}.wasm")] {
-        out.push((format!("/apps/{name}/{file}"), std::fs::read(dir.join(&file))?));
+        out.push((
+            format!("/apps/{name}/{file}"),
+            std::fs::read(dir.join(&file))?,
+        ));
     }
     Ok(out)
 }

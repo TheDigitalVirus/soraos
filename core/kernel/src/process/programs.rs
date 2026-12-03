@@ -36,6 +36,20 @@ pub fn fault_privileged() -> Vec<u8> {
     vec![0xFA, 0x0F, 0x0B] // cli; ud2
 }
 
+/// Chama `input_poll` (sem a capability `input`) e sai com o retorno: o
+/// kernel deve recusar (código -1) mesmo sem runtime no meio.
+pub fn input_poll_denied() -> Vec<u8> {
+    vec![
+        0xB8, 0x0C, 0x00, 0x00, 0x00, // mov eax, 12 (input_poll)
+        0x31, 0xFF, //                   xor edi, edi
+        0xCD, 0x80, //                   int 0x80
+        0x48, 0x89, 0xC7, //             mov rdi, rax
+        0x31, 0xC0, //                   xor eax, eax (exit)
+        0xCD, 0x80, //                   int 0x80
+        0xEB, 0xFE, //                   jmp $
+    ]
+}
+
 /// Laço infinito sem syscalls: só sai por preempção.
 pub fn spin() -> Vec<u8> {
     vec![0xEB, 0xFE] // jmp $

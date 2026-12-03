@@ -5,9 +5,9 @@
 ## Fase atual
 | Trilha | Fase | Situação |
 |---|---|---|
-| A — ABI/apps | A0 ✅, **A1a implementada** (ABI 0.2.0) | próximo: verificar A1a → **A1b** (gráficos no Core) |
+| A — ABI/apps | A0 ✅, A1a ✅, **A1b implementada** | próximo: verificar A1b → **A2** (WASI) ou A3 |
 | L — Linux Edition | L0 ✅ | próximo: **L1** (compositor Smithay + Vulkan) |
-| C — Core | C0–C5e ✅ | próximo: **C6** (compositor) junto com a A1b |
+| C — Core | C0–C5e ✅, **C6 implementada** | próximo: verificar C6 (54 gates) |
 
 ## Verificado
 | O quê | Onde | Resultado |
@@ -23,7 +23,10 @@
 | `cargo xtask test` — C0–C5d-2 (45 gates) | máquina do usuário | ✅ |
 | `cargo xtask test` — C0–C5e (48 gates) | máquina do usuário | ✅ |
 | Conformance A1 no `sorad` (5) + testes do host (29) | nuvem | ✅ |
-| `cargo xtask test` + `run-app gradient` com ABI 0.2.0 | máquina do usuário | ⏳ pendente |
+| `cargo xtask test` + `run-app gradient` com ABI 0.2.0 (A1a) | máquina do usuário | ✅ |
+| Conformance A1 no `appvm` headless (5) + host (todos) | nuvem | ✅ |
+| Kernel e `appvm-user` C6: clippy | nuvem | ✅ |
+| `cargo xtask test` — C0–C6 (54 gates) | máquina do usuário | ⏳ pendente |
 
 ## Gates do Core (`core/gates.txt`)
 | Gate | Fase | Status |
@@ -43,12 +46,15 @@
 | `USER ring3`, `USER fault`, `USER preempt`, `USER cleanup` | C5d-1 | ✅ |
 | `APP ring3` (e `APP task`/`APP concurrent` agora em ring 3) | C5d-2 | ✅ |
 | `MM heap grow`, `CPU smep smap`, `CPU user isolation` | C5e | ✅ |
+| `INPUT translate`, `SYS cap check`, `CONF a1`, `GUI compositor`, `GUI gradient`, `INPUT inputd` | C6 | ⏳ |
 
 ## Próximos passos
 1. Fundação do Core: C5b ✅ → C5c ✅ → C5d-1 ✅ → C5d-2 ✅.
    C5e (heap crescente + SMEP/SMAP) implementada. Ainda na fila da fundação
    (opcional antes da A1): SMP, syscalls com interrupções ligadas.
-2. Depois: **A1** (`sora:gfx`, `sora:input`, WASI) e **L1** (compositor).
+2. A1 (gráficos/entrada) nas duas edições: A1a ✅, A1b/C6 implementada.
+3. Depois: **A2** (WASI preview 2 básico), **L1** (compositor Linux) ou
+   ponteiro/mouse e foco por clique no Core.
 
 ## Problemas conhecidos / dívidas
 - virtio: INTx compartilhado (sem MSI-X); bounce buffer em todo I/O (uma cópia extra);
@@ -57,12 +63,15 @@
 - `BLK` é um `Mutex<Vec<_>>`: um I/O longo segura o lock (ok com preempção, mas serializa).
 - Escalonador: sem prioridades; quantum = 1 tick (10 ms); só 1 CPU.
 - Heap: cresce mas nunca devolve páginas ao sistema.
-- Teclado: só fila de scancodes; virtio-input só inicializado (eventos com `sora:input`).
+- Entrada: só teclado (sem mouse/ponteiro ainda); virtio-input por polling no `inputd` (1 tick);
+  mapa HID parcial (letras, dígitos, Enter/Esc/Backspace/Tab/espaço, setas); foco = janela mais nova.
+- Compositor: no kernel, desenho pixel a pixel (lento em telas grandes), sem damage parcial,
+  `present` copia 2× (usuário→kernel, kernel→janela); some com o console da tela ao ativar.
 - PS/2 ausente em hardware real faz o gate `KBD ps2` falhar (ok no QEMU).
 - Calibração depende do PIT; máquinas sem PIT precisarão de HPET/TSC.
 - `sysimg` ainda sem assinatura (C9).
 - FAT32: só nomes 8.3, sem cache, API de arquivo inteiro; `DATA` serializa todo acesso a `/data`.
 - `appvm`: só mundos planos (ADR-008). Apps rodam em ring 3 (C5d-2); a
-  conformance da C4 continua em ring 0 por teste.
+  conformance A0 da C4 continua em ring 0 por teste (a A1 roda em ring 3).
 - Processos: syscalls com IF desligado; `input_read` copia a entrada inteira; entradas P4 do kernel criadas
   depois de um processo não aparecem nele; SMEP/SMAP dependem da CPU (no QEMU, `-cpu qemu64,+smep,+smap`).

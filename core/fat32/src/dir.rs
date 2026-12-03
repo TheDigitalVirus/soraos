@@ -161,7 +161,9 @@ impl<D: BlockDevice> Fat32<D> {
                 return self.write_slot((c, i), &e.encode());
             }
         }
-        let last = *chain.last().ok_or(Error::Corrupt("diretório sem clusters"))?;
+        let last = *chain
+            .last()
+            .ok_or(Error::Corrupt("diretório sem clusters"))?;
         let c = self.alloc_cluster()?;
         self.zero_cluster(c)?;
         self.fat_set(last, c)?;

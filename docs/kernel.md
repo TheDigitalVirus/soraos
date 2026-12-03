@@ -128,6 +128,9 @@ a metade baixa. Novas regiões fixas do kernel vão na metade baixa.
 - Entrada/saída de dados: `spawn_image(nome, imagem, Some(entrada))`; o processo
   lê com `input_len`/`input_read` e devolve com `result`; `wait` entrega a saída.
 - Syscalls (C5d-2): 4 `ticks`, 5 `mem_grow`, 6 `input_len`, 7 `input_read`, 8 `result`.
+- Syscalls (C6): 9 `gfx_create`, 10 `gfx_present` (usa `r10`/`r8`), 11 `gfx_destroy`,
+  12 `input_poll` (registro de 20 bytes), 13 `last_error`. Exigem `gfx`/`input` no manifesto
+  (conferido pelo kernel); em erro devolvem -1 e a mensagem fica em `last_error`.
 
 ### Runtime de apps em ring 3 (C5d-2)
 `core/appvm-user` (binário `appvm`, `no_std`, ELF PIE de `x86_64-unknown-none`)
@@ -161,4 +164,4 @@ interrompida pode estar com o lock do heap/`MAPPER`/`FRAMES`).
 - Work queue: `workqueue::push(fn(u64), arg)` (seguro em IRQ) → `kworker`.
 
 ## Próximas fases
-- **C6:** compositor por software servindo `sora:gfx` (depende da A1).
+- **C6 (implementada):** syscalls 9–13 (gráficos, entrada, `last_error`), compositor `gui.rs`, `input.rs` + tarefa `inputd`. Detalhes em `gui.md`.

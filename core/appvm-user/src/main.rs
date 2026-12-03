@@ -11,6 +11,7 @@
 extern crate alloc;
 
 mod heap;
+mod platform;
 mod sys;
 
 use alloc::vec;
@@ -33,7 +34,7 @@ fn main() -> ! {
 
     let result = match wire::decode_input(&input) {
         Some((toml, fuel, wasm)) => match Manifest::parse(toml) {
-            Ok(manifest) => sora_appvm::run(&manifest, wasm, fuel),
+            Ok(manifest) => sora_appvm::run_with(&manifest, wasm, fuel, platform::Syscalls).0,
             Err(_) => Err(LoadError::Invalid("manifesto inválido".into())),
         },
         None => Err(LoadError::Invalid("entrada do kernel malformada".into())),

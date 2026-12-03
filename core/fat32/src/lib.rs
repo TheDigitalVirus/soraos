@@ -26,8 +26,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 pub use dir::DirEntry;
-pub use format::format;
 use dir::RawEntry;
+pub use format::format;
 
 pub const SECTOR: usize = 512;
 const EOC: u32 = 0x0FFF_FFF8; // >= isto: fim de cadeia
@@ -157,7 +157,8 @@ impl<D: BlockDevice> Fat32<D> {
     fn fat_get(&mut self, c: u32) -> Result<u32> {
         let off = c as u64 * 4;
         let mut s = [0u8; SECTOR];
-        self.dev.read(self.fat_start + off / SECTOR as u64, &mut s)?;
+        self.dev
+            .read(self.fat_start + off / SECTOR as u64, &mut s)?;
         Ok(u32_at(&s, (off % SECTOR as u64) as usize) & 0x0FFF_FFFF)
     }
 

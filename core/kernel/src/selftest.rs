@@ -787,3 +787,183 @@ pub fn c5e(prot: crate::arch::cpu::Protections) {
         }
     }
 }
+
+// --- C6 -----------------------------------------------------------------------
+
+pub fn c6() {
+    use sora_appvm::Status;
+    use sora_host_common::Manifest;
+    use sora_host_common::gfx::{EventKind, InputEvent};
+
+    use crate::fs::vfs;
+    use crate::input::{Set1, hid_from_evdev};
+    use crate::process::{self, Exit, programs};
+    use crate::{apps, gui, input};
+
+    // 1. Tradução de teclas: PS/2 set 1 (com prefixo E0) e evdev → HID.
+    let mut s = Set1::default();
+    let seq = [0x1E, 0x9E, 0xE0, 0x48, 0x39, 0x5B];
+    let got: Vec<_> = seq.iter().filter_map(|&b| s.feed(b)).collect();
+    let want = [
+        (EventKind::KeyDown, 0x04), // A
+        (EventKind::KeyUp, 0x04),
+        (EventKind::KeyDown, 0x52), // ↑
+        (EventKind::KeyDown, 0x2C), // espaço
+    ];
+    let evdev = [hid_from_evdev(30), hid_from_evdev(28), hid_from_evdev(106)];
+    if got == want && evdev == [Some(0x04), Some(0x28), Some(0x4F)] {
+        gate::pass("INPUT translate");
+    } else {
+        kprintln!("input: set1 {got:?} evdev {evdev:?}");
+        gate::fail("INPUT translate", "tradução de scancodes para HID errada");
+    }
+
+    // 2. Defesa em profundidade: o kernel recusa input sem a capability.
+    let denied = process::spawn("ring3-nocap", &programs::input_poll_denied())
+        .ok()
+        .and_then(|id| process::wait(id, 200));
+    match denied {
+        Some(process::Finished {
+            exit: Exit::Exited(-1),
+            ..
+        }) => gate::pass("SYS cap check"),
+        other => {
+            kprintln!("ring3-nocap: {other:?}");
+            gate::fail("SYS cap check", "kernel entregou input sem a capability");
+        }
+    }
+
+    // 3. Conformance A1 em ring 3, com o compositor de verdade por trás.
+    let manifest = |caps: &str| {
+        Manifest::parse(&alloc::format!(
+            "name = \"conf-a1\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [{caps}]"
+        ))
+        .expect("manifesto de teste válido")
+    };
+    let run = |file: &str, caps: &str, events: Vec<InputEvent>| {
+        let wasm = vfs::read(&alloc::format!("/sys/conformance/a1/{file}")).ok()?;
+        let job = apps::spawn_with_events(manifest(caps), wasm, 5_000_000, events).ok()?;
+        apps::wait(job, 1000)
+    };
+    let key42 = InputEvent {
+        kind: EventKind::KeyDown,
+        surface: 1,
+        code: 42,
+        x: 0,
+        y: 0,
+    };
+    let status = |f: &apps::Finished| f.result.as_ref().ok().map(|r| r.status.clone());
+    let first_log = |f: &apps::Finished| {
+        f.result
+            .as_ref()
+            .ok()
+            .and_then(|r| r.logs.first().map(|(_, m)| m.clone()))
+    };
+    let mut ok = true;
+    let mut check = |name: &str, passed: bool| {
+        kprintln!(
+            "conf a1: {name} → {}",
+            if passed { "ok" } else { "DIVERGIU" }
+        );
+        ok &= passed;
+    };
+
+    let draw = run("draw.wasm", "\"log\", \"gfx\"", Vec::new());
+    check(
+        "draw",
+        draw.as_ref().is_some_and(|f| {
+            status(f) == Some(Status::Ok)
+                && first_log(f).as_deref() == Some("desenhado")
+                && f.ring == 3
+                && f.frames.first().is_some_and(|fr| {
+                    fr.width == 2
+                        && fr.height == 2
+                        && fr.presents == 1
+                        && fr.pixels
+                            == [
+                                0, 0, 255, 255, 0, 255, 0, 255, 255, 0, 0, 255, 255, 255, 255, 255,
+                            ]
+                })
+        }),
+    );
+    let nogfx = run("draw.wasm", "\"log\"", Vec::new());
+    check(
+        "draw sem gfx",
+        nogfx
+            .as_ref()
+            .is_some_and(|f| status(f) == Some(Status::CapabilityDenied("gfx"))),
+    );
+    let bad = run("badpresent.wasm", "\"gfx\"", Vec::new());
+    check(
+        "badpresent",
+        bad.as_ref().is_some_and(|f| {
+            matches!(status(f), Some(Status::AppError(m)) if m.contains("present com 15 bytes"))
+        }),
+    );
+    let key = run("input.wasm", "\"log\", \"input\"", alloc::vec![key42]);
+    check(
+        "input",
+        key.as_ref().is_some_and(|f| {
+            status(f) == Some(Status::Ok) && first_log(f).as_deref() == Some("tecla 42")
+        }),
+    );
+    let empty = run("input.wasm", "\"log\", \"input\"", Vec::new());
+    check(
+        "input vazio",
+        empty
+            .as_ref()
+            .is_some_and(|f| status(f) == Some(Status::AppError("sem evento".into()))),
+    );
+    if ok {
+        gate::pass("CONF a1");
+    } else {
+        gate::fail(
+            "CONF a1",
+            "algum caso da conformance A1 divergiu da Linux Edition",
+        );
+    }
+
+    // 4. O compositor desenhou e o framebuffer confere com o que o app mandou.
+    let (created, presents, verified, mismatches) = gui::stats();
+    kprintln!(
+        "gui: {created} janela(s), {presents} present(s), {verified} conferido(s), {mismatches} divergência(s)"
+    );
+    if created >= 1 && verified >= 1 && mismatches == 0 {
+        gate::pass("GUI compositor");
+    } else {
+        gate::fail(
+            "GUI compositor",
+            "o framebuffer não mostra o quadro apresentado",
+        );
+    }
+
+    // 5. O app gráfico de verdade (Rust + sora-sdk), o mesmo `.wasm` da Linux Edition.
+    let gradient = apps::load("/sys/apps/gradient")
+        .and_then(|(m, w)| apps::spawn(m, w, 500_000_000))
+        .ok()
+        .and_then(|job| apps::wait(job, 3000));
+    let good = gradient.as_ref().is_some_and(|f| {
+        status(f) == Some(Status::Ok)
+            && f.frames
+                .first()
+                .is_some_and(|fr| fr.width == 320 && fr.height == 200 && fr.presents == 8)
+    });
+    if good {
+        gate::pass("GUI gradient");
+    } else {
+        kprintln!(
+            "gradient: {:?}",
+            gradient.map(|f| (status(&f), f.frames.len()))
+        );
+        gate::fail(
+            "GUI gradient",
+            "o app gradient não apresentou 8 quadros 320x200",
+        );
+    }
+
+    // 6. Daqui em diante, o teclado vai para a janela em foco.
+    match input::init() {
+        Ok(()) => gate::pass("INPUT inputd"),
+        Err(e) => gate::fail("INPUT inputd", e),
+    }
+}

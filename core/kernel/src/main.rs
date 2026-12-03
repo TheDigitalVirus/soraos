@@ -14,6 +14,8 @@ mod arch;
 mod drivers;
 mod fs;
 mod gate;
+mod gui;
+mod input;
 mod mm;
 mod net;
 mod process;
@@ -177,7 +179,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // --- Fundação: heap crescente e proteções da CPU ---------------------------
     selftest::c5e(prot);
 
-    kprintln!("SORAOS Core pronto (fase C5e).");
+    // --- Gráficos e entrada (compositor + inputd) -----------------------------
+    selftest::c6();
+
+    kprintln!("SORAOS Core pronto (fase C6).");
     gate::done();
 }
 

@@ -10,6 +10,7 @@ extern crate alloc;
 #[cfg(any(test, feature = "std"))]
 extern crate std;
 
+pub mod gfx;
 pub mod manifest;
 
 pub use manifest::{Capability, Manifest, ManifestError};
@@ -39,7 +40,10 @@ mod tests {
     fn abi_compat() {
         assert!(abi_compatible("0.2.0"));
         assert!(abi_compatible("0.2.7"));
-        assert!(!abi_compatible("0.1.0"), "0.1 → 0.2 quebrou a ABI (ADR-009)");
+        assert!(
+            !abi_compatible("0.1.0"),
+            "0.1 → 0.2 quebrou a ABI (ADR-009)"
+        );
         assert!(!abi_compatible("0.3.0"));
         assert!(!abi_compatible("lixo"));
     }

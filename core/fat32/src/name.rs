@@ -5,9 +5,7 @@ use alloc::string::String;
 use crate::{Error, Result};
 
 fn valid_char(c: u8) -> bool {
-    c.is_ascii_uppercase()
-        || c.is_ascii_digit()
-        || b"!#$%&'()-@^_`{}~".contains(&c)
+    c.is_ascii_uppercase() || c.is_ascii_digit() || b"!#$%&'()-@^_`{}~".contains(&c)
 }
 
 /// `"Motd.txt"` → `b"MOTD    TXT"`. Rejeita nomes que não cabem em 8.3.

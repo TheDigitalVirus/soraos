@@ -1,9 +1,16 @@
-//! Superfícies headless do `sorad` (A1a).
+//! Regras de `sora:app/surface` compartilhadas pelas duas edições (A1).
 //!
-//! Mesmas regras que todo host de `sora:app/surface` precisa seguir (o Core
-//! implementa as mesmas validações): até `MAX_SURFACES`, dimensões 1..=8192,
-//! `present` exige exatamente `width * height * 4` bytes e regiões de dano
-//! dentro da superfície.
+//! `Surfaces` valida e guarda o último quadro de cada superfície: até
+//! `MAX_SURFACES` vivas, dimensões 1..=8192, `present` exige exatamente
+//! `width * height * 4` bytes e regiões de dano dentro da superfície. As
+//! mensagens de erro são as mesmas nas duas edições (a conformance compara).
+//!
+//! Também define [`InputEvent`], a forma neutra dos eventos de `sora:app/input`.
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
 
 /// Limites da ABI (iguais nas duas edições; ver `docs/gui.md`).
 pub const MAX_SURFACES: usize = 16;
@@ -87,6 +94,12 @@ impl Surfaces {
         Ok(())
     }
 
+    /// Quadro atual de uma superfície viva.
+    pub fn frame(&self, id: u32) -> Option<&Frame> {
+        let f = self.all.get((id as usize).checked_sub(1)?)?;
+        (!f.destroyed).then_some(f)
+    }
+
     pub fn destroy(&mut self, id: u32) {
         if let Some(f) = self.live(id) {
             f.destroyed = true;
@@ -107,6 +120,43 @@ impl Frame {
         }
         out
     }
+}
+
+/// Tipo de evento (mesma ordem do enum `event-kind` do WIT).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum EventKind {
+    KeyDown = 0,
+    KeyUp = 1,
+    PointerMove = 2,
+    PointerDown = 3,
+    PointerUp = 4,
+    Close = 5,
+}
+
+impl EventKind {
+    pub fn from_u8(v: u8) -> Option<Self> {
+        Some(match v {
+            0 => Self::KeyDown,
+            1 => Self::KeyUp,
+            2 => Self::PointerMove,
+            3 => Self::PointerDown,
+            4 => Self::PointerUp,
+            5 => Self::Close,
+            _ => return None,
+        })
+    }
+}
+
+/// Evento de entrada, independente de edição.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputEvent {
+    pub kind: EventKind,
+    pub surface: u32,
+    /// Tecla (uso HID) ou botão.
+    pub code: u32,
+    pub x: i32,
+    pub y: i32,
 }
 
 #[cfg(test)]
@@ -131,6 +181,11 @@ mod tests {
         let mut s = Surfaces::default();
         let id = s.create("t".into(), 2, 1).unwrap();
         assert!(s.present(id, vec![0; 7], &[]).is_err(), "tamanho errado");
+        assert!(
+            s.present(id, vec![0; 7], &[])
+                .unwrap_err()
+                .contains("present com 7 bytes")
+        );
         assert!(
             s.present(id, vec![0; 8], &[(1, 0, 2, 1)]).is_err(),
             "dano fora"

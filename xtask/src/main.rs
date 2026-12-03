@@ -66,8 +66,17 @@ fn run(args: &[String]) -> Result<()> {
         "run-app" => apps::run(required(arg1, "nome do app")?, &args[2..]),
         "test" => {
             cargo(&[
-                "test", "-p", "sora-host-common", "-p", "sorad", "-p", "xtask", "-p", "sora-fat32",
-                "-p", "sora-appvm",
+                "test",
+                "-p",
+                "sora-host-common",
+                "-p",
+                "sorad",
+                "-p",
+                "xtask",
+                "-p",
+                "sora-fat32",
+                "-p",
+                "sora-appvm",
             ])?;
             core::gates(core::Firmware::Uefi)?;
             core::gates(core::Firmware::Bios)

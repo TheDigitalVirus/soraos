@@ -8,8 +8,6 @@
 //! quadros apresentados são devolvidos em [`RunOutcome::frames`] (e podem ser
 //! gravados como PPM pela CLI). O compositor real vem na L1.
 
-mod gfx;
-
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
@@ -18,7 +16,8 @@ use sora_host_common::{ABI_VERSION, Capability, Manifest};
 use wasmtime::component::{Component, HasSelf, Linker};
 use wasmtime::{Config, Engine, Store};
 
-pub use gfx::Frame;
+use sora_host_common::gfx;
+pub use sora_host_common::gfx::Frame;
 
 wasmtime::component::bindgen!({
     path: "../../wit/sora-app",
