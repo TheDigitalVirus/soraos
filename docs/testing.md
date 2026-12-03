@@ -1,0 +1,29 @@
+# Testes
+
+## Gates (Core)
+O kernel imprime na serial `GATE <nome> ok` / `GATE <nome> FAIL: <motivo>` e,
+ao fim, `GATES DONE`; depois sai do QEMU via `isa-debug-exit` (33 = sucesso).
+`cargo xtask gates [uefi|bios|all]`:
+- builda kernel + imagens, sobe o QEMU sem janela (`-m 512M`);
+- compara com `core/gates.txt`; falha se faltar gate, houver `FAIL`, não houver
+  `GATES DONE` em 60 s, ou o código de saída não for 33.
+
+Adicionar gate: chamar `gate::pass/fail` no kernel + linha em `core/gates.txt`
++ linha em `docs/STATUS.md`.
+
+## Conformance (ABI)
+`conformance/<marco>/` contém apps de teste (hoje em WAT, canonical ABI à mão)
+que **toda edição** precisa executar igual.
+- Linux Edition: `linux/sorad/tests/conformance_a0.rs` (`cargo test -p sorad`).
+- Core: gate `CONF a0` quando o wasmi existir (C4).
+
+| Marco | Casos |
+|---|---|
+| A0 | hello (log + get-info), hello sem capability (trap), error (`err("boom")`), spin (fuel) |
+
+## Unitários
+`cargo test -p sora-host-common` (manifesto, compatibilidade de ABI).
+
+## CI
+`.github/workflows/ci.yml`: fmt, clippy (`-D warnings`), testes, `run-app hello`,
+`gates all`.

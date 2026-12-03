@@ -1,0 +1,41 @@
+# Roadmap
+
+Plano completo (com justificativas) no Project do claude.ai: `SORAOS_plano.md`.
+Este arquivo é o resumo operacional. Status atual em `STATUS.md`.
+
+## Trilha A — ABI e apps
+| Marco | Entrega | Status |
+|---|---|---|
+| A0 | `sora:app` + SDK + `hello` + conformance | ✅ |
+| A1 | `sora:gfx`, `sora:input`, WASI cli/clocks/random | — |
+| A2 | shell/editor/utilitários do MOROS em WASM | — |
+| A3 | `sora:storage` + apps de resgate (GPT/MBR, FAT32/ext4/NTFS RO) | — |
+| A4 | `sora:ipc` + desktop shell em WASM | — |
+| A5 | `wasi:webgpu` (subset) + demo 3D | — |
+
+## Trilha L — Linux Edition
+| Fase | Entrega | Status |
+|---|---|---|
+| L0 | `sorad` (wasmtime) | ✅ |
+| L1 | compositor Smithay + Vulkan | — |
+| L2 | imagem própria RO | — |
+| L3 | A/B assinado + dm-verity | — |
+| L4 | WebGPU sobre Vulkan, hardware real | — |
+| L5 | Flatpak/contêiner (opcional) | — |
+
+## Trilha C — Core
+| Fase | Entrega | Status |
+|---|---|---|
+| C0 | boot UEFI/BIOS, serial, gates, CI | ✅ |
+| C1 | GDT/IDT, frames, paginação, heap, ACPI, APIC, PS/2, console fb | implementada, gates ⏳ |
+| C2 | timer calibrado, tarefas, preempção, work queue | — |
+| C3 | PCI, virtio, `sysimg` RO + FAT32 RW | — |
+| C4 | wasmi + host da ABI (`CONF a0`) | — |
+| C5 | rede: virtio-net + smoltcp | — |
+| C6 | compositor sw (`CONF a1`) | — |
+| C7 | WebGPU sw | — |
+| C8 | spike Venus → serviço de GPU | — |
+| C9 | `sysimg` A/B assinado | — |
+| C10 | SMP, W^X, fuzzing, WASM em Ring 3, NVMe/AHCI/xHCI | — |
+
+Ordem sugerida: C2 → (A1 + L1) → C3 → C4 (prova da tese: mesmo `hello` no Core).

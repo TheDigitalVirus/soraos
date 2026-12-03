@@ -56,8 +56,8 @@ Saída esperada do `run-app hello`:
 
 ## Estado
 
-Marcos concluídos: **A0** (ABI `sora:app`, SDK, conformance), **L0** (`sorad`),
-**C0** (boot UEFI/BIOS + gates). Plano completo no Project: `SORAOS_plano.md`.
+Ver `docs/STATUS.md` (fase atual, gates, próximos passos) e `CHANGELOG.md`.
+Para agentes/colaboradores: `AGENTS.md`.
 
 ## Regras
 

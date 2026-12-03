@@ -1,0 +1,20 @@
+# Linux Edition
+
+## `linux/sorad` (L0 ✅)
+Runtime de apps sobre Linux (funciona em qualquer distro, modo desenvolvimento).
+- wasmtime 51 com component model, `consume_fuel` (padrão 1e9).
+- `bindgen!` sobre `wit/sora-app`, imports `trappable` (capability negada = trap).
+- `Runtime::run_bytes(manifest, wasm)` / `run_path(dir|wasm)`.
+- CLI: `sorad run <dir-do-app | arquivo.wasm> [--fuel N]`.
+  Códigos de saída: 0 ok, 1 app retornou erro, 2 uso, 3 erro de host/trap.
+- wasmtime usa seu próprio tipo de erro: feature `anyhow` habilitada e
+  conversão explícita (`map_err(anyhow::Error::from)`) antes de `.context()`.
+
+## Próximas fases
+| Fase | Entrega |
+|---|---|
+| L1 | compositor Rust (Smithay) com Vulkan, servindo `sora:gfx`/`sora:input` |
+| L2 | imagem própria: kernel Linux + initramfs + rootfs RO, boot direto no `sorad` |
+| L3 | atualizações A/B assinadas (ed25519) + dm-verity |
+| L4 | `wasi:webgpu` via wgpu/Vulkan; testes em hardware real |
+| L5 | (opcional) Flatpak/contêiner para apps Linux, fora da plataforma oficial |

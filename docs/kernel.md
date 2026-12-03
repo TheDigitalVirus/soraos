@@ -1,0 +1,61 @@
+# Kernel do SORAOS Core
+
+`core/kernel/` — Rust `no_std`, alvo `x86_64-unknown-none`, boot por
+`bootloader 0.11.17` (UEFI e BIOS). Feature nightly usada: `abi_x86_interrupt`.
+
+## Ordem de inicialização (`main.rs`)
+1. Serial COM1 → gates `BOOT entry`, `SERIAL hello`
+2. Console no framebuffer → `FB console`
+3. GDT + TSS (IST p/ #DF) → `GDT load`
+4. IDT + `int3` → `INT breakpoint`
+5. `mm::init`: frames (bitmap) → paginação → heap → `BOOT phys-offset`,
+   `BOOT memory-map`, `MM frames`, `MM heap`
+6. ACPI MADT → `ACPI madt`
+7. APIC (8259 off, LAPIC on, timer) → `APIC init`
+8. PS/2 + rota IRQ 1 no IOAPIC → `KBD ps2`
+9. `sti` + espera 5 ticks → `APIC timer`
+10. `gate::done()` → sai do QEMU (código 33 = sucesso)
+
+## Módulos
+| Módulo | Responsabilidade |
+|---|---|
+| `serial` | COM1, `kprint!`/`kprintln!` (serial + fb), lock com IRQs off |
+| `gate` | marcadores de teste |
+| `qemu` | `isa-debug-exit` |
+| `arch::gdt` | GDT, TSS, IST |
+| `arch::idt` | exceções e handlers de IRQ |
+| `arch::acpi` | RSDP/RSDT/XSDT/MADT (parser próprio) |
+| `arch::apic` | 8259 off, LAPIC (timer, EOI), IOAPIC (rotas) |
+| `arch::port` | `inb`/`outb`/`io_wait` |
+| `mm::frame` | alocador de frames por bitmap (`FRAMES`, `GlobalFrames`) |
+| `mm::paging` | `OffsetPageTable` (`MAPPER`), `map_new`, `map_mmio` |
+| `mm::heap` | `#[global_allocator]` |
+| `drivers::*` | ver `drivers.md` |
+
+## Memória virtual
+| Região | Endereço |
+|---|---|
+| Identidade (bootloader, contexto de boot) | < 4 GiB |
+| Heap do kernel (16 MiB) | `0x0000_4444_0000_0000` |
+| MMIO (sem cache, bump) | `0x0000_5555_0000_0000` |
+| Kernel, pilha, memória física, framebuffer | metade alta (dinâmico, bootloader) |
+
+`dynamic_range_start = 0xFFFF_8000_0000_0000` garante que o bootloader não use
+a metade baixa. Novas regiões fixas do kernel vão na metade baixa.
+
+## Interrupções
+| Vetor | Origem |
+|---|---|
+| 0–31 | exceções (#DF usa IST 0) |
+| 32 | timer LAPIC (periódico, não calibrado) |
+| 33 | teclado PS/2 (IRQ ISA 1 → GSI via override → IOAPIC) |
+| 0xFF | espúria do LAPIC |
+
+## Locks (ordem para evitar deadlock)
+`MMIO` → `MAPPER` → `FRAMES` → heap. `PORT` (serial) e `CONSOLE` (fb) só com
+interrupções desligadas; `CONSOLE` usa `try_lock`.
+
+## Próximas fases
+- **C2:** calibração do timer, tarefas de kernel, preempção, work queue.
+- **C3:** PCI, virtio (blk/net/input/gpu 2D), `sysimg` RO + FAT32 RW.
+- **C4:** wasmi + host `sora:app` (via `host-common`) → gate `CONF a0`.

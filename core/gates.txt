@@ -1,6 +1,20 @@
 # Gates que o boot padrão do SORAOS Core precisa emitir.
-# Uma linha por gate. Verificado por `cargo xtask gates [uefi|bios]`.
+# Uma linha por gate. Verificado por `cargo xtask gates [uefi|bios|all]`.
+# Ao adicionar um gate, registre também em docs/testing.md e docs/STATUS.md.
+
+# C0 — boot
 BOOT entry
 SERIAL hello
-BOOT memory-map
 BOOT phys-offset
+BOOT memory-map
+
+# C1 — núcleo
+FB console
+GDT load
+INT breakpoint
+MM frames
+MM heap
+ACPI madt
+APIC init
+KBD ps2
+APIC timer

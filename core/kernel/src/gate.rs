@@ -5,12 +5,14 @@
 //!   GATE <nome> FAIL: <motivo>
 //!   GATES DONE
 //!
-//! A lista esperada fica em `core/gates.txt`.
+//! A lista esperada fica em `core/gates.txt`. Ver `docs/testing.md`.
+
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::kprintln;
 use crate::qemu::{self, ExitCode};
 
-static mut FAILED: bool = false;
+static FAILED: AtomicBool = AtomicBool::new(false);
 
 pub fn pass(name: &str) {
     kprintln!("GATE {name} ok");
@@ -18,15 +20,13 @@ pub fn pass(name: &str) {
 
 pub fn fail(name: &str, reason: &str) {
     kprintln!("GATE {name} FAIL: {reason}");
-    // SAFETY: monoprocessador, sem interrupções (fase C0).
-    unsafe { FAILED = true };
+    FAILED.store(true, Ordering::SeqCst);
 }
 
 /// Encerra o boot de verificação e sai do QEMU com o código apropriado.
 pub fn done() -> ! {
     kprintln!("GATES DONE");
-    // SAFETY: idem acima.
-    let failed = unsafe { FAILED };
+    let failed = FAILED.load(Ordering::SeqCst);
     qemu::exit(if failed {
         ExitCode::Failed
     } else {
