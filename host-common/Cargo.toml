@@ -1,0 +1,12 @@
+[package]
+name = "sora-host-common"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lógica de host do SORAOS independente de kernel (manifesto, capabilities). no_std + alloc."
+
+[features]
+default = []
+std = []
+
+[dependencies]

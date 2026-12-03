@@ -1,0 +1,239 @@
+//! Build, imagens e QEMU do SORAOS Core.
+
+use std::collections::BTreeSet;
+use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail};
+
+use crate::{root, status};
+
+const KERNEL_TARGET: &str = "x86_64-unknown-none";
+const GATE_TIMEOUT: Duration = Duration::from_secs(60);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Firmware {
+    Uefi,
+    Bios,
+}
+
+impl Firmware {
+    pub fn parse(s: &str) -> Result<Self> {
+        match s.to_ascii_lowercase().as_str() {
+            "uefi" => Ok(Self::Uefi),
+            "bios" => Ok(Self::Bios),
+            other => bail!("firmware desconhecido: {other} (use uefi ou bios)"),
+        }
+    }
+}
+
+pub struct Images {
+    pub uefi: PathBuf,
+    pub bios: PathBuf,
+}
+
+fn out_dir() -> PathBuf {
+    root().join("target/soraos")
+}
+
+/// Compila o kernel e retorna o caminho do ELF.
+pub fn build_kernel() -> Result<PathBuf> {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let manifest = root().join("core/kernel/Cargo.toml");
+    let target_dir = root().join("target/kernel");
+    status(
+        Command::new(cargo)
+            .arg("build")
+            .arg("--release")
+            .arg("--manifest-path")
+            .arg(&manifest)
+            .arg("--target")
+            .arg(KERNEL_TARGET)
+            .arg("--target-dir")
+            .arg(&target_dir)
+            .current_dir(root()),
+    )?;
+    let elf = target_dir.join(KERNEL_TARGET).join("release/soraos-kernel");
+    if !elf.exists() {
+        bail!("kernel não encontrado em {}", elf.display());
+    }
+    Ok(elf)
+}
+
+/// Gera as imagens de disco UEFI e BIOS a partir do kernel.
+pub fn build_images() -> Result<Images> {
+    let kernel = build_kernel()?;
+    let out = out_dir();
+    std::fs::create_dir_all(&out)?;
+    let images = Images {
+        uefi: out.join("soraos-uefi.img"),
+        bios: out.join("soraos-bios.img"),
+    };
+    bootloader::UefiBoot::new(&kernel)
+        .create_disk_image(&images.uefi)
+        .context("criando imagem UEFI")?;
+    bootloader::BiosBoot::new(&kernel)
+        .create_disk_image(&images.bios)
+        .context("criando imagem BIOS")?;
+    eprintln!("xtask: imagens em {}", out.display());
+    Ok(images)
+}
+
+fn qemu_command(fw: Firmware, images: &Images, gui: bool) -> Result<Command> {
+    let mut cmd = Command::new("qemu-system-x86_64");
+    cmd.args(["-m", "512M", "-serial", "stdio", "-no-reboot"]);
+    cmd.args(["-device", "isa-debug-exit,iobase=0xf4,iosize=0x04"]);
+    if !gui {
+        cmd.args(["-display", "none"]);
+    }
+    match fw {
+        Firmware::Uefi => {
+            use ovmf_prebuilt::{Arch, FileType, Prebuilt, Source};
+            let ovmf = Prebuilt::fetch(Source::LATEST, root().join("target/ovmf"))
+                .map_err(|e| anyhow::anyhow!("baixando OVMF: {e:?}"))?;
+            cmd.arg("-drive")
+                .arg(format!("format=raw,file={}", images.uefi.display()));
+            cmd.arg("-drive").arg(format!(
+                "if=pflash,format=raw,unit=0,readonly=on,file={}",
+                ovmf.get_file(Arch::X64, FileType::Code).display()
+            ));
+            cmd.arg("-drive").arg(format!(
+                "if=pflash,format=raw,unit=1,snapshot=on,file={}",
+                ovmf.get_file(Arch::X64, FileType::Vars).display()
+            ));
+        }
+        Firmware::Bios => {
+            cmd.arg("-drive")
+                .arg(format!("format=raw,file={}", images.bios.display()));
+        }
+    }
+    Ok(cmd)
+}
+
+/// Executa interativamente.
+pub fn qemu(fw: Firmware, gui: bool) -> Result<()> {
+    let images = build_images()?;
+    let mut cmd = qemu_command(fw, &images, gui)?;
+    eprintln!("xtask: $ {cmd:?}");
+    let st = cmd
+        .status()
+        .context("iniciando qemu-system-x86_64 (está instalado?)")?;
+    // 33 = sucesso via isa-debug-exit
+    eprintln!("xtask: qemu terminou: {st}");
+    Ok(())
+}
+
+fn expected_gates() -> Result<BTreeSet<String>> {
+    let src = std::fs::read_to_string(root().join("core/gates.txt"))?;
+    Ok(src
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(String::from)
+        .collect())
+}
+
+/// Boot sem janela, lê a serial e confere os gates.
+pub fn gates(fw: Firmware) -> Result<()> {
+    let expected = expected_gates()?;
+    let images = build_images()?;
+    let mut cmd = qemu_command(fw, &images, false)?;
+    cmd.stdout(Stdio::piped()).stderr(Stdio::inherit());
+    eprintln!("xtask: gates {fw:?}: $ {cmd:?}");
+    let mut child = cmd
+        .spawn()
+        .context("iniciando qemu-system-x86_64 (está instalado?)")?;
+
+    let stdout = child.stdout.take().expect("stdout com pipe");
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+
+    let mut passed = BTreeSet::new();
+    let mut failed = Vec::new();
+    let mut done = false;
+    let deadline = Instant::now() + GATE_TIMEOUT;
+
+    while Instant::now() < deadline {
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(line) => {
+                let line = line.trim_end_matches('\r').to_string();
+                println!("  | {line}");
+                if line == "GATES DONE" {
+                    done = true;
+                    break;
+                }
+                if let Some(rest) = line.strip_prefix("GATE ") {
+                    if let Some(name) = rest.strip_suffix(" ok") {
+                        passed.insert(name.to_string());
+                    } else if let Some((name, reason)) = rest.split_once(" FAIL: ") {
+                        failed.push(format!("{name}: {reason}"));
+                    }
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if child.try_wait()?.is_some() {
+                    // QEMU saiu; drena o que restar
+                    while let Ok(line) = rx.try_recv() {
+                        println!("  | {line}");
+                    }
+                    break;
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+
+    // Espera o QEMU sair sozinho (isa-debug-exit); se não sair, mata.
+    let exit = wait_or_kill(&mut child, Duration::from_secs(5))?;
+
+    let missing: Vec<_> = expected.difference(&passed).cloned().collect();
+    println!(
+        "\n== gates {fw:?}: {}/{} ok",
+        passed.intersection(&expected).count(),
+        expected.len()
+    );
+    for f in &failed {
+        println!("   FAIL    {f}");
+    }
+    for m in &missing {
+        println!("   AUSENTE {m}");
+    }
+    if !done {
+        println!("   o kernel não emitiu 'GATES DONE' (timeout de {GATE_TIMEOUT:?} ou travamento)");
+    }
+    if let Some(code) = exit {
+        // isa-debug-exit: (0x10 << 1) | 1 = 33 → sucesso
+        if code != 33 {
+            println!("   QEMU saiu com código {code} (esperado 33)");
+        }
+    }
+
+    if failed.is_empty() && missing.is_empty() && done && exit == Some(33) {
+        Ok(())
+    } else {
+        bail!("gates {fw:?} falharam")
+    }
+}
+
+fn wait_or_kill(child: &mut std::process::Child, grace: Duration) -> Result<Option<i32>> {
+    let until = Instant::now() + grace;
+    while Instant::now() < until {
+        if let Some(st) = child.try_wait()? {
+            return Ok(st.code());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    Ok(None)
+}

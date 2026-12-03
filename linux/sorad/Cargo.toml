@@ -1,0 +1,16 @@
+[package]
+name = "sorad"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Runtime de apps do SORAOS Linux Edition (wasmtime + ABI sora:app)."
+
+[dependencies]
+anyhow.workspace = true
+wasmtime.workspace = true
+sora-host-common = { path = "../../host-common", features = ["std"] }
+
+[dev-dependencies]
+wat.workspace = true
+wit-component.workspace = true
+wit-parser = "0.264"

@@ -1,0 +1,6 @@
+# Gates que o boot padrão do SORAOS Core precisa emitir.
+# Uma linha por gate. Verificado por `cargo xtask gates [uefi|bios]`.
+BOOT entry
+SERIAL hello
+BOOT memory-map
+BOOT phys-offset

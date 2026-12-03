@@ -1,0 +1,46 @@
+/// ABI de apps do SORAOS — marco A0.
+///
+/// Este é o contrato entre apps (.wasm) e qualquer edição do SORAOS
+/// (Linux Edition ou Core). Um app nunca deve depender de nada fora daqui.
+package sora:app@0.1.0;
+
+/// Registro de mensagens do app. Requer a capability `log`.
+interface log {
+    enum level {
+        trace,
+        debug,
+        info,
+        warn,
+        error,
+    }
+
+    log: func(level: level, message: string);
+}
+
+/// Informações sobre o host que está executando o app.
+interface host {
+    /// Qual edição do SORAOS está executando o app.
+    enum edition {
+        linux,
+        core,
+    }
+
+    record info {
+        edition: edition,
+        /// Versão da ABI implementada pelo host (semver).
+        abi-version: string,
+        /// Nome do app, como declarado no manifesto.
+        app-name: string,
+    }
+
+    get-info: func() -> info;
+}
+
+/// O mundo que todo app SORAOS implementa.
+world app {
+    import log;
+    import host;
+
+    /// Ponto de entrada do app. Retornar `err` encerra o app com falha.
+    export run: func() -> result<_, string>;
+}

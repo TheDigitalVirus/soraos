@@ -1,0 +1,21 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust (rust-toolchain.toml)
+        run: rustup show
+      - name: QEMU
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86
+      - name: fmt
+        run: cargo fmt --all --check
+      - name: clippy
+        run: cargo clippy -p sora-host-common -p sorad -p xtask -- -D warnings
+      - name: testes + conformance A0
+        run: cargo test -p sora-host-common -p sorad
+      - name: app hello
+        run: cargo xtask run-app hello
+      - name: gates do Core (UEFI + BIOS)
+        run: cargo xtask gates all

@@ -1,0 +1,70 @@
+//! Build de apps WASM e execução na Linux Edition.
+
+use std::path::PathBuf;
+use std::process::Command;
+
+use anyhow::{Context, Result, bail};
+use wit_component::{ComponentEncoder, StringEncoding, embed_component_metadata};
+use wit_parser::Resolve;
+
+use crate::{root, status};
+
+const APP_TARGET: &str = "wasm32-unknown-unknown";
+
+/// Compila `apps/<name>` e gera `target/apps/<name>/<name>.wasm` (componente)
+/// + `app.toml`. Retorna o diretório do app pronto.
+pub fn build(name: &str) -> Result<PathBuf> {
+    let app_dir = root().join("apps").join(name);
+    if !app_dir.join("Cargo.toml").exists() {
+        bail!("app não encontrado: {}", app_dir.display());
+    }
+    let target_dir = root().join("target/apps-build");
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    status(
+        Command::new(cargo)
+            .args(["build", "--release", "--target", APP_TARGET])
+            .arg("--manifest-path")
+            .arg(app_dir.join("Cargo.toml"))
+            .arg("--target-dir")
+            .arg(&target_dir)
+            .current_dir(root()),
+    )?;
+
+    let core_wasm = target_dir
+        .join(APP_TARGET)
+        .join("release")
+        .join(format!("{}.wasm", name.replace('-', "_")));
+    let module =
+        std::fs::read(&core_wasm).with_context(|| format!("lendo {}", core_wasm.display()))?;
+    let component = componentize(module)?;
+
+    let out = root().join("target/apps").join(name);
+    std::fs::create_dir_all(&out)?;
+    std::fs::write(out.join(format!("{name}.wasm")), component)?;
+    std::fs::copy(app_dir.join("app.toml"), out.join("app.toml"))
+        .context("o app precisa de um app.toml")?;
+    eprintln!("xtask: app pronto em {}", out.display());
+    Ok(out)
+}
+
+/// Transforma um módulo core (gerado com wit-bindgen) em componente.
+///
+/// O wit-bindgen já embute os metadados do mundo; reembutimos a partir de
+/// `wit/sora-app` para garantir que o app use exatamente a ABI deste repositório.
+fn componentize(mut module: Vec<u8>) -> Result<Vec<u8>> {
+    let mut resolve = Resolve::default();
+    let (pkg, _) = resolve.push_dir(root().join("wit/sora-app"))?;
+    let world = resolve.select_world(&[pkg], Some("app"))?;
+    embed_component_metadata(&mut module, &resolve, world, StringEncoding::UTF8, false)?;
+    ComponentEncoder::default()
+        .module(&module)?
+        .validate(true)
+        .encode()
+        .context("gerando componente")
+}
+
+/// Compila o app e executa com o `sorad`.
+pub fn run(name: &str) -> Result<()> {
+    let dir = build(name)?;
+    crate::cargo(&["run", "-p", "sorad", "--", "run", dir.to_str().unwrap()])
+}

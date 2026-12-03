@@ -1,0 +1,237 @@
+//! Manifesto de app (`app.toml`).
+//!
+//! Formato propositalmente pequeno (subconjunto de TOML, sem dependências),
+//! para poder ser lido dentro do kernel:
+//!
+//! ```toml
+//! name = "hello"
+//! version = "0.1.0"
+//! abi = "0.1.0"
+//! capabilities = ["log"]
+//! ```
+
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use core::fmt;
+
+/// Permissões que um app pode pedir. Toda capability nova entra aqui
+/// e na ABI ao mesmo tempo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Capability {
+    /// `sora:app/log`
+    Log,
+}
+
+impl Capability {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "log" => Some(Self::Log),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Log => "log",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Manifest {
+    pub name: String,
+    pub version: String,
+    pub abi: String,
+    pub capabilities: Vec<Capability>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ManifestError {
+    Syntax { line: usize },
+    MissingField(&'static str),
+    UnknownField { line: usize, field: String },
+    UnknownCapability(String),
+    IncompatibleAbi(String),
+}
+
+impl fmt::Display for ManifestError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Syntax { line } => write!(f, "erro de sintaxe na linha {line}"),
+            Self::MissingField(k) => write!(f, "campo obrigatório ausente: {k}"),
+            Self::UnknownField { line, field } => {
+                write!(f, "campo desconhecido '{field}' na linha {line}")
+            }
+            Self::UnknownCapability(c) => write!(f, "capability desconhecida: {c}"),
+            Self::IncompatibleAbi(v) => write!(
+                f,
+                "app pede ABI {v}, mas este host implementa {}",
+                crate::ABI_VERSION
+            ),
+        }
+    }
+}
+
+#[cfg(any(test, feature = "std"))]
+impl std::error::Error for ManifestError {}
+
+impl Manifest {
+    pub fn parse(src: &str) -> Result<Self, ManifestError> {
+        let mut name = None;
+        let mut version = None;
+        let mut abi = None;
+        let mut capabilities = Vec::new();
+
+        for (idx, raw) in src.lines().enumerate() {
+            let line_no = idx + 1;
+            let line = strip_comment(raw).trim();
+            if line.is_empty() {
+                continue;
+            }
+            let (key, value) = line
+                .split_once('=')
+                .ok_or(ManifestError::Syntax { line: line_no })?;
+            let key = key.trim();
+            let value = value.trim();
+
+            match key {
+                "name" => name = Some(parse_string(value, line_no)?),
+                "version" => version = Some(parse_string(value, line_no)?),
+                "abi" => abi = Some(parse_string(value, line_no)?),
+                "capabilities" => {
+                    for item in parse_string_array(value, line_no)? {
+                        let cap = Capability::parse(&item)
+                            .ok_or(ManifestError::UnknownCapability(item))?;
+                        if !capabilities.contains(&cap) {
+                            capabilities.push(cap);
+                        }
+                    }
+                }
+                other => {
+                    return Err(ManifestError::UnknownField {
+                        line: line_no,
+                        field: other.to_string(),
+                    });
+                }
+            }
+        }
+
+        let manifest = Manifest {
+            name: name.ok_or(ManifestError::MissingField("name"))?,
+            version: version.ok_or(ManifestError::MissingField("version"))?,
+            abi: abi.ok_or(ManifestError::MissingField("abi"))?,
+            capabilities,
+        };
+
+        if !crate::abi_compatible(&manifest.abi) {
+            return Err(ManifestError::IncompatibleAbi(manifest.abi));
+        }
+        Ok(manifest)
+    }
+
+    pub fn has(&self, cap: Capability) -> bool {
+        self.capabilities.contains(&cap)
+    }
+}
+
+fn strip_comment(line: &str) -> &str {
+    // Simplificação: '#' dentro de strings não é suportado no manifesto.
+    match line.find('#') {
+        Some(i) => &line[..i],
+        None => line,
+    }
+}
+
+fn parse_string(v: &str, line: usize) -> Result<String, ManifestError> {
+    let inner = v
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .ok_or(ManifestError::Syntax { line })?;
+    if inner.contains('"') || inner.contains('\\') {
+        return Err(ManifestError::Syntax { line });
+    }
+    Ok(inner.to_string())
+}
+
+fn parse_string_array(v: &str, line: usize) -> Result<Vec<String>, ManifestError> {
+    let inner = v
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .ok_or(ManifestError::Syntax { line })?
+        .trim();
+    if inner.is_empty() {
+        return Ok(Vec::new());
+    }
+    inner
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| parse_string(s, line))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OK: &str = r#"
+        # manifesto de teste
+        name = "hello"
+        version = "0.1.0"
+        abi = "0.1.0"
+        capabilities = ["log"]
+    "#;
+
+    #[test]
+    fn parses_valid_manifest() {
+        let m = Manifest::parse(OK).unwrap();
+        assert_eq!(m.name, "hello");
+        assert!(m.has(Capability::Log));
+    }
+
+    #[test]
+    fn empty_capabilities() {
+        let m =
+            Manifest::parse("name = \"a\"\nversion = \"1\"\nabi = \"0.1.0\"\ncapabilities = []")
+                .unwrap();
+        assert!(!m.has(Capability::Log));
+    }
+
+    #[test]
+    fn rejects_unknown_capability() {
+        let src = OK.replace("\"log\"", "\"root\"");
+        assert_eq!(
+            Manifest::parse(&src),
+            Err(ManifestError::UnknownCapability("root".into()))
+        );
+    }
+
+    #[test]
+    fn rejects_missing_field() {
+        assert_eq!(
+            Manifest::parse("name = \"a\"\nabi = \"0.1.0\""),
+            Err(ManifestError::MissingField("version"))
+        );
+    }
+
+    #[test]
+    fn rejects_incompatible_abi() {
+        let src = OK.replace("abi = \"0.1.0\"", "abi = \"0.9.0\"");
+        assert!(matches!(
+            Manifest::parse(&src),
+            Err(ManifestError::IncompatibleAbi(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_unknown_field_and_syntax() {
+        assert!(matches!(
+            Manifest::parse("foo = \"x\""),
+            Err(ManifestError::UnknownField { .. })
+        ));
+        assert_eq!(
+            Manifest::parse("name \"x\""),
+            Err(ManifestError::Syntax { line: 1 })
+        );
+    }
+}

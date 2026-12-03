@@ -1,0 +1,9 @@
+[package]
+name = "sora-sdk"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "SDK para escrever apps SORAOS (ABI sora:app)."
+
+[dependencies]
+wit-bindgen = "0.64"
