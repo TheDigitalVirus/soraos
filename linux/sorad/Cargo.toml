@@ -8,6 +8,7 @@ description = "Runtime de apps do SORAOS Linux Edition (wasmtime + ABI sora:app)
 [dependencies]
 anyhow.workspace = true
 wasmtime.workspace = true
+getrandom = "0.2"
 sora-host-common = { path = "../../host-common", features = ["std"] }
 
 [dev-dependencies]

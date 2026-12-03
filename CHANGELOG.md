@@ -2,6 +2,22 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-03 — A1c (WASI básico, sem resources)
+- ABI: o mundo `app` importa `wasi:cli/environment`, `wasi:cli/exit`,
+  `wasi:clocks/{monotonic-clock,wall-clock}`, `wasi:random/random` (0.2.12;
+  WIT em `wit/sora-app/deps`). ADR-010. Pacote `sora:app` continua 0.2.0.
+- `host-common::wasi`: versão, `SORA_EDITION`, `exit_result`, `unix_seconds`.
+- `sorad`: hosts WASI próprios (`wasi_host.rs`, sem `wasmtime-wasi`);
+  `Runtime::args`; CLI `-- args...`.
+- `appvm`: `wasi.rs` (ABI canônica à mão); `Platform` ganha args/env/relógios/
+  aleatório; `exit` encerra por trap e vira `Status::Ok`/`AppError`.
+- Kernel: `drivers/rtc.rs` (CMOS), `time.rs` (TSC calibrado + RTC), `rng.rs`
+  (RDRAND + SHA-256 em modo contador); syscalls 14–16. QEMU com `+rdrand`.
+- SDK: `env`, `time`, `random`, `process::exit`. App `apps/sysinfo`.
+- Conformance A1c (4 componentes) nas duas edições.
+- Gates `TIME clock`, `RNG seed`, `CONF a1c`, `WASM sysinfo` (58 no total).
+- C6 verificada (54/54, após a correção de cópias de tamanho 0).
+
 ## 2026-12-03 — A1b + C6 (gráficos e entrada no Core)
 - `host-common::gfx`: regras de superfície/eventos compartilhadas pelas duas
   edições (saíram do `sorad`); `Surfaces::frame`.

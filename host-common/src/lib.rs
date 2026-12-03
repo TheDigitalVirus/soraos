@@ -12,6 +12,7 @@ extern crate std;
 
 pub mod gfx;
 pub mod manifest;
+pub mod wasi;
 
 pub use manifest::{Capability, Manifest, ManifestError};
 

@@ -1,7 +1,7 @@
 //! `sorad`: executa apps SORAOS (componentes WASM) sobre Linux.
 //!
 //! Implementa a ABI `sora:app@0.2.0` (ver `wit/sora-app/world.wit`) com
-//! wasmtime. O linker cobre o mundo `gui-app` (superconjunto de `app`), então
+//! wasmtime, incluindo o subconjunto WASI (A1c, `wasi.rs`). O linker cobre o mundo `gui-app` (superconjunto de `app`), então
 //! apps gráficos e não gráficos rodam do mesmo jeito.
 //!
 //! Gráficos (L0/A1a): **headless** — as superfícies ficam em memória e os
@@ -12,6 +12,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
+use sora_host_common::wasi as abi_wasi;
 use sora_host_common::{ABI_VERSION, Capability, Manifest};
 use wasmtime::component::{Component, HasSelf, Linker};
 use wasmtime::{Config, Engine, Store};
@@ -19,12 +20,15 @@ use wasmtime::{Config, Engine, Store};
 use sora_host_common::gfx;
 pub use sora_host_common::gfx::Frame;
 
+mod wasi_host;
+
 wasmtime::component::bindgen!({
     path: "../../wit/sora-app",
     world: "gui-app",
     // Funções importadas podem retornar erro (trap) — usado quando o app
     // chama algo sem ter a capability correspondente.
     imports: { default: trappable },
+    with: { "wasi:io/poll.pollable": crate::wasi_host::Pollable },
 });
 
 use sora::app::host::{Edition, Info};
@@ -44,6 +48,9 @@ pub struct AppState {
     echo: bool,
     surfaces: gfx::Surfaces,
     events: VecDeque<Event>,
+    /// `wasi:cli/environment`: `[nome do app, argumentos...]` e ambiente.
+    args: Vec<String>,
+    env: Vec<(String, String)>,
 }
 
 impl AppState {
@@ -136,6 +143,8 @@ pub struct Runtime {
     linker: Linker<AppState>,
     pub fuel: u64,
     pub echo_logs: bool,
+    /// Argumentos repassados ao app (depois do nome, que é sempre o 1º).
+    pub args: Vec<String>,
 }
 
 impl Runtime {
@@ -151,6 +160,7 @@ impl Runtime {
             linker,
             fuel: DEFAULT_FUEL,
             echo_logs: true,
+            args: Vec::new(),
         })
     }
 
@@ -172,9 +182,15 @@ impl Runtime {
         let component = Component::new(&self.engine, wasm)
             .map_err(anyhow::Error::from)
             .context("componente inválido")?;
+        let args = std::iter::once(manifest.name.clone())
+            .chain(self.args.iter().cloned())
+            .collect();
+        let env = vec![(abi_wasi::EDITION_VAR.to_string(), "linux".to_string())];
         let mut store = Store::new(
             &self.engine,
             AppState {
+                args,
+                env,
                 manifest,
                 logs: Vec::new(),
                 echo: self.echo_logs,
@@ -187,10 +203,14 @@ impl Runtime {
         let app = GuiApp::instantiate(&mut store, &component, &self.linker)
             .map_err(anyhow::Error::from)
             .context("falha ao instanciar o app")?;
-        let result = app
-            .call_run(&mut store)
-            .map_err(anyhow::Error::from)
-            .context("o app sofreu um trap")?;
+        let result = match app.call_run(&mut store) {
+            Ok(r) => r,
+            // `wasi:cli/exit` encerra o app por trap.
+            Err(e) => match e.downcast_ref::<wasi_host::AppExit>() {
+                Some(wasi_host::AppExit(code)) => abi_wasi::exit_result(*code),
+                None => return Err(anyhow::Error::from(e).context("o app sofreu um trap")),
+            },
+        };
 
         let fuel_used = self.fuel - store.get_fuel()?;
         let state = store.into_data();

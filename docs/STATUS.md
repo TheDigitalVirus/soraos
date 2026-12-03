@@ -5,9 +5,9 @@
 ## Fase atual
 | Trilha | Fase | Situação |
 |---|---|---|
-| A — ABI/apps | A0 ✅, A1a ✅, **A1b implementada** | próximo: verificar A1b → **A2** (WASI) ou A3 |
+| A — ABI/apps | A0 ✅, A1 ✅, **A1c implementada** (WASI plano) | próximo: verificar A1c → **A2** (utilitários do MOROS em WASM) |
 | L — Linux Edition | L0 ✅ | próximo: **L1** (compositor Smithay + Vulkan) |
-| C — Core | C0–C5e ✅, **C6 implementada** | próximo: verificar C6 (54 gates) |
+| C — Core | C0–C6 ✅ (+ tempo/RNG da A1c) | próximo: verificar A1c (58 gates) |
 
 ## Verificado
 | O quê | Onde | Resultado |
@@ -26,7 +26,9 @@
 | `cargo xtask test` + `run-app gradient` com ABI 0.2.0 (A1a) | máquina do usuário | ✅ |
 | Conformance A1 no `appvm` headless (5) + host (todos) | nuvem | ✅ |
 | Kernel e `appvm-user` C6: clippy | nuvem | ✅ |
-| `cargo xtask test` — C0–C6 (54 gates) | máquina do usuário | ⏳ pendente |
+| `cargo xtask test` — C0–C6 (54 gates) | máquina do usuário | ✅ |
+| Conformance A1c: `sorad` (5) + `appvm` headless (5); clippy kernel/runtime/SDK | nuvem | ✅ |
+| `cargo xtask test` — A1c (58 gates) + `run-app sysinfo` | máquina do usuário | ⏳ pendente |
 
 ## Gates do Core (`core/gates.txt`)
 | Gate | Fase | Status |
@@ -46,15 +48,17 @@
 | `USER ring3`, `USER fault`, `USER preempt`, `USER cleanup` | C5d-1 | ✅ |
 | `APP ring3` (e `APP task`/`APP concurrent` agora em ring 3) | C5d-2 | ✅ |
 | `MM heap grow`, `CPU smep smap`, `CPU user isolation` | C5e | ✅ |
-| `INPUT translate`, `SYS cap check`, `CONF a1`, `GUI compositor`, `GUI gradient`, `INPUT inputd` | C6 | ⏳ |
+| `INPUT translate`, `SYS cap check`, `CONF a1`, `GUI compositor`, `GUI gradient`, `INPUT inputd` | C6 | ✅ |
+| `TIME clock`, `RNG seed`, `CONF a1c`, `WASM sysinfo` | A1c | ⏳ |
 
 ## Próximos passos
 1. Fundação do Core: C5b ✅ → C5c ✅ → C5d-1 ✅ → C5d-2 ✅.
    C5e (heap crescente + SMEP/SMAP) implementada. Ainda na fila da fundação
    (opcional antes da A1): SMP, syscalls com interrupções ligadas.
-2. A1 (gráficos/entrada) nas duas edições: A1a ✅, A1b/C6 implementada.
-3. Depois: **A2** (WASI preview 2 básico), **L1** (compositor Linux) ou
-   ponteiro/mouse e foco por clique no Core.
+2. A1 (gráficos/entrada) ✅ nas duas edições; A1c (WASI plano) implementada.
+3. Depois: **A2** (shell/editor/utilitários do MOROS em WASM — vai precisar de
+   texto na tela/terminal e de arquivos: `sora:storage`/A3 ou interfaces planas),
+   **L1** (compositor Linux) ou ponteiro/mouse no Core.
 
 ## Problemas conhecidos / dívidas
 - virtio: INTx compartilhado (sem MSI-X); bounce buffer em todo I/O (uma cópia extra);
@@ -69,6 +73,9 @@
   `present` copia 2× (usuário→kernel, kernel→janela); some com o console da tela ao ativar.
 - PS/2 ausente em hardware real faz o gate `KBD ps2` falhar (ok no QEMU).
 - Calibração depende do PIT; máquinas sem PIT precisarão de HPET/TSC.
+- Tempo: TSC suposto invariante; RTC lido só no boot (sem NTP); fuso sempre UTC.
+- RNG: sem RDRAND a semente é fraca (TSC+RTC); sem reseed periódico.
+- WASI: sem stdout/stderr/arquivos (precisam de `resource`); args no Core = só o nome do app (sem shell).
 - `sysimg` ainda sem assinatura (C9).
 - FAT32: só nomes 8.3, sem cache, API de arquivo inteiro; `DATA` serializa todo acesso a `/data`.
 - `appvm`: só mundos planos (ADR-008). Apps rodam em ring 3 (C5d-2); a

@@ -20,9 +20,11 @@ mod mm;
 mod net;
 mod process;
 mod qemu;
+mod rng;
 mod sched;
 mod selftest;
 mod serial;
+mod time;
 
 use bootloader_api::config::{BootloaderConfig, Mapping};
 use bootloader_api::{BootInfo, entry_point};
@@ -159,6 +161,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     x86_64::instructions::interrupts::enable();
     selftest::c2();
 
+    // --- Tempo e aleatório (fonte de wasi:clocks e wasi:random) ---------------
+    let (tsc_hz, rtc) = time::init();
+    let rng_source = rng::init(rtc.unwrap_or(0));
+
     // --- Dispositivos e armazenamento -------------------------------------
     selftest::c3();
     selftest::c3b();
@@ -182,7 +188,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // --- Gráficos e entrada (compositor + inputd) -----------------------------
     selftest::c6();
 
-    kprintln!("SORAOS Core pronto (fase C6).");
+    // --- WASI básico: relógios, aleatório, exit (A1c) -------------------------
+    selftest::a1c(tsc_hz, rtc, rng_source);
+
+    kprintln!("SORAOS Core pronto (fase A1c).");
     gate::done();
 }
 

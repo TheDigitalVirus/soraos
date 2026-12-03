@@ -66,3 +66,23 @@ Novas interfaces `surface` e `input` no pacote `sora:app@0.2.0`, com o mundo
 compilados a partir do código no repositório.
 **Consequência.** Mesma ABI implementável nas duas edições sem component model
 no Core. Se um dia migrarmos para `resource`, será uma nova versão da ABI.
+
+## ADR-010 — Subconjunto WASI 0.2 sem resources (A1c)
+**Contexto.** Apps precisam de argumentos, ambiente, relógio e aleatório. O
+WASI 0.2 cobre isso, mas quase tudo dele usa `resource` (streams, arquivos,
+sockets), que o runtime do Core não implementa (ADR-008). O `wasmtime-wasi`
+traria o WASI inteiro (e tokio) para a Linux Edition.
+**Decisão.** O mundo `app` importa só interfaces WASI **planas**:
+`wasi:cli/environment`, `wasi:cli/exit`, `wasi:clocks/monotonic-clock`,
+`wasi:clocks/wall-clock`, `wasi:random/random` (pacotes 0.2.12, WIT copiados do
+wasmtime-wasi 51 para `wit/sora-app/deps`). As duas edições implementam à mão.
+`subscribe-*` (pollables) e `wasi:io/poll` existem no WIT mas o host recusa
+com trap ("pollables não são suportados"). Nada disso exige capability.
+`args[0]` = nome do app; o ambiente sempre tem `SORA_EDITION`. `exit(ok)` /
+código 0 = sucesso; outro código = erro "o app saiu com código N".
+O pacote `sora:app` continua 0.2.0: a mudança é aditiva (apps antigos
+continuam válidos; nenhum nome de import mudou).
+**Consequência.** Mesmo subconjunto, mesmas mensagens nas duas edições
+(conformance A1c). stdout/stderr/arquivos ficam para quando houver `resource`
+no Core (ou interfaces planas próprias em `sora:storage`, A3).
+

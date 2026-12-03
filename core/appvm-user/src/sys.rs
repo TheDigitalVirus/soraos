@@ -14,6 +14,12 @@ const SYS_GFX_PRESENT: u64 = 10;
 const SYS_GFX_DESTROY: u64 = 11;
 const SYS_INPUT_POLL: u64 = 12;
 const SYS_LAST_ERROR: u64 = 13;
+const SYS_CLOCK_MONOTONIC: u64 = 14;
+const SYS_CLOCK_WALL: u64 = 15;
+const SYS_RANDOM: u64 = 16;
+
+/// Maior pedido de `SYS_RANDOM` aceito pelo kernel.
+pub const RANDOM_CHUNK: usize = 1024 * 1024;
 
 fn syscall(n: u64, a: u64, b: u64) -> i64 {
     syscall5(n, a, b, 0, 0, 0)
@@ -77,6 +83,33 @@ pub fn gfx_destroy(id: u32) {
 }
 
 /// Evento de 20 bytes: kind, surface, code, x, y (u32/i32 LE). `None` se vazio.
+/// (nanossegundos desde o boot, resolução em ns).
+pub fn clock_monotonic() -> (u64, u64) {
+    let mut res = 0u64;
+    let ns = syscall(SYS_CLOCK_MONOTONIC, &raw mut res as u64, 0);
+    (ns.max(0) as u64, res)
+}
+
+/// (segundos, nanossegundos) desde 1970-01-01 UTC.
+pub fn clock_wall() -> (u64, u32) {
+    let mut rec = [0u8; 12];
+    if syscall(SYS_CLOCK_WALL, rec.as_mut_ptr() as u64, 0) != 0 {
+        return (0, 0);
+    }
+    let secs = u64::from_le_bytes(rec[..8].try_into().unwrap());
+    let nanos = u32::from_le_bytes(rec[8..].try_into().unwrap());
+    (secs, nanos)
+}
+
+/// Bytes aleatórios do gerador do kernel (`buf.len() <= RANDOM_CHUNK`).
+pub fn random(buf: &mut [u8]) -> Result<(), alloc::string::String> {
+    if syscall(SYS_RANDOM, buf.as_mut_ptr() as u64, buf.len() as u64) == 0 {
+        Ok(())
+    } else {
+        Err(last_error())
+    }
+}
+
 pub fn input_poll() -> Option<[u8; 20]> {
     let mut ev = [0u8; 20];
     (syscall(SYS_INPUT_POLL, ev.as_mut_ptr() as u64, 0) == 1).then_some(ev)

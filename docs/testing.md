@@ -23,6 +23,7 @@ que **toda edição** precisa executar igual.
 |---|---|---|---|
 | A0 | hello (log + get-info), hello sem capability (trap), error (`err("boom")`), spin (fuel) | ✅ | ✅ (`CONF a0`) |
 | A1 | draw (pixels exatos), draw sem `gfx` (trap), badpresent (`err`), input com evento, input sem evento | ✅ | ✅ headless (`core/appvm/tests`) + ring 3 (`CONF a1`) |
+| A1c | wasi (args/env/relógios/aleatório), exit(ok), exit-with-code(3), pollable (trap), args extras | ✅ | headless (`core/appvm/tests`) + ring 3 (`CONF a1c`, 4 casos) |
 
 ## Unitários
 `cargo test -p sora-host-common` (manifesto, compatibilidade de ABI).

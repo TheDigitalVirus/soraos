@@ -80,3 +80,8 @@ CONF a1
 GUI compositor
 GUI gradient
 INPUT inputd
+# A1c — WASI básico (relógios, aleatório, exit)
+TIME clock
+RNG seed
+CONF a1c
+WASM sysinfo

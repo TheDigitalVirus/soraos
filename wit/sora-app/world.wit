@@ -1,4 +1,4 @@
-/// ABI de apps do SORAOS — versão 0.2.0 (marcos A0 + A1).
+/// ABI de apps do SORAOS — versão 0.2.0 (marcos A0 + A1 + A1c).
 ///
 /// Este é o contrato entre apps (.wasm) e qualquer edição do SORAOS
 /// (Linux Edition ou Core). Um app nunca deve depender de nada fora daqui.
@@ -6,6 +6,11 @@
 /// Convenção (ADR-009): objetos do host (superfícies) são identificados por
 /// números `u32`, não por `resource` do WIT. Assim o mundo continua "plano" e
 /// o runtime do Core (wasmi, sem component model) consegue implementá-lo.
+///
+/// WASI (A1c, ADR-010): um subconjunto **sem resources** do WASI 0.2 faz parte
+/// do mundo `app` — argumentos/ambiente, `exit`, relógios e aleatório. Não
+/// exigem capability. `subscribe-*` (pollables) existe no WIT mas o host recusa
+/// (trap). Os WIT ficam em `deps/` (copiados do wasmtime-wasi 51, WASI 0.2.12).
 package sora:app@0.2.0;
 
 /// Registro de mensagens do app. Requer a capability `log`.
@@ -94,6 +99,13 @@ interface input {
 world app {
     import log;
     import host;
+
+    // Subconjunto WASI 0.2 (A1c).
+    import wasi:cli/environment@0.2.12;
+    import wasi:cli/exit@0.2.12;
+    import wasi:clocks/monotonic-clock@0.2.12;
+    import wasi:clocks/wall-clock@0.2.12;
+    import wasi:random/random@0.2.12;
 
     /// Ponto de entrada do app. Retornar `err` encerra o app com falha.
     export run: func() -> result<_, string>;

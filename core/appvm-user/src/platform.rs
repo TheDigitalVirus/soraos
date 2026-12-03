@@ -1,11 +1,14 @@
-//! `Platform` do runtime em ring 3: gráficos e entrada pelas syscalls do kernel.
-//! O kernel aplica as mesmas regras (`host_common::gfx`) e as capabilities.
+//! `Platform` do runtime em ring 3: gráficos, entrada, relógios e aleatório
+//! pelas syscalls do kernel. O kernel aplica as mesmas regras
+//! (`host_common::gfx`) e as capabilities.
 
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 
 use sora_appvm::Platform;
 use sora_host_common::gfx::{EventKind, InputEvent};
+use sora_host_common::wasi::EDITION_VAR;
 
 use crate::sys;
 
@@ -45,5 +48,29 @@ impl Platform for Syscalls {
             x: u(12) as i32,
             y: u(16) as i32,
         })
+    }
+
+    fn args(&mut self) -> Vec<String> {
+        Vec::new() // sem shell ainda: só o nome do app (posto pelo runtime)
+    }
+
+    fn env(&mut self) -> Vec<(String, String)> {
+        vec![(EDITION_VAR.into(), "core".into())]
+    }
+
+    fn monotonic_ns(&mut self) -> u64 {
+        sys::clock_monotonic().0
+    }
+
+    fn monotonic_resolution_ns(&mut self) -> u64 {
+        sys::clock_monotonic().1
+    }
+
+    fn wall_clock(&mut self) -> (u64, u32) {
+        sys::clock_wall()
+    }
+
+    fn random(&mut self, buf: &mut [u8]) -> Result<(), String> {
+        buf.chunks_mut(sys::RANDOM_CHUNK).try_for_each(sys::random)
     }
 }

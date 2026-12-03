@@ -967,3 +967,108 @@ pub fn c6() {
         Err(e) => gate::fail("INPUT inputd", e),
     }
 }
+
+// --- A1c ----------------------------------------------------------------------
+
+pub fn a1c(tsc_hz: u64, rtc: Option<u64>, source: crate::rng::Source) {
+    use sora_appvm::Status;
+    use sora_host_common::Manifest;
+
+    use crate::fs::vfs;
+    use crate::{apps, rng, time};
+
+    // 1. Relógios: RTC plausível (depois de 2023) e monotônico avançando.
+    let t0 = time::monotonic_ns();
+    sched::sleep_ticks(2);
+    let t1 = time::monotonic_ns();
+    let (wall, _) = time::wall();
+    kprintln!(
+        "tempo: TSC {} MHz, resolução {} ns, RTC {rtc:?}, parede {wall}, Δ monotônico {} µs",
+        tsc_hz / 1_000_000,
+        time::resolution_ns(),
+        (t1 - t0) / 1000
+    );
+    if wall > 1_700_000_000 && t1 > t0 + 5_000_000 {
+        gate::pass("TIME clock");
+    } else {
+        gate::fail("TIME clock", "RTC inválido ou relógio monotônico parado");
+    }
+
+    // 2. Aleatório: duas saídas diferentes e não nulas.
+    let (mut a, mut b) = ([0u8; 32], [0u8; 32]);
+    let filled = rng::fill(&mut a) && rng::fill(&mut b);
+    kprintln!("rng: fonte {source:?}");
+    if filled && a != b && a != [0; 32] {
+        gate::pass("RNG seed");
+    } else {
+        gate::fail("RNG seed", "gerador aleatório não produz saídas distintas");
+    }
+
+    // 3. Conformance A1c em ring 3 (mesmas expectativas da Linux Edition).
+    let manifest = |caps: &str| {
+        Manifest::parse(&alloc::format!(
+            "name = \"conf-a1c\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [{caps}]"
+        ))
+        .expect("manifesto de teste válido")
+    };
+    let run = |file: &str, caps: &str| {
+        let wasm = vfs::read(&alloc::format!("/sys/conformance/a1c/{file}")).ok()?;
+        let job = apps::spawn(manifest(caps), wasm, 5_000_000).ok()?;
+        let f = apps::wait(job, 1000)?;
+        f.result.ok()
+    };
+    let logs = |r: &sora_appvm::Report| r.logs.iter().map(|(_, m)| m.clone()).collect::<Vec<_>>();
+    let cases: [(&str, bool); 4] = [
+        (
+            "wasi",
+            run("wasi.wasm", "\"log\"").is_some_and(|r| {
+                r.status == Status::Ok && logs(&r) == ["conf-a1c", "SORA_EDITION", "wasi ok"]
+            }),
+        ),
+        (
+            "exit",
+            run("exit.wasm", "\"log\"")
+                .is_some_and(|r| r.status == Status::Ok && logs(&r) == ["antes"]),
+        ),
+        (
+            "exitcode",
+            run("exitcode.wasm", "")
+                .is_some_and(|r| r.status == Status::AppError("o app saiu com código 3".into())),
+        ),
+        (
+            "pollable",
+            run("pollable.wasm", "")
+                .is_some_and(|r| matches!(&r.status, Status::Trap(m) if m.contains("pollables"))),
+        ),
+    ];
+    let mut ok = true;
+    for (name, passed) in cases {
+        kprintln!(
+            "conf a1c: {name} → {}",
+            if passed { "ok" } else { "DIVERGIU" }
+        );
+        ok &= passed;
+    }
+    if ok {
+        gate::pass("CONF a1c");
+    } else {
+        gate::fail(
+            "CONF a1c",
+            "algum caso da conformance A1c divergiu da Linux Edition",
+        );
+    }
+
+    // 4. O app `sysinfo` de verdade (Rust + sora-sdk), o mesmo `.wasm` da Linux Edition.
+    let sysinfo = apps::load("/sys/apps/sysinfo")
+        .and_then(|(m, w)| apps::spawn(m, w, 100_000_000))
+        .ok()
+        .and_then(|job| apps::wait(job, 2000))
+        .and_then(|f| f.result.ok());
+    match sysinfo {
+        Some(r) if r.status == Status::Ok && r.logs.len() == 5 => gate::pass("WASM sysinfo"),
+        other => {
+            kprintln!("sysinfo: {other:?}");
+            gate::fail("WASM sysinfo", "o app sysinfo não rodou até o fim");
+        }
+    }
+}

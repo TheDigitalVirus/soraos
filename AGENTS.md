@@ -46,6 +46,7 @@
 ```sh
 cargo test -p sora-host-common -p sorad -p xtask -p sora-fat32 -p sora-appvm   # unit + conformance (2 edições) + sysimg + FAT32
 cargo xtask run-app hello                 # app de exemplo no sorad
+cargo xtask run-app sysinfo -- a b        # WASI: args, relógios, aleatório
 cargo xtask gates all                     # Core: boot UEFI+BIOS no QEMU + gates
 cargo xtask qemu uefi                     # Core com janela
 cargo xtask test                          # tudo

@@ -16,6 +16,9 @@
 //! | 11 | `gfx_destroy` | rdi = id | 0 |
 //! | 12 | `input_poll` | rdi = ptr p/ 20 bytes (kind, surface, code, x, y) | 1 = evento, 0 = vazio |
 //! | 13 | `last_error` | rdi = ptr, rsi = len | bytes copiados da mensagem do último erro |
+//! | 14 | `clock_monotonic` | rdi = ptr p/ resolução (u64, ns) ou 0 | nanossegundos |
+//! | 15 | `clock_wall` | rdi = ptr p/ 12 bytes (segundos u64, nanos u32) | 0 |
+//! | 16 | `random` | rdi = ptr, rsi = len (≤ 1 MiB) | 0 |
 //!
 //! Gráficos e entrada exigem as capabilities `gfx`/`input` do manifesto (o
 //! kernel confere, além do runtime). Em erro, a mensagem fica em `last_error`.
@@ -47,6 +50,12 @@ pub const SYS_GFX_PRESENT: u64 = 10;
 pub const SYS_GFX_DESTROY: u64 = 11;
 pub const SYS_INPUT_POLL: u64 = 12;
 pub const SYS_LAST_ERROR: u64 = 13;
+pub const SYS_CLOCK_MONOTONIC: u64 = 14;
+pub const SYS_CLOCK_WALL: u64 = 15;
+pub const SYS_RANDOM: u64 = 16;
+
+/// Maior pedido de `random` por syscall.
+const MAX_RANDOM: u64 = 1024 * 1024;
 
 /// Maior `present` aceito (64 MiB, o limite de memória de um app).
 const MAX_PIXELS: u64 = 64 * 1024 * 1024;
@@ -147,6 +156,32 @@ pub fn handle(r: &mut Regs) -> i64 {
             } else {
                 EINVAL
             }
+        }
+        SYS_CLOCK_MONOTONIC => {
+            let ns = crate::time::monotonic_ns();
+            let res = crate::time::resolution_ns().to_le_bytes();
+            if r.rdi == 0 || copy_to_user(r.rdi, &res) {
+                ns as i64
+            } else {
+                EINVAL
+            }
+        }
+        SYS_CLOCK_WALL => {
+            let (s, n) = crate::time::wall();
+            let mut rec = [0u8; 12];
+            rec[..8].copy_from_slice(&s.to_le_bytes());
+            rec[8..].copy_from_slice(&n.to_le_bytes());
+            if copy_to_user(r.rdi, &rec) { 0 } else { EINVAL }
+        }
+        SYS_RANDOM => {
+            if r.rsi > MAX_RANDOM {
+                return fail_or::<()>(Err("random: pedido grande demais".into()), |()| 0);
+            }
+            let mut buf = vec![0u8; r.rsi as usize];
+            if !crate::rng::fill(&mut buf) {
+                return fail_or::<()>(Err("gerador aleatório não iniciado".into()), |()| 0);
+            }
+            if copy_to_user(r.rdi, &buf) { 0 } else { EINVAL }
         }
         _ => ENOSYS,
     }

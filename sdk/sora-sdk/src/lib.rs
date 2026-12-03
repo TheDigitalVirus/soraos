@@ -21,6 +21,9 @@
 //! Gráficos (capability `gfx`) e entrada (capability `input`): ver [`gfx`] e
 //! [`input`]. O mundo usado é `sora:app/gui-app` (superconjunto de `app`); um
 //! app que não chama essas interfaces não as importa.
+//!
+//! Sem capability (subconjunto WASI 0.2, A1c): [`env`] (argumentos e ambiente),
+//! [`time`] (relógios), [`random`] e [`process::exit`].
 
 #[doc(hidden)]
 pub mod bindings {
@@ -30,6 +33,8 @@ pub mod bindings {
         pub_export_macro: true,
         export_macro_name: "export_app",
         default_bindings_module: "sora_sdk::bindings",
+        // Gera também as interfaces WASI do mundo (A1c).
+        generate_all,
     });
 }
 
@@ -113,5 +118,73 @@ pub mod log {
     }
     pub fn error(msg: &str) {
         log(Level::Error, msg)
+    }
+}
+
+/// Argumentos e ambiente (`wasi:cli/environment`). `args()[0]` é o nome do app.
+pub mod env {
+    use crate::bindings::wasi::cli::environment as raw;
+
+    pub fn args() -> Vec<String> {
+        raw::get_arguments()
+    }
+
+    pub fn vars() -> Vec<(String, String)> {
+        raw::get_environment()
+    }
+
+    pub fn var(name: &str) -> Option<String> {
+        vars().into_iter().find(|(k, _)| k == name).map(|(_, v)| v)
+    }
+
+    /// Edição que executa o app (`"linux"` ou `"core"`), pela variável `SORA_EDITION`.
+    pub fn edition() -> Option<String> {
+        var("SORA_EDITION")
+    }
+}
+
+/// Relógios (`wasi:clocks`).
+pub mod time {
+    use crate::bindings::wasi::clocks::{monotonic_clock, wall_clock};
+
+    /// Instante monotônico em nanossegundos (origem arbitrária; só serve para medir intervalos).
+    pub fn monotonic_ns() -> u64 {
+        monotonic_clock::now()
+    }
+
+    /// Resolução do relógio monotônico, em nanossegundos.
+    pub fn resolution_ns() -> u64 {
+        monotonic_clock::resolution()
+    }
+
+    /// (segundos, nanossegundos) desde 1970-01-01 UTC.
+    pub fn wall() -> (u64, u32) {
+        let d = wall_clock::now();
+        (d.seconds, d.nanoseconds)
+    }
+}
+
+/// Aleatório criptograficamente seguro (`wasi:random/random`).
+pub mod random {
+    use crate::bindings::wasi::random::random as raw;
+
+    pub fn bytes(len: usize) -> Vec<u8> {
+        raw::get_random_bytes(len as u64)
+    }
+
+    pub fn u64() -> u64 {
+        raw::get_random_u64()
+    }
+}
+
+/// Encerramento do app (`wasi:cli/exit`).
+pub mod process {
+    use crate::bindings::wasi::cli::exit as raw;
+
+    /// Encerra o app agora: código 0 = sucesso; outro = erro
+    /// ("o app saiu com código N").
+    pub fn exit(code: u8) -> ! {
+        raw::exit_with_code(code);
+        unreachable!("wasi:cli/exit não retorna")
     }
 }

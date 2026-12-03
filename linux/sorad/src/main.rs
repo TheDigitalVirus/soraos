@@ -4,13 +4,21 @@ use std::process::ExitCode;
 use sorad::Runtime;
 
 fn usage() -> ExitCode {
-    eprintln!("uso: sorad run <diretório-do-app | arquivo.wasm> [--fuel N] [--frames DIR]");
+    eprintln!(
+        "uso: sorad run <diretório-do-app | arquivo.wasm> [--fuel N] [--frames DIR] [-- args...]"
+    );
     eprintln!("  --frames DIR  grava o último quadro de cada superfície em DIR/<app>-<n>.ppm");
+    eprintln!("  -- args...    argumentos para o app (wasi:cli/environment.get-arguments)");
     ExitCode::from(2)
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // Tudo depois de `--` vai para o app.
+    let app_args = match args.iter().position(|a| a == "--") {
+        Some(i) => args.split_off(i).into_iter().skip(1).collect(),
+        None => Vec::new(),
+    };
     let (Some(cmd), Some(path)) = (args.first(), args.get(1)) else {
         return usage();
     };
@@ -25,6 +33,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    runtime.args = app_args;
     if let Some(i) = args.iter().position(|a| a == "--fuel") {
         match args.get(i + 1).and_then(|v| v.parse().ok()) {
             Some(f) => runtime.fuel = f,

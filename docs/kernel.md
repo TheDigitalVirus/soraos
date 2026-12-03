@@ -131,6 +131,14 @@ a metade baixa. Novas regiões fixas do kernel vão na metade baixa.
 - Syscalls (C6): 9 `gfx_create`, 10 `gfx_present` (usa `r10`/`r8`), 11 `gfx_destroy`,
   12 `input_poll` (registro de 20 bytes), 13 `last_error`. Exigem `gfx`/`input` no manifesto
   (conferido pelo kernel); em erro devolvem -1 e a mensagem fica em `last_error`.
+- Syscalls (A1c): 14 `clock_monotonic` (ns; resolução por ponteiro), 15 `clock_wall`
+  (12 bytes), 16 `random` (≤ 1 MiB). Sem capability.
+- Tempo (`time.rs`): TSC calibrado contra o timer no boot (10 ticks); sem TSC
+  utilizável, ticks de 10 ms. Relógio de parede = RTC do CMOS (`drivers/rtc.rs`,
+  UTC) no boot + monotônico.
+- Aleatório (`rng.rs`): semente RDRAND (QEMU `-cpu ...,+rdrand`) + TSC + RTC;
+  SHA-256 em modo contador com troca de chave a cada pedido. Sem RDRAND a
+  semente é fraca (o boot mostra a fonte).
 
 ### Runtime de apps em ring 3 (C5d-2)
 `core/appvm-user` (binário `appvm`, `no_std`, ELF PIE de `x86_64-unknown-none`)

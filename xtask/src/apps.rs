@@ -94,6 +94,11 @@ pub fn conformance_a1() -> Result<Vec<(String, Vec<u8>)>> {
     conformance("a1", &["draw", "badpresent", "input"])
 }
 
+/// Componentes da conformance A1c (subconjunto WASI) para a sysimg.
+pub fn conformance_a1c() -> Result<Vec<(String, Vec<u8>)>> {
+    conformance("a1c", &["wasi", "exit", "exitcode", "pollable"])
+}
+
 fn conformance(suite: &str, names: &[&str]) -> Result<Vec<(String, Vec<u8>)>> {
     names
         .iter()

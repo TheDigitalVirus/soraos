@@ -5,7 +5,9 @@ Runtime de apps sobre Linux (funciona em qualquer distro, modo desenvolvimento).
 - wasmtime 51 com component model, `consume_fuel` (padrão 1e9).
 - `bindgen!` sobre `wit/sora-app`, imports `trappable` (capability negada = trap).
 - `Runtime::run_bytes(manifest, wasm)` / `run_path(dir|wasm)`.
-- CLI: `sorad run <dir-do-app | arquivo.wasm> [--fuel N]`.
+- CLI: `sorad run <dir-do-app | arquivo.wasm> [--fuel N] [--frames DIR] [-- args...]`.
+- WASI (A1c, ADR-010): subconjunto plano implementado à mão em `src/wasi_host.rs`
+  (sem `wasmtime-wasi`); `exit` vira trap `AppExit` convertido em resultado.
   Códigos de saída: 0 ok, 1 app retornou erro, 2 uso, 3 erro de host/trap.
 - wasmtime usa seu próprio tipo de erro: feature `anyhow` habilitada e
   conversão explícita (`map_err(anyhow::Error::from)`) antes de `.context()`.

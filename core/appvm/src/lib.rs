@@ -6,8 +6,9 @@
 //! 2. implementa diretamente a ABI canônica dos imports de `sora:app`.
 //!
 //! Isso vale para mundos "planos" (funções com tipos simples, sem resources),
-//! que é o caso da ABI 0.2.0 (ADR-008, ADR-009). Gráficos e entrada vêm de
-//! uma [`Platform`] fornecida por quem chama [`run_with`].
+//! que é o caso da ABI 0.2.0 (ADR-008, ADR-009), inclusive do subconjunto WASI
+//! (ADR-010, `wasi.rs`). Gráficos, entrada, relógios e aleatório vêm de uma
+//! [`Platform`] fornecida por quem chama [`run_with`].
 //!
 //! `no_std` + `alloc`. Testado no host com os mesmos apps de conformance.
 
@@ -20,6 +21,7 @@ extern crate alloc;
 
 mod component;
 pub mod platform;
+mod wasi;
 pub mod wire;
 
 use alloc::format;
@@ -108,6 +110,8 @@ struct State<P> {
     denied: Option<&'static str>,
     limits: StoreLimits,
     platform: P,
+    /// Código de `wasi:cli/exit` (o app encerra por trap).
+    exit_code: Option<u8>,
 }
 
 type Cx<'a, P> = Caller<'a, State<P>>;
@@ -141,19 +145,29 @@ fn read_string<P>(caller: &Cx<'_, P>, ptr: i32, len: i32) -> Result<String, wasm
         .map_err(|_| wasmi::Error::new("string não é UTF-8"))
 }
 
-/// Copia `s` para a memória do app via `cabi_realloc`; retorna (ptr, len).
-fn write_string<P>(caller: &mut Cx<'_, P>, s: &str) -> Result<(i32, i32), wasmi::Error> {
+/// Reserva `size` bytes na memória do app via `cabi_realloc`.
+fn alloc<P>(caller: &mut Cx<'_, P>, align: i32, size: i32) -> Result<i32, wasmi::Error> {
     let realloc: TypedFunc<(i32, i32, i32, i32), i32> = caller
         .get_export("cabi_realloc")
         .and_then(Extern::into_func)
         .ok_or_else(|| wasmi::Error::new("app não exporta `cabi_realloc`"))?
         .typed(&*caller)?;
-    let len = s.len() as i32;
-    let ptr = realloc.call(&mut *caller, (0, 0, 1, len))?;
+    realloc.call(&mut *caller, (0, 0, align, size))
+}
+
+/// Copia `bytes` para a memória do app; retorna (ptr, len).
+fn write_list<P>(caller: &mut Cx<'_, P>, bytes: &[u8]) -> Result<(i32, i32), wasmi::Error> {
+    let len = i32::try_from(bytes.len()).map_err(|_| wasmi::Error::new("lista grande demais"))?;
+    let ptr = alloc(caller, 1, len)?;
     memory(caller)?
-        .write(&mut *caller, ptr as u32 as usize, s.as_bytes())
+        .write(&mut *caller, ptr as u32 as usize, bytes)
         .map_err(|_| wasmi::Error::new("cabi_realloc devolveu ponteiro inválido"))?;
     Ok((ptr, len))
+}
+
+/// Copia `s` para a memória do app via `cabi_realloc`; retorna (ptr, len).
+fn write_string<P>(caller: &mut Cx<'_, P>, s: &str) -> Result<(i32, i32), wasmi::Error> {
+    write_list(caller, s.as_bytes())
 }
 
 fn write_bytes<P>(caller: &mut Cx<'_, P>, at: i32, bytes: &[u8]) -> Result<(), wasmi::Error> {
@@ -319,6 +333,8 @@ fn linker<P: Platform + 'static>(engine: &Engine) -> Result<Linker<State<P>>, wa
             write_bytes(&mut caller, ret, &rec)
         },
     )?;
+
+    wasi::add_to_linker(&mut linker)?;
     Ok(linker)
 }
 
@@ -362,6 +378,7 @@ fn execute<P: Platform + 'static>(
         denied: None,
         limits: StoreLimitsBuilder::new().memory_size(MEMORY_LIMIT).build(),
         platform,
+        exit_code: None,
     };
     let store = slot.insert(Store::new(&engine, state));
     store.limiter(|s| &mut s.limits);
@@ -384,10 +401,16 @@ fn execute<P: Platform + 'static>(
     let outcome = run.call(&mut *store, ());
     let fuel_used = fuel - store.get_fuel().unwrap_or(0);
 
+    let returned = outcome.is_ok();
     let status = match outcome {
         Ok(ret) => read_result(store, &instance, ret),
         Err(e) => {
-            if let Some(cap) = store.data().denied {
+            if let Some(code) = store.data().exit_code {
+                match sora_host_common::wasi::exit_result(code) {
+                    Ok(()) => Status::Ok,
+                    Err(msg) => Status::AppError(msg),
+                }
+            } else if let Some(cap) = store.data().denied {
                 Status::CapabilityDenied(cap)
             } else if e.as_trap_code() == Some(TrapCode::OutOfFuel)
                 || matches!(store.get_fuel(), Ok(0))
@@ -401,6 +424,7 @@ fn execute<P: Platform + 'static>(
 
     // Libera memória que o app alocou para o retorno, se ele exportar.
     if let Ok(post) = instance.get_typed_func::<i32, ()>(&*store, "cabi_post_run")
+        && returned
         && let Status::Ok | Status::AppError(_) = status
     {
         let _ = post.call(&mut *store, 0);
