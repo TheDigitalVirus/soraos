@@ -46,3 +46,8 @@ FS data persist
 # C4 — runtime WASM (prova da tese: mesmo app nas duas edições)
 CONF a0
 WASM hello
+
+# C5 — rede
+NET up
+NET dhcp
+NET tcp echo

@@ -12,6 +12,10 @@ use anyhow::{Context, Result, bail};
 use crate::{root, status};
 
 const KERNEL_TARGET: &str = "x86_64-unknown-none";
+/// Porta do servidor de eco TCP para o gate `NET tcp echo`. O kernel conecta
+/// em 10.0.2.2:ECHO_PORT, que o QEMU (rede `user`) traduz para 127.0.0.1 do host.
+/// Mantenha igual a `selftest::ECHO_PORT` no kernel.
+const ECHO_PORT: u16 = 47123;
 const GATE_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,7 +100,37 @@ pub fn build_images() -> Result<Images> {
     Ok(images)
 }
 
+/// Sobe (uma vez por processo) um servidor de eco TCP em 127.0.0.1:ECHO_PORT.
+fn start_echo_server() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::Once;
+
+    static STARTED: Once = Once::new();
+    STARTED.call_once(|| match TcpListener::bind(("127.0.0.1", ECHO_PORT)) {
+        Ok(listener) => {
+            std::thread::spawn(move || {
+                for mut conn in listener.incoming().flatten() {
+                    std::thread::spawn(move || {
+                        let mut buf = [0u8; 4096];
+                        while let Ok(n) = conn.read(&mut buf) {
+                            if n == 0 || conn.write_all(&buf[..n]).is_err() {
+                                break;
+                            }
+                        }
+                    });
+                }
+            });
+        }
+        Err(e) => eprintln!(
+            "xtask: aviso: servidor de eco em 127.0.0.1:{ECHO_PORT} indisponível ({e}); \
+             o gate NET tcp echo vai falhar"
+        ),
+    });
+}
+
 fn qemu_command(fw: Firmware, images: &Images, gui: bool) -> Result<Command> {
+    start_echo_server();
     let mut cmd = Command::new("qemu-system-x86_64");
     cmd.args(["-m", "512M", "-serial", "stdio", "-no-reboot"]);
     cmd.args(["-device", "isa-debug-exit,iobase=0xf4,iosize=0x04"]);

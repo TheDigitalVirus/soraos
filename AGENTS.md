@@ -33,7 +33,7 @@
 | `apps/` | apps (`wasm32-unknown-unknown` → componente) | `docs/abi.md` |
 | `conformance/` | apps de teste da ABI | `docs/testing.md` |
 | `linux/sorad/` | runtime Linux Edition (wasmtime) | `docs/linux-edition.md` |
-| `core/kernel/` | kernel Core | `docs/kernel.md`, `docs/drivers.md` |
+| `core/kernel/` | kernel Core | `docs/kernel.md`, `docs/drivers.md`, `docs/network.md` |
 | `core/gates.txt` | gates esperados no boot | `docs/testing.md` |
 | `core/rootfs/` | conteúdo da `sysimg` | `docs/storage.md` |
 | `core/fat32/` | FAT32 `no_std` (kernel + xtask), testado no host | `docs/storage.md` |

@@ -11,7 +11,7 @@
 | PCI (enumeração, portas 0xCF8/0xCFC) | `drivers/pci.rs` | C3a | ✅ |
 | virtio HAL (DMA contíguo + bounce buffers) | `drivers/virtio/hal.rs` | C3a | ✅ |
 | virtio-blk (+ `read_sectors`/`write_sectors`) | `drivers/virtio/mod.rs` | C3a | ✅ |
-| virtio-net (só init + MAC; pilha na C5) | `drivers/virtio/mod.rs` | C3a | ✅ |
+| virtio-net (smoltcp via `net::device`) | `drivers/virtio/mod.rs`, `net/device.rs` | C3a/C5 | ✅ init, ⏳ pilha |
 | virtio-input (só init; eventos com `sora:input`) | `drivers/virtio/mod.rs` | C3a | ✅ |
 | virtio-gpu 2D | — | C6 | detectada, sem driver |
 | NVMe, AHCI, xHCI (USB) | — | C10 | planejado (essencial p/ resgate em hardware real) |

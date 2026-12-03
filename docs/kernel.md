@@ -23,7 +23,9 @@
 12. `selftest::c3b()`: VFS → `VFS sys`, `FS data mount`, `FS data rw`, `FS data persist`
 13. `selftest::c4()`: conformance A0 lida de `/sys/conformance/a0/` → `CONF a0`;
     app `/sys/apps/hello` (Rust) → `WASM hello`. Apps rodam na pilha da `kmain`.
-14. `gate::done()` → sai do QEMU (código 33 = sucesso)
+14. `selftest::c5()`: `net::init` (+ tarefa `netd`) → `NET up`, `NET dhcp`,
+    `NET tcp echo` (ver `network.md`)
+15. `gate::done()` → sai do QEMU (código 33 = sucesso)
 
 ## Módulos
 | Módulo | Responsabilidade |
@@ -47,6 +49,7 @@
 | `fs::sysimg` | imagem de sistema RO verificada por SHA-256 (ver `storage.md`) |
 | `fs::vfs` | montagens `/sys` (sysimg) e `/data` (FAT32 via crate `sora-fat32`) |
 | (crate) `sora-appvm` | runtime de apps: wasmi + ABI `sora:app` (ver `abi.md`) |
+| `net` | smoltcp sobre virtio-net, DHCP, TCP, DNS; tarefa `netd` (ver `network.md`) |
 
 **Pilha e wasmi:** o wasmi precisa de ~32–64 KiB de pilha (medido em release).
 Pilhas de tarefa têm 64 KiB; por isso os apps rodam na `kmain` (256 KiB) até
@@ -91,4 +94,4 @@ interrompida pode estar com o lock do heap/`MAPPER`/`FRAMES`).
 - Work queue: `workqueue::push(fn(u64), arg)` (seguro em IRQ) → `kworker`.
 
 ## Próximas fases
-- **C5:** rede (virtio-net + smoltcp).
+- **C6:** compositor por software servindo `sora:gfx` (depende da A1).

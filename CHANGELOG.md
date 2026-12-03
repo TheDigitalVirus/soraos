@@ -2,6 +2,14 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-03 — C5 (rede do Core)
+- `net`: smoltcp 0.14 sobre virtio-net (`net::device`), tarefa `netd`
+  (poll a cada tick), DHCPv4, `tcp_exchange`, `resolve` (DNS).
+- `xtask`: servidor de eco TCP em `127.0.0.1:47123` durante `gates`/`qemu`.
+- Gates `NET up`, `NET dhcp`, `NET tcp echo` (36 no total). DNS só diagnóstico.
+- `docs/network.md`.
+- C4 verificada (33/33): o mesmo `hello.wasm` roda nas duas edições.
+
 ## 2026-12-03 — C4 (runtime WASM do Core) — o mesmo app nas duas edições
 - `core/appvm` (crate `sora-appvm`, `no_std`): wasmi 2.0.5 (`libm`, `validate`,
   `portable-dispatch`); extrai o módulo principal do componente e implementa

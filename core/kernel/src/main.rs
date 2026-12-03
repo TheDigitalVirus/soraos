@@ -1,6 +1,6 @@
 //! SORAOS Core — kernel.
 //!
-//! Fase atual: C4 (runtime WASM: apps `sora:app` com wasmi).
+//! Fase atual: C5 (rede: virtio-net + smoltcp, DHCP, TCP).
 //! Ordem de inicialização documentada em `docs/kernel.md`.
 
 #![no_std]
@@ -14,6 +14,7 @@ mod drivers;
 mod fs;
 mod gate;
 mod mm;
+mod net;
 mod qemu;
 mod sched;
 mod selftest;
@@ -159,7 +160,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // Rodam na pilha da kmain (256 KiB): o wasmi precisa de ~64 KiB.
     selftest::c4();
 
-    kprintln!("SORAOS Core pronto (fase C4).");
+    // --- Rede -------------------------------------------------------------------
+    selftest::c5();
+
+    kprintln!("SORAOS Core pronto (fase C5).");
     gate::done();
 }
 

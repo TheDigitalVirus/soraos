@@ -471,3 +471,56 @@ pub fn c4() {
         None => gate::fail("WASM hello", "o app não carregou"),
     }
 }
+
+// --- C5 -----------------------------------------------------------------------
+
+/// Porta do servidor de eco que o `xtask` sobe no host (igual a
+/// `ECHO_PORT` em `xtask/src/core.rs`). No QEMU (rede `user`), `10.0.2.2` é o host.
+pub const ECHO_PORT: u16 = 47123;
+const HOST: core::net::Ipv4Addr = core::net::Ipv4Addr::new(10, 0, 2, 2);
+
+pub fn c5() {
+    use crate::net;
+
+    match net::init() {
+        Ok(_) => gate::pass("NET up"),
+        Err(e) => {
+            kprintln!("[net] {e:?}");
+            gate::fail("NET up", "virtio-net indisponível");
+            return;
+        }
+    }
+
+    match net::wait_configured(500) {
+        Some(cfg) => {
+            kprintln!("[net] endereço {} (rota {:?})", cfg.address, cfg.router);
+            gate::pass("NET dhcp");
+        }
+        None => {
+            gate::fail("NET dhcp", "nenhuma oferta DHCP em 5 s");
+            return;
+        }
+    }
+
+    let ping = b"SORAOS-PING\n";
+    match net::tcp_exchange(HOST, ECHO_PORT, ping, ping.len(), 500) {
+        Ok(reply) if reply == ping => gate::pass("NET tcp echo"),
+        Ok(reply) => {
+            kprintln!("[net] eco diferente: {:?}", core::str::from_utf8(&reply));
+            gate::fail("NET tcp echo", "resposta diferente do enviado");
+        }
+        Err(e) => {
+            kprintln!("[net] tcp {HOST}:{ECHO_PORT}: {e:?}");
+            gate::fail(
+                "NET tcp echo",
+                "sem eco do servidor do host (o xtask está rodando?)",
+            );
+        }
+    }
+
+    // DNS depende da internet do host: só diagnóstico, não é gate.
+    match net::resolve("example.com", 300) {
+        Ok(ip) => kprintln!("[net] DNS: example.com = {ip}"),
+        Err(e) => kprintln!("[net] DNS indisponível ({e:?}) — normal sem internet"),
+    }
+}

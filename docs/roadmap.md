@@ -31,8 +31,8 @@ Este arquivo é o resumo operacional. Status atual em `STATUS.md`.
 | C2 | timer calibrado, tarefas, preempção, work queue | ✅ |
 | C3a | PCI, virtio blk/net/input, `sysimg` RO verificada | ✅ |
 | C3b | VFS mínimo + FAT32 gravável | ✅ |
-| C4 | wasmi + host da ABI (`CONF a0`) | implementada, gates ⏳ |
-| C5 | rede: virtio-net + smoltcp | — |
+| C4 | wasmi + host da ABI (`CONF a0`) | ✅ |
+| C5 | rede: virtio-net + smoltcp (DHCP, TCP) | implementada, gates ⏳ |
 | C6 | compositor sw (`CONF a1`) | — |
 | C7 | WebGPU sw | — |
 | C8 | spike Venus → serviço de GPU | — |
