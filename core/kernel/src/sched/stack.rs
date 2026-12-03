@@ -21,8 +21,6 @@ pub const SLOT_SIZE: u64 = 512 * 1024;
 const MIN_GUARD: u64 = 4096;
 /// Pilha padrão de tarefas do kernel.
 pub const KERNEL_STACK: u64 = 64 * 1024;
-/// Pilha de tarefas de app (o wasmi precisa de ~32–64 KiB; folga de 4×).
-pub const APP_STACK: u64 = 256 * 1024;
 /// Maior pilha possível num slot.
 pub const MAX_STACK: u64 = SLOT_SIZE - MIN_GUARD;
 

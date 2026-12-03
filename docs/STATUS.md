@@ -7,7 +7,7 @@
 |---|---|---|
 | A — ABI/apps | A0 ✅ | próximo: **A1** (`sora:gfx`, `sora:input`, WASI mínimo) |
 | L — Linux Edition | L0 ✅ | próximo: **L1** (compositor Smithay + Vulkan) |
-| C — Core | C0–C5d-1 ✅ | próximo: **C5d-2** (ELF + runtime WASM em ring 3) |
+| C — Core | C0–C5d-2 ✅, **C5e implementada, aguardando gates** | próximo: verificar C5e → **A1** (ou SMP / syscalls com IRQ) |
 
 ## Verificado
 | O quê | Onde | Resultado |
@@ -17,6 +17,12 @@
 | `cargo xtask gates all` — C0 + C1 + C2 (20) | máquina do usuário | ✅ |
 | `cargo xtask test` — C0–C5c (40 gates, 26 testes do host) | máquina do usuário | ✅ |
 | `cargo xtask test` — C0–C5d-1 (44 gates) | máquina do usuário | ✅ |
+| `cargo test -p sora-appvm -p sora-host-common` (`wire`, `to_toml`) | nuvem | ✅ |
+| Carregador ELF sobre o runtime real (PIE estático, 1500 realocações) | nuvem (harness) | ✅ |
+| Kernel e `appvm-user` C5d-2: clippy | nuvem | ✅ |
+| `cargo xtask test` — C0–C5d-2 (45 gates) | máquina do usuário | ✅ |
+| Kernel C5e: clippy | nuvem | ✅ |
+| `cargo xtask test` — C5e (+3 = 48 gates) | máquina do usuário | ⏳ pendente |
 
 ## Gates do Core (`core/gates.txt`)
 | Gate | Fase | Status |
@@ -34,14 +40,14 @@
 | `VIRTIO irq`, `NET irq` | C5b | ✅ |
 | `APP task`, `APP concurrent` | C5c | ✅ |
 | `USER ring3`, `USER fault`, `USER preempt`, `USER cleanup` | C5d-1 | ✅ |
+| `APP ring3` (e `APP task`/`APP concurrent` agora em ring 3) | C5d-2 | ✅ |
+| `MM heap grow`, `CPU smep smap`, `CPU user isolation` | C5e | ⏳ |
 
 ## Próximos passos
-2. Decisão do usuário: **fortalecer a fundação do Core antes dos detalhes**,
-   na ordem C5b ✅ → C5c ✅ → C5d-1 (ring 3 básico) → **C5d-2**: carregador
-   ELF, binário de usuário em Rust (`no_std`, alocador próprio via syscall de
-   memória) rodando o `sora-appvm`, com syscalls para ler o `.wasm` e registrar logs.
-   Também na fila: heap crescente, SMP.
-3. Depois: **A1** (`sora:gfx`, `sora:input`, WASI) e **L1** (compositor).
+1. Fundação do Core: C5b ✅ → C5c ✅ → C5d-1 ✅ → C5d-2 ✅.
+   C5e (heap crescente + SMEP/SMAP) implementada. Ainda na fila da fundação
+   (opcional antes da A1): SMP, syscalls com interrupções ligadas.
+2. Depois: **A1** (`sora:gfx`, `sora:input`, WASI) e **L1** (compositor).
 
 ## Problemas conhecidos / dívidas
 - virtio: INTx compartilhado (sem MSI-X); bounce buffer em todo I/O (uma cópia extra);
@@ -49,13 +55,13 @@
 - Rede: sem IPv6.
 - `BLK` é um `Mutex<Vec<_>>`: um I/O longo segura o lock (ok com preempção, mas serializa).
 - Escalonador: sem prioridades; quantum = 1 tick (10 ms); só 1 CPU.
-- Heap fixo de 16 MiB, sem crescimento.
+- Heap: cresce mas nunca devolve páginas ao sistema.
 - Teclado: só fila de scancodes; virtio-input só inicializado (eventos com `sora:input`).
 - PS/2 ausente em hardware real faz o gate `KBD ps2` falhar (ok no QEMU).
 - Calibração depende do PIT; máquinas sem PIT precisarão de HPET/TSC.
 - `sysimg` ainda sem assinatura (C9).
 - FAT32: só nomes 8.3, sem cache, API de arquivo inteiro; `DATA` serializa todo acesso a `/data`.
-- `appvm`: só mundos planos (ADR-008). Apps WASM ainda rodam em ring 0
-  (isolamento só pelo sandbox WASM) — ring 3 para eles é a C5d-2.
-- Processos: sem ELF; syscalls com IF desligado; entradas P4 do kernel criadas
-  depois de um processo não aparecem nele; sem SMAP/SMEP.
+- `appvm`: só mundos planos (ADR-008). Apps rodam em ring 3 (C5d-2); a
+  conformance da C4 continua em ring 0 por teste.
+- Processos: syscalls com IF desligado; `input_read` copia a entrada inteira; entradas P4 do kernel criadas
+  depois de um processo não aparecem nele; SMEP/SMAP dependem da CPU (no QEMU, `-cpu qemu64,+smep,+smap`).

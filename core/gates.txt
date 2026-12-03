@@ -65,3 +65,11 @@ USER ring3
 USER fault
 USER preempt
 USER cleanup
+
+# C5d-2 — runtime de apps como processo de ring 3
+APP ring3
+
+# C5e — heap crescente e proteções da CPU
+MM heap grow
+CPU smep smap
+CPU user isolation

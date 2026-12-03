@@ -13,10 +13,13 @@
 
 #![no_std]
 #![forbid(unsafe_code)]
+#[cfg(test)]
+extern crate std;
 
 extern crate alloc;
 
 mod component;
+pub mod wire;
 
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -42,7 +45,7 @@ pub enum Level {
 }
 
 impl Level {
-    fn from_abi(v: i32) -> Option<Self> {
+    pub(crate) fn from_abi(v: i32) -> Option<Self> {
         Some(match v {
             0 => Self::Trace,
             1 => Self::Debug,

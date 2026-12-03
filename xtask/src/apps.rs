@@ -63,6 +63,26 @@ pub fn componentize(mut module: Vec<u8>) -> Result<Vec<u8>> {
         .context("gerando componente")
 }
 
+/// Compila o runtime de apps de ring 3 (`core/appvm-user`, ELF PIE para
+/// `x86_64-unknown-none`) e devolve o arquivo para a sysimg (`/bin/appvm`).
+pub fn runtime_elf() -> Result<(String, Vec<u8>)> {
+    let manifest = root().join("core/appvm-user/Cargo.toml");
+    let target_dir = root().join("target/appvm-user");
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    status(
+        Command::new(cargo)
+            .args(["build", "--release", "--target", "x86_64-unknown-none"])
+            .arg("--manifest-path")
+            .arg(&manifest)
+            .arg("--target-dir")
+            .arg(&target_dir)
+            .current_dir(root()),
+    )?;
+    let elf = target_dir.join("x86_64-unknown-none/release/appvm");
+    let bytes = std::fs::read(&elf).with_context(|| format!("lendo {}", elf.display()))?;
+    Ok(("/bin/appvm".to_string(), bytes))
+}
+
 /// Componentes da conformance A0 (WAT → componente), para a `sysimg` do Core.
 pub fn conformance_a0() -> Result<Vec<(String, Vec<u8>)>> {
     ["hello", "error", "spin"]

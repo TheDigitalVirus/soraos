@@ -564,14 +564,18 @@ pub fn c5c() {
         .and_then(|id| apps::wait(id, 1000));
     match hello {
         Some(f) if f.result.as_ref().is_ok_and(|r| r.status == Status::Ok) => {
-            gate::pass("APP task")
+            gate::pass("APP task");
+            // C5d-2: o runtime rodou como processo de usuário.
+            if f.ring == 3 {
+                gate::pass("APP ring3");
+            } else {
+                gate::fail("APP ring3", "o runtime de apps não rodou em ring 3");
+            }
         }
         other => {
             kprintln!("app hello: {other:?}");
-            gate::fail(
-                "APP task",
-                "o app não terminou com sucesso na própria tarefa",
-            );
+            gate::fail("APP task", "o app não terminou com sucesso no processo");
+            gate::fail("APP ring3", "sem resultado do runtime");
         }
     }
 
@@ -644,7 +648,11 @@ pub fn c5d() {
         .ok()
         .and_then(|id| process::wait(id, 500));
     match hello {
-        Some((Exit::Exited(42), logs)) if logs.iter().any(|l| l == "Olá do Ring 3!") => {
+        Some(process::Finished {
+            exit: Exit::Exited(42),
+            logs,
+            ..
+        }) if logs.iter().any(|l| l == "Olá do Ring 3!") => {
             gate::pass("USER ring3");
         }
         other => {
@@ -666,8 +674,8 @@ pub fn c5d() {
         let r = process::spawn(name, &code)
             .ok()
             .and_then(|id| process::wait(id, 500));
-        let good = matches!(&r, Some((Exit::Faulted(reason), _)) if reason.starts_with(expected));
-        kprintln!("{name}: {:?}", r.map(|(e, _)| e));
+        let good = matches!(&r, Some(process::Finished { exit: Exit::Faulted(reason), .. }) if reason.starts_with(expected));
+        kprintln!("{name}: {:?}", r.map(|f| f.exit));
         ok &= good;
     }
     if ok {
@@ -685,7 +693,16 @@ pub fn c5d() {
             let switched = crate::sched::switches() - before;
             let killed = process::kill(id);
             let result = process::wait(id, 500);
-            if killed && switched > 0 && matches!(result, Some((Exit::Killed, _))) {
+            if killed
+                && switched > 0
+                && matches!(
+                    result,
+                    Some(process::Finished {
+                        exit: Exit::Killed,
+                        ..
+                    })
+                )
+            {
                 gate::pass("USER preempt");
             } else {
                 kprintln!("ring3-spin: killed={killed} trocas={switched} {result:?}");
@@ -708,5 +725,65 @@ pub fn c5d() {
         gate::pass("USER cleanup");
     } else {
         gate::fail("USER cleanup", "memória de processo não foi liberada");
+    }
+}
+
+// --- C5e ----------------------------------------------------------------------
+
+pub fn c5e(prot: crate::arch::cpu::Protections) {
+    use crate::arch::probe;
+    use crate::mm::heap;
+    use crate::process::{self, USER_CODE};
+
+    // 1. Heap crescente: uma alocação maior que todo o heap inicial.
+    let (before, _) = heap::stats();
+    let size = (heap::HEAP_INITIAL + 8 * 1024 * 1024) as usize;
+    let mut big: Vec<u8> = Vec::new();
+    let ok = big.try_reserve_exact(size).is_ok() && {
+        big.resize(size, 0x5A);
+        big[0] == 0x5A && big[size - 1] == 0x5A
+    };
+    drop(big);
+    let (after, growths) = heap::stats();
+    kprintln!(
+        "heap: {} → {} MiB mapeados, {growths} crescimento(s)",
+        before >> 20,
+        after >> 20
+    );
+    if ok && after > before {
+        gate::pass("MM heap grow");
+    } else {
+        gate::fail("MM heap grow", "o heap não cresceu para atender a alocação");
+    }
+
+    // 2. SMEP e SMAP ligados (o xtask usa `-cpu qemu64,+smep,+smap`).
+    if prot.smep && prot.smap {
+        gate::pass("CPU smep smap");
+    } else {
+        gate::fail(
+            "CPU smep smap",
+            "CPU sem SMEP/SMAP (QEMU sem -cpu ...,+smep,+smap?)",
+        );
+    }
+
+    // 3. O kernel não consegue ler nem executar uma página de usuário, mas
+    //    consegue ler dentro de `user_access` (o caminho das syscalls).
+    let r = process::with_test_space(&[0xC3], || {
+        let read = probe::read_blocked(USER_CODE);
+        let exec = probe::exec_blocked(USER_CODE);
+        let allowed = !crate::arch::cpu::user_access(|| probe::read_blocked(USER_CODE));
+        (read, exec, allowed)
+    });
+    match r {
+        Ok((true, true, true)) => gate::pass("CPU user isolation"),
+        other => {
+            kprintln!(
+                "proteção: (leitura bloqueada, execução bloqueada, leitura com stac) = {other:?}"
+            );
+            gate::fail(
+                "CPU user isolation",
+                "o kernel acessou memória de usuário sem permissão",
+            );
+        }
     }
 }

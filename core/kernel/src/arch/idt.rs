@@ -92,10 +92,14 @@ extern "x86-interrupt" fn general_protection(frame: InterruptStackFrame, code: u
     panic!("#GP proteção geral (código {code:#x})\n{frame:#?}");
 }
 
-extern "x86-interrupt" fn page_fault(frame: InterruptStackFrame, code: PageFaultErrorCode) {
+extern "x86-interrupt" fn page_fault(mut frame: InterruptStackFrame, code: PageFaultErrorCode) {
     let addr = Cr2::read_raw();
     if from_user(&frame) {
         crate::process::fault_current("#PF acesso inválido à memória");
+    }
+    // Falha esperada de uma sonda de proteção (autoteste SMAP/SMEP)?
+    if super::probe::fixup(&mut frame) {
+        return;
     }
     if let Some(slot) = crate::sched::stack::guard_slot(addr) {
         panic!(

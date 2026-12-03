@@ -37,7 +37,8 @@
 | `core/gates.txt` | gates esperados no boot | `docs/testing.md` |
 | `core/rootfs/` | conteúdo da `sysimg` | `docs/storage.md` |
 | `core/fat32/` | FAT32 `no_std` (kernel + xtask), testado no host | `docs/storage.md` |
-| `core/appvm/` | runtime de apps do Core (wasmi + ABI canônica), testado no host | `docs/abi.md` |
+| `core/appvm/` | runtime de apps do Core (wasmi + ABI canônica + `wire`), testado no host | `docs/abi.md` |
+| `core/appvm-user/` | o runtime como processo de ring 3 (ELF PIE, `/sys/bin/appvm`) | `docs/kernel.md` |
 | `xtask/` | build, imagens, QEMU, gates, apps | `docs/testing.md` |
 | `docs/` | arquitetura, roadmap, ADRs, status | `docs/architecture.md` |
 

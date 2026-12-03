@@ -132,6 +132,9 @@ pub fn map_mmio(phys: u64, size: u64) -> Result<VirtAddr, MapToError<Size4KiB>> 
                 .flush()
         };
     }
+    // O `push` pode alocar e fazer o heap crescer, o que precisa do `MAPPER`:
+    // solta o lock antes.
+    drop(guard);
     mmio.ranges.push(MmioRange {
         phys: first,
         pages,

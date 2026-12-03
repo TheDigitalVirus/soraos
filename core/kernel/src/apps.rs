@@ -1,8 +1,9 @@
-//! Execução de apps WASM em tarefas próprias (fase C5c).
+//! Execução de apps WASM como **processos de ring 3** (fases C5c → C5d-2).
 //!
-//! Cada app roda numa tarefa com pilha de 256 KiB (`stack::APP_STACK`) e é
-//! preemptado como qualquer tarefa: vários apps rodam ao mesmo tempo. O fuel
-//! continua limitando o trabalho total de cada um.
+//! Cada app vira um processo que roda o runtime `/sys/bin/appvm` (ELF do crate
+//! `core/appvm-user`, com o `sora-appvm` dentro). O kernel entrega manifesto +
+//! fuel + `.wasm` como entrada do processo e lê o resultado (`sora_appvm::wire`).
+//! Um bug no runtime ou no wasmi derruba só o processo.
 //!
 //! Fluxo: [`load`] (manifesto + `.wasm` do VFS) → [`spawn`] → [`wait`].
 
@@ -10,36 +11,49 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use sora_appvm::wire;
 use sora_appvm::{LoadError, Report};
 use sora_host_common::Manifest;
-use spin::Mutex;
+use spin::{Mutex, Once};
 
-use crate::arch::apic;
 use crate::fs::vfs;
 use crate::kprintln;
-use crate::sched::{self, stack};
+use crate::process::{self, Exit};
+use crate::sched::TaskId;
 
 pub type JobId = usize;
 const MAX_JOBS: usize = 16;
+/// Caminho do runtime de apps (ring 3) na sysimg.
+pub const RUNTIME_PATH: &str = "/sys/bin/appvm";
+/// Pilha do processo do runtime (o wasmi precisa de ~32–64 KiB).
+const RUNTIME_STACK: u64 = 256 * 1024;
 
 struct Job {
-    /// Entrada (retirada pela tarefa ao começar).
-    input: Option<(Manifest, Vec<u8>, u64)>,
-    /// Saída (preenchida ao terminar).
-    output: Option<Finished>,
+    name: String,
+    task: TaskId,
 }
 
 #[derive(Debug, Clone)]
 pub struct Finished {
     pub name: String,
     pub result: Result<Report, LoadError>,
-    /// Tick em que a tarefa começou a executar o app.
+    /// Tick em que o runtime começou a executar o app.
     pub started: u64,
     /// Tick em que terminou.
     pub finished: u64,
+    /// Anel de privilégio em que o runtime rodou (3 = processo de usuário).
+    pub ring: u8,
 }
 
 static JOBS: Mutex<Vec<Option<Job>>> = Mutex::new(Vec::new());
+static RUNTIME: Once<Result<Vec<u8>, &'static str>> = Once::new();
+
+fn runtime_elf() -> Result<&'static [u8], &'static str> {
+    RUNTIME
+        .call_once(|| vfs::read(RUNTIME_PATH).map_err(|_| "runtime /sys/bin/appvm ausente"))
+        .as_deref()
+        .map_err(|e| *e)
+}
 
 /// Lê `dir/app.toml` e `dir/<nome>.wasm` do VFS.
 pub fn load(dir: &str) -> Result<(Manifest, Vec<u8>), &'static str> {
@@ -51,68 +65,66 @@ pub fn load(dir: &str) -> Result<(Manifest, Vec<u8>), &'static str> {
     Ok((manifest, wasm))
 }
 
-/// Inicia o app numa tarefa nova.
+/// Inicia o app num processo novo de ring 3.
 pub fn spawn(manifest: Manifest, wasm: Vec<u8>, fuel: u64) -> Result<JobId, &'static str> {
-    let id = {
-        let mut jobs = JOBS.lock();
-        if jobs.is_empty() {
-            jobs.resize_with(MAX_JOBS, || None);
-        }
-        let id = jobs
-            .iter()
-            .position(Option::is_none)
-            .ok_or("tabela de apps cheia")?;
-        jobs[id] = Some(Job {
-            input: Some((manifest, wasm, fuel)),
-            output: None,
-        });
-        id
-    };
-    if let Err(e) = sched::spawn_with("app", stack::APP_STACK, app_main, id as u64) {
-        JOBS.lock()[id] = None;
-        return Err(e);
+    let image = process::elf::load(runtime_elf()?, RUNTIME_STACK)?;
+    let input = wire::encode_input(&manifest.to_toml(), fuel, &wasm);
+    drop(wasm);
+
+    let mut jobs = JOBS.lock();
+    if jobs.is_empty() {
+        jobs.resize_with(MAX_JOBS, || None);
     }
+    let id = jobs
+        .iter()
+        .position(Option::is_none)
+        .ok_or("tabela de apps cheia")?;
+    let task = process::spawn_image("app", &image, Some(input))?;
+    jobs[id] = Some(Job {
+        name: manifest.name,
+        task,
+    });
     Ok(id)
 }
 
-fn app_main(id: u64) {
-    let id = id as usize;
-    let Some((manifest, wasm, fuel)) = JOBS.lock()[id].as_mut().and_then(|j| j.input.take()) else {
-        return;
-    };
-    let started = apic::ticks();
-    let result = sora_appvm::run(&manifest, &wasm, fuel);
-    let finished = apic::ticks();
-    drop(wasm);
+/// Espera o app terminar (até `timeout_ticks`), imprime os logs e libera a
+/// entrada da tabela.
+pub fn wait(id: JobId, timeout_ticks: u64) -> Option<Finished> {
+    let task = JOBS.lock().get(id)?.as_ref()?.task;
+    let done = process::wait(task, timeout_ticks)?;
+    let name = JOBS.lock()[id].take()?.name;
 
-    match &result {
+    let outcome = done.output.as_deref().and_then(wire::decode_outcome);
+    let finished = match outcome {
+        Some(o) => Finished {
+            name,
+            result: o.result,
+            started: o.started,
+            finished: o.finished,
+            ring: o.ring,
+        },
+        None => {
+            // O runtime morreu sem entregar resultado (falha em ring 3, pânico...).
+            let why = match &done.exit {
+                Exit::Faulted(r) => format!("runtime encerrado por falha: {r}"),
+                other => format!("runtime terminou sem resultado: {other:?}"),
+            };
+            Finished {
+                name,
+                result: Err(LoadError::Invalid(why)),
+                started: 0,
+                finished: 0,
+                ring: 3,
+            }
+        }
+    };
+    match &finished.result {
         Ok(r) => {
             for (level, msg) in &r.logs {
-                kprintln!("[{}] {level:?}: {msg}", manifest.name);
+                kprintln!("[{}] {level:?}: {msg}", finished.name);
             }
         }
-        Err(e) => kprintln!("[{}] não carregou: {e:?}", manifest.name),
+        Err(e) => kprintln!("[{}] não executou: {e:?}", finished.name),
     }
-    if let Some(job) = JOBS.lock()[id].as_mut() {
-        job.output = Some(Finished {
-            name: manifest.name,
-            result,
-            started,
-            finished,
-        });
-    }
-}
-
-/// Espera o app terminar (até `timeout_ticks`) e libera a entrada da tabela.
-pub fn wait(id: JobId, timeout_ticks: u64) -> Option<Finished> {
-    for _ in 0..timeout_ticks {
-        {
-            let mut jobs = JOBS.lock();
-            if jobs.get(id)?.as_ref()?.output.is_some() {
-                return jobs[id].take().and_then(|j| j.output);
-            }
-        }
-        sched::sleep_ticks(1);
-    }
-    None
+    Some(finished)
 }

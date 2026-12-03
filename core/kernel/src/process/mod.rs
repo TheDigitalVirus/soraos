@@ -1,4 +1,4 @@
-//! Processos de usuário em ring 3 (fase C5d-1).
+//! Processos de usuário em ring 3 (fases C5d-1 e C5d-2).
 //!
 //! - Cada processo tem sua própria tabela P4: as entradas do kernel são
 //!   copiadas (sem permissão de usuário) e a entrada 1 (`USER_START..USER_END`,
@@ -7,10 +7,17 @@
 //!   carrega o CR3 dele e aponta o RSP0 da TSS para a pilha de kernel da tarefa.
 //! - Falha em ring 3 (#PF, #GP, #UD...) encerra só o processo.
 //!
+//! - Imagem: ELF PIE (`elf::load`) ou código plano (`programs`), carregada em
+//!   `USER_CODE`; heap a partir de `USER_HEAP_START`, que cresce por syscall;
+//!   pilha abaixo de `USER_STACK_TOP`.
+//! - Dados: o kernel pode anexar uma **entrada** (lida por `input_read`) e o
+//!   processo devolve uma **saída** (`result`), usadas pelo runtime de apps.
+//!
 //! Limitação: entradas P4 do kernel criadas **depois** do processo não
 //! aparecem na tabela dele. Hoje todas as regiões do kernel já existem antes
 //! do primeiro processo (ver `docs/kernel.md`).
 
+pub mod elf;
 pub mod programs;
 pub mod syscall;
 
@@ -33,10 +40,37 @@ use crate::{arch, kprintln};
 const USER_P4_INDEX: usize = 1;
 pub const USER_START: u64 = 0x0000_0080_0000_0000;
 pub const USER_END: u64 = 0x0000_0100_0000_0000;
-/// Onde o código do processo é carregado (e ponto de entrada).
+/// Onde a imagem do processo é carregada.
 pub const USER_CODE: u64 = USER_START;
+/// Início do heap (cresce com a syscall `mem_grow`).
+pub const USER_HEAP_START: u64 = 0x0000_00A0_0000_0000;
+pub const USER_HEAP_MAX: u64 = 256 * 1024 * 1024;
 pub const USER_STACK_TOP: u64 = 0x0000_00F0_0000_0000;
-const USER_STACK_SIZE: u64 = 16 * 1024;
+/// Pilha dos programas de teste escritos à mão.
+const FLAT_STACK: u64 = 16 * 1024;
+/// Maior saída aceita de um processo (`result`).
+pub const MAX_OUTPUT: u64 = 4 * 1024 * 1024;
+
+/// Imagem pronta para carregar: bytes a partir de `USER_CODE`, uma flag de
+/// escrita por página, ponto de entrada absoluto e tamanho da pilha.
+pub struct Image {
+    pub bytes: Vec<u8>,
+    pub writable: Vec<bool>,
+    pub entry: u64,
+    pub stack_size: u64,
+}
+
+impl Image {
+    /// Código de máquina plano (somente leitura), entrada no início.
+    pub fn flat(code: &[u8]) -> Self {
+        Self {
+            bytes: code.to_vec(),
+            writable: alloc::vec![false; code.len().div_ceil(4096).max(1)],
+            entry: USER_CODE,
+            stack_size: FLAT_STACK,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Exit {
@@ -50,6 +84,17 @@ struct Proc {
     name: &'static str,
     exit: Exit,
     logs: Vec<String>,
+    input: Option<Vec<u8>>,
+    output: Option<Vec<u8>>,
+    heap_end: u64,
+}
+
+/// Resultado de `wait`.
+#[derive(Debug)]
+pub struct Finished {
+    pub exit: Exit,
+    pub logs: Vec<String>,
+    pub output: Option<Vec<u8>>,
 }
 
 static PROCS: Mutex<Vec<Option<Proc>>> = Mutex::new(Vec::new());
@@ -77,9 +122,9 @@ fn free_frame(phys: u64) {
     LIVE_FRAMES.fetch_sub(1, Ordering::Relaxed);
 }
 
-/// Cria o espaço de endereçamento com `code` em `USER_CODE` e uma pilha.
+/// Cria o espaço de endereçamento com a imagem em `USER_CODE` e a pilha.
 /// Retorna o endereço físico da P4 (valor de CR3).
-fn new_address_space(code: &[u8]) -> Result<u64, &'static str> {
+fn new_address_space(img: &Image) -> Result<u64, &'static str> {
     let kernel_p4 = mm::phys_to_virt(sched::kernel_cr3()).as_ptr::<PageTable>();
     let p4_frame = alloc_frame()?;
     let p4_phys = p4_frame.start_address().as_u64();
@@ -126,10 +171,14 @@ fn new_address_space(code: &[u8]) -> Result<u64, &'static str> {
     };
 
     let mut fill = || -> Result<(), &'static str> {
-        for (i, chunk) in code.chunks(4096).enumerate() {
-            map(USER_CODE + i as u64 * 4096, PageTableFlags::PRESENT, chunk)?;
+        for (i, chunk) in img.bytes.chunks(4096).enumerate() {
+            let mut flags = PageTableFlags::PRESENT;
+            if img.writable.get(i).copied().unwrap_or(false) {
+                flags |= PageTableFlags::WRITABLE;
+            }
+            map(USER_CODE + i as u64 * 4096, flags, chunk)?;
         }
-        for i in 0..USER_STACK_SIZE / 4096 {
+        for i in 0..img.stack_size.div_ceil(4096) {
             map(
                 USER_STACK_TOP - (i + 1) * 4096,
                 PageTableFlags::PRESENT | PageTableFlags::WRITABLE,
@@ -185,28 +234,57 @@ pub fn free_address_space(cr3: u64) {
     LIVE_SPACES.fetch_sub(1, Ordering::Relaxed);
 }
 
-/// Entrada (em ring 0) da tarefa de um processo: salta para ring 3.
-fn user_entry(_: u64) {
+/// Cria um espaço de endereçamento com `code`, ativa-o (com interrupções
+/// desligadas) só durante `f` e o destrói. Para autotestes de proteção.
+pub fn with_test_space<T>(code: &[u8], f: impl FnOnce() -> T) -> Result<T, &'static str> {
+    let cr3 = new_address_space(&Image::flat(code))?;
+    let kernel = x86_64::registers::control::Cr3::read();
+    let r = without_interrupts(|| {
+        let frame = PhysFrame::containing_address(PhysAddr::new(cr3));
+        // SAFETY: a P4 nova contém todos os mapeamentos do kernel; voltamos à
+        // P4 do kernel antes de reabilitar interrupções.
+        unsafe { x86_64::registers::control::Cr3::write(frame, kernel.1) };
+        let r = f();
+        // SAFETY: P4 original do kernel.
+        unsafe { x86_64::registers::control::Cr3::write(kernel.0, kernel.1) };
+        r
+    });
+    free_address_space(cr3);
+    Ok(r)
+}
+
+/// Entrada (em ring 0) da tarefa de um processo: salta para ring 3 em `entry`.
+fn user_entry(entry: u64) {
     let sel = arch::gdt::selectors();
-    // SAFETY: o escalonador já carregou o CR3 do processo, onde USER_CODE e a
-    // pilha estão mapeados com permissão de usuário.
+    // SAFETY: o escalonador já carregou o CR3 do processo, onde a imagem e a
+    // pilha estão mapeadas com permissão de usuário. `rsp` fica ≡ 8 (mod 16),
+    // como logo após um `call`, que é o que o código Rust de entrada espera.
     unsafe {
         arch::syscall::enter_user(
-            USER_CODE,
-            USER_STACK_TOP,
+            entry,
+            USER_STACK_TOP - 8,
             sel.user_code.0 as u64,
             sel.user_data.0 as u64,
         )
     }
 }
 
-/// Cria um processo que executa `code` (código de máquina x86-64, carregado
-/// em `USER_CODE`).
+/// Cria um processo que executa `code` (código de máquina x86-64 plano).
 pub fn spawn(name: &'static str, code: &[u8]) -> Result<TaskId, &'static str> {
-    let cr3 = new_address_space(code)?;
+    spawn_image(name, &Image::flat(code), None)
+}
+
+/// Cria um processo a partir de uma imagem, com uma entrada opcional.
+pub fn spawn_image(
+    name: &'static str,
+    img: &Image,
+    input: Option<Vec<u8>>,
+) -> Result<TaskId, &'static str> {
+    let cr3 = new_address_space(img)?;
+    let entry = img.entry;
     // Sem interrupções, o processo não roda antes de estar na tabela.
     without_interrupts(|| {
-        let id = match sched::spawn_user(name, stack::KERNEL_STACK, user_entry, 0, cr3) {
+        let id = match sched::spawn_user(name, stack::KERNEL_STACK, user_entry, entry, cr3) {
             Ok(id) => id,
             Err(e) => {
                 free_address_space(cr3);
@@ -221,6 +299,9 @@ pub fn spawn(name: &'static str, code: &[u8]) -> Result<TaskId, &'static str> {
             name,
             exit: Exit::Running,
             logs: Vec::new(),
+            input,
+            output: None,
+            heap_end: USER_HEAP_START,
         });
         Ok(id)
     })
@@ -266,16 +347,69 @@ pub(crate) fn log_current(msg: String) {
     }
 }
 
-/// Espera o processo terminar **e** ser liberado; devolve saída e logs.
-pub fn wait(id: TaskId, timeout_ticks: u64) -> Option<(Exit, Vec<String>)> {
+/// Espera o processo terminar **e** ser liberado.
+pub fn wait(id: TaskId, timeout_ticks: u64) -> Option<Finished> {
     for _ in 0..timeout_ticks {
         let done = matches!(PROCS.lock().get(id), Some(Some(p)) if p.exit != Exit::Running);
         if done && !sched::exists(id) {
-            return PROCS.lock().get_mut(id)?.take().map(|p| (p.exit, p.logs));
+            return PROCS.lock().get_mut(id)?.take().map(|p| Finished {
+                exit: p.exit,
+                logs: p.logs,
+                output: p.output,
+            });
         }
         sched::sleep_ticks(1);
     }
     None
+}
+
+fn with_current<T>(f: impl FnOnce(&mut Proc) -> T) -> Option<T> {
+    let id = sched::current();
+    PROCS.lock().get_mut(id)?.as_mut().map(f)
+}
+
+pub(crate) fn input_len() -> usize {
+    with_current(|p| p.input.as_ref().map_or(0, Vec::len)).unwrap_or(0)
+}
+
+/// Entrada inteira do processo atual (cópia para a syscall `input_read`).
+pub(crate) fn input_bytes() -> Option<Vec<u8>> {
+    with_current(|p| p.input.clone()).flatten()
+}
+
+pub(crate) fn set_output(data: Vec<u8>) {
+    with_current(|p| p.output = Some(data));
+}
+
+/// Mapeia mais `bytes` (em páginas) no fim do heap do processo atual, no
+/// espaço de endereçamento **ativo**. Retorna o início da região nova.
+pub(crate) fn grow_heap(bytes: u64) -> Result<u64, &'static str> {
+    let pages = bytes.div_ceil(4096).max(1);
+    let start = with_current(|p| p.heap_end).ok_or("sem processo")?;
+    let end = start + pages * 4096;
+    if end > USER_HEAP_START + USER_HEAP_MAX {
+        return Err("limite de heap do processo");
+    }
+    let (cr3, _) = x86_64::registers::control::Cr3::read();
+    let p4 = mm::phys_to_virt(cr3.start_address().as_u64()).as_mut_ptr::<PageTable>();
+    // SAFETY: P4 do processo atual (ativa); só a entrada de usuário, exclusiva
+    // dele, é alterada. Toda a memória física está em `phys_to_virt(0)`.
+    let mut mapper = unsafe { OffsetPageTable::new(&mut *p4, mm::phys_to_virt(0)) };
+    let flags =
+        PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::USER_ACCESSIBLE;
+    for i in 0..pages {
+        let frame = alloc_frame()?;
+        let page = Page::<Size4KiB>::containing_address(VirtAddr::new(start + i * 4096));
+        // SAFETY: página nova na região de heap do processo; frame exclusivo.
+        unsafe {
+            mapper
+                .map_to_with_table_flags(page, frame, flags, flags, &mut CountingFrames)
+                .map_err(|_| "falha ao mapear heap")?
+                .flush();
+        }
+        with_current(|p| p.heap_end += 4096);
+    }
+    Ok(start)
 }
 
 pub fn live_frames() -> usize {

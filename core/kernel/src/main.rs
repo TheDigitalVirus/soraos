@@ -1,6 +1,6 @@
 //! SORAOS Core — kernel.
 //!
-//! Fase atual: C5d-1 (processos em ring 3: espaço próprio, syscalls, isolamento).
+//! Fase atual: C5e (heap do kernel crescente, SMEP/SMAP).
 //! Ordem de inicialização documentada em `docs/kernel.md`.
 
 #![no_std]
@@ -66,6 +66,8 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     arch::gdt::init();
     gate::pass("GDT load");
     arch::idt::init();
+    let prot = arch::cpu::enable_protections();
+    kprintln!("cpu: SMEP {} · SMAP {}", prot.smep, prot.smap);
     x86_64::instructions::interrupts::int3();
     if arch::idt::breakpoints() == 1 {
         gate::pass("INT breakpoint");
@@ -172,7 +174,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // --- Ring 3 -------------------------------------------------------------------
     selftest::c5d();
 
-    kprintln!("SORAOS Core pronto (fase C5d-1).");
+    // --- Fundação: heap crescente e proteções da CPU ---------------------------
+    selftest::c5e(prot);
+
+    kprintln!("SORAOS Core pronto (fase C5e).");
     gate::done();
 }
 

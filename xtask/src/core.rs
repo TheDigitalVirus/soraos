@@ -91,6 +91,7 @@ pub fn build_images() -> Result<Images> {
     // Conteúdo extra da sysimg: apps compilados + componentes de conformance.
     let mut extra = crate::apps::sysimg_files("hello").context("compilando apps/hello")?;
     extra.extend(crate::apps::conformance_a0()?);
+    extra.push(crate::apps::runtime_elf().context("compilando o runtime de ring 3")?);
     let n = crate::sysimg::build(&images.sysimg, extra).context("criando sysimg")?;
     crate::sysimg::scratch(&images.scratch).context("criando disco de rascunho")?;
     if crate::sysimg::data(&images.data, false)? {
@@ -133,6 +134,8 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool) -> Result<Command> {
     start_echo_server();
     let mut cmd = Command::new("qemu-system-x86_64");
     cmd.args(["-m", "512M", "-serial", "stdio", "-no-reboot"]);
+    // SMEP/SMAP para o gate `CPU smep smap` (o modelo padrão qemu64 não tem).
+    cmd.args(["-cpu", "qemu64,+smep,+smap"]);
     cmd.args(["-device", "isa-debug-exit,iobase=0xf4,iosize=0x04"]);
     if !gui {
         cmd.args(["-display", "none"]);

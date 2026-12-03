@@ -26,6 +26,7 @@ que **toda edição** precisa executar igual.
 ## Unitários
 `cargo test -p sora-host-common` (manifesto, compatibilidade de ABI).
 `cargo test -p xtask` (gerador da `sysimg` relido com as regras do kernel; disco de dados).
+`cargo test -p sora-appvm` também cobre o protocolo `wire` (kernel ↔ runtime em ring 3).
 `cargo test -p sora-fat32` (FAT32 com disco em memória: formatar, ler/escrever,
 diretórios, crescimento de diretório, nomes inválidos, disco cheio, remontagem).
 

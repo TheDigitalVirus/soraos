@@ -132,6 +132,23 @@ impl Manifest {
     pub fn has(&self, cap: Capability) -> bool {
         self.capabilities.contains(&cap)
     }
+
+    /// Serializa de volta para o formato de `app.toml` (`parse(to_toml())`
+    /// devolve o mesmo manifesto).
+    pub fn to_toml(&self) -> String {
+        let caps: Vec<String> = self
+            .capabilities
+            .iter()
+            .map(|c| alloc::format!("\"{}\"", c.as_str()))
+            .collect();
+        alloc::format!(
+            "name = \"{}\"\nversion = \"{}\"\nabi = \"{}\"\ncapabilities = [{}]\n",
+            self.name,
+            self.version,
+            self.abi,
+            caps.join(", ")
+        )
+    }
 }
 
 fn strip_comment(line: &str) -> &str {
@@ -187,6 +204,12 @@ mod tests {
         let m = Manifest::parse(OK).unwrap();
         assert_eq!(m.name, "hello");
         assert!(m.has(Capability::Log));
+    }
+
+    #[test]
+    fn toml_roundtrip() {
+        let m = Manifest::parse(OK).unwrap();
+        assert_eq!(Manifest::parse(&m.to_toml()).unwrap(), m);
     }
 
     #[test]

@@ -7,7 +7,7 @@
 1. Serial COM1 → gates `BOOT entry`, `SERIAL hello`
 2. Console no framebuffer → `FB console`
 3. GDT + TSS (IST p/ #DF) → `GDT load`
-4. IDT + `int3` → `INT breakpoint`
+4. IDT + `int3` → `INT breakpoint`; SMEP/SMAP ligados no CR4 (se a CPU tiver)
 5. `mm::init`: frames (bitmap) → paginação → heap → `BOOT phys-offset`,
    `BOOT memory-map`, `MM frames`, `MM heap`
 6. ACPI MADT → `ACPI madt`
@@ -25,11 +25,13 @@
     app `/sys/apps/hello` (Rust) → `WASM hello`. Apps rodam na pilha da `kmain`.
 14. `selftest::c5()`: `net::init` (+ tarefa `netd`) → `NET up`, `NET dhcp`,
     `NET tcp echo` (ver `network.md`)
-15. `selftest::c5c()`: `hello` numa tarefa de app → `APP task`; dois apps em
-    loop ao mesmo tempo (fuel calibrado para ~20 ticks) → `APP concurrent`
+15. `selftest::c5c()`: `hello` como processo de ring 3 → `APP task`, `APP ring3`;
+    dois apps em loop ao mesmo tempo (fuel calibrado para ~20 ticks) → `APP concurrent`
 16. `selftest::c5d()`: processos em ring 3 → `USER ring3`, `USER fault`,
     `USER preempt`, `USER cleanup`
-17. `gate::done()` → sai do QEMU (código 33 = sucesso)
+17. `selftest::c5e()`: heap crescente → `MM heap grow`; `CPU smep smap`;
+    sondas de leitura/execução numa página de usuário → `CPU user isolation`
+18. `gate::done()` → sai do QEMU (código 33 = sucesso)
 
 ## Módulos
 | Módulo | Responsabilidade |
@@ -44,7 +46,9 @@
 | `arch::port` | `inb`/`outb`/`io_wait` |
 | `mm::frame` | alocador de frames por bitmap (`FRAMES`, `GlobalFrames`) |
 | `mm::paging` | `OffsetPageTable` (`MAPPER`), `map_new`, `map_mmio` |
-| `mm::heap` | `#[global_allocator]` |
+| `mm::heap` | `#[global_allocator]` crescente (16 MiB iniciais, até 1 GiB) |
+| `arch::cpu` | SMEP/SMAP (`enable_protections`, `user_access` com `stac`/`clac`) |
+| `arch::probe` | sondas de leitura/execução com recuperação de #PF (autotestes) |
 | `sched` | escalonador round-robin preemptivo, tabela fixa de 64 tarefas |
 | `sched::context` | `switch_context` (naked asm), trampolim, pilha inicial |
 | `sched::stack` | slots de pilha com guard page |
@@ -54,20 +58,22 @@
 | `fs::vfs` | montagens `/sys` (sysimg) e `/data` (FAT32 via crate `sora-fat32`) |
 | (crate) `sora-appvm` | runtime de apps: wasmi + ABI `sora:app` (ver `abi.md`) |
 | `net` | smoltcp sobre virtio-net, DHCP, TCP, DNS; tarefa `netd` (ver `network.md`) |
-| `apps` | apps em tarefas próprias: `load` (VFS), `spawn`, `wait` |
+| `apps` | apps como processos de ring 3 rodando `/sys/bin/appvm`: `load`, `spawn`, `wait` |
 | `arch::syscall` | entrada `int 0x80` (naked), `enter_user` (iretq para ring 3) |
 | `process` | processos em ring 3: espaço de endereçamento, syscalls, falhas, programas de teste |
+| `process::elf` | carregador ELF64 PIE estático (realocações `R_X86_64_RELATIVE`, RELA e RELR) |
 
 **Pilha e wasmi:** o wasmi precisa de ~32–64 KiB de pilha (medido em release).
-Desde a C5c cada app roda numa tarefa com pilha de 256 KiB (`stack::APP_STACK`);
-o autoteste C4 ainda roda a conformance na `kmain` (256 KiB).
+Desde a C5d-2 cada app roda num processo de ring 3 com pilha de usuário de
+256 KiB; o autoteste C4 ainda roda a conformance em ring 0, na `kmain`, com o
+`sora-appvm` ligado ao kernel (as duas rotas são testadas).
 | `drivers::*` | ver `drivers.md` |
 
 ## Memória virtual
 | Região | Endereço |
 |---|---|
 | Identidade (bootloader, contexto de boot) | < 4 GiB |
-| Heap do kernel (16 MiB) | `0x0000_4444_0000_0000` |
+| Heap do kernel (16 MiB iniciais, cresce até 1 GiB) | `0x0000_4444_0000_0000` |
 | MMIO (sem cache, bump) | `0x0000_5555_0000_0000` |
 | Pilhas de tarefas (slots de 512 KiB; pilha no topo, resto é guard) | `0x0000_6666_0000_0000` |
 | Espaço de usuário (por processo; entrada P4 1) | `0x0000_0080_0000_0000` – `0x0000_00FF_FFFF_FFFF` |
@@ -86,6 +92,18 @@ a metade baixa. Novas regiões fixas do kernel vão na metade baixa.
 | 0x80 | syscalls de ring 3 (DPL 3) |
 | 0xFF | espúria do LAPIC |
 
+## Proteções da CPU (C5e)
+- **SMEP** (kernel não executa página de usuário) e **SMAP** (kernel não lê/escreve
+  página de usuário) ligados no boot quando a CPU suporta (CPUID 7).
+- Acesso legítimo só dentro de `arch::cpu::user_access` (`stac`/`clac`), usado por
+  `copy_from_user`/`copy_to_user`. Nenhuma outra parte do kernel toca em memória
+  de usuário pelo endereço de usuário (criação/liberação de processos usam o
+  mapeamento físico).
+- QEMU: `-cpu qemu64,+smep,+smap` (o `qemu64` padrão não tem os recursos).
+- Gate `CPU user isolation`: num espaço de teste (`process::with_test_space`), as
+  sondas de `arch::probe` confirmam que leitura e execução são bloqueadas e que a
+  leitura com `stac` funciona.
+
 ## Processos em ring 3 (C5d-1)
 - GDT: código/dados de kernel, dados/código de usuário (RPL 3), TSS.
   TSS mutável: **RSP0** recebe o topo da pilha de kernel da próxima tarefa a
@@ -103,11 +121,26 @@ a metade baixa. Novas regiões fixas do kernel vão na metade baixa.
 - #PF/#GP/#UD com CS em ring 3 → `process::fault_current` (só o processo morre).
 - `process::kill`, `process::wait`; o `reap` libera pilha e espaço
   (`free_address_space`). Contadores `live_frames`/`live_spaces` para os gates.
-- Ainda **não** há carregador ELF: os testes usam código de máquina escrito à
-  mão (`process::programs`). O runtime WASM continua em ring 0 até a C5d-2.
+- Imagens: `Image::flat` (código à mão, `process::programs`) ou `elf::load`
+  (PIE estático em `USER_CODE`; páginas graváveis conforme `PF_W`).
+- Heap do processo a partir de `USER_HEAP_START` (`0xA0_0000_0000`, até 256 MiB),
+  crescendo pela syscall `mem_grow`. Pilha de tamanho da imagem.
+- Entrada/saída de dados: `spawn_image(nome, imagem, Some(entrada))`; o processo
+  lê com `input_len`/`input_read` e devolve com `result`; `wait` entrega a saída.
+- Syscalls (C5d-2): 4 `ticks`, 5 `mem_grow`, 6 `input_len`, 7 `input_read`, 8 `result`.
+
+### Runtime de apps em ring 3 (C5d-2)
+`core/appvm-user` (binário `appvm`, `no_std`, ELF PIE de `x86_64-unknown-none`)
+embute o `sora-appvm`, com heap que cresce via `mem_grow`. O `xtask` compila e
+coloca em `/sys/bin/appvm`. `apps::spawn` serializa manifesto (`to_toml`) +
+fuel + `.wasm` (`sora_appvm::wire`) como entrada do processo; `apps::wait`
+decodifica o `Outcome` (resultado, ticks, anel). Se o runtime morrer sem
+resultado, o app falha com `LoadError::Invalid` — o kernel segue.
 
 ## Locks (ordem para evitar deadlock)
-`MMIO` → `MAPPER` → `FRAMES` → heap. `PORT` (serial), `CONSOLE` (fb), `SCHED`
+heap → `MAPPER` → `FRAMES` (o heap cresce mapeando páginas). Por isso,
+**quem segura `MAPPER` ou `FRAMES` não pode alocar no heap** (`map_mmio` solta
+o `MAPPER` antes do `push`). `MMIO` → `MAPPER`. `PORT` (serial), `CONSOLE` (fb), `SCHED`
 e a fila da work queue só com interrupções desligadas; `CONSOLE` usa `try_lock`.
 **O handler do timer não pode alocar nem mapear memória** (a tarefa
 interrompida pode estar com o lock do heap/`MAPPER`/`FRAMES`).

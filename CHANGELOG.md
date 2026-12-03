@@ -2,6 +2,31 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-03 — C5e (heap crescente, SMEP/SMAP)
+- `mm::heap`: alocador global crescente (16 MiB iniciais, blocos ≥ 4 MiB, até 1 GiB).
+- `map_mmio` solta o `MAPPER` antes de alocar (regra: sem alocação com
+  `MAPPER`/`FRAMES` travados).
+- `arch::cpu`: SMEP/SMAP via CPUID + CR4; `user_access` (`stac`/`clac`) nas cópias
+  de/para usuário.
+- `arch::probe`: sondas de leitura/execução com recuperação no handler de #PF.
+- `process::with_test_space` para testar proteções.
+- QEMU com `-cpu qemu64,+smep,+smap`.
+- Gates `MM heap grow`, `CPU smep smap`, `CPU user isolation` (48 no total).
+
+## 2026-12-03 — C5d-2 (runtime de apps em ring 3) — verificada 45/45
+- `core/appvm-user`: o `sora-appvm` como processo de usuário (ELF PIE),
+  heap crescente via syscall, pânico reportado sem alocar.
+- `sora_appvm::wire`: protocolo kernel ↔ runtime (entrada e `Outcome`), 3 testes.
+- `Manifest::to_toml` (+ teste de ida e volta).
+- Kernel: `process::elf` (PIE estático, RELA/RELR), `Image`, entrada/saída de
+  dados por processo, heap de usuário, syscalls `ticks`, `mem_grow`,
+  `input_len`, `input_read`, `result`; `copy_to_user` com checagem de escrita.
+- `apps` passa a executar cada app como processo de ring 3.
+- `xtask`: compila o runtime e o coloca em `/sys/bin/appvm`.
+- Carregador validado no host contra o mesmo runtime gerado como PIE estático
+  (1500/1500 realocações).
+- Gate `APP ring3` (45 no total). C5d-1 verificada (44/44).
+
 ## 2026-12-03 — C5d-1 (processos em ring 3)
 - GDT com segmentos de usuário; TSS mutável com RSP0 atualizado a cada troca.
 - `arch::syscall`: entrada `int 0x80` (naked, salva todos os GPRs) e `enter_user`.
