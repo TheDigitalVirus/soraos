@@ -1,6 +1,6 @@
 //! SORAOS Core — kernel.
 //!
-//! Fase atual: C2 (timer calibrado, tarefas, preempção, work queue).
+//! Fase atual: C3a (PCI, virtio blk/net/input, sysimg somente leitura).
 //! Ordem de inicialização documentada em `docs/kernel.md`.
 
 #![no_std]
@@ -11,6 +11,7 @@ extern crate alloc;
 
 mod arch;
 mod drivers;
+mod fs;
 mod gate;
 mod mm;
 mod qemu;
@@ -150,7 +151,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     x86_64::instructions::interrupts::enable();
     selftest::c2();
 
-    kprintln!("SORAOS Core pronto (fase C2).");
+    // --- Dispositivos e armazenamento -------------------------------------
+    selftest::c3();
+
+    kprintln!("SORAOS Core pronto (fase C3a).");
     gate::done();
 }
 

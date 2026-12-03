@@ -17,15 +17,21 @@ pub const MMIO_START: u64 = 0x0000_5555_0000_0000;
 
 static MAPPER: Mutex<Option<OffsetPageTable<'static>>> = Mutex::new(None);
 
+struct MmioRange {
+    phys: u64,
+    pages: u64,
+    virt: u64,
+}
+
 struct MmioState {
     next: u64,
-    /// (frame físico, página virtual) já mapeados — evita mapear duas vezes.
-    mapped: Vec<(u64, u64)>,
+    /// Faixas físicas já mapeadas — reaproveitadas quando cobrem o pedido.
+    ranges: Vec<MmioRange>,
 }
 
 static MMIO: Mutex<MmioState> = Mutex::new(MmioState {
     next: MMIO_START,
-    mapped: Vec::new(),
+    ranges: Vec::new(),
 });
 
 pub fn init(phys_offset: VirtAddr) {
@@ -85,14 +91,19 @@ pub fn is_mapped(addr: VirtAddr) -> bool {
 
 /// Mapeia uma região de MMIO física, sem cache. Retorna o endereço virtual
 /// correspondente a `phys` (preserva o deslocamento dentro da página).
+/// Reaproveita um mapeamento anterior que já cubra toda a faixa.
 pub fn map_mmio(phys: u64, size: u64) -> Result<VirtAddr, MapToError<Size4KiB>> {
     let first = phys & !0xFFF;
     let last = (phys + size.max(1) - 1) & !0xFFF;
+    let pages = (last - first) / 4096 + 1;
 
     let mut mmio = MMIO.lock();
-    if let Some(&(_, virt)) = mmio.mapped.iter().find(|&&(p, _)| p == first) {
-        // Simplificação: assume que mapeamentos repetidos cobrem o mesmo tamanho.
-        return Ok(VirtAddr::new(virt + (phys - first)));
+    if let Some(r) = mmio
+        .ranges
+        .iter()
+        .find(|r| r.phys <= first && last < r.phys + r.pages * 4096)
+    {
+        return Ok(VirtAddr::new(r.virt + (phys - r.phys)));
     }
 
     let mut guard = MAPPER.lock();
@@ -103,11 +114,9 @@ pub fn map_mmio(phys: u64, size: u64) -> Result<VirtAddr, MapToError<Size4KiB>> 
         | PageTableFlags::NO_CACHE
         | PageTableFlags::WRITE_THROUGH;
 
-    let mut virt = base;
-    let mut p = first;
-    while p <= last {
-        let page = Page::<Size4KiB>::containing_address(VirtAddr::new(virt));
-        let frame = PhysFrame::<Size4KiB>::containing_address(PhysAddr::new(p));
+    for k in 0..pages {
+        let page = Page::<Size4KiB>::containing_address(VirtAddr::new(base + k * 4096));
+        let frame = PhysFrame::<Size4KiB>::containing_address(PhysAddr::new(first + k * 4096));
         // SAFETY: frame de MMIO (não gerenciado pelo alocador de RAM) mapeado
         // numa região virtual exclusiva do kernel.
         unsafe {
@@ -115,10 +124,12 @@ pub fn map_mmio(phys: u64, size: u64) -> Result<VirtAddr, MapToError<Size4KiB>> 
                 .map_to(page, frame, flags, &mut GlobalFrames)?
                 .flush()
         };
-        mmio.mapped.push((p, virt));
-        virt += 4096;
-        p += 4096;
     }
-    mmio.next = virt;
+    mmio.ranges.push(MmioRange {
+        phys: first,
+        pages,
+        virt: base,
+    });
+    mmio.next = base + pages * 4096;
     Ok(VirtAddr::new(base + (phys - first)))
 }

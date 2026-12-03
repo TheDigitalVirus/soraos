@@ -14,7 +14,7 @@ jobs:
       - name: clippy
         run: cargo clippy -p sora-host-common -p sorad -p xtask -- -D warnings
       - name: testes + conformance A0
-        run: cargo test -p sora-host-common -p sorad
+        run: cargo test -p sora-host-common -p sorad -p xtask
       - name: app hello
         run: cargo xtask run-app hello
       - name: gates do Core (UEFI + BIOS)

@@ -4,6 +4,7 @@
 
 mod apps;
 mod core;
+mod sysimg;
 
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
@@ -15,7 +16,7 @@ uso: cargo xtask <comando> [args]
 
 Core (kernel próprio):
   kernel                 compila o kernel (x86_64-unknown-none)
-  image                  gera as imagens UEFI e BIOS em target/soraos/
+  image                  gera as imagens UEFI/BIOS, a sysimg e o disco de rascunho
   qemu [uefi|bios]       executa no QEMU com janela (padrão: uefi)
   gates [uefi|bios|all]  executa no QEMU sem janela e verifica core/gates.txt
 
@@ -24,7 +25,7 @@ Apps / Linux Edition:
   run-app <nome>         compila o app e executa com o sorad
 
 Geral:
-  test                   testes do host-common + sorad (conformance A0) + gates all
+  test                   testes (host-common, sorad/conformance A0, xtask) + gates all
 ";
 
 fn main() -> ExitCode {
@@ -55,7 +56,7 @@ fn run(args: &[String]) -> Result<()> {
         "app" => apps::build(required(arg1, "nome do app")?).map(|_| ()),
         "run-app" => apps::run(required(arg1, "nome do app")?),
         "test" => {
-            cargo(&["test", "-p", "sora-host-common", "-p", "sorad"])?;
+            cargo(&["test", "-p", "sora-host-common", "-p", "sorad", "-p", "xtask"])?;
             core::gates(core::Firmware::Uefi)?;
             core::gates(core::Firmware::Bios)
         }

@@ -27,3 +27,12 @@ STACK guard
 SCHED preempt
 SCHED reap
 WQ drain
+
+# C3a — dispositivos e sysimg
+PCI enum
+VIRTIO blk
+NET virtio
+INPUT virtio
+BLK rw
+FS sysimg mount
+FS sysimg verify

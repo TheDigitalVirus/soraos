@@ -28,8 +28,9 @@ Este arquivo é o resumo operacional. Status atual em `STATUS.md`.
 |---|---|---|
 | C0 | boot UEFI/BIOS, serial, gates, CI | ✅ |
 | C1 | GDT/IDT, frames, paginação, heap, ACPI, APIC, PS/2, console fb | ✅ |
-| C2 | timer calibrado, tarefas, preempção, work queue | implementada, gates ⏳ |
-| C3 | PCI, virtio, `sysimg` RO + FAT32 RW | — |
+| C2 | timer calibrado, tarefas, preempção, work queue | ✅ |
+| C3a | PCI, virtio blk/net/input, `sysimg` RO verificada | implementada, gates ⏳ |
+| C3b | VFS mínimo + FAT32 gravável | — |
 | C4 | wasmi + host da ABI (`CONF a0`) | — |
 | C5 | rede: virtio-net + smoltcp | — |
 | C6 | compositor sw (`CONF a1`) | — |

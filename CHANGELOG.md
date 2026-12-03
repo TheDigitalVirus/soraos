@@ -2,6 +2,21 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-03 — C3a (dispositivos e sysimg do Core)
+- C3 dividida em C3a (dispositivos + sysimg) e C3b (VFS + FAT32).
+- `drivers::pci`: enumeração por portas 0xCF8/0xCFC (todos os barramentos).
+- `drivers::virtio`: crate `virtio-drivers` 0.13, polling; HAL com DMA
+  contíguo e bounce buffers; blk, net (MAC) e input inicializados; gpu detectada.
+- `mm`: `phys_to_virt`, `alloc_contiguous`/`dealloc_contiguous`, `map_mmio`
+  por faixas (reaproveita mapeamentos que cobrem o pedido).
+- `fs::sysimg`: imagem RO com índice e arquivos verificados por SHA-256.
+- `core/rootfs/` (`/etc/motd`, `/etc/version`) + `xtask/src/sysimg.rs`
+  (gerador + teste de ida e volta).
+- QEMU: disco de boot via `ide-hd` com `bootindex=0`; discos virtio `sysimg`
+  (readonly) e `scratch` (`SORASCRT`, recriado a cada boot); virtio-net; virtio-keyboard.
+- Regra nova: o kernel só escreve em discos marcados (`docs/storage.md`).
+- 7 gates novos (27 no total). C2 verificada (20/20).
+
 ## 2026-12-03 — C2 (tarefas e preempção do Core)
 - Timer do LAPIC calibrado com o canal 2 do PIT; periódico a 100 Hz (`apic::HZ`).
 - `sched`: escalonador round-robin preemptivo com tabela fixa (64 tarefas, sem

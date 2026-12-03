@@ -7,9 +7,13 @@
 | Console framebuffer | `drivers/fb.rs` | C1 | ✅ |
 | PS/2 (8042) + teclado | `drivers/ps2.rs` | C1 | ✅ |
 | LAPIC/IOAPIC | `arch/apic.rs` | C1 | ✅ |
-| PIT (só calibração do LAPIC) | `arch/apic.rs` | C2 | ⏳ gate `APIC calibrated` |
-| PCI (enumeração) | — | C3 | planejado |
-| virtio-blk / net / input / gpu-2D | — (crate `virtio-drivers`) | C3 | planejado |
+| PIT (só calibração do LAPIC) | `arch/apic.rs` | C2 | ✅ |
+| PCI (enumeração, portas 0xCF8/0xCFC) | `drivers/pci.rs` | C3a | ⏳ `PCI enum` |
+| virtio HAL (DMA contíguo + bounce buffers) | `drivers/virtio/hal.rs` | C3a | ⏳ |
+| virtio-blk | `drivers/virtio/mod.rs` | C3a | ⏳ `VIRTIO blk`, `BLK rw` |
+| virtio-net (só init + MAC; pilha na C5) | `drivers/virtio/mod.rs` | C3a | ⏳ `NET virtio` |
+| virtio-input (só init; eventos com `sora:input`) | `drivers/virtio/mod.rs` | C3a | ⏳ `INPUT virtio` |
+| virtio-gpu 2D | — | C6 | detectada, sem driver |
 | NVMe, AHCI, xHCI (USB) | — | C10 | planejado (essencial p/ resgate em hardware real) |
 | virtio-gpu 3D (Venus) | — | C8 | spike |
 
@@ -23,6 +27,14 @@
 - **apic:** 8259 remapeado (0x20/0x28) e mascarado. LAPIC: SVR=0x1FF, timer
   periódico div 16 a 100 Hz, calibrado medindo 10 ms no canal 2 do PIT (modo 0). IOAPIC: respeita
   polaridade/disparo dos overrides da MADT; destino = LAPIC atual.
+
+- **pci:** mecanismo #1 por portas (funciona sem ECAM, ex.: QEMU `pc`).
+  Reaproveita os tipos `PciRoot`/`ConfigurationAccess` do `virtio-drivers`.
+  Varre os 256 barramentos.
+- **virtio:** crate `virtio-drivers` 0.13, transporte PCI moderno, **polling**
+  (sem IRQ ainda). O probe liga `MEMORY_SPACE | BUS_MASTER`. HAL: DMA em frames
+  contíguos (`alloc_contiguous`), `share`/`unshare` com bounce buffers (heap
+  não é contíguo fisicamente), MMIO via `map_mmio`.
 
 ### Regras para drivers do Core
 - Nada de espera infinita em hardware.

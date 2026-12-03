@@ -1915,6 +1915,7 @@ dependencies = [
  "anyhow",
  "bootloader",
  "ovmf-prebuilt",
+ "sha2 0.10.9",
  "wit-component 0.264.0",
  "wit-parser 0.264.0",
 ]

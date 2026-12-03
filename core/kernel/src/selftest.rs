@@ -170,3 +170,126 @@ fn work_queue() {
     }
     gate::fail("WQ drain", "o kworker não processou os itens");
 }
+
+// --- C3a ----------------------------------------------------------------------
+
+/// Assinatura do disco de rascunho criado pelo `xtask`. **O kernel só escreve
+/// em disco que tenha esta marca** — plataforma de resgate não pode arriscar
+/// sobrescrever o disco de alguém.
+const SCRATCH_MAGIC: &[u8; 8] = b"SORASCRT";
+
+pub fn c3() {
+    use crate::drivers::{pci, virtio};
+
+    let devices = pci::init();
+    for d in &devices {
+        kprintln!(
+            "  pci {} {:04x}:{:04x} {}",
+            d.df,
+            d.info.vendor_id,
+            d.info.device_id,
+            pci::class_name(d.info.class, d.info.subclass)
+        );
+    }
+    if devices.is_empty() {
+        gate::fail("PCI enum", "nenhum dispositivo PCI");
+        return;
+    }
+    gate::pass("PCI enum");
+
+    let s = virtio::probe(&devices);
+    if s.failed > 0 {
+        kprintln!(
+            "[virtio] {} dispositivo(s) falharam ao inicializar",
+            s.failed
+        );
+    }
+    if s.blk >= 2 {
+        gate::pass("VIRTIO blk");
+    } else {
+        gate::fail(
+            "VIRTIO blk",
+            "esperados 2 discos virtio (sysimg + rascunho)",
+        );
+    }
+    if s.mac.is_some() {
+        gate::pass("NET virtio");
+    } else {
+        gate::fail("NET virtio", "placa virtio-net não inicializada");
+    }
+    if s.input > 0 {
+        gate::pass("INPUT virtio");
+    } else {
+        gate::fail("INPUT virtio", "nenhum dispositivo virtio-input");
+    }
+
+    blk_rw();
+    sysimg();
+}
+
+fn blk_rw() {
+    use crate::drivers::virtio::{BLK, SECTOR};
+
+    let mut blk = BLK.lock();
+    let mut header = [0u8; SECTOR];
+    let scratch = (0..blk.len())
+        .find(|&i| blk[i].dev.read_blocks(0, &mut header).is_ok() && &header[..8] == SCRATCH_MAGIC);
+    let Some(d) = scratch.map(|i| &mut blk[i]) else {
+        gate::fail("BLK rw", "disco de rascunho (SORASCRT) não encontrado");
+        return;
+    };
+    kprintln!("blk: disco de rascunho em {}", d.df);
+
+    let seed = apic::ticks() as u8;
+    let pattern: [u8; SECTOR] = core::array::from_fn(|i| (i as u8).wrapping_mul(31) ^ seed);
+    let mut back = [0u8; SECTOR];
+    let ok = d.dev.write_blocks(1, &pattern).is_ok()
+        && d.dev.read_blocks(1, &mut back).is_ok()
+        && back == pattern
+        && d.dev.read_blocks(0, &mut header).is_ok()
+        && &header[..8] == SCRATCH_MAGIC;
+    if ok {
+        gate::pass("BLK rw");
+    } else {
+        gate::fail("BLK rw", "o setor lido difere do escrito");
+    }
+}
+
+fn sysimg() {
+    use crate::fs::sysimg;
+
+    match sysimg::mount() {
+        Ok(n) => {
+            kprintln!("sysimg: {n} arquivo(s)");
+            for e in sysimg::list() {
+                kprintln!("  {} ({} B)", e.path, e.len);
+            }
+            gate::pass("FS sysimg mount");
+        }
+        Err(e) => {
+            gate::fail("FS sysimg mount", "imagem ausente ou corrompida");
+            kprintln!("sysimg: {e:?}");
+            return;
+        }
+    }
+
+    match (sysimg::read("/etc/version"), sysimg::read("/etc/motd")) {
+        (Ok(version), Ok(motd)) => {
+            kprintln!(
+                "sysimg /etc/version: {}",
+                core::str::from_utf8(&version).unwrap_or("?").trim()
+            );
+            kprintln!(
+                "{}",
+                core::str::from_utf8(&motd)
+                    .unwrap_or("(motd inválido)")
+                    .trim_end()
+            );
+            gate::pass("FS sysimg verify");
+        }
+        (a, b) => {
+            kprintln!("sysimg: version={:?} motd={:?}", a.err(), b.err());
+            gate::fail("FS sysimg verify", "leitura ou hash falhou");
+        }
+    }
+}

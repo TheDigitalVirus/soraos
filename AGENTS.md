@@ -35,12 +35,13 @@
 | `linux/sorad/` | runtime Linux Edition (wasmtime) | `docs/linux-edition.md` |
 | `core/kernel/` | kernel Core | `docs/kernel.md`, `docs/drivers.md` |
 | `core/gates.txt` | gates esperados no boot | `docs/testing.md` |
+| `core/rootfs/` | conteúdo da `sysimg` | `docs/storage.md` |
 | `xtask/` | build, imagens, QEMU, gates, apps | `docs/testing.md` |
 | `docs/` | arquitetura, roadmap, ADRs, status | `docs/architecture.md` |
 
 ## Comandos
 ```sh
-cargo test -p sora-host-common -p sorad   # unit + conformance A0 (Linux Edition)
+cargo test -p sora-host-common -p sorad -p xtask   # unit + conformance A0 + sysimg
 cargo xtask run-app hello                 # app de exemplo no sorad
 cargo xtask gates all                     # Core: boot UEFI+BIOS no QEMU + gates
 cargo xtask qemu uefi                     # Core com janela

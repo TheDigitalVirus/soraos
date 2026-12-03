@@ -23,6 +23,7 @@ que **toda edição** precisa executar igual.
 
 ## Unitários
 `cargo test -p sora-host-common` (manifesto, compatibilidade de ABI).
+`cargo test -p xtask` (gerador da `sysimg`, relido com as regras do kernel).
 
 ## CI
 `.github/workflows/ci.yml`: fmt, clippy (`-D warnings`), testes, `run-app hello`,

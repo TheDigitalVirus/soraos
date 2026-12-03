@@ -14,7 +14,15 @@ pub mod heap;
 pub mod paging;
 
 use bootloader_api::info::MemoryRegions;
+use spin::Once;
 use x86_64::VirtAddr;
+
+static PHYS_OFFSET: Once<VirtAddr> = Once::new();
+
+/// Endereço virtual de um endereço físico de RAM (pelo mapeamento do bootloader).
+pub fn phys_to_virt(phys: u64) -> VirtAddr {
+    *PHYS_OFFSET.get().expect("mm não inicializado") + phys
+}
 
 pub struct Stats {
     pub free_frames: usize,
@@ -23,6 +31,7 @@ pub struct Stats {
 
 /// Inicializa frames, paginação e heap. Pânico se a memória for insuficiente.
 pub fn init(phys_offset: VirtAddr, regions: &'static MemoryRegions) -> Stats {
+    PHYS_OFFSET.call_once(|| phys_offset);
     let stats = frame::init(phys_offset, regions);
     paging::init(phys_offset);
     heap::init().expect("falha ao mapear o heap do kernel");

@@ -65,6 +65,38 @@ impl BitmapFrameAllocator {
         None
     }
 
+    /// Aloca `n` frames fisicamente contíguos (para DMA). Retorna o primeiro.
+    pub fn alloc_contiguous(&mut self, n: usize) -> Option<PhysAddr> {
+        if n == 0 {
+            return None;
+        }
+        let mut run = 0;
+        for i in 1..self.frames {
+            if self.is_used(i) {
+                run = 0;
+                continue;
+            }
+            run += 1;
+            if run == n {
+                let first = i + 1 - n;
+                for j in first..=i {
+                    self.set_used(j);
+                }
+                return Some(PhysAddr::new(first as u64 * FRAME));
+            }
+        }
+        None
+    }
+
+    /// Libera `n` frames contíguos a partir de `start`.
+    pub fn dealloc_contiguous(&mut self, start: PhysAddr, n: usize) {
+        let first = (start.as_u64() / FRAME) as usize;
+        for i in first..(first + n).min(self.frames) {
+            self.set_free(i);
+        }
+        self.hint = self.hint.min(first);
+    }
+
     pub fn dealloc(&mut self, frame: PhysFrame) {
         let i = (frame.start_address().as_u64() / FRAME) as usize;
         if i < self.frames {

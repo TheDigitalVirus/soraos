@@ -15,6 +15,8 @@ uart_16550 = "0.8.0"
 x86_64 = { version = "0.15.2", default-features = false, features = ["instructions", "abi_x86_interrupt"] }
 spin = "0.9"
 linked_list_allocator = "0.10"
+virtio-drivers = { version = "0.13", default-features = false, features = ["alloc"] }
+sha2 = { version = "0.10", default-features = false }
 noto-sans-mono-bitmap = { version = "0.3", default-features = false, features = ["regular", "size_16", "unicode-basic-latin", "unicode-latin-1-supplement", "unicode-specials"] }
 
 [profile.dev]

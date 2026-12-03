@@ -17,7 +17,10 @@
 9. `sched::init` (tarefa 0 = kmain, `idle`, `kworker`) → `SCHED init`
 10. `sti` + `selftest::c2()` → `APIC calibrated`, `APIC timer`, `SCHED sleep`,
     `STACK guard`, `SCHED preempt`, `SCHED reap`, `WQ drain`
-11. `gate::done()` → sai do QEMU (código 33 = sucesso)
+11. `selftest::c3()`: PCI → virtio → `BLK rw` (só no disco `SORASCRT`) →
+    `sysimg` → `PCI enum`, `VIRTIO blk`, `NET virtio`, `INPUT virtio`, `BLK rw`,
+    `FS sysimg mount`, `FS sysimg verify`
+12. `gate::done()` → sai do QEMU (código 33 = sucesso)
 
 ## Módulos
 | Módulo | Responsabilidade |
@@ -38,6 +41,7 @@
 | `sched::stack` | slots de pilha com guard page |
 | `sched::workqueue` | fila fixa de trabalho adiado + tarefa `kworker` |
 | `selftest` | autotestes do boot → gates |
+| `fs::sysimg` | imagem de sistema RO verificada por SHA-256 (ver `storage.md`) |
 | `drivers::*` | ver `drivers.md` |
 
 ## Memória virtual
@@ -78,5 +82,5 @@ interrompida pode estar com o lock do heap/`MAPPER`/`FRAMES`).
 - Work queue: `workqueue::push(fn(u64), arg)` (seguro em IRQ) → `kworker`.
 
 ## Próximas fases
-- **C3:** PCI, virtio (blk/net/input/gpu 2D), `sysimg` RO + FAT32 RW.
+- **C3b:** VFS mínimo + FAT32 gravável.
 - **C4:** wasmi + host `sora:app` (via `host-common`) → gate `CONF a0`.

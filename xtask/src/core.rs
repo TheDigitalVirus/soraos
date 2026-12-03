@@ -33,6 +33,8 @@ impl Firmware {
 pub struct Images {
     pub uefi: PathBuf,
     pub bios: PathBuf,
+    pub sysimg: PathBuf,
+    pub scratch: PathBuf,
 }
 
 fn out_dir() -> PathBuf {
@@ -71,6 +73,8 @@ pub fn build_images() -> Result<Images> {
     let images = Images {
         uefi: out.join("soraos-uefi.img"),
         bios: out.join("soraos-bios.img"),
+        sysimg: out.join("sysimg.img"),
+        scratch: out.join("scratch.img"),
     };
     bootloader::UefiBoot::new(&kernel)
         .create_disk_image(&images.uefi)
@@ -78,7 +82,9 @@ pub fn build_images() -> Result<Images> {
     bootloader::BiosBoot::new(&kernel)
         .create_disk_image(&images.bios)
         .context("criando imagem BIOS")?;
-    eprintln!("xtask: imagens em {}", out.display());
+    let n = crate::sysimg::build(&images.sysimg).context("criando sysimg")?;
+    crate::sysimg::scratch(&images.scratch).context("criando disco de rascunho")?;
+    eprintln!("xtask: imagens em {} (sysimg com {n} arquivos)", out.display());
     Ok(images)
 }
 
@@ -89,13 +95,31 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool) -> Result<Command> {
     if !gui {
         cmd.args(["-display", "none"]);
     }
+    // Disco de boot com bootindex explícito: o firmware não deve tentar
+    // inicializar pelos discos virtio.
+    let boot = match fw {
+        Firmware::Uefi => &images.uefi,
+        Firmware::Bios => &images.bios,
+    };
+    cmd.arg("-drive")
+        .arg(format!("if=none,id=boot,format=raw,file={}", boot.display()));
+    cmd.args(["-device", "ide-hd,drive=boot,bootindex=0"]);
+    // Dispositivos virtio (C3a): sysimg (somente leitura), rascunho, rede, teclado.
+    cmd.arg("-drive").arg(format!(
+        "if=none,id=sys,format=raw,readonly=on,file={}",
+        images.sysimg.display()
+    ));
+    cmd.args(["-device", "virtio-blk-pci,drive=sys"]);
+    cmd.arg("-drive")
+        .arg(format!("if=none,id=scratch,format=raw,file={}", images.scratch.display()));
+    cmd.args(["-device", "virtio-blk-pci,drive=scratch"]);
+    cmd.args(["-netdev", "user,id=n0", "-device", "virtio-net-pci,netdev=n0"]);
+    cmd.args(["-device", "virtio-keyboard-pci"]);
     match fw {
         Firmware::Uefi => {
             use ovmf_prebuilt::{Arch, FileType, Prebuilt, Source};
             let ovmf = Prebuilt::fetch(Source::LATEST, root().join("target/ovmf"))
                 .map_err(|e| anyhow::anyhow!("baixando OVMF: {e:?}"))?;
-            cmd.arg("-drive")
-                .arg(format!("format=raw,file={}", images.uefi.display()));
             cmd.arg("-drive").arg(format!(
                 "if=pflash,format=raw,unit=0,readonly=on,file={}",
                 ovmf.get_file(Arch::X64, FileType::Code).display()
@@ -105,10 +129,7 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool) -> Result<Command> {
                 ovmf.get_file(Arch::X64, FileType::Vars).display()
             ));
         }
-        Firmware::Bios => {
-            cmd.arg("-drive")
-                .arg(format!("format=raw,file={}", images.bios.display()));
-        }
+        Firmware::Bios => {}
     }
     Ok(cmd)
 }
