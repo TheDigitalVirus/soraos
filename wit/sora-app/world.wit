@@ -1,4 +1,4 @@
-/// ABI de apps do SORAOS — versão 0.2.0 (marcos A0 + A1 + A1c + A2a).
+/// ABI de apps do SORAOS — versão 0.2.0 (marcos A0 + A1 + A1c + A2a + A2b).
 ///
 /// Este é o contrato entre apps (.wasm) e qualquer edição do SORAOS
 /// (Linux Edition ou Core). Um app nunca deve depender de nada fora daqui.
@@ -139,6 +139,20 @@ interface fs {
     remove: func(path: string) -> result<_, string>;
 }
 
+/// Executar outros apps instalados. Requer a capability `proc`. (A2b)
+///
+/// `run` executa o app **até o fim**, compartilhando o terminal (saída e
+/// entrada) e a pasta pessoal do chamador; o filho usa as capabilities do
+/// próprio manifesto. `ok` = terminou bem; `err` = motivo, por exemplo
+/// "app não encontrado: x", "o app saiu com código 1" ou o erro que o app
+/// devolveu. No máximo 4 níveis (shell → app → ...).
+interface proc {
+    run: func(name: string, args: list<string>) -> result<_, string>;
+
+    /// Nomes dos apps instalados, em ordem alfabética.
+    list-apps: func() -> list<string>;
+}
+
 world app {
     import log;
     import host;
@@ -163,4 +177,5 @@ world gui-app {
     import input;
     import term;
     import fs;
+    import proc;
 }

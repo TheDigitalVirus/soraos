@@ -1,0 +1,4 @@
+name = "shell"
+version = "0.1.0"
+abi = "0.2.0"
+capabilities = ["term", "proc"]

@@ -94,6 +94,38 @@ pub fn conformance_a1() -> Result<Vec<(String, Vec<u8>)>> {
     conformance("a1", &["draw", "badpresent", "input"])
 }
 
+/// Conformance A2b para a sysimg: o pai em `/conformance/a2b/parent.wasm` e o
+/// filho instalado como o app `child` (`/apps/child`).
+pub fn conformance_a2b() -> Result<Vec<(String, Vec<u8>)>> {
+    let comp = |name: &str| -> Result<Vec<u8>> {
+        let wat = root().join(format!("conformance/a2b/{name}.wat"));
+        let module = wat::parse_file(&wat).with_context(|| format!("lendo {}", wat.display()))?;
+        componentize(module)
+    };
+    Ok(vec![
+        ("/conformance/a2b/parent.wasm".into(), comp("parent")?),
+        (
+            "/apps/child/app.toml".into(),
+            b"name = \"child\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"term\"]\n"
+                .to_vec(),
+        ),
+        ("/apps/child/child.wasm".into(), comp("child")?),
+    ])
+}
+
+/// Todos os apps em `apps/` (diretórios com `Cargo.toml` e `app.toml`).
+pub fn all_apps() -> Result<Vec<String>> {
+    let mut names = Vec::new();
+    for e in std::fs::read_dir(root().join("apps"))? {
+        let e = e?;
+        if e.path().join("Cargo.toml").exists() && e.path().join("app.toml").exists() {
+            names.push(e.file_name().to_string_lossy().into_owned());
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
 /// Componentes da conformance A2a (terminal e arquivos) para a sysimg.
 pub fn conformance_a2a() -> Result<Vec<(String, Vec<u8>)>> {
     conformance("a2a", &["term", "fs"])
@@ -132,9 +164,20 @@ pub fn sysimg_files(name: &str) -> Result<Vec<(String, Vec<u8>)>> {
     Ok(out)
 }
 
-/// Compila o app e executa com o `sorad`.
+/// Compila o app e executa com o `sorad`. Se o app tem a capability `proc`
+/// (ex.: o shell), compila todos os apps e aponta `SORA_APPS` para eles.
 pub fn run(name: &str, extra: &[String]) -> Result<()> {
     let dir = build(name)?;
+    let manifest = std::fs::read_to_string(dir.join("app.toml"))?;
+    if manifest.contains("\"proc\"") {
+        for app in all_apps()? {
+            if app != name {
+                build(&app)?;
+            }
+        }
+        // SAFETY (edição 2024): o xtask é de thread única neste ponto.
+        unsafe { std::env::set_var("SORA_APPS", root().join("target/apps")) };
+    }
     let mut args = vec!["run", "-p", "sorad", "--", "run", dir.to_str().unwrap()];
     args.extend(extra.iter().map(String::as_str));
     crate::cargo(&args)

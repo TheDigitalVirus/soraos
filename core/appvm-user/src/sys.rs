@@ -25,6 +25,8 @@ const SYS_TERM_READ_LINE: u64 = 18;
 const SYS_TERM_SIZE: u64 = 19;
 const SYS_FS: u64 = 20;
 const SYS_FS_REPLY: u64 = 21;
+const SYS_PROC_RUN: u64 = 22;
+const SYS_PROC_LIST: u64 = 23;
 
 /// Operações de `SYS_FS`.
 pub const FS_READ: u64 = 0;
@@ -169,6 +171,36 @@ pub fn fs(op: u64, path: &str, data: &[u8]) -> Result<Vec<u8>, String> {
     let got = syscall(SYS_FS_REPLY, reply.as_mut_ptr() as u64, reply.len() as u64);
     reply.truncate(got.max(0) as usize);
     Ok(reply)
+}
+
+/// Executa outro app até o fim (bloqueia).
+pub fn proc_run(name: &str, args: &[String]) -> Result<(), String> {
+    let blob = sora_host_common::proc::encode_args(args);
+    let r = syscall5(
+        SYS_PROC_RUN,
+        name.as_ptr() as u64,
+        name.len() as u64,
+        blob.as_ptr() as u64,
+        blob.len() as u64,
+        0,
+    );
+    if r == 0 { Ok(()) } else { Err(last_error()) }
+}
+
+/// Apps instalados.
+pub fn proc_list() -> Vec<String> {
+    let n = syscall(SYS_PROC_LIST, 0, 0);
+    if n <= 0 {
+        return Vec::new();
+    }
+    let mut reply = alloc::vec![0u8; n as usize];
+    let got = syscall(SYS_FS_REPLY, reply.as_mut_ptr() as u64, reply.len() as u64);
+    reply.truncate(got.max(0) as usize);
+    String::from_utf8_lossy(&reply)
+        .split('\n')
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect()
 }
 
 pub fn input_poll() -> Option<[u8; 20]> {

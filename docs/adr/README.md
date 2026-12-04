@@ -102,3 +102,18 @@ mundo completo). Argumentos chegam ao runtime do Core pelo fio de entrada.
 mkdir, hexdump). Pasta por app/permissões finas e nomes longos ficam para
 depois (aditivos). Um app iniciar outro (shell) é a A2b.
 
+## ADR-012 — `proc.run` síncrono, no mesmo terminal (A2b)
+**Contexto.** O shell precisa iniciar apps. Processos concorrentes com IPC
+(pipes, sinais, espera assíncrona) exigiriam `resource`s e um modelo de
+concorrência que a ABI ainda não tem.
+**Decisão.** Interface `proc` (capability `proc`): `run(nome, args)` executa o
+app **até o fim** e devolve `ok` ou o motivo do erro; `list-apps()` lista os
+instalados. O filho compartilha o terminal (saída e entrada) e a pasta pessoal
+do pai, mas usa as capabilities do **próprio** manifesto. Profundidade máxima
+4. Mensagens em `host_common::proc`. Apps instalados: Core `/sys/apps/<nome>`;
+Linux `$SORA_APPS` (o `xtask run-app` aponta para `target/apps`).
+**Consequência.** Shell funcional nas duas edições sem IPC. Jobs em segundo
+plano, pipes e `sora:ipc` ficam para a A4. No Core, o kernel avisa pelo
+`fw_cfg` (`opt/soraos/mode=interactive`) quando o boot é interativo, e então
+abre o shell no teclado depois dos gates.
+

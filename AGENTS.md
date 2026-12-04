@@ -48,8 +48,9 @@ cargo test -p sora-host-common -p sorad -p xtask -p sora-fat32 -p sora-appvm   #
 cargo xtask run-app hello                 # app de exemplo no sorad
 cargo xtask run-app sysinfo -- a b        # WASI: args, relógios, aleatório
 cargo xtask run-app put -- nota.txt ola     # utilitários: echo cat ls put rm mkdir hexdump (--home DIR antes do --)
+cargo xtask run-app shell                 # shell na Linux Edition (compila todos os apps)
 cargo xtask gates all                     # Core: boot UEFI+BIOS no QEMU + gates
-cargo xtask qemu uefi                     # Core com janela
+cargo xtask qemu uefi                     # Core com janela; depois dos gates abre o shell (sair = desliga)
 cargo xtask test                          # tudo
 ```
 Toolchain: nightly (via `rust-toolchain.toml`), alvos `x86_64-unknown-none` e

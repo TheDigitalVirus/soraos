@@ -5,9 +5,9 @@
 ## Fase atual
 | Trilha | Fase | Situação |
 |---|---|---|
-| A — ABI/apps | A0 ✅, A1 ✅, A1c ✅, **A2a implementada** (terminal + arquivos + utilitários) | próximo: verificar A2a → **A2b** (`sora:proc` + shell) |
+| A — ABI/apps | A0 ✅, A1 ✅, A1c ✅, A2a ✅, **A2b implementada** (`proc` + shell) | próximo: verificar A2b → **A2c** (editor) ou A3 |
 | L — Linux Edition | L0 ✅ | próximo: **L1** (compositor Smithay + Vulkan) |
-| C — Core | C0–C6 ✅ (+ tempo/RNG, terminal, `/data/home`) | próximo: verificar A2a (63 gates) |
+| C — Core | C0–C6 ✅ (+ tempo/RNG, terminal, `/data/home`, shell interativo) | próximo: verificar A2b (65 gates + `cargo xtask qemu`) |
 
 ## Verificado
 | O quê | Onde | Resultado |
@@ -30,7 +30,9 @@
 | Conformance A1c: `sorad` (5) + `appvm` headless (5); clippy kernel/runtime/SDK | nuvem | ✅ |
 | `cargo xtask test` — A1c (58 gates) + `run-app sysinfo` | máquina do usuário | ✅ (commit `8a2b49a`) |
 | Conformance A2a: `sorad` (4) + `appvm` headless (4); clippy kernel/runtime/SDK/apps | nuvem | ✅ |
-| `cargo xtask test` — A2a (63 gates) | máquina do usuário | ⏳ pendente |
+| `cargo xtask test` — A2a (63 gates) | máquina do usuário | ✅ (commit `47444ea`) |
+| Conformance A2b: `sorad` (2) + `appvm` headless (2); clippy de tudo | nuvem | ✅ |
+| `cargo xtask test` — A2b (65 gates) + shell em `cargo xtask qemu` e `run-app shell` | máquina do usuário | ⏳ pendente |
 
 ## Gates do Core (`core/gates.txt`)
 | Gate | Fase | Status |
@@ -52,15 +54,16 @@
 | `MM heap grow`, `CPU smep smap`, `CPU user isolation` | C5e | ✅ |
 | `INPUT translate`, `SYS cap check`, `CONF a1`, `GUI compositor`, `GUI gradient`, `INPUT inputd` | C6 | ✅ |
 | `TIME clock`, `RNG seed`, `CONF a1c`, `WASM sysinfo` | A1c | ✅ |
-| `TERM keys`, `FS home`, `CONF a2a`, `GUI terminal`, `UTIL coreutils` | A2a | ⏳ |
+| `TERM keys`, `FS home`, `CONF a2a`, `GUI terminal`, `UTIL coreutils` | A2a | ✅ |
+| `CONF a2b`, `SHELL script` | A2b | ⏳ |
 
 ## Próximos passos
 1. Fundação do Core: C5b ✅ → C5c ✅ → C5d-1 ✅ → C5d-2 ✅.
    C5e (heap crescente + SMEP/SMAP) implementada. Ainda na fila da fundação
    (opcional antes da A1): SMP, syscalls com interrupções ligadas.
-2. A1 ✅, A1c ✅; A2a (terminal + arquivos + utilitários) implementada.
-3. Depois: **A2b** — `sora:proc` (um app inicia outro e espera) + shell em
-   WASM, que no Core vira o primeiro programa interativo; depois A2c (editor).
+2. A1 ✅, A1c ✅, A2a ✅; A2b (`proc` + shell; shell interativo no Core) implementada.
+3. Depois: **A2c** (editor de texto em WASM) ou **A3** (`sora:storage` + apps de
+   resgate: GPT/MBR, FAT32/ext4/NTFS somente leitura).
 
 ## Problemas conhecidos / dívidas
 - virtio: INTx compartilhado (sem MSI-X); bounce buffer em todo I/O (uma cópia extra);
@@ -79,8 +82,9 @@
 - RNG: sem RDRAND a semente é fraca (TSC+RTC); sem reseed periódico.
 - WASI: sem stdout/stderr/arquivos WASI (usamos `sora:app/term`/`fs`, ADR-011).
 - fs: só nomes 8.3 minúsculos; pasta pessoal compartilhada por todos os apps com `fs`.
-- Terminal do Core: só teclado US; sem cores/escapes ANSI; sem histórico; nada interativo
-  roda ainda (sem shell, os gates usam entrada fixa).
+- Terminal do Core: só teclado US; sem cores/escapes ANSI; sem histórico; shell interativo só no
+  `cargo xtask qemu` (depois dos gates).
+- proc: só síncrono (sem jobs em segundo plano, pipes ou redirecionamento).
 - `sysimg` ainda sem assinatura (C9).
 - FAT32: só nomes 8.3, sem cache, API de arquivo inteiro; `DATA` serializa todo acesso a `/data`.
 - `appvm`: só mundos planos (ADR-008). Apps rodam em ring 3 (C5d-2); a

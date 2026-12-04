@@ -194,8 +194,45 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // --- Terminal, arquivos e utilitários (A2a) --------------------------------
     selftest::a2a();
 
-    kprintln!("SORAOS Core pronto (fase A2a).");
+    // --- Um app inicia outro + shell (A2b) --------------------------------------
+    selftest::a2b();
+
+    kprintln!("SORAOS Core pronto (fase A2b).");
+    if qemu::interactive() {
+        shell_session();
+    }
     gate::done();
+}
+
+/// Boot interativo (`cargo xtask qemu`): depois dos gates, o shell no teclado.
+/// Quando ele termina (`sair`), o QEMU desliga.
+fn shell_session() -> ! {
+    kprintln!(
+        "GATES DONE{} — abrindo o shell (modo interativo)",
+        if gate::any_failed() {
+            " (com falhas)"
+        } else {
+            ""
+        }
+    );
+    let started = apps::load("/sys/apps/shell").and_then(|(m, w)| {
+        let opts = apps::Opts {
+            term_input: None, // teclado
+            ..apps::Opts::default()
+        };
+        apps::spawn_opts(m, w, u64::MAX / 4, opts)
+    });
+    match started {
+        Ok(job) => {
+            let done = apps::wait(job, 1 << 40);
+            kprintln!(
+                "[shell] terminou: {:?}",
+                done.map(|f| f.result.map(|r| r.status))
+            );
+        }
+        Err(e) => kprintln!("[shell] não abriu: {e}"),
+    }
+    qemu::exit(qemu::ExitCode::Success);
 }
 
 #[panic_handler]

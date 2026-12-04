@@ -37,7 +37,7 @@ fn exit<P>(caller: &mut Cx<'_, P>, code: u8) -> wasmi::Error {
 /// Grava uma `list<T>` cujos elementos são pares de strings (ou strings
 /// soltas): cada string vira (ptr, len) de 8 bytes; `per_elem` = nº de strings
 /// por elemento. Retorna (ptr da lista, nº de elementos).
-fn write_string_list<P>(
+pub(crate) fn write_string_list<P>(
     caller: &mut Cx<'_, P>,
     items: &[&str],
     per_elem: usize,
@@ -53,7 +53,11 @@ fn write_string_list<P>(
     Ok((arr, (items.len() / per_elem) as i32))
 }
 
-fn write_pair<P>(caller: &mut Cx<'_, P>, ret: i32, (a, b): (i32, i32)) -> Result<(), wasmi::Error> {
+pub(crate) fn write_pair<P>(
+    caller: &mut Cx<'_, P>,
+    ret: i32,
+    (a, b): (i32, i32),
+) -> Result<(), wasmi::Error> {
     let mut rec = [0u8; 8];
     rec[..4].copy_from_slice(&a.to_le_bytes());
     rec[4..].copy_from_slice(&b.to_le_bytes());

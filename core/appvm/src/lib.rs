@@ -21,6 +21,7 @@ extern crate alloc;
 
 mod component;
 pub mod platform;
+mod proc_abi;
 mod term_fs;
 mod wasi;
 pub mod wire;
@@ -90,6 +91,22 @@ pub enum LoadError {
     Extract(ExtractError),
     Invalid(String),
     MissingExport(&'static str),
+}
+
+/// Resultado de um app filho para `sora:app/proc.run` (mesmas mensagens da
+/// Linux Edition, `host_common::proc`).
+pub fn proc_result(r: &Result<Report, LoadError>, name: &str) -> Result<(), String> {
+    use sora_host_common::proc;
+    match r {
+        Ok(rep) => match &rep.status {
+            Status::Ok => Ok(()),
+            Status::AppError(m) => Err(m.clone()),
+            Status::CapabilityDenied(c) => Err(proc::denied(c)),
+            Status::FuelExhausted => Err(proc::OUT_OF_FUEL.into()),
+            Status::Trap(m) => Err(proc::trap(m)),
+        },
+        Err(e) => Err(format!("{name}: {e:?}")),
+    }
 }
 
 pub const DEFAULT_FUEL: u64 = 1_000_000_000;
@@ -337,6 +354,7 @@ fn linker<P: Platform + 'static>(engine: &Engine) -> Result<Linker<State<P>>, wa
 
     wasi::add_to_linker(&mut linker)?;
     term_fs::add_to_linker(&mut linker)?;
+    proc_abi::add_to_linker(&mut linker)?;
     Ok(linker)
 }
 

@@ -23,10 +23,15 @@ pub fn fail(name: &str, reason: &str) {
     FAILED.store(true, Ordering::SeqCst);
 }
 
+/// Algum gate falhou?
+pub fn any_failed() -> bool {
+    FAILED.load(Ordering::SeqCst)
+}
+
 /// Encerra o boot de verificação e sai do QEMU com o código apropriado.
 pub fn done() -> ! {
     kprintln!("GATES DONE");
-    let failed = FAILED.load(Ordering::SeqCst);
+    let failed = any_failed();
     qemu::exit(if failed {
         ExitCode::Failed
     } else {

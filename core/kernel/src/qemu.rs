@@ -1,4 +1,9 @@
-//! Saída do QEMU via dispositivo `isa-debug-exit` (iobase 0xf4).
+//! QEMU: saída via dispositivo `isa-debug-exit` (iobase 0xf4) e leitura de
+//! arquivos do `fw_cfg` (portas 0x510/0x511), por onde o `xtask` diz ao kernel
+//! se o boot é interativo (`opt/soraos/mode` = `interactive`).
+
+use alloc::vec::Vec;
+use x86_64::instructions::port::Port;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
@@ -10,11 +15,62 @@ pub enum ExitCode {
 }
 
 pub fn exit(code: ExitCode) -> ! {
-    use x86_64::instructions::port::Port;
     // SAFETY: a porta 0xf4 só tem efeito com `-device isa-debug-exit` no QEMU;
     // em hardware real a escrita é ignorada e caímos no laço de `hlt`.
     unsafe { Port::new(0xf4).write(code as u32) };
     loop {
         x86_64::instructions::hlt();
     }
+}
+
+const FW_CFG_SELECTOR: u16 = 0x510;
+const FW_CFG_DATA: u16 = 0x511;
+const FW_CFG_SIGNATURE: u16 = 0x0000;
+const FW_CFG_FILE_DIR: u16 = 0x0019;
+
+fn fw_cfg_select(key: u16) {
+    // SAFETY: interface fw_cfg do QEMU; em hardware real as portas não
+    // respondem e a assinatura não confere (nada mais é lido).
+    unsafe { Port::<u16>::new(FW_CFG_SELECTOR).write(key) };
+}
+
+fn fw_cfg_read(buf: &mut [u8]) {
+    let mut data = Port::<u8>::new(FW_CFG_DATA);
+    for b in buf {
+        // SAFETY: ver `fw_cfg_select`.
+        *b = unsafe { data.read() };
+    }
+}
+
+/// Conteúdo de um arquivo do `fw_cfg` (`-fw_cfg name=...,string=...`).
+pub fn fw_cfg_file(name: &str) -> Option<Vec<u8>> {
+    let mut sig = [0u8; 4];
+    fw_cfg_select(FW_CFG_SIGNATURE);
+    fw_cfg_read(&mut sig);
+    if &sig != b"QEMU" {
+        return None;
+    }
+    fw_cfg_select(FW_CFG_FILE_DIR);
+    let mut count = [0u8; 4];
+    fw_cfg_read(&mut count);
+    for _ in 0..u32::from_be_bytes(count).min(1024) {
+        let mut entry = [0u8; 64];
+        fw_cfg_read(&mut entry);
+        let size = u32::from_be_bytes(entry[0..4].try_into().unwrap()) as usize;
+        let select = u16::from_be_bytes(entry[4..6].try_into().unwrap());
+        let raw = &entry[8..];
+        let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+        if &raw[..end] == name.as_bytes() {
+            let mut out = alloc::vec![0u8; size.min(4096)];
+            fw_cfg_select(select);
+            fw_cfg_read(&mut out);
+            return Some(out);
+        }
+    }
+    None
+}
+
+/// O `xtask qemu` pediu um boot interativo?
+pub fn interactive() -> bool {
+    fw_cfg_file("opt/soraos/mode").is_some_and(|v| v.starts_with(b"interactive"))
 }

@@ -59,6 +59,7 @@ por processo) → `gui::present` → framebuffer.
   framebuffer (gate `GUI terminal`). Com foco, as teclas viram caracteres
   (`host_common::keys`, US + shift) e montam a linha (`process::term_key`, eco,
   Backspace, Enter).
+- Filhos de `proc.run` escrevem na janela de terminal do pai (`term_owner`).
 - Locks: `PROCS` → `GUI` → framebuffer.
 
 ## Próximos passos

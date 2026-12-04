@@ -2,6 +2,20 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-04 — A2b (um app inicia outro + shell)
+- ABI: interface `proc` (capability `proc`): `run(nome, args)` síncrono no mesmo
+  terminal e `list-apps`. ADR-012. `host-common::proc` (regras e mensagens).
+- `sorad`: `proc_host.rs`; `run_inner` executa filhos dentro da chamada do pai
+  herdando a entrada do terminal; `Runtime::apps_dirs` (`$SORA_APPS`).
+- `appvm`: `proc_abi.rs`, `proc_result`; `Headless` executa filhos (testes).
+- Kernel: syscalls 22–23; `Proc::term_owner`/`depth` (filho escreve e lê no
+  terminal do pai); `qemu::fw_cfg_file`/`interactive`; shell no teclado depois
+  dos gates no `cargo xtask qemu`.
+- SDK: `proc`. App `apps/shell` (comandos internos `ajuda`, `sair`; aspas).
+- xtask: sysimg com `shell` e `child`; `run-app` de app com `proc` compila todos
+  e define `SORA_APPS`; `qemu` passa `opt/soraos/mode=interactive`.
+- Gates `CONF a2b`, `SHELL script` (65 no total). A2a verificada (63/63).
+
 ## 2026-12-04 — A2a (terminal, arquivos e utilitários)
 - ABI: interfaces `term` (capability `term`) e `fs` (capability `fs`, pasta
   pessoal, nomes 8.3 minúsculos) no mundo `gui-app`. ADR-011.

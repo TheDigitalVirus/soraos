@@ -25,6 +25,9 @@
 //! | 20 | `fs` | rdi = op, rsi = caminho, rdx = len, r10 = dados, r8 = len (≤ 16 MiB) | bytes da resposta |
 //! | 21 | `fs_reply` | rdi = ptr, rsi = len | bytes copiados (e a resposta é descartada) |
 //!
+//! | 22 | `proc_run` | rdi = nome, rsi = len, rdx = args (`host_common::proc::encode_args`), r10 = len | 0 (bloqueia até o filho terminar) |
+//! | 23 | `proc_list` | — | bytes da resposta (nomes separados por `\n`, lida com `fs_reply`) |
+//!
 //! `fs` ops: 0 read, 1 write, 2 list (listagem codificada por
 //! `host_common::fs::encode_list`), 3 mkdir, 4 remove.
 //!
@@ -67,6 +70,8 @@ pub const SYS_TERM_READ_LINE: u64 = 18;
 pub const SYS_TERM_SIZE: u64 = 19;
 pub const SYS_FS: u64 = 20;
 pub const SYS_FS_REPLY: u64 = 21;
+pub const SYS_PROC_RUN: u64 = 22;
+pub const SYS_PROC_LIST: u64 = 23;
 
 /// "Fim da entrada" de `term_read_line`.
 const EOF: i64 = -2;
@@ -231,6 +236,17 @@ pub fn handle(r: &mut Regs) -> i64 {
             };
             fail_or(res, |n| n as i64)
         }
+        SYS_PROC_RUN => {
+            let name = copy_from_user(r.rdi, r.rsi, 64).and_then(|b| String::from_utf8(b).ok());
+            let args = copy_from_user(r.rdx, r.r10, 64 * 1024)
+                .and_then(|b| sora_host_common::proc::decode_args(&b));
+            let res = match (name, args) {
+                (Some(n), Some(a)) => super::proc_run(&n, a),
+                _ => Err("nome ou argumentos inválidos".into()),
+            };
+            fail_or(res, |()| 0)
+        }
+        SYS_PROC_LIST => fail_or(super::proc_list(), |n| n as i64),
         SYS_FS_REPLY => {
             let reply = super::take_reply();
             let n = (r.rsi as usize).min(reply.len());

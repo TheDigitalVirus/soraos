@@ -142,6 +142,12 @@ a metade baixa. Novas regiões fixas do kernel vão na metade baixa.
 - Syscalls (A2a): 17 `term_write`, 18 `term_read_line` (bloqueia dormindo; -2 = fim),
   19 `term_size`, 20 `fs` (op, caminho, dados; resposta guardada no processo),
   21 `fs_reply`. Exigem `term`/`fs`. `fs` roda **sem** `PROCS` (o disco dorme).
+- Syscalls (A2b): 22 `proc_run` (bloqueia até o filho terminar; o filho usa o
+  terminal do pai via `Proc::term_owner`), 23 `proc_list` (resposta lida com 21).
+  Apps em `/sys/apps/<nome>`; profundidade ≤ 4.
+- Boot interativo: `qemu::interactive()` lê `opt/soraos/mode` do `fw_cfg`
+  (o `cargo xtask qemu` passa `interactive`); depois dos gates o kernel abre
+  `/sys/apps/shell` no teclado e desliga o QEMU quando ele termina.
 - Pasta pessoal (`fs/home.rs`): `/data/home` no FAT32, regras de `host_common::fs`.
 - VFS: o lock do volume de dados cede a vez (`try_lock` + `yield_now`) em vez de
   girar, porque syscalls de processos diferentes podem disputá-lo com

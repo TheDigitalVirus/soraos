@@ -107,6 +107,11 @@ struct Proc {
     term_output: String,
     /// Resposta pendente da última syscall de arquivo (lida por `fs_reply`).
     reply: Vec<u8>,
+    /// Processo cujo terminal este usa (ele mesmo, ou quem o iniciou por
+    /// `sora:app/proc`).
+    term_owner: TaskId,
+    /// Nível na cadeia de apps iniciados uns pelos outros (0 = primeiro).
+    depth: usize,
 }
 
 /// Tecla para o terminal do processo em foco.
@@ -134,6 +139,9 @@ pub struct Spawn {
     pub label: String,
     /// Linhas para `term.read-line` (`None` = teclado).
     pub term_input: Option<Vec<String>>,
+    /// Usar o terminal deste processo (filho de `proc.run`).
+    pub term_owner: Option<TaskId>,
+    pub depth: usize,
 }
 
 /// Mais eventos pendentes por processo (o excesso é descartado).
@@ -366,6 +374,8 @@ pub fn spawn_image(name: &'static str, img: &Image, opts: Spawn) -> Result<TaskI
             term_line: String::new(),
             term_output: String::new(),
             reply: Vec::new(),
+            term_owner: opts.term_owner.unwrap_or(id),
+            depth: opts.depth,
         });
         Ok(id)
     })
@@ -515,11 +525,19 @@ pub(crate) fn input_poll() -> Result<Option<InputEvent>, String> {
     .unwrap_or_else(|| Err("sem processo".into()))
 }
 
-/// `term.write` do processo atual: guarda e desenha na janela de terminal.
+/// Executa `f` sobre o processo dono do terminal do processo atual.
+fn with_term<T>(f: impl FnOnce(TaskId, &mut Proc) -> T) -> Option<T> {
+    let id = sched::current();
+    let mut procs = PROCS.lock();
+    let owner = procs.get(id)?.as_ref()?.term_owner;
+    procs.get_mut(owner)?.as_mut().map(|p| f(owner, p))
+}
+
+/// `term.write` do processo atual: guarda e desenha na janela de terminal
+/// (a do processo que o iniciou, se for filho de `proc.run`).
 pub(crate) fn term_write(text: &str) -> Result<(), String> {
-    let owner = sched::current();
-    with_current(|p| {
-        require(p, Capability::Term)?;
+    with_current(|p| require(p, Capability::Term)).unwrap_or_else(|| Err("sem processo".into()))?;
+    with_term(|owner, p| {
         let room = MAX_TERM_OUTPUT.saturating_sub(p.term_output.len());
         let mut cut = room.min(text.len());
         while !text.is_char_boundary(cut) {
@@ -527,18 +545,16 @@ pub(crate) fn term_write(text: &str) -> Result<(), String> {
         }
         p.term_output.push_str(&text[..cut]);
         crate::gui::term_write(owner, &p.label, text);
-        Ok(())
     })
-    .unwrap_or_else(|| Err("sem processo".into()))
+    .ok_or_else(|| String::from("terminal não existe mais"))
 }
 
 /// `term.read-line` do processo atual. Bloqueia (dormindo) até haver uma
 /// linha; `Ok(None)` = fim da entrada.
 pub(crate) fn term_read_line() -> Result<Option<String>, String> {
-    let owner = sched::current();
+    with_current(|p| require(p, Capability::Term)).unwrap_or_else(|| Err("sem processo".into()))?;
     loop {
-        let step = with_current(|p| -> Result<Option<Option<String>>, String> {
-            require(p, Capability::Term)?;
+        let step = with_term(|owner, p| -> Result<Option<Option<String>>, String> {
             if let Some(script) = p.term_input.as_mut() {
                 return Ok(Some(script.pop_front()));
             }
@@ -551,7 +567,7 @@ pub(crate) fn term_read_line() -> Result<Option<String>, String> {
             }
             Ok(None)
         })
-        .unwrap_or_else(|| Err("sem processo".into()))?;
+        .unwrap_or_else(|| Err("terminal não existe mais".into()))?;
         match step {
             Some(r) => return Ok(r),
             None => sched::sleep_ticks(1),
@@ -591,6 +607,52 @@ pub fn term_key(id: TaskId, key: TermKey) {
         };
         crate::gui::term_write(id, &p.label, echo);
     });
+}
+
+/// `proc.run` do processo atual: executa `/sys/apps/<name>` até o fim, no
+/// mesmo terminal (bloqueia dormindo). Mensagens de `host_common::proc`.
+pub(crate) fn proc_run(name: &str, args: Vec<String>) -> Result<(), String> {
+    use sora_host_common::proc::{MAX_DEPTH, not_found, too_deep, valid_name};
+    let (owner, depth) =
+        with_current(|p| require(p, Capability::Proc).map(|()| (p.term_owner, p.depth)))
+            .unwrap_or_else(|| Err("sem processo".into()))?;
+    if depth + 1 >= MAX_DEPTH {
+        return Err(too_deep());
+    }
+    if !valid_name(name) {
+        return Err(not_found(name));
+    }
+    let (manifest, wasm) =
+        crate::apps::load(&alloc::format!("/sys/apps/{name}")).map_err(|_| not_found(name))?;
+    let opts = crate::apps::Opts {
+        args,
+        term_owner: Some(owner),
+        depth: depth + 1,
+        ..crate::apps::Opts::default()
+    };
+    let job = crate::apps::spawn_opts(manifest, wasm, sora_appvm::DEFAULT_FUEL, opts)
+        .map_err(String::from)?;
+    // Sem prazo: o filho pode ser interativo (o pai está esperando por ele).
+    let done = crate::apps::wait(job, 1 << 40).ok_or_else(|| String::from("o app sumiu"))?;
+    sora_appvm::proc_result(&done.result, name)
+}
+
+/// `proc.list-apps`: nomes em `/sys/apps`, um por linha, na resposta pendente.
+pub(crate) fn proc_list() -> Result<usize, String> {
+    use sora_host_common::proc::valid_name;
+    with_current(|p| require(p, Capability::Proc)).unwrap_or_else(|| Err("sem processo".into()))?;
+    let mut names: Vec<String> = crate::fs::vfs::list("/sys/apps")
+        .map_err(|e| alloc::format!("{e:?}"))?
+        .into_iter()
+        .filter(|e| e.is_dir && valid_name(&e.name))
+        .map(|e| e.name)
+        .collect();
+    names.sort();
+    names.dedup();
+    let reply = names.join("\n").into_bytes();
+    let n = reply.len();
+    with_current(|p| p.reply = reply);
+    Ok(n)
 }
 
 /// Operações de `sora:app/fs` (números da syscall `fs`).

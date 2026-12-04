@@ -91,3 +91,6 @@ FS home
 CONF a2a
 GUI terminal
 UTIL coreutils
+# A2b — um app inicia outro + shell
+CONF a2b
+SHELL script

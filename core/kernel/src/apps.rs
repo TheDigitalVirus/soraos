@@ -58,6 +58,10 @@ pub struct Opts {
     pub args: Vec<String>,
     /// Linhas para `term.read-line` (`None` = teclado).
     pub term_input: Option<Vec<String>>,
+    /// Usar o terminal deste processo (filho de `proc.run`).
+    pub term_owner: Option<crate::sched::TaskId>,
+    /// Nível na cadeia de `proc.run`.
+    pub depth: usize,
 }
 
 static JOBS: Mutex<Vec<Option<Job>>> = Mutex::new(Vec::new());
@@ -128,6 +132,8 @@ pub fn spawn_opts(
         events: opts.events,
         label: manifest.name.clone(),
         term_input: opts.term_input,
+        term_owner: opts.term_owner,
+        depth: opts.depth,
     };
     let task = process::spawn_image("app", &image, opts)?;
     jobs[id] = Some(Job {

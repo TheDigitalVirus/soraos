@@ -28,6 +28,8 @@ pub enum Capability {
     Term,
     /// `sora:app/fs` (pasta pessoal do usuário)
     Fs,
+    /// `sora:app/proc` (iniciar outros apps)
+    Proc,
 }
 
 impl Capability {
@@ -38,6 +40,7 @@ impl Capability {
             "input" => Some(Self::Input),
             "term" => Some(Self::Term),
             "fs" => Some(Self::Fs),
+            "proc" => Some(Self::Proc),
             _ => None,
         }
     }
@@ -49,6 +52,7 @@ impl Capability {
             Self::Input => "input",
             Self::Term => "term",
             Self::Fs => "fs",
+            Self::Proc => "proc",
         }
     }
 }

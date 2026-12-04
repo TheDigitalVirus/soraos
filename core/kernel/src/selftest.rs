@@ -1285,3 +1285,104 @@ pub fn a2a() {
         gate::fail("UTIL coreutils", "algum utilitário não fez o esperado");
     }
 }
+
+// --- A2b ----------------------------------------------------------------------
+
+pub fn a2b() {
+    use alloc::string::String;
+
+    use sora_appvm::Status;
+    use sora_host_common::Manifest;
+
+    use crate::apps;
+    use crate::fs::vfs;
+
+    // 1. Conformance A2b: o pai inicia `child` (/sys/apps/child) no mesmo terminal.
+    let manifest = |caps: &str| {
+        Manifest::parse(&alloc::format!(
+            "name = \"conf-a2b\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [{caps}]"
+        ))
+        .expect("manifesto de teste válido")
+    };
+    let run = |caps: &str| {
+        let wasm = vfs::read("/sys/conformance/a2b/parent.wasm").ok()?;
+        let opts = apps::Opts {
+            term_input: Some(Vec::new()),
+            ..apps::Opts::default()
+        };
+        apps::wait(
+            apps::spawn_opts(manifest(caps), wasm, 20_000_000, opts).ok()?,
+            3000,
+        )
+    };
+    let full = run("\"log\", \"term\", \"proc\"");
+    let full_ok = full.as_ref().is_some_and(|f| {
+        f.term_output == "oi\nfim\n"
+            && f.result.as_ref().is_ok_and(|r| {
+                r.status == Status::Ok
+                    && r.logs.iter().map(|(_, m)| m.as_str()).collect::<Vec<_>>()
+                        == [
+                            "o app saiu com código 3",
+                            "app não encontrado: nada",
+                            "achou child",
+                        ]
+            })
+    });
+    let denied = run("\"log\", \"term\"").is_some_and(|f| {
+        f.result
+            .as_ref()
+            .is_ok_and(|r| r.status == Status::CapabilityDenied("proc"))
+    });
+    kprintln!(
+        "conf a2b: proc → {}, sem capability → {}",
+        if full_ok { "ok" } else { "DIVERGIU" },
+        if denied { "ok" } else { "DIVERGIU" }
+    );
+    if !full_ok {
+        kprintln!(
+            "conf a2b: {:?}",
+            full.map(|f| (f.term_output, f.result.map(|r| (r.status, r.logs))))
+        );
+    }
+    if full_ok && denied {
+        gate::pass("CONF a2b");
+    } else {
+        gate::fail("CONF a2b", "a conformance A2b divergiu da Linux Edition");
+    }
+
+    // 2. O shell de verdade com uma sessão roteirizada (apps reais por baixo).
+    let script = [
+        "echo oi",
+        "put shtest.txt abc",
+        "cat shtest.txt",
+        "rm shtest.txt",
+        "nada",
+        "sair",
+    ];
+    let session = apps::load("/sys/apps/shell").ok().and_then(|(m, w)| {
+        let opts = apps::Opts {
+            term_input: Some(script.iter().map(|s| String::from(*s)).collect()),
+            ..apps::Opts::default()
+        };
+        apps::wait(apps::spawn_opts(m, w, 2_000_000_000, opts).ok()?, 6000)
+    });
+    let out = session
+        .as_ref()
+        .map(|f| f.term_output.as_str())
+        .unwrap_or("");
+    let good = session
+        .as_ref()
+        .is_some_and(|f| f.result.as_ref().is_ok_and(|r| r.status == Status::Ok))
+        && out.contains("sora> oi\n")
+        && out.contains("sora> abc\n")
+        && out.contains("nada: app não encontrado: nada\n");
+    if good {
+        gate::pass("SHELL script");
+    } else {
+        kprintln!("shell: {out:?}");
+        gate::fail(
+            "SHELL script",
+            "a sessão roteirizada do shell não saiu como esperado",
+        );
+    }
+}

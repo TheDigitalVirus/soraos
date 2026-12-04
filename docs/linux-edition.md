@@ -6,6 +6,9 @@ Runtime de apps sobre Linux (funciona em qualquer distro, modo desenvolvimento).
 - `bindgen!` sobre `wit/sora-app`, imports `trappable` (capability negada = trap).
 - `Runtime::run_bytes(manifest, wasm)` / `run_path(dir|wasm)`.
 - CLI: `sorad run <dir-do-app | arquivo.wasm> [--fuel N] [--frames DIR] [-- args...]`.
+- proc (A2b, ADR-012): `src/proc_host.rs` — o filho roda numa `Store` nova dentro
+  da chamada do pai (`run_inner`), herdando entrada/saída do terminal; apps em
+  `Runtime::apps_dirs` (`$SORA_APPS`).
 - term/fs (A2a, ADR-011): `src/term_fs.rs` — stdout/stdin e `DiskFs` na pasta
   pessoal (`--home DIR`, `$SORA_HOME`, padrão `~/.local/share/soraos/home`).
 - WASI (A1c, ADR-010): subconjunto plano implementado à mão em `src/wasi_host.rs`

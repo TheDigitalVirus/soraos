@@ -112,4 +112,12 @@ impl Platform for Syscalls {
     fn term_read_line(&mut self) -> Option<String> {
         sys::term_read_line()
     }
+
+    fn proc_run(&mut self, name: &str, args: &[String]) -> Result<(), String> {
+        sys::proc_run(name, args)
+    }
+
+    fn proc_list(&mut self) -> Vec<String> {
+        sys::proc_list()
+    }
 }

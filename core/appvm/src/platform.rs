@@ -6,10 +6,13 @@
 //! - [`NoPlatform`]: sem gráficos (ex.: conformance A0 em ring 0 no kernel).
 //! - No processo de ring 3, `core/appvm-user` implementa via syscalls.
 
-use alloc::collections::VecDeque;
+use alloc::collections::{BTreeMap, VecDeque};
+use alloc::rc::Rc;
+
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use sora_host_common::Manifest;
 
 use sora_host_common::fs::{Entry, Fs, FsError, MemFs};
 use sora_host_common::gfx::{Frame, InputEvent, Surfaces};
@@ -47,6 +50,11 @@ pub trait Platform: Fs {
     fn term_size(&mut self) -> (u32, u32);
     /// Linha digitada (sem `\n`); `None` = fim da entrada.
     fn term_read_line(&mut self) -> Option<String>;
+
+    /// `sora:app/proc`: executa o app `name` até o fim (mensagens de
+    /// `host_common::proc`).
+    fn proc_run(&mut self, name: &str, args: &[String]) -> Result<(), String>;
+    fn proc_list(&mut self) -> Vec<String>;
 }
 
 /// Host sem gráficos nem entrada.
@@ -87,6 +95,12 @@ impl Platform for NoPlatform {
     }
     fn term_read_line(&mut self) -> Option<String> {
         None
+    }
+    fn proc_run(&mut self, name: &str, _: &[String]) -> Result<(), String> {
+        Err(sora_host_common::proc::not_found(name))
+    }
+    fn proc_list(&mut self) -> Vec<String> {
+        Vec::new()
     }
 }
 
@@ -130,6 +144,12 @@ pub struct Headless {
     pub term_output: String,
     /// Pasta pessoal em memória.
     pub fs: MemFs,
+    /// Apps instalados para `proc.run`: nome → (manifesto, componente).
+    pub apps: BTreeMap<String, (Manifest, Rc<Vec<u8>>)>,
+    /// Nível deste app (0 = o primeiro).
+    pub depth: usize,
+    /// Combustível de cada app filho.
+    pub child_fuel: u64,
 }
 
 impl Default for Headless {
@@ -145,6 +165,9 @@ impl Default for Headless {
             term_input: VecDeque::new(),
             term_output: String::new(),
             fs: MemFs::default(),
+            apps: BTreeMap::new(),
+            depth: 0,
+            child_fuel: 10_000_000,
         }
     }
 }
@@ -216,6 +239,34 @@ impl Platform for Headless {
     }
     fn term_read_line(&mut self) -> Option<String> {
         self.term_input.pop_front()
+    }
+    /// Executa o filho com outro `Headless` que herda terminal e pasta pessoal.
+    fn proc_run(&mut self, name: &str, args: &[String]) -> Result<(), String> {
+        use sora_host_common::proc::{MAX_DEPTH, not_found, too_deep};
+        if self.depth + 1 >= MAX_DEPTH {
+            return Err(too_deep());
+        }
+        let Some((manifest, wasm)) = self.apps.get(name).cloned() else {
+            return Err(not_found(name));
+        };
+        let child = Headless {
+            args: args.to_vec(),
+            env: self.env.clone(),
+            term_input: core::mem::take(&mut self.term_input),
+            fs: core::mem::take(&mut self.fs),
+            apps: self.apps.clone(),
+            depth: self.depth + 1,
+            child_fuel: self.child_fuel,
+            ..Headless::default()
+        };
+        let (r, child) = crate::run_with(&manifest, &wasm, self.child_fuel, child);
+        self.term_input = child.term_input;
+        self.fs = child.fs;
+        self.term_output.push_str(&child.term_output);
+        crate::proc_result(&r, name)
+    }
+    fn proc_list(&mut self) -> Vec<String> {
+        self.apps.keys().cloned().collect()
     }
 }
 

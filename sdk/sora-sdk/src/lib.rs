@@ -256,3 +256,20 @@ pub mod fs {
         raw::remove(path)
     }
 }
+
+/// Executar outros apps. Requer `capabilities = ["proc"]`.
+pub mod proc {
+    use crate::bindings::sora::app::proc as raw;
+
+    /// Executa o app `name` até o fim, no mesmo terminal. `Err` traz o motivo
+    /// ("app não encontrado: x", "o app saiu com código 1", ...).
+    pub fn run(name: &str, args: &[&str]) -> Result<(), String> {
+        let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        raw::run(name, &args)
+    }
+
+    /// Apps instalados, em ordem alfabética.
+    pub fn list() -> Vec<String> {
+        raw::list_apps()
+    }
+}

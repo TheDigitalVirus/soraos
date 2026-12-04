@@ -10,6 +10,7 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow};
 use sora_host_common::wasi as abi_wasi;
@@ -20,6 +21,7 @@ use wasmtime::{Config, Engine, Store};
 use sora_host_common::gfx;
 pub use sora_host_common::gfx::Frame;
 
+mod proc_host;
 mod term_fs;
 mod wasi_host;
 
@@ -60,11 +62,17 @@ pub struct AppState {
     echo_term: bool,
     /// `sora:app/fs`: pasta pessoal.
     fs: DiskFs,
+    /// `sora:app/proc`: configuração para iniciar outros apps e nível atual.
+    ctx: Arc<Ctx>,
+    depth: usize,
+    /// Capability que o app tentou usar sem ter (para a mensagem de `proc`).
+    denied: Option<&'static str>,
 }
 
 impl AppState {
-    fn require(&self, cap: Capability, iface: &str) -> wasmtime::Result<()> {
+    fn require(&mut self, cap: Capability, iface: &str) -> wasmtime::Result<()> {
         if !self.manifest.has(cap) {
+            self.denied = Some(cap.as_str());
             wasmtime::bail!(
                 "app '{}' chamou {iface} sem a capability '{}'",
                 self.manifest.name,
@@ -162,6 +170,9 @@ pub struct Runtime {
     pub term_input: Option<Vec<String>>,
     /// Se `true`, `term.write` vai para stdout.
     pub echo_term: bool,
+    /// Onde `sora:app/proc` procura apps (`<dir>/<nome>/app.toml`). Padrão:
+    /// `$SORA_APPS` (lista de diretórios, como o `PATH`).
+    pub apps_dirs: Vec<PathBuf>,
 }
 
 impl Runtime {
@@ -181,6 +192,9 @@ impl Runtime {
             home: default_home(),
             term_input: None,
             echo_term: true,
+            apps_dirs: std::env::var_os("SORA_APPS")
+                .map(|v| std::env::split_paths(&v).collect())
+                .unwrap_or_default(),
         })
     }
 
@@ -199,54 +213,18 @@ impl Runtime {
         wasm: &[u8],
         events: Vec<Event>,
     ) -> Result<RunOutcome> {
-        let component = Component::new(&self.engine, wasm)
-            .map_err(anyhow::Error::from)
-            .context("componente inválido")?;
-        let args = std::iter::once(manifest.name.clone())
-            .chain(self.args.iter().cloned())
-            .collect();
-        let env = vec![(abi_wasi::EDITION_VAR.to_string(), "linux".to_string())];
-        let mut store = Store::new(
-            &self.engine,
-            AppState {
-                args,
-                env,
-                manifest,
-                logs: Vec::new(),
-                echo: self.echo_logs,
-                surfaces: gfx::Surfaces::default(),
-                events: events.into(),
-                term_input: self.term_input.clone().map(VecDeque::from),
-                term_output: String::new(),
-                echo_term: self.echo_term,
-                fs: DiskFs {
-                    root: self.home.clone(),
-                },
-            },
-        );
-        store.set_fuel(self.fuel)?;
-
-        let app = GuiApp::instantiate(&mut store, &component, &self.linker)
-            .map_err(anyhow::Error::from)
-            .context("falha ao instanciar o app")?;
-        let result = match app.call_run(&mut store) {
-            Ok(r) => r,
-            // `wasi:cli/exit` encerra o app por trap.
-            Err(e) => match e.downcast_ref::<wasi_host::AppExit>() {
-                Some(wasi_host::AppExit(code)) => abi_wasi::exit_result(*code),
-                None => return Err(anyhow::Error::from(e).context("o app sofreu um trap")),
-            },
-        };
-
-        let fuel_used = self.fuel - store.get_fuel()?;
-        let state = store.into_data();
-        Ok(RunOutcome {
-            result,
-            logs: state.logs,
-            fuel_used,
-            frames: state.surfaces.into_frames(),
-            term_output: state.term_output,
-        })
+        let ctx = Arc::new(Ctx {
+            engine: self.engine.clone(),
+            linker: self.linker.clone(),
+            fuel: self.fuel,
+            echo_logs: self.echo_logs,
+            echo_term: self.echo_term,
+            home: self.home.clone(),
+            apps_dirs: self.apps_dirs.clone(),
+        });
+        let term_input = self.term_input.clone().map(VecDeque::from);
+        let (r, _) = run_inner(&ctx, manifest, wasm, events, &self.args, term_input, 0);
+        r.map_err(|f| f.error)
     }
 
     /// Executa um app a partir de um diretório com `app.toml` + `<name>.wasm`
@@ -289,4 +267,127 @@ pub fn locate_app(path: &Path) -> Result<(Manifest, PathBuf)> {
         }
     };
     Ok((manifest, wasm_path))
+}
+
+/// Configuração compartilhada entre um app e os que ele inicia (`sora:app/proc`).
+pub(crate) struct Ctx {
+    engine: Engine,
+    linker: Linker<AppState>,
+    fuel: u64,
+    echo_logs: bool,
+    echo_term: bool,
+    home: PathBuf,
+    apps_dirs: Vec<PathBuf>,
+}
+
+/// Falha que não é "o app devolveu erro": trap, capability negada, carga.
+pub(crate) struct Failure {
+    /// Capability que o app usou sem ter.
+    denied: Option<&'static str>,
+    out_of_fuel: bool,
+    error: anyhow::Error,
+}
+
+impl Failure {
+    fn load(e: anyhow::Error) -> Self {
+        Self {
+            denied: None,
+            out_of_fuel: false,
+            error: e,
+        }
+    }
+
+    /// Mensagem para `proc.run` (igual à do Core).
+    pub(crate) fn message(&self) -> String {
+        if let Some(cap) = self.denied {
+            sora_host_common::proc::denied(cap)
+        } else if self.out_of_fuel {
+            sora_host_common::proc::OUT_OF_FUEL.into()
+        } else {
+            sora_host_common::proc::trap(&format!("{:#}", self.error))
+        }
+    }
+}
+
+/// Executa um app; devolve também a entrada de terminal que sobrou (para o
+/// app que o iniciou continuar lendo dela).
+pub(crate) fn run_inner(
+    ctx: &Arc<Ctx>,
+    manifest: Manifest,
+    wasm: &[u8],
+    events: Vec<Event>,
+    extra_args: &[String],
+    term_input: Option<VecDeque<String>>,
+    depth: usize,
+) -> (
+    std::result::Result<RunOutcome, Failure>,
+    Option<VecDeque<String>>,
+) {
+    let component = match Component::new(&ctx.engine, wasm) {
+        Ok(c) => c,
+        Err(e) => {
+            let e = anyhow::Error::from(e).context("componente inválido");
+            return (Err(Failure::load(e)), term_input);
+        }
+    };
+    let args = std::iter::once(manifest.name.clone())
+        .chain(extra_args.iter().cloned())
+        .collect();
+    let env = vec![(abi_wasi::EDITION_VAR.to_string(), "linux".to_string())];
+    let mut store = Store::new(
+        &ctx.engine,
+        AppState {
+            args,
+            env,
+            manifest,
+            logs: Vec::new(),
+            echo: ctx.echo_logs,
+            surfaces: gfx::Surfaces::default(),
+            events: events.into(),
+            term_input,
+            term_output: String::new(),
+            echo_term: ctx.echo_term,
+            fs: DiskFs {
+                root: ctx.home.clone(),
+            },
+            ctx: ctx.clone(),
+            depth,
+            denied: None,
+        },
+    );
+    if let Err(e) = store.set_fuel(ctx.fuel) {
+        let input = store.into_data().term_input;
+        return (Err(Failure::load(anyhow::Error::from(e))), input);
+    }
+
+    let outcome = (|| {
+        let app = GuiApp::instantiate(&mut store, &component, &ctx.linker).map_err(|e| {
+            Failure::load(anyhow::Error::from(e).context("falha ao instanciar o app"))
+        })?;
+        match app.call_run(&mut store) {
+            Ok(r) => Ok(r),
+            // `wasi:cli/exit` encerra o app por trap.
+            Err(e) => match e.downcast_ref::<wasi_host::AppExit>() {
+                Some(wasi_host::AppExit(code)) => Ok(abi_wasi::exit_result(*code)),
+                None => Err(Failure {
+                    denied: store.data().denied,
+                    out_of_fuel: e.downcast_ref::<wasmtime::Trap>()
+                        == Some(&wasmtime::Trap::OutOfFuel),
+                    error: anyhow::Error::from(e).context("o app sofreu um trap"),
+                }),
+            },
+        }
+    })();
+
+    let fuel_used = ctx.fuel - store.get_fuel().unwrap_or(0);
+    let state = store.into_data();
+    let input = state.term_input;
+    let r = outcome.map(|result| RunOutcome {
+        result,
+        logs: state.logs,
+        fuel_used,
+        frames: state.surfaces.into_frames(),
+        term_output: state.term_output,
+    });
+    (r, input)
 }
