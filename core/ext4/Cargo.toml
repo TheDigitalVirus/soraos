@@ -1,0 +1,11 @@
+[package]
+name = "sora-ext4"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "ext2/3/4 somente leitura (extents, 64 bits, blocos indiretos) no_std para o SORAOS."
+
+[dependencies]
+
+[dev-dependencies]
+flate2 = "1"

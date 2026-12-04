@@ -105,3 +105,6 @@ DISKS app
 # A3b — resgate de arquivos (FAT32 com nomes longos)
 FAT32 lfn
 RESCUE fat32
+# A3c — resgate de arquivos ext2/3/4
+EXT4 read
+RESCUE ext4

@@ -1,6 +1,6 @@
 //! `rescue` — lê arquivos de partições de disco **sem escrever nelas** e copia
-//! para a pasta pessoal. Hoje: FAT32 (com nomes longos). ext4/NTFS: detecta e
-//! avisa (A3c).
+//! para a pasta pessoal. FAT32 (com nomes longos, A3b) e ext2/3/4 (A3c); NTFS é
+//! detectado e recusado com aviso.
 //!
 //! ```text
 //! rescue ls  <disco> <partição> [caminho]
@@ -10,6 +10,7 @@
 //! `<disco>`: número ou nome (`disks` mostra); `<partição>`: número da tabela,
 //! ou `0` para o disco inteiro (sem tabela).
 
+use sora_ext4::{Ext4, Kind, SectorReader};
 use sora_fat32::{BlockDevice, Fat32, IoError};
 use sora_parts::{Table, read_table};
 use sora_sdk::storage::{self, DiskInfo};
@@ -83,6 +84,88 @@ impl BlockDevice for PartDev {
     }
 }
 
+impl SectorReader for PartDev {
+    fn read(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), sora_ext4::IoError> {
+        BlockDevice::read(self, lba, buf).map_err(|_| sora_ext4::IoError)
+    }
+}
+
+/// Maior arquivo lido (o mesmo limite da pasta pessoal).
+const MAX_FILE: u64 = 16 * 1024 * 1024;
+
+/// Sistema de arquivos aberto (somente leitura).
+enum Volume {
+    Fat(Fat32<PartDev>),
+    Ext(Ext4<PartDev>),
+}
+
+/// Entrada para `ls`.
+struct Item {
+    name: String,
+    dir: bool,
+    size: u64,
+    /// Destino, se for link simbólico.
+    link: Option<String>,
+}
+
+impl Volume {
+    fn list(&mut self, path: &str) -> Result<Vec<Item>, String> {
+        match self {
+            Volume::Fat(fs) => Ok(fs
+                .list(path)
+                .map_err(|e| why(path, e))?
+                .into_iter()
+                .map(|e| Item {
+                    name: e.long_name.unwrap_or(e.name),
+                    dir: e.is_dir,
+                    size: e.size as u64,
+                    link: None,
+                })
+                .collect()),
+            Volume::Ext(fs) => {
+                let entries = fs.list(path).map_err(|e| why_ext(path, e))?;
+                Ok(entries
+                    .into_iter()
+                    .map(|e| {
+                        let full = format!("{}/{}", path.trim_end_matches('/'), e.name);
+                        let link = (e.kind == Kind::Symlink)
+                            .then(|| fs.read_link(&full).unwrap_or_default());
+                        Item {
+                            name: e.name,
+                            dir: e.kind == Kind::Dir,
+                            size: e.size,
+                            link,
+                        }
+                    })
+                    .collect())
+            }
+        }
+    }
+
+    fn read(&mut self, path: &str) -> Result<Vec<u8>, String> {
+        match self {
+            Volume::Fat(fs) => fs.read_file(path).map_err(|e| why(path, e)),
+            Volume::Ext(fs) => fs.read_file(path, MAX_FILE).map_err(|e| why_ext(path, e)),
+        }
+    }
+}
+
+/// Mensagem legível para um erro do ext4.
+fn why_ext(path: &str, e: sora_ext4::Error) -> String {
+    use sora_ext4::Error as E;
+    let what = match e {
+        E::NotFound => "não existe",
+        E::NotADirectory => "não é uma pasta",
+        E::IsADirectory => "é uma pasta",
+        E::TooLarge => "arquivo grande demais (máx. 16 MiB)",
+        E::Io => "erro de leitura",
+        E::NotExt => "não é ext",
+        E::Corrupt(m) => m,
+        E::Unsupported(m) => return format!("ext4 com recurso não suportado: {m}"),
+    };
+    format!("{path}: {what}")
+}
+
 fn usage() -> ! {
     println!("uso: rescue ls  <disco> <partição> [caminho]");
     println!("     rescue cat <disco> <partição> <caminho>");
@@ -96,10 +179,27 @@ fn fail(msg: &str) -> ! {
 }
 
 fn find_disk(spec: &str) -> DiskInfo {
-    storage::disks()
-        .into_iter()
+    let disks = storage::disks();
+    if let Some(d) = disks
+        .iter()
         .find(|d| d.name == spec || spec.parse::<u32>().ok() == Some(d.id))
-        .unwrap_or_else(|| fail(&format!("disco não encontrado: {spec}")))
+    {
+        return d.clone();
+    }
+    let known: Vec<String> = disks
+        .iter()
+        .map(|d| format!("{} ({})", d.name, d.id))
+        .collect();
+    if known.is_empty() {
+        fail(&format!(
+            "disco não encontrado: {spec} (nenhum disco visível)"
+        ))
+    } else {
+        fail(&format!(
+            "disco não encontrado: {spec}; discos: {}",
+            known.join(", ")
+        ))
+    }
 }
 
 /// Partição `n` do disco (0 = disco inteiro).
@@ -123,23 +223,29 @@ fn partition(d: &DiskInfo, n: &str) -> PartDev {
     PartDev::new(d.id, p.first_lba, p.sectors())
 }
 
-/// Monta FAT32, ou explica que sistema de arquivos é.
-fn mount(dev: PartDev) -> Fat32<PartDev> {
-    let (disk, start) = (dev.disk, dev.start);
-    match Fat32::mount(dev) {
-        Ok(fs) => fs,
-        Err(_) => {
-            let s0 = storage::read(disk, start, 3).unwrap_or_default();
-            let what = if s0.get(3..11) == Some(b"NTFS    ") {
-                "NTFS ainda não é suportado"
-            } else if s0.get(1024 + 56..1024 + 58) == Some(&[0x53, 0xEF]) {
-                "ext2/3/4 ainda não é suportado"
-            } else {
-                "sistema de arquivos desconhecido"
-            };
-            fail(what)
-        }
+/// Abre FAT32 ou ext2/3/4, ou explica que sistema de arquivos é.
+fn mount(dev: PartDev) -> Volume {
+    let (disk, start, sectors) = (dev.disk, dev.start, dev.sectors);
+    if let Ok(fs) = Fat32::mount(dev) {
+        return Volume::Fat(fs);
     }
+    match Ext4::mount(PartDev::new(disk, start, sectors)) {
+        Ok(fs) => {
+            if fs.needs_recovery() {
+                println!("aviso: o journal do ext4 não foi aplicado; dados recentes podem faltar");
+            }
+            return Volume::Ext(fs);
+        }
+        Err(sora_ext4::Error::Unsupported(m)) => {
+            fail(&format!("ext4 com recurso não suportado: {m}"))
+        }
+        Err(_) => {}
+    }
+    let s0 = storage::read(disk, start, 1).unwrap_or_default();
+    if s0.get(3..11) == Some(b"NTFS    ") {
+        fail("NTFS ainda não é suportado")
+    }
+    fail("sistema de arquivos desconhecido")
 }
 
 /// Mensagem legível para um erro do FAT32.
@@ -172,17 +278,16 @@ impl App for Rescue {
             usage();
         }
         let disk = find_disk(&args[2]);
-        let mut fat = mount(partition(&disk, &args[3]));
+        let mut vol = mount(partition(&disk, &args[3]));
         match args[1].as_str() {
             "ls" => {
                 let path = path_arg(&args, 4);
-                let entries = fat.list(&path).unwrap_or_else(|e| fail(&why(&path, e)));
+                let entries = vol.list(&path).unwrap_or_else(|e| fail(&e));
                 for e in entries {
-                    let name = e.long_name.as_deref().unwrap_or(&e.name);
-                    if e.is_dir {
-                        println!("{name}/");
-                    } else {
-                        println!("{name:<32}{:>12}", e.size);
+                    match (&e.link, e.dir) {
+                        (Some(to), _) => println!("{} -> {to}", e.name),
+                        (None, true) => println!("{}/", e.name),
+                        (None, false) => println!("{:<32}{:>12}", e.name, e.size),
                     }
                 }
             }
@@ -191,9 +296,7 @@ impl App for Rescue {
                     usage();
                 }
                 let path = path_arg(&args, 4);
-                let data = fat
-                    .read_file(&path)
-                    .unwrap_or_else(|e| fail(&why(&path, e)));
+                let data = vol.read(&path).unwrap_or_else(|e| fail(&e));
                 print!("{}", String::from_utf8_lossy(&data));
             }
             "cp" => {
@@ -201,9 +304,7 @@ impl App for Rescue {
                     usage();
                 }
                 let path = path_arg(&args, 4);
-                let data = fat
-                    .read_file(&path)
-                    .unwrap_or_else(|e| fail(&why(&path, e)));
+                let data = vol.read(&path).unwrap_or_else(|e| fail(&e));
                 fs::write(&args[5], &data).unwrap_or_else(|e| fail(&e));
                 println!("copiado: {path} → {} ({} bytes)", args[5], data.len());
             }

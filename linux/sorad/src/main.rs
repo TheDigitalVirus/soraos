@@ -8,7 +8,7 @@ fn usage() -> ExitCode {
         "uso: sorad run <diretório-do-app | arquivo.wasm> [--fuel N] [--frames DIR] [--home DIR] [--disk IMG]... [-- args...]"
     );
     eprintln!(
-        "  --home DIR    pasta pessoal de sora:app/fs (padrão: $SORA_HOME ou ~/.local/share/soraos/home)"
+        "  --home DIR    pasta pessoal de sora:app/fs (padrão: $SORA_HOME, ~/.local/share/soraos/home ou %LOCALAPPDATA%\\soraos\\home)"
     );
     eprintln!(
         "  --disk IMG    imagem de disco para sora:app/storage (pode repetir; somente leitura)"
@@ -63,9 +63,21 @@ fn main() -> ExitCode {
     let mut i = 0;
     while i < args.len() {
         if args[i] == "--disk" {
-            match args.get(i + 1) {
-                Some(d) => runtime.disks.push(PathBuf::from(d)),
-                None => return usage(),
+            let Some(d) = args.get(i + 1) else {
+                return usage();
+            };
+            // Caminho absoluto (o app não depende da pasta atual) e erro claro
+            // se a imagem não existir.
+            match std::fs::canonicalize(d) {
+                Ok(p) if p.is_file() => runtime.disks.push(p),
+                Ok(_) => {
+                    eprintln!("sorad: --disk {d}: não é um arquivo de imagem");
+                    return ExitCode::from(2);
+                }
+                Err(e) => {
+                    eprintln!("sorad: --disk {d}: {e}");
+                    return ExitCode::from(2);
+                }
             }
             i += 1;
         }

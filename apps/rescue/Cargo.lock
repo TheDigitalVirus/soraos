@@ -126,6 +126,7 @@ dependencies = [
 name = "rescue"
 version = "0.1.0"
 dependencies = [
+ "sora-ext4",
  "sora-fat32",
  "sora-parts",
  "sora-sdk",
@@ -178,6 +179,10 @@ dependencies = [
  "serde_core",
  "zmij",
 ]
+
+[[package]]
+name = "sora-ext4"
+version = "0.1.0"
 
 [[package]]
 name = "sora-fat32"

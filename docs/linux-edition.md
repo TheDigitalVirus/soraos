@@ -14,7 +14,7 @@ Runtime de apps sobre Linux (funciona em qualquer distro, modo desenvolvimento).
   da chamada do pai (`run_inner`), herdando entrada/saída do terminal; apps em
   `Runtime::apps_dirs` (`$SORA_APPS`).
 - term/fs (A2a, ADR-011): `src/term_fs.rs` — stdout/stdin e `DiskFs` na pasta
-  pessoal (`--home DIR`, `$SORA_HOME`, padrão `~/.local/share/soraos/home`).
+  pessoal (`--home DIR`, `$SORA_HOME`, padrão `~/.local/share/soraos/home`; Windows: `%LOCALAPPDATA%\soraos\home`).
 - WASI (A1c, ADR-010): subconjunto plano implementado à mão em `src/wasi_host.rs`
   (sem `wasmtime-wasi`); `exit` vira trap `AppExit` convertido em resultado.
   Códigos de saída: 0 ok, 1 app retornou erro, 2 uso, 3 erro de host/trap.

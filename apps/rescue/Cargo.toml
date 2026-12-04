@@ -11,6 +11,7 @@ crate-type = ["cdylib"]
 sora-sdk = { path = "../../sdk/sora-sdk" }
 sora-parts = { path = "../../core/parts" }
 sora-fat32 = { path = "../../core/fat32" }
+sora-ext4 = { path = "../../core/ext4" }
 
 [profile.release]
 opt-level = "s"

@@ -49,6 +49,26 @@ pub struct Images {
     pub resc: PathBuf,
 }
 
+/// Disco de resgate de teste: partição 1 FAT32 (`sora_fat32::testimg`) e
+/// partição 2 ext4 (`core/ext4/fixtures/ext4.img.gz`, tipo 0x83) logo depois.
+fn resc_image() -> Result<Vec<u8>> {
+    use std::io::Read;
+    let mut img = sora_fat32::testimg::rescue_image();
+    let start = (img.len() / 512) as u32;
+    let gz: &[u8] = include_bytes!("../../core/ext4/fixtures/ext4.img.gz");
+    let mut ext = Vec::new();
+    flate2::read::GzDecoder::new(gz)
+        .read_to_end(&mut ext)
+        .context("descomprimindo a imagem ext4 de teste")?;
+    let sectors = (ext.len() / 512) as u32;
+    img.extend_from_slice(&ext);
+    let e = &mut img[462..478];
+    e[4] = 0x83;
+    e[8..12].copy_from_slice(&start.to_le_bytes());
+    e[12..16].copy_from_slice(&sectors.to_le_bytes());
+    Ok(img)
+}
+
 fn out_dir() -> PathBuf {
     root().join("target/soraos")
 }
@@ -121,8 +141,7 @@ pub fn build_images() -> Result<Images> {
     crate::sysimg::scratch(&images.scratch).context("criando disco de rascunho")?;
     std::fs::write(&images.conf, sora_parts::conformance_image())
         .context("criando disco de conformance")?;
-    std::fs::write(&images.resc, sora_fat32::testimg::rescue_image())
-        .context("criando disco de resgate de teste")?;
+    std::fs::write(&images.resc, resc_image()?).context("criando disco de resgate de teste")?;
     if crate::sysimg::data(&images.data, false)? {
         eprintln!(
             "xtask: disco de dados FAT32 criado em {}",

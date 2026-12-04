@@ -27,9 +27,23 @@
   maiúsculas). Continua **gravando** só 8.3; `set_long_name` existe para gerar
   imagens de teste. Um nome que não cabe em 8.3 agora dá "não existe" (pode ser
   um nome longo), não "nome inválido".
-- Disco de teste `resc` (`sora_fat32::testimg::rescue_image`, 40 MiB): MBR +
-  FAT32 `SORARESC` com nomes longos e um arquivo de 70 KB; xtask grava
-  `target/soraos/resc.img` e liga ao QEMU (5º disco virtio, somente leitura).
+- Disco de teste `resc` (5º disco virtio, somente leitura), montado pelo xtask
+  em `target/soraos/resc.img`: partição 1 FAT32 `SORARESC`
+  (`sora_fat32::testimg::rescue_image`, nomes longos, arquivo de 70 KB) e
+  partição 2 ext4 (`core/ext4/fixtures/ext4.img.gz`, tipo 0x83).
+
+## ext2/3/4 (A3c)
+- Crate `core/ext4` (`sora-ext4`, `no_std`, **somente leitura**): blocos de
+  1–64 KiB, descritores de 32/64 bits, `flex_bg`, extents (inclusive não
+  inicializados), blocos indiretos até o triplo, diretórios com htree (lidos
+  linearmente), links simbólicos. Recusa `meta_bg`, `inline_data`, criptografia,
+  compressão e journal externo. Não aplica o journal (avisa se precisava) e não
+  confere checksums.
+- Imagens de teste reais em `core/ext4/fixtures/` (geradas por `make.sh` com
+  `mke2fs -d` + `e2fsck -fD`): ext4 moderna (64bit, metadata_csum, pasta de 300
+  arquivos com htree, link) e ext2 com blocos de 1 KiB (indireto duplo).
+- `rescue` tenta FAT32 e depois ext4 automaticamente; `ls` mostra links como
+  `nome -> destino`.
 
 ## sysimg v1
 Gerada por `cargo xtask image` a partir de `core/rootfs/` → `target/soraos/sysimg.img`.

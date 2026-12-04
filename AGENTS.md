@@ -50,7 +50,7 @@ cargo xtask run-app sysinfo -- a b        # WASI: args, relógios, aleatório
 cargo xtask run-app put -- nota.txt ola     # utilitários: echo cat ls put rm mkdir hexdump (--home DIR antes do --)
 cargo xtask run-app shell                 # shell na Linux Edition (compila todos os apps)
 cargo xtask run-app disks --disk X.img    # discos/partições de uma imagem (somente leitura)
-cargo xtask run-app rescue --disk X.img -- ls X 1   # arquivos de uma partição FAT32 (ls/cat/cp)
+cargo xtask run-app rescue --disk target\soraos\resc.img -- ls resc 2   # arquivos de partição FAT32/ext4 (ls/cat/cp)
 cargo xtask gates all                     # Core: boot UEFI+BIOS no QEMU + gates
 cargo xtask qemu uefi                     # Core com janela; depois dos gates abre o shell (sair = desliga)
 cargo xtask test                          # tudo

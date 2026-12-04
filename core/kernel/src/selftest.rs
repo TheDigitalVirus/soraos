@@ -1586,6 +1586,12 @@ struct PartDev {
     sectors: u64,
 }
 
+impl sora_ext4::SectorReader for PartDev {
+    fn read(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), sora_ext4::IoError> {
+        sora_fat32::BlockDevice::read(self, lba, buf).map_err(|_| sora_ext4::IoError)
+    }
+}
+
 impl sora_fat32::BlockDevice for PartDev {
     fn read(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), sora_fat32::IoError> {
         let n = (buf.len() / 512) as u32;
@@ -1700,5 +1706,110 @@ pub fn a3b() {
         gate::pass("RESCUE fat32");
     } else {
         gate::fail("RESCUE fat32", "o app rescue não leu/copiou como esperado");
+    }
+}
+
+// --- A3c ----------------------------------------------------------------------
+
+pub fn a3c() {
+    use alloc::string::String;
+
+    use sora_appvm::Status;
+    use sora_ext4::{Ext4, Kind};
+    use sora_host_common::fs::Fs;
+    use sora_parts::{Table, read_table};
+
+    use crate::fs::home;
+    use crate::{apps, storage};
+
+    let big = || (0..300_000).map(|i| (i % 251) as u8).collect::<Vec<u8>>();
+
+    // 1. O kernel lê a partição 2 (ext4) do disco `resc` com o mesmo crate do app.
+    let resc = storage::disks().into_iter().find(|d| d.name == "resc");
+    let part = resc.as_ref().and_then(|d| {
+        match read_table(d.sectors, |lba, n| storage::read(d.id, lba, n)) {
+            Ok(Table::Mbr(p)) => p.into_iter().find(|p| p.index == 2).map(|p| (d.id, p)),
+            _ => None,
+        }
+    });
+    let ext_ok = part.is_some_and(|(disk, p)| {
+        let dev = PartDev {
+            disk,
+            start: p.first_lba,
+            sectors: p.sectors(),
+        };
+        let Ok(mut fs) = Ext4::mount(dev) else {
+            return false;
+        };
+        fs.label() == "SORAEXT4"
+            && fs.list("/muitos").is_ok_and(|l| l.len() == 300)
+            && fs.read_file("/dados/grande.bin", 1 << 20) == Ok(big())
+            && fs.read_link("/link").as_deref() == Ok("leiame.txt")
+            && fs.list("/").is_ok_and(|l| {
+                l.iter()
+                    .any(|e| e.name == "Documentos Importantes" && e.kind == Kind::Dir)
+            })
+    });
+    if ext_ok {
+        gate::pass("EXT4 read");
+    } else {
+        gate::fail(
+            "EXT4 read",
+            "partição ext4 do disco resc não foi lida como esperado",
+        );
+    }
+
+    // 2. O app `rescue` com a partição ext4.
+    let rescue = |args: &[&str]| {
+        let (m, w) = apps::load("/sys/apps/rescue").ok()?;
+        let opts = apps::Opts {
+            args: args.iter().map(|s| String::from(*s)).collect(),
+            term_input: Some(Vec::new()),
+            ..apps::Opts::default()
+        };
+        let f = apps::wait(apps::spawn_opts(m, w, 4_000_000_000, opts).ok()?, 12000)?;
+        Some((f.result.ok()?.status, f.term_output))
+    };
+    let mut home_fs = home::HomeFs;
+    let _ = home_fs.remove("grande4.bin");
+    let mut ok = true;
+    let mut step = |name: &str, run: &mut dyn FnMut() -> bool| {
+        let t0 = crate::arch::apic::ticks();
+        let passed = run();
+        let ms = (crate::arch::apic::ticks() - t0) * (1000 / crate::arch::apic::HZ);
+        kprintln!(
+            "rescue ext4: {name} → {} ({ms} ms)",
+            if passed { "ok" } else { "FALHOU" }
+        );
+        ok &= passed;
+    };
+    step("ls", &mut || {
+        rescue(&["ls", "resc", "2"]).is_some_and(|(s, o)| {
+            s == Status::Ok
+                && o.contains("Documentos Importantes/")
+                && o.contains("link -> leiame.txt")
+        })
+    });
+    step("ls htree", &mut || {
+        rescue(&["ls", "resc", "2", "muitos"])
+            .is_some_and(|(s, o)| s == Status::Ok && o.lines().count() == 300)
+    });
+    step("cat", &mut || {
+        rescue(&["cat", "resc", "2", "Documentos Importantes/nota.txt"])
+            .is_some_and(|(s, o)| s == Status::Ok && o == "ola do ext4\n")
+    });
+    step("cp", &mut || {
+        rescue(&["cp", "resc", "2", "/dados/grande.bin", "grande4.bin"])
+            .is_some_and(|(s, _)| s == Status::Ok)
+            && home_fs.read("grande4.bin") == Ok(big())
+    });
+    let _ = home_fs.remove("grande4.bin");
+    if ok {
+        gate::pass("RESCUE ext4");
+    } else {
+        gate::fail(
+            "RESCUE ext4",
+            "o app rescue não leu/copiou a partição ext4 como esperado",
+        );
     }
 }

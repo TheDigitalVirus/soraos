@@ -2,6 +2,14 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-04 — A3c (resgate de arquivos ext2/3/4)
+- Crate `core/ext4` (`sora-ext4`, `no_std`, somente leitura): extents, 64 bits,
+  blocos indiretos, htree, links simbólicos. Imagens de teste reais
+  (`fixtures/ext4.img.gz`, `ext2.img.gz`) e o script `make.sh` que as gera.
+- `rescue` abre FAT32 ou ext4 automaticamente; links aparecem como `a -> b`.
+- Disco `resc` ganha a partição 2 ext4 (xtask, `flate2`).
+- Gates `EXT4 read`, `RESCUE ext4` (75 no total). A3b verificada (73/73).
+
 ## 2026-12-04 — A3b (resgate de arquivos FAT32)
 - `sora-fat32`: lê nomes longos (LFN) com soma de verificação; caminhos aceitam
   nome 8.3 ou longo; `set_long_name`; `testimg::rescue_image` (40 MiB, MBR +

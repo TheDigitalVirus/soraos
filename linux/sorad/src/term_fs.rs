@@ -87,7 +87,9 @@ fn read_key_interactive() -> Option<Key> {
     key
 }
 
-/// Pasta pessoal padrão: `$SORA_HOME` ou `~/.local/share/soraos/home`.
+/// Pasta pessoal padrão: `$SORA_HOME`; senão `$XDG_DATA_HOME/soraos/home`,
+/// `~/.local/share/soraos/home` (Linux/macOS) ou `%LOCALAPPDATA%\soraos\home`
+/// (Windows). Nunca a pasta atual.
 pub fn default_home() -> PathBuf {
     if let Some(h) = std::env::var_os("SORA_HOME") {
         return h.into();
@@ -95,8 +97,10 @@ pub fn default_home() -> PathBuf {
     let base = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".local/share")))
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("soraos/home")
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
+        .or_else(|| std::env::var_os("USERPROFILE").map(|h| Path::new(&h).join("AppData/Local")))
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("soraos").join("home")
 }
 
 /// Pasta pessoal em disco.

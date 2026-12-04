@@ -19,6 +19,7 @@ virtio-drivers = { version = "0.13", default-features = false, features = ["allo
 sha2 = { version = "0.10", default-features = false }
 sora-fat32 = { path = "../fat32" }
 sora-parts = { path = "../parts" }
+sora-ext4 = { path = "../ext4" }
 sora-appvm = { path = "../appvm" }
 sora-host-common = { path = "../../host-common" }
 smoltcp = { version = "0.14", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "proto-dns", "socket-tcp", "socket-udp", "socket-dhcpv4", "socket-dns", "socket-icmp", "auto-icmp-echo-reply"] }
