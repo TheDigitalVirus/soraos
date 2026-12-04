@@ -5,9 +5,9 @@
 ## Fase atual
 | Trilha | Fase | Situação |
 |---|---|---|
-| A — ABI/apps | A0 ✅, A1 ✅, **A1c implementada** (WASI plano) | próximo: verificar A1c → **A2** (utilitários do MOROS em WASM) |
+| A — ABI/apps | A0 ✅, A1 ✅, A1c ✅, **A2a implementada** (terminal + arquivos + utilitários) | próximo: verificar A2a → **A2b** (`sora:proc` + shell) |
 | L — Linux Edition | L0 ✅ | próximo: **L1** (compositor Smithay + Vulkan) |
-| C — Core | C0–C6 ✅ (+ tempo/RNG da A1c) | próximo: verificar A1c (58 gates) |
+| C — Core | C0–C6 ✅ (+ tempo/RNG, terminal, `/data/home`) | próximo: verificar A2a (63 gates) |
 
 ## Verificado
 | O quê | Onde | Resultado |
@@ -28,7 +28,9 @@
 | Kernel e `appvm-user` C6: clippy | nuvem | ✅ |
 | `cargo xtask test` — C0–C6 (54 gates) | máquina do usuário | ✅ |
 | Conformance A1c: `sorad` (5) + `appvm` headless (5); clippy kernel/runtime/SDK | nuvem | ✅ |
-| `cargo xtask test` — A1c (58 gates) + `run-app sysinfo` | máquina do usuário | ⏳ pendente |
+| `cargo xtask test` — A1c (58 gates) + `run-app sysinfo` | máquina do usuário | ✅ (commit `8a2b49a`) |
+| Conformance A2a: `sorad` (4) + `appvm` headless (4); clippy kernel/runtime/SDK/apps | nuvem | ✅ |
+| `cargo xtask test` — A2a (63 gates) | máquina do usuário | ⏳ pendente |
 
 ## Gates do Core (`core/gates.txt`)
 | Gate | Fase | Status |
@@ -49,16 +51,16 @@
 | `APP ring3` (e `APP task`/`APP concurrent` agora em ring 3) | C5d-2 | ✅ |
 | `MM heap grow`, `CPU smep smap`, `CPU user isolation` | C5e | ✅ |
 | `INPUT translate`, `SYS cap check`, `CONF a1`, `GUI compositor`, `GUI gradient`, `INPUT inputd` | C6 | ✅ |
-| `TIME clock`, `RNG seed`, `CONF a1c`, `WASM sysinfo` | A1c | ⏳ |
+| `TIME clock`, `RNG seed`, `CONF a1c`, `WASM sysinfo` | A1c | ✅ |
+| `TERM keys`, `FS home`, `CONF a2a`, `GUI terminal`, `UTIL coreutils` | A2a | ⏳ |
 
 ## Próximos passos
 1. Fundação do Core: C5b ✅ → C5c ✅ → C5d-1 ✅ → C5d-2 ✅.
    C5e (heap crescente + SMEP/SMAP) implementada. Ainda na fila da fundação
    (opcional antes da A1): SMP, syscalls com interrupções ligadas.
-2. A1 (gráficos/entrada) ✅ nas duas edições; A1c (WASI plano) implementada.
-3. Depois: **A2** (shell/editor/utilitários do MOROS em WASM — vai precisar de
-   texto na tela/terminal e de arquivos: `sora:storage`/A3 ou interfaces planas),
-   **L1** (compositor Linux) ou ponteiro/mouse no Core.
+2. A1 ✅, A1c ✅; A2a (terminal + arquivos + utilitários) implementada.
+3. Depois: **A2b** — `sora:proc` (um app inicia outro e espera) + shell em
+   WASM, que no Core vira o primeiro programa interativo; depois A2c (editor).
 
 ## Problemas conhecidos / dívidas
 - virtio: INTx compartilhado (sem MSI-X); bounce buffer em todo I/O (uma cópia extra);
@@ -75,7 +77,10 @@
 - Calibração depende do PIT; máquinas sem PIT precisarão de HPET/TSC.
 - Tempo: TSC suposto invariante; RTC lido só no boot (sem NTP); fuso sempre UTC.
 - RNG: sem RDRAND a semente é fraca (TSC+RTC); sem reseed periódico.
-- WASI: sem stdout/stderr/arquivos (precisam de `resource`); args no Core = só o nome do app (sem shell).
+- WASI: sem stdout/stderr/arquivos WASI (usamos `sora:app/term`/`fs`, ADR-011).
+- fs: só nomes 8.3 minúsculos; pasta pessoal compartilhada por todos os apps com `fs`.
+- Terminal do Core: só teclado US; sem cores/escapes ANSI; sem histórico; nada interativo
+  roda ainda (sem shell, os gates usam entrada fixa).
 - `sysimg` ainda sem assinatura (C9).
 - FAT32: só nomes 8.3, sem cache, API de arquivo inteiro; `DATA` serializa todo acesso a `/data`.
 - `appvm`: só mundos planos (ADR-008). Apps rodam em ring 3 (C5d-2); a

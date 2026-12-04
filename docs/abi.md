@@ -1,8 +1,8 @@
 # ABI de apps
 
-## Estado: `sora:app@0.2.0` (marcos A0 + A1 + A1c)
-Arquivo: `wit/sora-app/world.wit`. Mundos: `app` (mínimo) e `gui-app` (= `app` +
-`surface` + `input`). Objetos do host por identificador `u32` (ADR-009).
+## Estado: `sora:app@0.2.0` (marcos A0 + A1 + A1c + A2a)
+Arquivo: `wit/sora-app/world.wit`. Mundos: `app` (mínimo) e `gui-app` (completo: `app` +
+`surface` + `input` + `term` + `fs`). Objetos do host por identificador `u32` (ADR-009).
 
 | Interface | Função | Capability |
 |---|---|---|
@@ -12,6 +12,8 @@ Arquivo: `wit/sora-app/world.wit`. Mundos: `app` (mínimo) e `gui-app` (= `app` 
 | `surface` | `present(id, pixels: list<u8>, damage: list<rect>) -> result<_, string>` | `gfx` |
 | `surface` | `destroy(id)` | `gfx` |
 | `input` | `poll() -> option<event { kind, surface, code, x, y }>` | `input` |
+| `term` | `write(text)`, `size() -> tuple<u32, u32>`, `read-line() -> option<string>` | `term` |
+| `fs` | `read`, `write`, `list-dir -> list<dir-entry>`, `mkdir`, `remove` (todos `result<_, string>`) | `fs` |
 | export | `run() -> result<_, string>` | — |
 
 ### Subconjunto WASI 0.2.12 (A1c, ADR-010) — sem capability
@@ -22,6 +24,14 @@ Arquivo: `wit/sora-app/world.wit`. Mundos: `app` (mínimo) e `gui-app` (= `app` 
 | `wasi:clocks/monotonic-clock` | `now`, `resolution` | `subscribe-*` → trap ("pollables") |
 | `wasi:clocks/wall-clock` | `now`, `resolution` | UTC |
 | `wasi:random/random` | `get-random-bytes` (≤ 64 MiB), `get-random-u64` | Core: SHA-256 em modo contador semeado por RDRAND |
+
+### Terminal e arquivos (A2a, ADR-011)
+- `term.read-line` bloqueia até Enter; `none` = fim da entrada. Linux: stdin.
+  Core: janela de terminal 80×25 no compositor (teclado US com shift).
+- `fs` vê só a pasta pessoal do usuário; `/` = raiz dela. Nomes 8.3 em
+  minúsculas (`[a-z0-9_-]`, base ≤ 8, ext ≤ 3), profundidade ≤ 8, arquivos ≤ 16
+  MiB, listagem em ordem alfabética. Mensagens de erro iguais nas duas edições
+  (`não existe: X`, `caminho inválido: X`, `pasta não está vazia: X`, ...).
 
 Apps continuam compilando para `wasm32-unknown-unknown` (wit-bindgen com
 `generate_all`); o SDK expõe `env`, `time`, `random`, `process::exit`.
@@ -80,7 +90,10 @@ sora_sdk::export_app!(Hello);
 |---|---|
 | A1a | `surface` + `input` (ABI 0.2.0), SDK, `apps/gradient`, conformance A1 no Linux ✅ |
 | A1b | `surface`/`input` no Core (`appvm` + compositor C6), `CONF a1` — implementada |
-| A1c | WASI cli/clocks/random (subconjunto plano, ADR-010) — implementada |
+| A1c | WASI cli/clocks/random (subconjunto plano, ADR-010) ✅ |
+| A2a | `term` + `fs` (ADR-011), utilitários — implementada |
+| A2b | `sora:proc` (um app inicia outro) + shell |
+| A2c | editor |
 | A2 | shell/editor portados do MOROS |
 | A3 | `sora:storage` (discos brutos, só com capability) + apps de resgate |
 | A4 | `sora:ipc` + desktop shell em WASM |

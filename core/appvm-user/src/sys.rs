@@ -1,5 +1,7 @@
 //! Syscalls do SORAOS Core (`int 0x80`). Números em `kernel/src/process/syscall.rs`.
 
+use alloc::string::String;
+use alloc::vec::Vec;
 use core::arch::asm;
 
 const SYS_EXIT: u64 = 0;
@@ -17,6 +19,22 @@ const SYS_LAST_ERROR: u64 = 13;
 const SYS_CLOCK_MONOTONIC: u64 = 14;
 const SYS_CLOCK_WALL: u64 = 15;
 const SYS_RANDOM: u64 = 16;
+
+const SYS_TERM_WRITE: u64 = 17;
+const SYS_TERM_READ_LINE: u64 = 18;
+const SYS_TERM_SIZE: u64 = 19;
+const SYS_FS: u64 = 20;
+const SYS_FS_REPLY: u64 = 21;
+
+/// Operações de `SYS_FS`.
+pub const FS_READ: u64 = 0;
+pub const FS_WRITE: u64 = 1;
+pub const FS_LIST: u64 = 2;
+pub const FS_MKDIR: u64 = 3;
+pub const FS_REMOVE: u64 = 4;
+
+/// Maior linha devolvida por `read-line`.
+const MAX_LINE: usize = 4096;
 
 /// Maior pedido de `SYS_RANDOM` aceito pelo kernel.
 pub const RANDOM_CHUNK: usize = 1024 * 1024;
@@ -108,6 +126,49 @@ pub fn random(buf: &mut [u8]) -> Result<(), alloc::string::String> {
     } else {
         Err(last_error())
     }
+}
+
+pub fn term_write(text: &str) {
+    syscall(SYS_TERM_WRITE, text.as_ptr() as u64, text.len() as u64);
+}
+
+/// Bloqueia até uma linha; `None` = fim da entrada.
+pub fn term_read_line() -> Option<String> {
+    let mut buf = alloc::vec![0u8; MAX_LINE];
+    let n = syscall(
+        SYS_TERM_READ_LINE,
+        buf.as_mut_ptr() as u64,
+        buf.len() as u64,
+    );
+    if n < 0 {
+        return None;
+    }
+    buf.truncate(n as usize);
+    Some(String::from_utf8_lossy(&buf).into_owned())
+}
+
+pub fn term_size() -> (u32, u32) {
+    let v = syscall(SYS_TERM_SIZE, 0, 0) as u64;
+    ((v >> 32) as u32, v as u32)
+}
+
+/// Operação de arquivo; devolve a resposta (conteúdo ou listagem codificada).
+pub fn fs(op: u64, path: &str, data: &[u8]) -> Result<Vec<u8>, String> {
+    let n = syscall5(
+        SYS_FS,
+        op,
+        path.as_ptr() as u64,
+        path.len() as u64,
+        data.as_ptr() as u64,
+        data.len() as u64,
+    );
+    if n < 0 {
+        return Err(last_error());
+    }
+    let mut reply = alloc::vec![0u8; n as usize];
+    let got = syscall(SYS_FS_REPLY, reply.as_mut_ptr() as u64, reply.len() as u64);
+    reply.truncate(got.max(0) as usize);
+    Ok(reply)
 }
 
 pub fn input_poll() -> Option<[u8; 20]> {

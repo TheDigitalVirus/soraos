@@ -5,7 +5,10 @@ use sorad::Runtime;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "uso: sorad run <diretório-do-app | arquivo.wasm> [--fuel N] [--frames DIR] [-- args...]"
+        "uso: sorad run <diretório-do-app | arquivo.wasm> [--fuel N] [--frames DIR] [--home DIR] [-- args...]"
+    );
+    eprintln!(
+        "  --home DIR    pasta pessoal de sora:app/fs (padrão: $SORA_HOME ou ~/.local/share/soraos/home)"
     );
     eprintln!("  --frames DIR  grava o último quadro de cada superfície em DIR/<app>-<n>.ppm");
     eprintln!("  -- args...    argumentos para o app (wasi:cli/environment.get-arguments)");
@@ -48,6 +51,13 @@ fn main() -> ExitCode {
         },
         None => None,
     };
+
+    if let Some(i) = args.iter().position(|a| a == "--home") {
+        match args.get(i + 1) {
+            Some(d) => runtime.home = PathBuf::from(d),
+            None => return usage(),
+        }
+    }
 
     let app_name = sorad::locate_app(&PathBuf::from(path))
         .map(|(m, _)| m.name)

@@ -2,6 +2,22 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-04 — A2a (terminal, arquivos e utilitários)
+- ABI: interfaces `term` (capability `term`) e `fs` (capability `fs`, pasta
+  pessoal, nomes 8.3 minúsculos) no mundo `gui-app`. ADR-011.
+- `host-common`: `fs` (regras, erros, `MemFs`, listagem no fio), `keys`
+  (HID → caractere, US), capabilities `term`/`fs`.
+- `sorad`: `term_fs.rs` (stdout/stdin, `DiskFs`), `--home`, `RunOutcome::term_output`.
+- `appvm`: `term_fs.rs`; `Platform: Fs` + terminal; `Headless` com `MemFs`;
+  fio de entrada leva argumentos (`wire::Input`).
+- Kernel: syscalls 17–21; `fs/home.rs` (`/data/home`); terminal 80×25 no
+  compositor com eco e edição de linha; teclado com shift e pontuação; lock do
+  volume de dados cede a vez; `apps::Opts` (args, entrada de terminal).
+- SDK: `term`, `fs`, `print!`/`println!`. Apps: echo, cat, ls, put, rm, mkdir, hexdump.
+- Conformance A2a nas duas edições. Gates `TERM keys`, `FS home`, `CONF a2a`,
+  `GUI terminal`, `UTIL coreutils` (63 no total).
+- A1c verificada (58/58).
+
 ## 2026-12-03 — A1c (WASI básico, sem resources)
 - ABI: o mundo `app` importa `wasi:cli/environment`, `wasi:cli/exit`,
   `wasi:clocks/{monotonic-clock,wall-clock}`, `wasi:random/random` (0.2.12;

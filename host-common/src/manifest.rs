@@ -24,6 +24,10 @@ pub enum Capability {
     Gfx,
     /// `sora:app/input`
     Input,
+    /// `sora:app/term`
+    Term,
+    /// `sora:app/fs` (pasta pessoal do usuário)
+    Fs,
 }
 
 impl Capability {
@@ -32,6 +36,8 @@ impl Capability {
             "log" => Some(Self::Log),
             "gfx" => Some(Self::Gfx),
             "input" => Some(Self::Input),
+            "term" => Some(Self::Term),
+            "fs" => Some(Self::Fs),
             _ => None,
         }
     }
@@ -41,6 +47,8 @@ impl Capability {
             Self::Log => "log",
             Self::Gfx => "gfx",
             Self::Input => "input",
+            Self::Term => "term",
+            Self::Fs => "fs",
         }
     }
 }

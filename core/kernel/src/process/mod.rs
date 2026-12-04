@@ -96,7 +96,31 @@ struct Proc {
     surfaces: Surfaces,
     events: VecDeque<InputEvent>,
     last_error: String,
+    /// Título das janelas do processo (nome do app).
+    label: String,
+    /// `sora:app/term`: linhas fixas (testes; acabou = fim da entrada) ou
+    /// `None` = teclado (linhas montadas por `term_key`).
+    term_input: Option<VecDeque<String>>,
+    term_lines: VecDeque<String>,
+    term_line: String,
+    /// Tudo o que o processo escreveu no terminal (até `MAX_TERM_OUTPUT`).
+    term_output: String,
+    /// Resposta pendente da última syscall de arquivo (lida por `fs_reply`).
+    reply: Vec<u8>,
 }
+
+/// Tecla para o terminal do processo em foco.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TermKey {
+    Char(char),
+    Enter,
+    Backspace,
+}
+
+/// Saída de terminal guardada por processo (o excesso só vai para a tela).
+const MAX_TERM_OUTPUT: usize = 64 * 1024;
+/// Maior linha digitada.
+const MAX_TERM_LINE: usize = 4096;
 
 /// Opções de criação de processo.
 #[derive(Default)]
@@ -106,6 +130,10 @@ pub struct Spawn {
     pub caps: Vec<Capability>,
     /// Eventos de entrada já na fila ao começar (testes, conformance).
     pub events: Vec<InputEvent>,
+    /// Título das janelas (nome do app).
+    pub label: String,
+    /// Linhas para `term.read-line` (`None` = teclado).
+    pub term_input: Option<Vec<String>>,
 }
 
 /// Mais eventos pendentes por processo (o excesso é descartado).
@@ -119,6 +147,8 @@ pub struct Finished {
     pub output: Option<Vec<u8>>,
     /// Último quadro de cada superfície que o processo criou.
     pub frames: Vec<Frame>,
+    /// O que o processo escreveu no terminal.
+    pub term_output: String,
 }
 
 static PROCS: Mutex<Vec<Option<Proc>>> = Mutex::new(Vec::new());
@@ -326,6 +356,16 @@ pub fn spawn_image(name: &'static str, img: &Image, opts: Spawn) -> Result<TaskI
             surfaces: Surfaces::default(),
             events: opts.events.into_iter().collect(),
             last_error: String::new(),
+            label: if opts.label.is_empty() {
+                name.into()
+            } else {
+                opts.label
+            },
+            term_input: opts.term_input.map(VecDeque::from),
+            term_lines: VecDeque::new(),
+            term_line: String::new(),
+            term_output: String::new(),
+            reply: Vec::new(),
         });
         Ok(id)
     })
@@ -381,6 +421,7 @@ pub fn wait(id: TaskId, timeout_ticks: u64) -> Option<Finished> {
                 logs: p.logs,
                 output: p.output,
                 frames: p.surfaces.into_frames(),
+                term_output: p.term_output,
             });
         }
         sched::sleep_ticks(1);
@@ -472,6 +513,118 @@ pub(crate) fn input_poll() -> Result<Option<InputEvent>, String> {
         Ok(p.events.pop_front())
     })
     .unwrap_or_else(|| Err("sem processo".into()))
+}
+
+/// `term.write` do processo atual: guarda e desenha na janela de terminal.
+pub(crate) fn term_write(text: &str) -> Result<(), String> {
+    let owner = sched::current();
+    with_current(|p| {
+        require(p, Capability::Term)?;
+        let room = MAX_TERM_OUTPUT.saturating_sub(p.term_output.len());
+        let mut cut = room.min(text.len());
+        while !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        p.term_output.push_str(&text[..cut]);
+        crate::gui::term_write(owner, &p.label, text);
+        Ok(())
+    })
+    .unwrap_or_else(|| Err("sem processo".into()))
+}
+
+/// `term.read-line` do processo atual. Bloqueia (dormindo) até haver uma
+/// linha; `Ok(None)` = fim da entrada.
+pub(crate) fn term_read_line() -> Result<Option<String>, String> {
+    let owner = sched::current();
+    loop {
+        let step = with_current(|p| -> Result<Option<Option<String>>, String> {
+            require(p, Capability::Term)?;
+            if let Some(script) = p.term_input.as_mut() {
+                return Ok(Some(script.pop_front()));
+            }
+            if let Some(line) = p.term_lines.pop_front() {
+                return Ok(Some(Some(line)));
+            }
+            // Garante a janela (para receber o foco e o teclado).
+            if p.term_output.is_empty() {
+                crate::gui::term_write(owner, &p.label, "");
+            }
+            Ok(None)
+        })
+        .unwrap_or_else(|| Err("sem processo".into()))?;
+        match step {
+            Some(r) => return Ok(r),
+            None => sched::sleep_ticks(1),
+        }
+    }
+}
+
+/// Tecla para o terminal do processo `id` (eco na janela; Enter fecha a linha).
+pub fn term_key(id: TaskId, key: TermKey) {
+    without_interrupts(|| {
+        let mut procs = PROCS.lock();
+        let Some(p) = procs.get_mut(id).and_then(Option::as_mut) else {
+            return;
+        };
+        if !p.caps.contains(&Capability::Term) || p.term_input.is_some() {
+            return;
+        }
+        let echo: &str = match key {
+            TermKey::Char(c) if p.term_line.len() < MAX_TERM_LINE => {
+                p.term_line.push(c);
+                let mut b = [0u8; 4];
+                crate::gui::term_write(id, &p.label, c.encode_utf8(&mut b));
+                return;
+            }
+            TermKey::Char(_) => return,
+            TermKey::Backspace => {
+                if p.term_line.pop().is_none() {
+                    return;
+                }
+                "\u{8}"
+            }
+            TermKey::Enter => {
+                let line = core::mem::take(&mut p.term_line);
+                p.term_lines.push_back(line);
+                "\n"
+            }
+        };
+        crate::gui::term_write(id, &p.label, echo);
+    });
+}
+
+/// Operações de `sora:app/fs` (números da syscall `fs`).
+pub mod fs_op {
+    pub const READ: u64 = 0;
+    pub const WRITE: u64 = 1;
+    pub const LIST: u64 = 2;
+    pub const MKDIR: u64 = 3;
+    pub const REMOVE: u64 = 4;
+}
+
+/// `sora:app/fs` do processo atual. A operação roda **sem** `PROCS` (o
+/// disco pode dormir); a resposta fica em `reply`. Devolve seu tamanho.
+pub(crate) fn fs_call(op: u64, path: &str, data: &[u8]) -> Result<usize, String> {
+    use sora_host_common::fs::{Fs, encode_list};
+    with_current(|p| require(p, Capability::Fs)).unwrap_or_else(|| Err("sem processo".into()))?;
+    let mut home = crate::fs::home::HomeFs;
+    let reply = match op {
+        fs_op::READ => home.read(path),
+        fs_op::WRITE => home.write(path, data).map(|()| Vec::new()),
+        fs_op::LIST => home.list(path).map(|e| encode_list(&e)),
+        fs_op::MKDIR => home.mkdir(path).map(|()| Vec::new()),
+        fs_op::REMOVE => home.remove(path).map(|()| Vec::new()),
+        _ => return Err("operação de arquivo desconhecida".into()),
+    }
+    .map_err(|e| alloc::string::ToString::to_string(&e))?;
+    let n = reply.len();
+    with_current(|p| p.reply = reply);
+    Ok(n)
+}
+
+/// Tira a resposta pendente de `fs_call`.
+pub(crate) fn take_reply() -> Vec<u8> {
+    with_current(|p| core::mem::take(&mut p.reply)).unwrap_or_default()
 }
 
 /// Entrega um evento a um processo (se ele tiver a capability `input`).

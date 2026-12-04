@@ -80,21 +80,46 @@ impl<'a> R<'a> {
 
 // --- entrada ----------------------------------------------------------------
 
-pub fn encode_input(manifest_toml: &str, fuel: u64, wasm: &[u8]) -> Vec<u8> {
+pub fn encode_input(manifest_toml: &str, fuel: u64, args: &[String], wasm: &[u8]) -> Vec<u8> {
     let mut w = W(Vec::with_capacity(wasm.len() + manifest_toml.len() + 16));
     w.bytes(manifest_toml.as_bytes());
     w.u64(fuel);
+    w.u64(args.len() as u64);
+    for a in args {
+        w.bytes(a.as_bytes());
+    }
     w.bytes(wasm);
     w.0
 }
 
-/// `(manifesto TOML, fuel, wasm)`.
-pub fn decode_input(buf: &[u8]) -> Option<(&str, u64, &[u8])> {
+/// Entrada decodificada: manifesto TOML, fuel, argumentos (depois do nome) e wasm.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Input<'a> {
+    pub manifest_toml: &'a str,
+    pub fuel: u64,
+    pub args: Vec<String>,
+    pub wasm: &'a [u8],
+}
+
+pub fn decode_input(buf: &[u8]) -> Option<Input<'_>> {
     let mut r = R(buf);
-    let toml = core::str::from_utf8(r.bytes()?).ok()?;
+    let manifest_toml = core::str::from_utf8(r.bytes()?).ok()?;
     let fuel = r.u64()?;
+    let n = r.u64()?;
+    if n > 1024 {
+        return None;
+    }
+    let mut args = Vec::new();
+    for _ in 0..n {
+        args.push(String::from(core::str::from_utf8(r.bytes()?).ok()?));
+    }
     let wasm = r.bytes()?;
-    r.0.is_empty().then_some((toml, fuel, wasm))
+    r.0.is_empty().then_some(Input {
+        manifest_toml,
+        fuel,
+        args,
+        wasm,
+    })
 }
 
 // --- saída ------------------------------------------------------------------
@@ -230,10 +255,16 @@ mod tests {
 
     #[test]
     fn input_roundtrip() {
-        let buf = encode_input("name = \"x\"", 42, b"\0asm");
+        let args = alloc::vec![String::from("a.txt"), String::from("olá")];
+        let buf = encode_input("name = \"x\"", 42, &args, b"\0asm");
         assert_eq!(
             decode_input(&buf),
-            Some(("name = \"x\"", 42, &b"\0asm"[..]))
+            Some(Input {
+                manifest_toml: "name = \"x\"",
+                fuel: 42,
+                args,
+                wasm: &b"\0asm"[..],
+            })
         );
         assert_eq!(decode_input(&buf[..buf.len() - 1]), None);
     }

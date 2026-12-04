@@ -33,8 +33,11 @@ fn main() -> ! {
     input.truncate(read);
 
     let result = match wire::decode_input(&input) {
-        Some((toml, fuel, wasm)) => match Manifest::parse(toml) {
-            Ok(manifest) => sora_appvm::run_with(&manifest, wasm, fuel, platform::Syscalls).0,
+        Some(inp) => match Manifest::parse(inp.manifest_toml) {
+            Ok(manifest) => {
+                let platform = platform::Syscalls { args: inp.args };
+                sora_appvm::run_with(&manifest, inp.wasm, inp.fuel, platform).0
+            }
             Err(_) => Err(LoadError::Invalid("manifesto inválido".into())),
         },
         None => Err(LoadError::Invalid("entrada do kernel malformada".into())),

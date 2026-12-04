@@ -86,3 +86,19 @@ continuam válidos; nenhum nome de import mudou).
 (conformance A1c). stdout/stderr/arquivos ficam para quando houver `resource`
 no Core (ou interfaces planas próprias em `sora:storage`, A3).
 
+## ADR-011 — Terminal e arquivos planos (A2a)
+**Contexto.** Shell, editor e utilitários (A2) precisam de texto e de
+arquivos. `wasi:cli/stdout` e `wasi:filesystem` usam `resource` (ADR-008/010).
+**Decisão.** Duas interfaces planas no pacote `sora:app@0.2.0`:
+`term` (capability `term`: `write`, `size`, `read-line` bloqueante, `none` =
+fim da entrada) e `fs` (capability `fs`: `read`, `write`, `list-dir`, `mkdir`,
+`remove` por caminho). `fs` enxerga só a **pasta pessoal** do usuário (Core:
+`/data/home`; Linux: `--home`/`$SORA_HOME`/`~/.local/share/soraos/home`), não
+uma pasta por app — utilitários precisam ver os mesmos arquivos. Nomes 8.3 em
+minúsculas nas duas edições (o FAT32 do Core não tem nomes longos); regras e
+mensagens em `host_common::fs`. Ambas entram no mundo `gui-app` (que vira o
+mundo completo). Argumentos chegam ao runtime do Core pelo fio de entrada.
+**Consequência.** Utilitários do MOROS portáveis já (echo, cat, ls, put, rm,
+mkdir, hexdump). Pasta por app/permissões finas e nomes longos ficam para
+depois (aditivos). Um app iniciar outro (shell) é a A2b.
+

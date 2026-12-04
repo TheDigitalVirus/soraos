@@ -20,7 +20,10 @@ use wasmtime::{Config, Engine, Store};
 use sora_host_common::gfx;
 pub use sora_host_common::gfx::Frame;
 
+mod term_fs;
 mod wasi_host;
+
+pub use term_fs::{DiskFs, default_home};
 
 wasmtime::component::bindgen!({
     path: "../../wit/sora-app",
@@ -51,6 +54,12 @@ pub struct AppState {
     /// `wasi:cli/environment`: `[nome do app, argumentos...]` e ambiente.
     args: Vec<String>,
     env: Vec<(String, String)>,
+    /// `sora:app/term`: linhas fixas (testes) ou `None` = stdin.
+    term_input: Option<VecDeque<String>>,
+    term_output: String,
+    echo_term: bool,
+    /// `sora:app/fs`: pasta pessoal.
+    fs: DiskFs,
 }
 
 impl AppState {
@@ -135,6 +144,8 @@ pub struct RunOutcome {
     pub fuel_used: u64,
     /// Último quadro apresentado de cada superfície criada (em ordem de criação).
     pub frames: Vec<Frame>,
+    /// Tudo o que o app escreveu em `sora:app/term`.
+    pub term_output: String,
 }
 
 /// Runtime reutilizável (um `Engine` para vários apps).
@@ -145,6 +156,12 @@ pub struct Runtime {
     pub echo_logs: bool,
     /// Argumentos repassados ao app (depois do nome, que é sempre o 1º).
     pub args: Vec<String>,
+    /// Pasta pessoal de `sora:app/fs` (padrão: [`default_home`]).
+    pub home: PathBuf,
+    /// Linhas para `term.read-line` (`None` = ler de stdin).
+    pub term_input: Option<Vec<String>>,
+    /// Se `true`, `term.write` vai para stdout.
+    pub echo_term: bool,
 }
 
 impl Runtime {
@@ -161,6 +178,9 @@ impl Runtime {
             fuel: DEFAULT_FUEL,
             echo_logs: true,
             args: Vec::new(),
+            home: default_home(),
+            term_input: None,
+            echo_term: true,
         })
     }
 
@@ -196,6 +216,12 @@ impl Runtime {
                 echo: self.echo_logs,
                 surfaces: gfx::Surfaces::default(),
                 events: events.into(),
+                term_input: self.term_input.clone().map(VecDeque::from),
+                term_output: String::new(),
+                echo_term: self.echo_term,
+                fs: DiskFs {
+                    root: self.home.clone(),
+                },
             },
         );
         store.set_fuel(self.fuel)?;
@@ -219,6 +245,7 @@ impl Runtime {
             logs: state.logs,
             fuel_used,
             frames: state.surfaces.into_frames(),
+            term_output: state.term_output,
         })
     }
 

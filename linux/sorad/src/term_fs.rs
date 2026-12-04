@@ -1,0 +1,204 @@
+//! `sora:app/term` e `sora:app/fs` (A2a) na Linux Edition.
+//!
+//! - term: escreve em stdout (e guarda em [`crate::RunOutcome::term_output`]);
+//!   lê linhas de stdin, ou de uma lista fixa (testes).
+//! - fs: pasta pessoal num diretório do Linux, com as regras de
+//!   `host_common::fs` (nomes 8.3 minúsculos, nada fora da raiz).
+
+use std::io::{BufRead, ErrorKind, Write};
+use std::path::{Path, PathBuf};
+
+use sora_host_common::Capability;
+use sora_host_common::fs::{self as rules, Entry, Fs, FsError, MAX_FILE};
+
+use crate::AppState;
+use crate::sora::app::fs::{self as abi_fs, DirEntry};
+use crate::sora::app::term;
+
+/// Pasta pessoal padrão: `$SORA_HOME` ou `~/.local/share/soraos/home`.
+pub fn default_home() -> PathBuf {
+    if let Some(h) = std::env::var_os("SORA_HOME") {
+        return h.into();
+    }
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".local/share")))
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join("soraos/home")
+}
+
+/// Pasta pessoal em disco.
+pub struct DiskFs {
+    pub root: PathBuf,
+}
+
+fn io_err(e: std::io::Error, path: &str) -> FsError {
+    match e.kind() {
+        ErrorKind::NotFound => FsError::NotFound(path.into()),
+        ErrorKind::AlreadyExists => FsError::AlreadyExists(path.into()),
+        ErrorKind::NotADirectory => FsError::NotADirectory(path.into()),
+        ErrorKind::IsADirectory => FsError::IsADirectory(path.into()),
+        ErrorKind::DirectoryNotEmpty => FsError::NotEmpty(path.into()),
+        ErrorKind::StorageFull => FsError::NoSpace,
+        _ => FsError::Io(e.to_string()),
+    }
+}
+
+impl DiskFs {
+    /// Caminho real + forma canônica. Confere cada pasta intermediária para
+    /// dar os mesmos erros do Core (`não existe: a` antes de `a/b`).
+    fn resolve(&self, path: &str) -> Result<(PathBuf, String, Vec<String>), FsError> {
+        let parts = rules::parse(path)?;
+        std::fs::create_dir_all(&self.root).map_err(|e| FsError::Io(e.to_string()))?;
+        let mut real = self.root.clone();
+        for (i, p) in parts.iter().enumerate() {
+            if i > 0 {
+                let prefix = rules::canonical(&parts[..i]);
+                match std::fs::metadata(&real) {
+                    Ok(m) if m.is_dir() => {}
+                    Ok(_) => return Err(FsError::NotADirectory(prefix)),
+                    Err(_) => return Err(FsError::NotFound(prefix)),
+                }
+            }
+            real.push(p);
+        }
+        let owned = parts.iter().map(|s| s.to_string()).collect();
+        Ok((real, rules::canonical(&parts), owned))
+    }
+}
+
+impl Fs for DiskFs {
+    fn read(&mut self, path: &str) -> Result<Vec<u8>, FsError> {
+        let (real, key, _) = self.resolve(path)?;
+        let meta = std::fs::metadata(&real).map_err(|e| io_err(e, &key))?;
+        if meta.is_dir() {
+            return Err(FsError::IsADirectory(key));
+        }
+        if meta.len() > MAX_FILE as u64 {
+            return Err(FsError::TooLarge);
+        }
+        std::fs::read(&real).map_err(|e| io_err(e, &key))
+    }
+
+    fn write(&mut self, path: &str, data: &[u8]) -> Result<(), FsError> {
+        let (real, key, parts) = self.resolve(path)?;
+        if parts.is_empty() || real.is_dir() {
+            return Err(FsError::IsADirectory(key));
+        }
+        if data.len() > MAX_FILE {
+            return Err(FsError::TooLarge);
+        }
+        std::fs::write(&real, data).map_err(|e| io_err(e, &key))
+    }
+
+    fn list(&mut self, path: &str) -> Result<Vec<Entry>, FsError> {
+        let (real, key, _) = self.resolve(path)?;
+        let rd = std::fs::read_dir(&real).map_err(|e| io_err(e, &key))?;
+        let mut out = Vec::new();
+        for e in rd.flatten() {
+            let Ok(meta) = e.metadata() else { continue };
+            out.push(Entry {
+                name: e.file_name().to_string_lossy().into_owned(),
+                is_dir: meta.is_dir(),
+                size: if meta.is_dir() { 0 } else { meta.len() },
+            });
+        }
+        Ok(rules::tidy(out))
+    }
+
+    fn mkdir(&mut self, path: &str) -> Result<(), FsError> {
+        let (real, key, parts) = self.resolve(path)?;
+        if parts.is_empty() {
+            return Err(FsError::AlreadyExists(key));
+        }
+        std::fs::create_dir(&real).map_err(|e| io_err(e, &key))
+    }
+
+    fn remove(&mut self, path: &str) -> Result<(), FsError> {
+        let (real, key, parts) = self.resolve(path)?;
+        if parts.is_empty() {
+            return Err(FsError::InvalidPath(path.into()));
+        }
+        let meta = std::fs::metadata(&real).map_err(|e| io_err(e, &key))?;
+        let r = if meta.is_dir() {
+            std::fs::remove_dir(&real)
+        } else {
+            std::fs::remove_file(&real)
+        };
+        r.map_err(|e| io_err(e, &key))
+    }
+}
+
+impl term::Host for AppState {
+    fn write(&mut self, text: String) -> wasmtime::Result<()> {
+        self.require(Capability::Term, "sora:app/term")?;
+        if self.echo_term {
+            let mut out = std::io::stdout().lock();
+            let _ = out.write_all(text.as_bytes());
+            let _ = out.flush();
+        }
+        self.term_output.push_str(&text);
+        Ok(())
+    }
+
+    fn size(&mut self) -> wasmtime::Result<(u32, u32)> {
+        self.require(Capability::Term, "sora:app/term")?;
+        Ok((80, 24))
+    }
+
+    fn read_line(&mut self) -> wasmtime::Result<Option<String>> {
+        self.require(Capability::Term, "sora:app/term")?;
+        if let Some(lines) = self.term_input.as_mut() {
+            return Ok(lines.pop_front());
+        }
+        let mut line = String::new();
+        match std::io::stdin().lock().read_line(&mut line) {
+            Ok(0) | Err(_) => Ok(None),
+            Ok(_) => {
+                while line.ends_with('\n') || line.ends_with('\r') {
+                    line.pop();
+                }
+                Ok(Some(line))
+            }
+        }
+    }
+}
+
+impl abi_fs::Host for AppState {
+    fn read(&mut self, path: String) -> wasmtime::Result<Result<Vec<u8>, String>> {
+        self.require(Capability::Fs, "sora:app/fs")?;
+        Ok(self.fs.read(&path).map_err(|e| e.to_string()))
+    }
+
+    fn write(&mut self, path: String, data: Vec<u8>) -> wasmtime::Result<Result<(), String>> {
+        self.require(Capability::Fs, "sora:app/fs")?;
+        Ok(self.fs.write(&path, &data).map_err(|e| e.to_string()))
+    }
+
+    fn list_dir(&mut self, path: String) -> wasmtime::Result<Result<Vec<DirEntry>, String>> {
+        self.require(Capability::Fs, "sora:app/fs")?;
+        Ok(self
+            .fs
+            .list(&path)
+            .map(|v| {
+                v.into_iter()
+                    .map(|e| DirEntry {
+                        name: e.name,
+                        is_dir: e.is_dir,
+                        size: e.size,
+                    })
+                    .collect()
+            })
+            .map_err(|e| e.to_string()))
+    }
+
+    fn mkdir(&mut self, path: String) -> wasmtime::Result<Result<(), String>> {
+        self.require(Capability::Fs, "sora:app/fs")?;
+        Ok(self.fs.mkdir(&path).map_err(|e| e.to_string()))
+    }
+
+    fn remove(&mut self, path: String) -> wasmtime::Result<Result<(), String>> {
+        self.require(Capability::Fs, "sora:app/fs")?;
+        Ok(self.fs.remove(&path).map_err(|e| e.to_string()))
+    }
+}

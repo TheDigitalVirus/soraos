@@ -116,8 +116,17 @@ pub fn mount_data() -> Result<(), Error> {
     Err(Error::NotMounted)
 }
 
+/// Executa `f` com o volume de dados. Se outra tarefa estiver com ele (por
+/// exemplo, outro processo no meio de uma syscall de arquivo, que dorme
+/// esperando o disco), **cede a vez** em vez de girar: com interrupções
+/// desligadas, girar travaria a CPU inteira.
 fn with_data<T>(f: impl FnOnce(&mut Fat32<VirtioDisk>) -> Result<T, Error>) -> Result<T, Error> {
-    let mut guard = DATA.lock();
+    let mut guard = loop {
+        match DATA.try_lock() {
+            Some(g) => break g,
+            None => crate::sched::yield_now(),
+        }
+    };
     f(guard.as_mut().ok_or(Error::NotMounted)?)
 }
 

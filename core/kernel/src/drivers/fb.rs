@@ -135,6 +135,24 @@ impl Canvas {
     }
 }
 
+/// Desenha um caractere num buffer BGRA8 de largura `buf_w` (terminal do
+/// compositor).
+pub fn draw_char_bgra(buf: &mut [u8], buf_w: usize, x: usize, y: usize, c: char, fg: Rgb, bg: Rgb) {
+    let raster = get_raster(c, WEIGHT, HEIGHT)
+        .or_else(|| get_raster('?', WEIGHT, HEIGHT))
+        .expect("'?' existe na fonte");
+    for (dy, row) in raster.raster().iter().enumerate() {
+        for (dx, &a) in row.iter().enumerate() {
+            let blend = |f: u8, b: u8| (b as i32 + (f as i32 - b as i32) * a as i32 / 255) as u8;
+            let (r, g, b) = (blend(fg.0, bg.0), blend(fg.1, bg.1), blend(fg.2, bg.2));
+            let i = ((y + dy) * buf_w + x + dx) * 4;
+            if let Some(px) = buf.get_mut(i..i + 4) {
+                px.copy_from_slice(&[b, g, r, 255]);
+            }
+        }
+    }
+}
+
 struct Console {
     canvas: Canvas,
     x: usize,

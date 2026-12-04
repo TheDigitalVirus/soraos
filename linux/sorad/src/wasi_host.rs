@@ -124,10 +124,10 @@ impl poll::Host for AppState {
 }
 
 impl poll::HostPollable for AppState {
-    fn ready(&mut self, _self: Resource<Pollable>) -> wasmtime::Result<bool> {
+    fn ready(&mut self, _p: Resource<Pollable>) -> wasmtime::Result<bool> {
         no_pollables()
     }
-    fn block(&mut self, _self: Resource<Pollable>) -> wasmtime::Result<()> {
+    fn block(&mut self, _p: Resource<Pollable>) -> wasmtime::Result<()> {
         no_pollables()
     }
     fn drop(&mut self, _rep: Resource<Pollable>) -> wasmtime::Result<()> {

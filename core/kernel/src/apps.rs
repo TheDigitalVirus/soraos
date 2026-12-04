@@ -46,6 +46,18 @@ pub struct Finished {
     pub ring: u8,
     /// Último quadro de cada superfície que o app criou (C6).
     pub frames: Vec<Frame>,
+    /// O que o app escreveu no terminal (A2a).
+    pub term_output: String,
+}
+
+/// Opções extras de execução.
+#[derive(Default)]
+pub struct Opts {
+    pub events: Vec<InputEvent>,
+    /// Argumentos depois do nome do app.
+    pub args: Vec<String>,
+    /// Linhas para `term.read-line` (`None` = teclado).
+    pub term_input: Option<Vec<String>>,
 }
 
 static JOBS: Mutex<Vec<Option<Job>>> = Mutex::new(Vec::new());
@@ -80,8 +92,26 @@ pub fn spawn_with_events(
     fuel: u64,
     events: Vec<InputEvent>,
 ) -> Result<JobId, &'static str> {
+    spawn_opts(
+        manifest,
+        wasm,
+        fuel,
+        Opts {
+            events,
+            ..Opts::default()
+        },
+    )
+}
+
+/// Como [`spawn`], com eventos, argumentos e entrada de terminal.
+pub fn spawn_opts(
+    manifest: Manifest,
+    wasm: Vec<u8>,
+    fuel: u64,
+    opts: Opts,
+) -> Result<JobId, &'static str> {
     let image = process::elf::load(runtime_elf()?, RUNTIME_STACK)?;
-    let input = wire::encode_input(&manifest.to_toml(), fuel, &wasm);
+    let input = wire::encode_input(&manifest.to_toml(), fuel, &opts.args, &wasm);
     drop(wasm);
 
     let mut jobs = JOBS.lock();
@@ -95,7 +125,9 @@ pub fn spawn_with_events(
     let opts = process::Spawn {
         input: Some(input),
         caps: manifest.capabilities.clone(),
-        events,
+        events: opts.events,
+        label: manifest.name.clone(),
+        term_input: opts.term_input,
     };
     let task = process::spawn_image("app", &image, opts)?;
     jobs[id] = Some(Job {
@@ -121,6 +153,7 @@ pub fn wait(id: JobId, timeout_ticks: u64) -> Option<Finished> {
             finished: o.finished,
             ring: o.ring,
             frames: done.frames,
+            term_output: done.term_output,
         },
         None => {
             // O runtime morreu sem entregar resultado (falha em ring 3, pânico...).
@@ -135,6 +168,7 @@ pub fn wait(id: JobId, timeout_ticks: u64) -> Option<Finished> {
                 finished: 0,
                 ring: 3,
                 frames: done.frames,
+                term_output: done.term_output,
             }
         }
     };

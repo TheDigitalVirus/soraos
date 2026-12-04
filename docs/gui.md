@@ -54,6 +54,11 @@ por processo) → `gui::present` → framebuffer.
   processo da janela em foco (`process::push_event`, fila de até 256).
 - **Defesa em profundidade**: o kernel guarda as capabilities do manifesto e
   recusa `gfx`/`input` sem elas, mesmo que o runtime falhe (gate `SYS cap check`).
+- **Terminal (A2a)**: janela `TERM_ID` (0) com grade 80×25 por processo,
+  aberta na primeira escrita; redesenha só linhas sujas e as confere contra o
+  framebuffer (gate `GUI terminal`). Com foco, as teclas viram caracteres
+  (`host_common::keys`, US + shift) e montam a linha (`process::term_key`, eco,
+  Backspace, Enter).
 - Locks: `PROCS` → `GUI` → framebuffer.
 
 ## Próximos passos

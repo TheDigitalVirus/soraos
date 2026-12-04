@@ -85,3 +85,9 @@ TIME clock
 RNG seed
 CONF a1c
 WASM sysinfo
+# A2a — terminal, arquivos e utilitários
+TERM keys
+FS home
+CONF a2a
+GUI terminal
+UTIL coreutils

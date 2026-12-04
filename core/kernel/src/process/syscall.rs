@@ -19,6 +19,14 @@
 //! | 14 | `clock_monotonic` | rdi = ptr p/ resolução (u64, ns) ou 0 | nanossegundos |
 //! | 15 | `clock_wall` | rdi = ptr p/ 12 bytes (segundos u64, nanos u32) | 0 |
 //! | 16 | `random` | rdi = ptr, rsi = len (≤ 1 MiB) | 0 |
+//! | 17 | `term_write` | rdi = ptr, rsi = len (≤ 64 KiB) | 0 |
+//! | 18 | `term_read_line` | rdi = ptr, rsi = capacidade | bytes da linha; -2 = fim da entrada (bloqueia) |
+//! | 19 | `term_size` | — | colunas<<32 \| linhas |
+//! | 20 | `fs` | rdi = op, rsi = caminho, rdx = len, r10 = dados, r8 = len (≤ 16 MiB) | bytes da resposta |
+//! | 21 | `fs_reply` | rdi = ptr, rsi = len | bytes copiados (e a resposta é descartada) |
+//!
+//! `fs` ops: 0 read, 1 write, 2 list (listagem codificada por
+//! `host_common::fs::encode_list`), 3 mkdir, 4 remove.
 //!
 //! Gráficos e entrada exigem as capabilities `gfx`/`input` do manifesto (o
 //! kernel confere, além do runtime). Em erro, a mensagem fica em `last_error`.
@@ -26,7 +34,7 @@
 //! Erros são negativos: `-1` argumento inválido, `-12` sem memória,
 //! `-38` syscall inexistente.
 
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec;
 
 use x86_64::registers::control::Cr3;
@@ -53,6 +61,16 @@ pub const SYS_LAST_ERROR: u64 = 13;
 pub const SYS_CLOCK_MONOTONIC: u64 = 14;
 pub const SYS_CLOCK_WALL: u64 = 15;
 pub const SYS_RANDOM: u64 = 16;
+
+pub const SYS_TERM_WRITE: u64 = 17;
+pub const SYS_TERM_READ_LINE: u64 = 18;
+pub const SYS_TERM_SIZE: u64 = 19;
+pub const SYS_FS: u64 = 20;
+pub const SYS_FS_REPLY: u64 = 21;
+
+/// "Fim da entrada" de `term_read_line`.
+const EOF: i64 = -2;
+const MAX_TERM_WRITE: u64 = 64 * 1024;
 
 /// Maior pedido de `random` por syscall.
 const MAX_RANDOM: u64 = 1024 * 1024;
@@ -182,6 +200,45 @@ pub fn handle(r: &mut Regs) -> i64 {
                 return fail_or::<()>(Err("gerador aleatório não iniciado".into()), |()| 0);
             }
             if copy_to_user(r.rdi, &buf) { 0 } else { EINVAL }
+        }
+        SYS_TERM_WRITE => {
+            let r = copy_from_user(r.rdi, r.rsi, MAX_TERM_WRITE)
+                .ok_or_else(|| String::from("texto inválido"))
+                .map(|b| String::from_utf8_lossy(&b).into_owned())
+                .and_then(|t| super::term_write(&t));
+            fail_or(r, |()| 0)
+        }
+        SYS_TERM_READ_LINE => match super::term_read_line() {
+            Ok(Some(line)) => {
+                let n = (r.rsi as usize).min(line.len());
+                if copy_to_user(r.rdi, &line.as_bytes()[..n]) {
+                    n as i64
+                } else {
+                    EINVAL
+                }
+            }
+            Ok(None) => EOF,
+            Err(e) => fail_or::<()>(Err(e), |()| 0),
+        },
+        SYS_TERM_SIZE => ((crate::gui::TERM_COLS as i64) << 32) | crate::gui::TERM_ROWS as i64,
+        SYS_FS => {
+            let path = copy_from_user(r.rsi, r.rdx, 1024).and_then(|b| String::from_utf8(b).ok());
+            let data = copy_from_user(r.r10, r.r8, sora_host_common::fs::MAX_FILE as u64);
+            let res = match (path, data) {
+                (Some(p), Some(d)) => super::fs_call(r.rdi, &p, &d),
+                (None, _) => Err("caminho inválido".into()),
+                (_, None) => Err(sora_host_common::fs::FsError::TooLarge.to_string()),
+            };
+            fail_or(res, |n| n as i64)
+        }
+        SYS_FS_REPLY => {
+            let reply = super::take_reply();
+            let n = (r.rsi as usize).min(reply.len());
+            if copy_to_user(r.rdi, &reply[..n]) {
+                n as i64
+            } else {
+                EINVAL
+            }
         }
         _ => ENOSYS,
     }

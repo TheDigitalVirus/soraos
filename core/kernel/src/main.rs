@@ -191,7 +191,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // --- WASI básico: relógios, aleatório, exit (A1c) -------------------------
     selftest::a1c(tsc_hz, rtc, rng_source);
 
-    kprintln!("SORAOS Core pronto (fase A1c).");
+    // --- Terminal, arquivos e utilitários (A2a) --------------------------------
+    selftest::a2a();
+
+    kprintln!("SORAOS Core pronto (fase A2a).");
     gate::done();
 }
 

@@ -24,6 +24,9 @@
 //!
 //! Sem capability (subconjunto WASI 0.2, A1c): [`env`] (argumentos e ambiente),
 //! [`time`] (relógios), [`random`] e [`process::exit`].
+//!
+//! Terminal (capability `term`) e arquivos na pasta pessoal (capability `fs`):
+//! [`term`] (com [`println!`]/[`print!`]) e [`fs`].
 
 #[doc(hidden)]
 pub mod bindings {
@@ -186,5 +189,70 @@ pub mod process {
     pub fn exit(code: u8) -> ! {
         raw::exit_with_code(code);
         unreachable!("wasi:cli/exit não retorna")
+    }
+}
+
+/// Terminal de texto. Requer `capabilities = ["term"]`.
+pub mod term {
+    use crate::bindings::sora::app::term as raw;
+
+    pub fn write(text: &str) {
+        raw::write(text)
+    }
+
+    /// (colunas, linhas).
+    pub fn size() -> (u32, u32) {
+        raw::size()
+    }
+
+    /// Espera uma linha digitada (sem `\n`); `None` = fim da entrada.
+    pub fn read_line() -> Option<String> {
+        raw::read_line()
+    }
+}
+
+/// Escreve no terminal (`sora:app/term`), sem quebra de linha.
+#[macro_export]
+macro_rules! print {
+    ($($t:tt)*) => { $crate::term::write(&::std::format!($($t)*)) };
+}
+
+/// Escreve uma linha no terminal (`sora:app/term`).
+#[macro_export]
+macro_rules! println {
+    () => { $crate::term::write("\n") };
+    ($($t:tt)*) => { $crate::term::write(&::std::format!("{}\n", ::std::format_args!($($t)*))) };
+}
+
+/// Arquivos na pasta pessoal do usuário. Requer `capabilities = ["fs"]`.
+///
+/// Caminhos com nomes 8.3 em minúsculas (`notas/hoje.txt`); `""` ou `/` é a
+/// raiz da pasta pessoal.
+pub mod fs {
+    use crate::bindings::sora::app::fs as raw;
+    pub use raw::DirEntry;
+
+    pub fn read(path: &str) -> Result<Vec<u8>, String> {
+        raw::read(path)
+    }
+
+    pub fn read_to_string(path: &str) -> Result<String, String> {
+        String::from_utf8(read(path)?).map_err(|_| format!("não é texto UTF-8: {path}"))
+    }
+
+    pub fn write(path: &str, data: &[u8]) -> Result<(), String> {
+        raw::write(path, data)
+    }
+
+    pub fn list(path: &str) -> Result<Vec<DirEntry>, String> {
+        raw::list_dir(path)
+    }
+
+    pub fn mkdir(path: &str) -> Result<(), String> {
+        raw::mkdir(path)
+    }
+
+    pub fn remove(path: &str) -> Result<(), String> {
+        raw::remove(path)
     }
 }

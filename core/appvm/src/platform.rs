@@ -11,10 +11,12 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use sora_host_common::fs::{Entry, Fs, FsError, MemFs};
 use sora_host_common::gfx::{Frame, InputEvent, Surfaces};
 use sora_host_common::wasi::EDITION_VAR;
 
-pub trait Platform {
+/// `Fs` = `sora:app/fs` (pasta pessoal do usuário).
+pub trait Platform: Fs {
     fn create(&mut self, title: &str, width: u32, height: u32) -> Result<u32, String>;
     /// `damage`: (x, y, largura, altura).
     fn present(
@@ -39,6 +41,12 @@ pub trait Platform {
     fn wall_clock(&mut self) -> (u64, u32);
     /// Preenche `buf` com bytes aleatórios criptograficamente seguros.
     fn random(&mut self, buf: &mut [u8]) -> Result<(), String>;
+
+    /// `sora:app/term`
+    fn term_write(&mut self, text: &str);
+    fn term_size(&mut self) -> (u32, u32);
+    /// Linha digitada (sem `\n`); `None` = fim da entrada.
+    fn term_read_line(&mut self) -> Option<String>;
 }
 
 /// Host sem gráficos nem entrada.
@@ -73,6 +81,35 @@ impl Platform for NoPlatform {
     fn random(&mut self, _: &mut [u8]) -> Result<(), String> {
         Err("este host não tem fonte de aleatoriedade".into())
     }
+    fn term_write(&mut self, _: &str) {}
+    fn term_size(&mut self) -> (u32, u32) {
+        (80, 25)
+    }
+    fn term_read_line(&mut self) -> Option<String> {
+        None
+    }
+}
+
+fn no_fs<T>() -> Result<T, FsError> {
+    Err(FsError::Io("este host não tem arquivos".into()))
+}
+
+impl Fs for NoPlatform {
+    fn read(&mut self, _: &str) -> Result<Vec<u8>, FsError> {
+        no_fs()
+    }
+    fn write(&mut self, _: &str, _: &[u8]) -> Result<(), FsError> {
+        no_fs()
+    }
+    fn list(&mut self, _: &str) -> Result<Vec<Entry>, FsError> {
+        no_fs()
+    }
+    fn mkdir(&mut self, _: &str) -> Result<(), FsError> {
+        no_fs()
+    }
+    fn remove(&mut self, _: &str) -> Result<(), FsError> {
+        no_fs()
+    }
 }
 
 /// Superfícies em memória, eventos pré-carregados e relógios/aleatório
@@ -87,6 +124,12 @@ pub struct Headless {
     /// Relógio de parede fixo (padrão: 2026-01-01 00:00:00 UTC).
     pub wall: (u64, u32),
     rng: u64,
+    /// Linhas para `term.read-line` (acabou = fim da entrada).
+    pub term_input: VecDeque<String>,
+    /// Tudo o que o app escreveu no terminal.
+    pub term_output: String,
+    /// Pasta pessoal em memória.
+    pub fs: MemFs,
 }
 
 impl Default for Headless {
@@ -99,6 +142,9 @@ impl Default for Headless {
             clock_ns: 0,
             wall: (1_767_225_600, 0),
             rng: 0x5EED_5014_0505,
+            term_input: VecDeque::new(),
+            term_output: String::new(),
+            fs: MemFs::default(),
         }
     }
 }
@@ -161,5 +207,32 @@ impl Platform for Headless {
             chunk.copy_from_slice(&z.to_le_bytes()[..chunk.len()]);
         }
         Ok(())
+    }
+    fn term_write(&mut self, text: &str) {
+        self.term_output.push_str(text);
+    }
+    fn term_size(&mut self) -> (u32, u32) {
+        (80, 25)
+    }
+    fn term_read_line(&mut self) -> Option<String> {
+        self.term_input.pop_front()
+    }
+}
+
+impl Fs for Headless {
+    fn read(&mut self, p: &str) -> Result<Vec<u8>, FsError> {
+        self.fs.read(p)
+    }
+    fn write(&mut self, p: &str, d: &[u8]) -> Result<(), FsError> {
+        self.fs.write(p, d)
+    }
+    fn list(&mut self, p: &str) -> Result<Vec<Entry>, FsError> {
+        self.fs.list(p)
+    }
+    fn mkdir(&mut self, p: &str) -> Result<(), FsError> {
+        self.fs.mkdir(p)
+    }
+    fn remove(&mut self, p: &str) -> Result<(), FsError> {
+        self.fs.remove(p)
     }
 }

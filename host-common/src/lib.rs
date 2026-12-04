@@ -10,7 +10,9 @@ extern crate alloc;
 #[cfg(any(test, feature = "std"))]
 extern crate std;
 
+pub mod fs;
 pub mod gfx;
+pub mod keys;
 pub mod manifest;
 pub mod wasi;
 

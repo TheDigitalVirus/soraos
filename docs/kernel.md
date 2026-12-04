@@ -139,6 +139,13 @@ a metade baixa. Novas regiões fixas do kernel vão na metade baixa.
 - Aleatório (`rng.rs`): semente RDRAND (QEMU `-cpu ...,+rdrand`) + TSC + RTC;
   SHA-256 em modo contador com troca de chave a cada pedido. Sem RDRAND a
   semente é fraca (o boot mostra a fonte).
+- Syscalls (A2a): 17 `term_write`, 18 `term_read_line` (bloqueia dormindo; -2 = fim),
+  19 `term_size`, 20 `fs` (op, caminho, dados; resposta guardada no processo),
+  21 `fs_reply`. Exigem `term`/`fs`. `fs` roda **sem** `PROCS` (o disco dorme).
+- Pasta pessoal (`fs/home.rs`): `/data/home` no FAT32, regras de `host_common::fs`.
+- VFS: o lock do volume de dados cede a vez (`try_lock` + `yield_now`) em vez de
+  girar, porque syscalls de processos diferentes podem disputá-lo com
+  interrupções desligadas.
 
 ### Runtime de apps em ring 3 (C5d-2)
 `core/appvm-user` (binário `appvm`, `no_std`, ELF PIE de `x86_64-unknown-none`)

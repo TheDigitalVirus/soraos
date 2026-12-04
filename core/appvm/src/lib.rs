@@ -21,6 +21,7 @@ extern crate alloc;
 
 mod component;
 pub mod platform;
+mod term_fs;
 mod wasi;
 pub mod wire;
 
@@ -335,6 +336,7 @@ fn linker<P: Platform + 'static>(engine: &Engine) -> Result<Linker<State<P>>, wa
     )?;
 
     wasi::add_to_linker(&mut linker)?;
+    term_fs::add_to_linker(&mut linker)?;
     Ok(linker)
 }
 

@@ -1,4 +1,4 @@
-/// ABI de apps do SORAOS — versão 0.2.0 (marcos A0 + A1 + A1c).
+/// ABI de apps do SORAOS — versão 0.2.0 (marcos A0 + A1 + A1c + A2a).
 ///
 /// Este é o contrato entre apps (.wasm) e qualquer edição do SORAOS
 /// (Linux Edition ou Core). Um app nunca deve depender de nada fora daqui.
@@ -96,6 +96,49 @@ interface input {
 }
 
 /// Mundo mínimo: todo app SORAOS implementa.
+/// Terminal de texto do app. Requer a capability `term`. (A2a)
+///
+/// Linux Edition: stdout/stdin do `sorad`. Core: uma janela de terminal no
+/// compositor; o teclado vai para ela quando está em foco.
+interface term {
+    /// Escreve texto UTF-8 (`\n` quebra a linha).
+    write: func(text: string);
+
+    /// (colunas, linhas) do terminal.
+    size: func() -> tuple<u32, u32>;
+
+    /// Espera uma linha digitada e a devolve sem o `\n`.
+    /// `none` = fim da entrada (não há mais o que ler).
+    read-line: func() -> option<string>;
+}
+
+/// Arquivos na pasta pessoal do usuário. Requer a capability `fs`. (A2a)
+///
+/// `/` (ou `""`) é a raiz da pasta pessoal; nada fora dela é acessível.
+/// Nomes 8.3 em minúsculas (`[a-z0-9_-]`, base ≤ 8, extensão ≤ 3) nas duas
+/// edições; listagens em ordem alfabética. Erros são `err` com mensagem
+/// (ex.: "não existe: a.txt"), nunca trap.
+interface fs {
+    record dir-entry {
+        name: string,
+        is-dir: bool,
+        size: u64,
+    }
+
+    /// Conteúdo do arquivo (até 16 MiB).
+    read: func(path: string) -> result<list<u8>, string>;
+
+    /// Cria ou substitui o arquivo. A pasta precisa existir.
+    write: func(path: string, data: list<u8>) -> result<_, string>;
+
+    list-dir: func(path: string) -> result<list<dir-entry>, string>;
+
+    mkdir: func(path: string) -> result<_, string>;
+
+    /// Remove um arquivo ou uma pasta vazia.
+    remove: func(path: string) -> result<_, string>;
+}
+
 world app {
     import log;
     import host;
@@ -112,8 +155,12 @@ world app {
 }
 
 /// Mundo de apps gráficos: o mínimo + superfícies + entrada.
+/// Mundo completo (nome mantido por compatibilidade): gráficos, entrada,
+/// terminal e arquivos. Um app só importa o que usa.
 world gui-app {
     include app;
     import surface;
     import input;
+    import term;
+    import fs;
 }

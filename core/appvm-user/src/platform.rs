@@ -7,12 +7,39 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use sora_appvm::Platform;
+use sora_host_common::fs::{Entry, Fs, FsError, decode_list};
 use sora_host_common::gfx::{EventKind, InputEvent};
 use sora_host_common::wasi::EDITION_VAR;
 
 use crate::sys;
 
-pub struct Syscalls;
+pub struct Syscalls {
+    /// Argumentos do app (depois do nome), vindos do kernel.
+    pub args: Vec<String>,
+}
+
+fn fs_call(op: u64, path: &str, data: &[u8]) -> Result<Vec<u8>, FsError> {
+    sys::fs(op, path, data).map_err(FsError::Message)
+}
+
+impl Fs for Syscalls {
+    fn read(&mut self, path: &str) -> Result<Vec<u8>, FsError> {
+        fs_call(sys::FS_READ, path, &[])
+    }
+    fn write(&mut self, path: &str, data: &[u8]) -> Result<(), FsError> {
+        fs_call(sys::FS_WRITE, path, data).map(|_| ())
+    }
+    fn list(&mut self, path: &str) -> Result<Vec<Entry>, FsError> {
+        let raw = fs_call(sys::FS_LIST, path, &[])?;
+        decode_list(&raw).ok_or_else(|| FsError::Io("listagem malformada".into()))
+    }
+    fn mkdir(&mut self, path: &str) -> Result<(), FsError> {
+        fs_call(sys::FS_MKDIR, path, &[]).map(|_| ())
+    }
+    fn remove(&mut self, path: &str) -> Result<(), FsError> {
+        fs_call(sys::FS_REMOVE, path, &[]).map(|_| ())
+    }
+}
 
 impl Platform for Syscalls {
     fn create(&mut self, title: &str, width: u32, height: u32) -> Result<u32, String> {
@@ -51,7 +78,7 @@ impl Platform for Syscalls {
     }
 
     fn args(&mut self) -> Vec<String> {
-        Vec::new() // sem shell ainda: só o nome do app (posto pelo runtime)
+        self.args.clone()
     }
 
     fn env(&mut self) -> Vec<(String, String)> {
@@ -72,5 +99,17 @@ impl Platform for Syscalls {
 
     fn random(&mut self, buf: &mut [u8]) -> Result<(), String> {
         buf.chunks_mut(sys::RANDOM_CHUNK).try_for_each(sys::random)
+    }
+
+    fn term_write(&mut self, text: &str) {
+        sys::term_write(text);
+    }
+
+    fn term_size(&mut self) -> (u32, u32) {
+        sys::term_size()
+    }
+
+    fn term_read_line(&mut self) -> Option<String> {
+        sys::term_read_line()
     }
 }

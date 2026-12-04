@@ -1072,3 +1072,216 @@ pub fn a1c(tsc_hz: u64, rtc: Option<u64>, source: crate::rng::Source) {
         }
     }
 }
+
+// --- A2a ----------------------------------------------------------------------
+
+pub fn a2a() {
+    use alloc::string::{String, ToString};
+
+    use sora_appvm::Status;
+    use sora_host_common::Manifest;
+    use sora_host_common::fs::Fs;
+    use sora_host_common::gfx::EventKind;
+
+    use crate::fs::{home, vfs};
+    use crate::input::{Set1, term_key};
+    use crate::process::TermKey;
+    use crate::{apps, gui};
+
+    // 1. Teclas → caracteres do terminal (set 1 com shift).
+    let mut set1 = Set1::default();
+    let mut shift = false;
+    let mut typed = Vec::new();
+    for b in [0x2A, 0x1E, 0xAA, 0x1E, 0x0C, 0x1C] {
+        if let Some((kind, hid)) = set1.feed(b) {
+            if hid == sora_host_common::keys::LEFT_SHIFT {
+                shift = kind == EventKind::KeyDown;
+            } else if kind == EventKind::KeyDown
+                && let Some(k) = term_key(hid, shift)
+            {
+                typed.push(k);
+            }
+        }
+    }
+    let want = [
+        TermKey::Char('A'),
+        TermKey::Char('a'),
+        TermKey::Char('-'),
+        TermKey::Enter,
+    ];
+    if typed == want {
+        gate::pass("TERM keys");
+    } else {
+        kprintln!("term keys: {typed:?}");
+        gate::fail("TERM keys", "teclas não viraram os caracteres esperados");
+    }
+
+    // 2. Pasta pessoal no FAT32 (/data/home) com as regras da ABI.
+    let mut fs = home::HomeFs;
+    // Restos de uma execução interrompida.
+    for leftover in ["conf/a.txt", "conf", "docs/nota.txt", "docs", "selftst.txt"] {
+        let _ = fs.remove(leftover);
+    }
+    let home_ok = home::ensure().is_ok()
+        && fs.write("selftst.txt", b"oi").is_ok()
+        && fs.read("selftst.txt").as_deref() == Ok(&b"oi"[..])
+        && fs
+            .list("")
+            .is_ok_and(|l| l.iter().any(|e| e.name == "selftst.txt" && e.size == 2))
+        && fs
+            .read("Ruim.TXT")
+            .is_err_and(|e| e.to_string() == "caminho inválido: Ruim.TXT")
+        && fs.remove("selftst.txt").is_ok()
+        && vfs::exists("/data/home/selftst.txt") == Ok(false);
+    if home_ok {
+        gate::pass("FS home");
+    } else {
+        gate::fail(
+            "FS home",
+            "pasta pessoal /data/home não se comporta como a ABI pede",
+        );
+    }
+
+    // 3. Conformance A2a em ring 3 (mesmas expectativas da Linux Edition).
+    let manifest = |caps: &str| {
+        Manifest::parse(&alloc::format!(
+            "name = \"conf-a2a\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [{caps}]"
+        ))
+        .expect("manifesto de teste válido")
+    };
+    let run = |file: &str, caps: &str, lines: Vec<&str>| {
+        let wasm = vfs::read(&alloc::format!("/sys/conformance/a2a/{file}")).ok()?;
+        let opts = apps::Opts {
+            term_input: Some(lines.into_iter().map(String::from).collect()),
+            ..apps::Opts::default()
+        };
+        let job = apps::spawn_opts(manifest(caps), wasm, 20_000_000, opts).ok()?;
+        apps::wait(job, 3000)
+    };
+    let status = |f: &apps::Finished| f.result.as_ref().ok().map(|r| r.status.clone());
+    let logs = |f: &apps::Finished| {
+        f.result
+            .as_ref()
+            .map(|r| r.logs.iter().map(|(_, m)| m.clone()).collect::<Vec<_>>())
+            .unwrap_or_default()
+    };
+    let cases = [
+        (
+            "term",
+            run("term.wasm", "\"term\"", alloc::vec!["abc", "de"]).is_some_and(|f| {
+                status(&f) == Some(Status::Ok) && f.term_output == "ola\nabc\nde\nfim\n"
+            }),
+        ),
+        (
+            "term sem entrada",
+            run("term.wasm", "\"term\"", Vec::new()).is_some_and(|f| f.term_output == "ola\nfim\n"),
+        ),
+        (
+            "fs",
+            run("fs.wasm", "\"log\", \"fs\"", Vec::new()).is_some_and(|f| {
+                status(&f) == Some(Status::Ok)
+                    && logs(&f)
+                        == [
+                            "a.txt",
+                            "não existe: nao.txt",
+                            "caminho inválido: Grande.TXT",
+                            "pasta não está vazia: conf",
+                            "fs ok",
+                        ]
+            }),
+        ),
+        (
+            "fs sem capability",
+            run("fs.wasm", "\"log\"", Vec::new())
+                .is_some_and(|f| status(&f) == Some(Status::CapabilityDenied("fs"))),
+        ),
+    ];
+    let mut ok = true;
+    for (name, passed) in cases {
+        kprintln!(
+            "conf a2a: {name} → {}",
+            if passed { "ok" } else { "DIVERGIU" }
+        );
+        ok &= passed;
+    }
+    if ok {
+        gate::pass("CONF a2a");
+    } else {
+        gate::fail(
+            "CONF a2a",
+            "algum caso da conformance A2a divergiu da Linux Edition",
+        );
+    }
+
+    // 4. O terminal desenhou texto e o framebuffer confere.
+    let (writes, ink) = gui::term_stats();
+    let (_, _, _, mismatches) = gui::stats();
+    kprintln!(
+        "terminal: {writes} escrita(s), {ink} pixel(s) de texto, {mismatches} divergência(s)"
+    );
+    if writes > 0 && ink > 0 && mismatches == 0 {
+        gate::pass("GUI terminal");
+    } else {
+        gate::fail("GUI terminal", "a janela de terminal não mostrou o texto");
+    }
+
+    // 5. Utilitários de verdade (Rust + sora-sdk), em sequência, na pasta pessoal.
+    let util = |name: &str, args: &[&str]| {
+        let (m, w) = apps::load(&alloc::format!("/sys/apps/{name}")).ok()?;
+        let opts = apps::Opts {
+            args: args.iter().map(|s| String::from(*s)).collect(),
+            term_input: Some(Vec::new()),
+            ..apps::Opts::default()
+        };
+        let f = apps::wait(apps::spawn_opts(m, w, 200_000_000, opts).ok()?, 3000)?;
+        let st = f.result.ok()?.status;
+        Some((st, f.term_output))
+    };
+    let ok_out = |r: Option<(Status, String)>| r.filter(|(s, _)| *s == Status::Ok).map(|(_, o)| o);
+    let steps: [(&str, bool); 8] = [
+        (
+            "echo",
+            ok_out(util("echo", &["ola", "mundo"])).as_deref() == Some("ola mundo\n"),
+        ),
+        ("mkdir", ok_out(util("mkdir", &["docs"])).is_some()),
+        (
+            "put",
+            ok_out(util("put", &["docs/nota.txt", "ola", "mundo"])).is_some(),
+        ),
+        (
+            "cat",
+            ok_out(util("cat", &["docs/nota.txt"])).as_deref() == Some("ola mundo\n"),
+        ),
+        (
+            "ls",
+            ok_out(util("ls", &["docs"]))
+                .is_some_and(|o| o.starts_with("nota.txt") && o.trim_end().ends_with("10")),
+        ),
+        (
+            "hexdump",
+            ok_out(util("hexdump", &["docs/nota.txt"]))
+                .is_some_and(|o| o.starts_with("00000000  6f 6c 61 20")),
+        ),
+        (
+            "rm",
+            ok_out(util("rm", &["docs/nota.txt", "docs"])).is_some(),
+        ),
+        (
+            "cat inexistente",
+            util("cat", &["docs/nota.txt"]).is_some_and(|(s, o)| {
+                s == Status::AppError("o app saiu com código 1".into())
+                    && o == "cat: não existe: docs\n"
+            }),
+        ),
+    ];
+    let mut ok = true;
+    for (name, passed) in steps {
+        kprintln!("util: {name} → {}", if passed { "ok" } else { "FALHOU" });
+        ok &= passed;
+    }
+    if ok {
+        gate::pass("UTIL coreutils");
+    } else {
+        gate::fail("UTIL coreutils", "algum utilitário não fez o esperado");
+    }
+}

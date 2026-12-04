@@ -5,8 +5,15 @@
 //!   para as teclas comuns, coincidem com o set 1).
 //! - A tarefa `inputd` drena as duas fontes a cada tick e entrega o evento ao
 //!   processo dono da janela em foco (`gui::focused`).
+//! - Se a janela em foco é um **terminal** (A2a), as teclas viram caracteres
+//!   (layout US, com shift) e vão para a linha em edição do processo.
+
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use sora_host_common::gfx::{EventKind, InputEvent};
+use sora_host_common::keys;
+
+use crate::process::TermKey;
 
 use crate::drivers::{ps2, virtio};
 use crate::{gui, process, sched};
@@ -51,6 +58,19 @@ fn hid_from_set1(code: u8) -> Option<u32> {
         0x0E => 0x2A,                               // Backspace
         0x0F => 0x2B,                               // Tab
         0x39 => 0x2C,                               // Espaço
+        0x2A => keys::LEFT_SHIFT,
+        0x36 => keys::RIGHT_SHIFT,
+        0x0C => 0x2D, // - _
+        0x0D => 0x2E, // = +
+        0x1A => 0x2F, // [ {
+        0x1B => 0x30, // ] }
+        0x2B => 0x31, // \ |
+        0x27 => 0x33, // ; :
+        0x28 => 0x34, // ' "
+        0x29 => 0x35, // ` ~
+        0x33 => 0x36, // , <
+        0x34 => 0x37, // . >
+        0x35 => 0x38, // / ?
         _ => return LETTERS.iter().find(|(s, _)| *s == code).map(|(_, h)| *h),
     })
 }
@@ -106,11 +126,34 @@ impl Set1 {
     }
 }
 
+/// Shift pressionado (qualquer lado).
+static SHIFT: AtomicBool = AtomicBool::new(false);
+
+/// Tecla de terminal correspondente (só em `key-down`).
+pub fn term_key(hid: u32, shift: bool) -> Option<TermKey> {
+    match hid {
+        keys::ENTER => Some(TermKey::Enter),
+        keys::BACKSPACE => Some(TermKey::Backspace),
+        h => keys::to_char(h, shift).map(TermKey::Char),
+    }
+}
+
 /// Entrega um evento de tecla ao processo em foco. Retorna se havia foco.
 pub fn route_key(kind: EventKind, hid: u32) -> bool {
+    if hid == keys::LEFT_SHIFT || hid == keys::RIGHT_SHIFT {
+        SHIFT.store(kind == EventKind::KeyDown, Ordering::Relaxed);
+    }
     let Some((owner, surface)) = gui::focused() else {
         return false;
     };
+    if surface == gui::TERM_ID {
+        if kind == EventKind::KeyDown
+            && let Some(k) = term_key(hid, SHIFT.load(Ordering::Relaxed))
+        {
+            process::term_key(owner, k);
+        }
+        return true;
+    }
     process::push_event(
         owner,
         InputEvent {
