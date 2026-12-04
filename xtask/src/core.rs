@@ -139,12 +139,6 @@ pub fn build_images() -> Result<Images> {
         resc: out.join("resc.img"),
         usb: out.join("usb.img"),
     };
-    bootloader::UefiBoot::new(&kernel)
-        .create_disk_image(&images.uefi)
-        .context("criando imagem UEFI")?;
-    bootloader::BiosBoot::new(&kernel)
-        .create_disk_image(&images.bios)
-        .context("criando imagem BIOS")?;
     // Conteúdo extra da sysimg: apps compilados + componentes de conformance.
     let mut extra = crate::apps::sysimg_files("hello").context("compilando apps/hello")?;
     extra.extend(crate::apps::sysimg_files("gradient").context("compilando apps/gradient")?);
@@ -166,6 +160,16 @@ pub fn build_images() -> Result<Images> {
     extra.extend(crate::apps::conformance("a3a", &["storage"])?);
     extra.push(crate::apps::runtime_elf().context("compilando o runtime de ring 3")?);
     let n = crate::sysimg::build(&images.sysimg, extra).context("criando sysimg")?;
+    // Imagens de boot com a sysimg como ramdisk (C11a): é dela que o `/sys`
+    // vem num PC de verdade (gravando `soraos-uefi.img` num pendrive).
+    bootloader::UefiBoot::new(&kernel)
+        .set_ramdisk(&images.sysimg)
+        .create_disk_image(&images.uefi)
+        .context("criando imagem UEFI")?;
+    bootloader::BiosBoot::new(&kernel)
+        .set_ramdisk(&images.sysimg)
+        .create_disk_image(&images.bios)
+        .context("criando imagem BIOS")?;
     crate::sysimg::scratch(&images.scratch).context("criando disco de rascunho")?;
     std::fs::write(&images.conf, sora_parts::conformance_image())
         .context("criando disco de conformance")?;
@@ -213,7 +217,37 @@ fn start_echo_server() {
     });
 }
 
-fn qemu_command(fw: Firmware, images: &Images, gui: bool) -> Result<Command> {
+/// Porta do monitor do QEMU nos gates do perfil hardware.
+const MONITOR_PORT: u16 = 4446;
+
+/// Aperta (e solta) uma tecla pelo monitor do QEMU (`sendkey`).
+fn send_key(key: &str) {
+    use std::io::Write;
+    for _ in 0..20 {
+        if let Ok(mut m) = std::net::TcpStream::connect(("127.0.0.1", MONITOR_PORT)) {
+            let _ = m.write_all(format!("sendkey {key}\n").as_bytes());
+            // Dá tempo ao monitor de ler antes de fechar.
+            std::thread::sleep(Duration::from_millis(300));
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    eprintln!("xtask: aviso: monitor do QEMU indisponível na porta {MONITOR_PORT}");
+}
+
+/// Que máquina o QEMU simula.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Profile {
+    /// Tudo dos gates: discos virtio (sysimg, rascunho, dados), rede, teclado
+    /// e tablet virtio, mais SATA, NVMe e USB.
+    Full,
+    /// Um "PC comum" (C11a): só o pendrive de boot (com a sysimg no ramdisk),
+    /// SATA, NVMe, USB e teclado PS/2 — nenhum dispositivo virtio.
+    Hardware,
+}
+
+fn qemu_command(fw: Firmware, images: &Images, gui: bool, profile: Profile) -> Result<Command> {
+    let full = profile == Profile::Full;
     start_echo_server();
     let mut cmd = Command::new("qemu-system-x86_64");
     cmd.args(["-m", "512M", "-serial", "stdio", "-no-reboot"]);
@@ -238,22 +272,24 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool) -> Result<Command> {
     // boot continua no IDE da placa (PIIX).
     cmd.args(["-device", "ide-hd,drive=boot,bus=ide.0,bootindex=0"]);
     // Dispositivos virtio (C3a): sysimg (somente leitura), rascunho, rede, teclado.
-    cmd.arg("-drive").arg(format!(
-        "if=none,id=sys,format=raw,readonly=on,file={}",
-        images.sysimg.display()
-    ));
-    cmd.args(["-device", "virtio-blk-pci,drive=sys"]);
-    cmd.arg("-drive").arg(format!(
-        "if=none,id=scratch,format=raw,file={}",
-        images.scratch.display()
-    ));
-    cmd.args(["-device", "virtio-blk-pci,drive=scratch"]);
-    // Disco de dados FAT32 (SORADATA), persistente: montado em /data.
-    cmd.arg("-drive").arg(format!(
-        "if=none,id=data,format=raw,file={}",
-        images.data.display()
-    ));
-    cmd.args(["-device", "virtio-blk-pci,drive=data"]);
+    if full {
+        cmd.arg("-drive").arg(format!(
+            "if=none,id=sys,format=raw,readonly=on,file={}",
+            images.sysimg.display()
+        ));
+        cmd.args(["-device", "virtio-blk-pci,drive=sys"]);
+        cmd.arg("-drive").arg(format!(
+            "if=none,id=scratch,format=raw,file={}",
+            images.scratch.display()
+        ));
+        cmd.args(["-device", "virtio-blk-pci,drive=scratch"]);
+        // Disco de dados FAT32 (SORADATA), persistente: montado em /data.
+        cmd.arg("-drive").arg(format!(
+            "if=none,id=data,format=raw,file={}",
+            images.data.display()
+        ));
+        cmd.args(["-device", "virtio-blk-pci,drive=data"]);
+    }
     // Disco de conformance da A3 (GPT, `SORACONF`), num disco NVMe (C10b).
     // Como no SATA, `snapshot=on` mantém o arquivo intocado.
     cmd.arg("-drive").arg(format!(
@@ -279,15 +315,20 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool) -> Result<Command> {
     ));
     cmd.args(["-device", "qemu-xhci,id=xhci"]);
     cmd.args(["-device", "usb-storage,bus=xhci.0,drive=usbstick"]);
-    cmd.args([
-        "-netdev",
-        "user,id=n0",
-        "-device",
-        "virtio-net-pci,netdev=n0",
-    ]);
-    cmd.args(["-device", "virtio-keyboard-pci"]);
-    // Ponteiro absoluto (C6b): o cursor do Core segue o mouse da janela do QEMU.
-    cmd.args(["-device", "virtio-tablet-pci"]);
+    // Teclado USB (C11b). No perfil hardware é o teclado "do PC" (o QEMU manda
+    // as teclas para o último teclado criado: este, e não o PS/2).
+    cmd.args(["-device", "usb-kbd,bus=xhci.0"]);
+    if full {
+        cmd.args([
+            "-netdev",
+            "user,id=n0",
+            "-device",
+            "virtio-net-pci,netdev=n0",
+        ]);
+        cmd.args(["-device", "virtio-keyboard-pci"]);
+        // Ponteiro absoluto (C6b): o cursor do Core segue o mouse da janela do QEMU.
+        cmd.args(["-device", "virtio-tablet-pci"]);
+    }
     match fw {
         Firmware::Uefi => {
             use ovmf_prebuilt::{Arch, FileType, Prebuilt, Source};
@@ -308,12 +349,16 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool) -> Result<Command> {
 }
 
 /// Executa interativamente.
-pub fn qemu(fw: Firmware, gui: bool) -> Result<()> {
+pub fn qemu(fw: Firmware, gui: bool, profile: Profile) -> Result<()> {
     let images = build_images()?;
-    let mut cmd = qemu_command(fw, &images, gui)?;
-    // Avisa o kernel (fw_cfg) que o boot é interativo: depois dos gates, abre o
-    // shell no teclado em vez de desligar.
-    cmd.args(["-fw_cfg", "name=opt/soraos/mode,string=interactive"]);
+    let mut cmd = qemu_command(fw, &images, gui, profile)?;
+    // Avisa o kernel (fw_cfg) como seguir: perfil completo → gates e depois o
+    // shell no teclado; perfil hardware → o mesmo caminho de um PC de verdade.
+    let mode = match profile {
+        Profile::Full => "interactive",
+        Profile::Hardware => "hardware",
+    };
+    cmd.args(["-fw_cfg", &format!("name=opt/soraos/mode,string={mode}")]);
     eprintln!("xtask: $ {cmd:?}");
     let st = cmd
         .status()
@@ -323,8 +368,12 @@ pub fn qemu(fw: Firmware, gui: bool) -> Result<()> {
     Ok(())
 }
 
-fn expected_gates() -> Result<BTreeSet<String>> {
-    let src = std::fs::read_to_string(root().join("core/gates.txt"))?;
+fn expected_gates(profile: Profile) -> Result<BTreeSet<String>> {
+    let file = match profile {
+        Profile::Full => "core/gates.txt",
+        Profile::Hardware => "core/gates-hw.txt",
+    };
+    let src = std::fs::read_to_string(root().join(file))?;
     Ok(src
         .lines()
         .map(str::trim)
@@ -335,9 +384,27 @@ fn expected_gates() -> Result<BTreeSet<String>> {
 
 /// Boot sem janela, lê a serial e confere os gates.
 pub fn gates(fw: Firmware) -> Result<()> {
-    let expected = expected_gates()?;
+    run_gates(fw, Profile::Full)
+}
+
+/// Gates do perfil hardware (`core/gates-hw.txt`): boot sem virtio, `/sys` do
+/// ramdisk, `/data` na memória, shell roteirizado.
+pub fn gates_hw(fw: Firmware) -> Result<()> {
+    run_gates(fw, Profile::Hardware)
+}
+
+fn run_gates(fw: Firmware, profile: Profile) -> Result<()> {
+    let expected = expected_gates(profile)?;
     let images = build_images()?;
-    let mut cmd = qemu_command(fw, &images, false)?;
+    let mut cmd = qemu_command(fw, &images, false, profile)?;
+    if profile == Profile::Hardware {
+        cmd.args(["-fw_cfg", "name=opt/soraos/mode,string=hwcheck"]);
+        // Monitor do QEMU: o gate `HW usb keyboard` aperta uma tecla por ele.
+        cmd.args([
+            "-monitor",
+            &format!("tcp:127.0.0.1:{MONITOR_PORT},server,nowait"),
+        ]);
+    }
     cmd.stdout(Stdio::piped()).stderr(Stdio::inherit());
     eprintln!("xtask: gates {fw:?}: $ {cmd:?}");
     let mut child = cmd
@@ -371,6 +438,9 @@ pub fn gates(fw: Firmware) -> Result<()> {
                     done = true;
                     break;
                 }
+                if line == "KEYWAIT usb" {
+                    send_key("s");
+                }
                 if let Some(rest) = line.strip_prefix("GATE ") {
                     if let Some(name) = rest.strip_suffix(" ok") {
                         passed.insert(name.to_string());
@@ -397,7 +467,7 @@ pub fn gates(fw: Firmware) -> Result<()> {
 
     let missing: Vec<_> = expected.difference(&passed).cloned().collect();
     println!(
-        "\n== gates {fw:?}: {}/{} ok (em {:.0?})",
+        "\n== gates {fw:?} {profile:?}: {}/{} ok (em {:.0?})",
         passed.intersection(&expected).count(),
         expected.len(),
         started.elapsed()
@@ -424,7 +494,7 @@ pub fn gates(fw: Firmware) -> Result<()> {
     if failed.is_empty() && missing.is_empty() && done && exit == Some(33) {
         Ok(())
     } else {
-        bail!("gates {fw:?} falharam")
+        bail!("gates {fw:?} {profile:?} falharam")
     }
 }
 

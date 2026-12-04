@@ -74,3 +74,28 @@ pub fn fw_cfg_file(name: &str) -> Option<Vec<u8>> {
 pub fn interactive() -> bool {
     fw_cfg_file("opt/soraos/mode").is_some_and(|v| v.starts_with(b"interactive"))
 }
+
+/// Como o kernel deve seguir depois da inicialização básica (C11a).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Boot {
+    /// QEMU do `xtask`: gates (e, se pedido, o shell depois).
+    Gates,
+    /// PC de verdade (sem `fw_cfg`) ou `cargo xtask hw`: modo hardware.
+    Hardware,
+    /// `cargo xtask gates hw`: modo hardware verificado pelos gates `HW *`.
+    HardwareCheck,
+}
+
+pub fn boot() -> Boot {
+    let mut sig = [0u8; 4];
+    fw_cfg_select(FW_CFG_SIGNATURE);
+    fw_cfg_read(&mut sig);
+    if &sig != b"QEMU" {
+        return Boot::Hardware;
+    }
+    match fw_cfg_file("opt/soraos/mode") {
+        Some(v) if v.starts_with(b"hwcheck") => Boot::HardwareCheck,
+        Some(v) if v.starts_with(b"hardware") => Boot::Hardware,
+        _ => Boot::Gates,
+    }
+}

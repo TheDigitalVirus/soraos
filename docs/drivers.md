@@ -17,10 +17,12 @@
 | virtio-gpu 2D | — | C6 | detectada, sem driver |
 | AHCI/SATA (somente leitura, polling; `IDENTIFY` + `READ DMA EXT`) | `drivers/ahci.rs` | C10a | ✅ |
 | NVMe (somente leitura, polling; `Identify` + `Read`, 1 par de filas) | `drivers/nvme.rs` | C10b | ✅ |
-| xHCI (USB): controladora, anéis, enumeração das portas raiz | `drivers/xhci.rs` | C10c-1 | implementada |
+| xHCI (USB): controladora, anéis, enumeração das portas raiz | `drivers/xhci.rs` | C10c-1 | ✅ |
+| Teclado USB (HID boot protocol, endpoint de interrupção) | `drivers/xhci.rs`, `input.rs` | C11b | implementada |
 | Memória de DMA sem bounce + espera com prazo | `drivers/dma.rs` | C10b | ✅ |
 | Camada de blocos (virtio + SATA + NVMe numa numeração só) | `drivers/block.rs` | C10a/b | ✅ |
-| USB mass storage (bulk-only + SCSI) | — | C10c-2 | planejado (essencial p/ resgate em hardware real) |
+| USB mass storage (bulk-only + SCSI, somente leitura) | `drivers/xhci.rs` | C10c-2 | ✅ |
+| Hubs USB, UAS, xHCI com interrupções | — | depois | planejado (essencial p/ resgate em hardware real) |
 | virtio-gpu 3D (Venus) | — | C8 | spike |
 
 ### Detalhes
@@ -76,6 +78,21 @@
   Device`; transferências de controle (Setup/Data/Status) para os descritores
   de dispositivo, configuração e strings. Acha a interface mass storage
   bulk-only (8/6/0x50) e seus endpoints. Hubs ainda não.
+- **USB mass storage (C10c-2):** `Configure Endpoint` com os dois endpoints
+  bulk (contexto de slot copiado do contexto do dispositivo), depois
+  `SET_CONFIGURATION`. Comandos SCSI em CBW/CSW (LUN 0): `INQUIRY`, `READ
+  CAPACITY(10)` (com `TEST UNIT READY` até ficar pronto), `READ(10)` de até 128
+  setores. O buffer bulk tem 64 KiB alinhados a 64 KiB, então cada fase de
+  dados é um TRB só (nunca cruza a fronteira de 64 KiB). Sem recuperação de
+  STALL ainda (um erro devolve falha da leitura). Nenhum comando de escrita.
+- **Teclado USB (C11b):** interface 3/1/1 e endpoint de interrupção IN;
+  `Configure Endpoint` (tipo 7, intervalo convertido de `bInterval` conforme a
+  velocidade, ESIT = MPS), `SET_CONFIGURATION`, `SET_PROTOCOL(boot)`,
+  `SET_IDLE(0)`. Oito TRBs ficam sempre na fila; cada conclusão guarda o
+  relatório e devolve o TRB. Eventos do teclado que chegam no meio de um
+  comando ou leitura de disco são separados em `handle_async` (nunca
+  descartados). O `inputd` chama `poll_keyboard` (que não espera o lock) a cada
+  tique, compara relatórios (`keys::hid_boot_diff`) e repete a tecla segurada.
 
 ### Regras para drivers do Core
 - Nada de espera infinita em hardware.

@@ -7,7 +7,7 @@
 |---|---|---|
 | A — ABI/apps | A0 ✅, A1 ✅, A1c ✅, A2 ✅, A3a–c ✅, A3d ✅, `input.wait` (C6b) ✅ | próximo: ver C (discos reais) |
 | L — Linux Edition | L0 ✅ | próximo: **L1** (compositor Smithay + Vulkan) |
-| C — Core | C0–C6 ✅ (+ tempo/RNG, terminal com ANSI, `/data/home`, shell, leitura de discos), C6b ✅ (mouse), C10a ✅ (AHCI/SATA), C10b ✅ (NVMe), **C10c-1 implementada** (xHCI + enumeração USB) | próximo: verificar C10c-1 (89 gates) → C10c-2 (leitura do pendrive) |
+| C — Core | C0–C6 ✅ (+ tempo/RNG, terminal com ANSI, `/data/home`, shell, leitura de discos), C6b ✅ (mouse), C10a ✅ (AHCI/SATA), C10b ✅ (NVMe), C10c-1 ✅ (xHCI), C10c-2 ✅ (pendrive USB), C11a (boot em PC de verdade), **C11b implementada** (teclado USB) | próximo: verificar C11a+C11b (93 gates + 10 do perfil hw) |
 
 ## Verificado
 | O quê | Onde | Resultado |
@@ -50,7 +50,14 @@
 | Kernel C10b (NVMe): clippy | nuvem | ✅ |
 | `cargo xtask test` — C10b (87 gates; A3a pelo NVMe) | máquina do usuário | ✅ (depois de desligar o INTx do AHCI/NVMe: o BIOS travava) |
 | Kernel C10c-1 (xHCI): clippy | nuvem | ✅ |
-| `cargo xtask test` — C10c-1 (89 gates) | máquina do usuário | ⏳ pendente |
+| `cargo xtask test` — C10c-1 (89 gates) | máquina do usuário | ✅ |
+| Kernel C10c-2 (mass storage USB): clippy | nuvem | ✅ |
+| `cargo xtask test` — C10c-2 (91 gates) | máquina do usuário | ✅ |
+| Kernel C11a (ramdisk, modo hardware): clippy | nuvem | ✅ |
+| `cargo xtask test` — C11a (92 gates + `gates hw`) | máquina do usuário | ⏳ não relatado (seguiu para a C11b) |
+| `keys::hid_boot_diff` (host); kernel C11b: clippy | nuvem | ✅ |
+| `cargo xtask test` — C11b (93 gates + 10 no perfil hw) | máquina do usuário | ⏳ pendente |
+| Boot num PC de verdade pelo pendrive (`soraos-uefi.img`) | máquina do usuário | ⏳ quando quiser (ver `docs/hardware.md`) |
 
 ## Gates do Core (`core/gates.txt`)
 | Gate | Fase | Status |
@@ -82,16 +89,19 @@
 | `INPUT pointer`, `GUI cursor`, `CONF pointer`, `GUI pointer route` | C6b | ✅ |
 | `AHCI init`, `AHCI identify`, `AHCI read` | C10a | ✅ |
 | `NVME init`, `NVME identify`, `NVME read` | C10b | ✅ |
-| `XHCI init`, `USB enum` | C10c-1 | ⏳ |
+| `XHCI init`, `USB enum` | C10c-1 | ✅ |
+| `USB storage`, `USB read` | C10c-2 | ✅ |
+| `FS sysimg ramdisk` (+ `HW *` em `gates-hw.txt`) | C11a | ⏳ |
+| `USB keyboard` (+ `HW usb keyboard`) | C11b | ⏳ |
 
 ## Próximos passos
 1. Fundação do Core: C5b ✅ → C5c ✅ → C5d-1 ✅ → C5d-2 ✅.
    C5e (heap crescente + SMEP/SMAP) implementada. Ainda na fila da fundação
    (opcional antes da A1): SMP, syscalls com interrupções ligadas.
 2. A1 ✅, A1c ✅, A2 ✅, A3a–c ✅; A3d ✅ — a trilha de resgate somente leitura
-   está completa (FAT32, ext2/3/4, NTFS). C6b ✅ (mouse + `paint`). C10a ✅ (AHCI/SATA). C10b ✅ (NVMe). C10c-1
-   (xHCI + enumeração) implementada; depois C10c-2 (ler o pendrive) e testes em
-   hardware real.
+   está completa (FAT32, ext2/3/4, NTFS). C6b ✅ (mouse + `paint`). C10a ✅ (AHCI/SATA). C10b ✅ (NVMe). C10c-1 ✅ (xHCI). C10c-2 ✅ (pendrive USB).
+   C11a (boot num PC de verdade pelo pendrive) e C11b (teclado USB)
+   implementadas; depois hubs USB (C11c) e o primeiro teste num PC de verdade.
 3. Depois, outra trilha: L1 (compositor Linux), C7 (WebGPU por software),
    hardware real (AHCI/NVMe/USB), ou A4 (`sora:ipc` +
    desktop shell).

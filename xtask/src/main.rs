@@ -18,7 +18,9 @@ Core (kernel próprio):
   kernel                 compila o kernel (x86_64-unknown-none)
   image                  gera as imagens UEFI/BIOS, a sysimg e o disco de rascunho
   qemu [uefi|bios]       executa no QEMU com janela (padrão: uefi)
-  gates [uefi|bios|all]  executa no QEMU sem janela e verifica core/gates.txt
+  hw [uefi|bios]         QEMU como um PC comum (sem virtio): o caminho de um PC de verdade
+  gates [uefi|bios|all|hw]  executa no QEMU sem janela e verifica core/gates.txt
+                         (hw: perfil hardware, core/gates-hw.txt)
   reset-data             recria (apaga!) o disco de dados FAT32 de /data
 
 Apps / Linux Edition:
@@ -27,7 +29,7 @@ Apps / Linux Edition:
                          ex.: --frames target/frames)
 
 Geral:
-  test                   testes (host-common, sorad, xtask, fat32, appvm) + gates all
+  test                   testes (host-common, sorad, xtask, fat32, appvm) + gates all + gates hw
 ";
 
 fn main() -> ExitCode {
@@ -47,11 +49,24 @@ fn run(args: &[String]) -> Result<()> {
     match cmd {
         "kernel" => core::build_kernel().map(|_| ()),
         "image" => core::build_images().map(|_| ()),
-        "qemu" => core::qemu(core::Firmware::parse(arg1.unwrap_or("uefi"))?, true),
+        "qemu" => core::qemu(
+            core::Firmware::parse(arg1.unwrap_or("uefi"))?,
+            true,
+            core::Profile::Full,
+        ),
+        "hw" => core::qemu(
+            core::Firmware::parse(arg1.unwrap_or("uefi"))?,
+            true,
+            core::Profile::Hardware,
+        ),
         "gates" => match arg1.unwrap_or("all") {
             "all" => {
                 core::gates(core::Firmware::Uefi)?;
                 core::gates(core::Firmware::Bios)
+            }
+            "hw" => {
+                core::gates_hw(core::Firmware::Uefi)?;
+                core::gates_hw(core::Firmware::Bios)
             }
             fw => core::gates(core::Firmware::parse(fw)?),
         },
@@ -79,7 +94,9 @@ fn run(args: &[String]) -> Result<()> {
                 "sora-appvm",
             ])?;
             core::gates(core::Firmware::Uefi)?;
-            core::gates(core::Firmware::Bios)
+            core::gates(core::Firmware::Bios)?;
+            core::gates_hw(core::Firmware::Uefi)?;
+            core::gates_hw(core::Firmware::Bios)
         }
         "help" | "-h" | "--help" => {
             print!("{HELP}");

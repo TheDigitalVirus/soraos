@@ -281,8 +281,11 @@ fn sysimg() {
     use crate::fs::sysimg;
 
     match sysimg::mount() {
-        Ok(n) => {
-            kprintln!("sysimg: {n} arquivo(s)");
+        Ok((n, ram)) => {
+            kprintln!(
+                "sysimg: {n} arquivo(s), de {}",
+                if ram { "ramdisk" } else { "disco virtio" }
+            );
             for e in sysimg::list() {
                 kprintln!("  {} ({} B)", e.path, e.len);
             }
@@ -312,6 +315,25 @@ fn sysimg() {
         (a, b) => {
             kprintln!("sysimg: version={:?} motd={:?}", a.err(), b.err());
             gate::fail("FS sysimg verify", "leitura ou hash falhou");
+        }
+    }
+
+    // O ramdisk (a mesma imagem dentro do pendrive de boot, C11a) confere com
+    // o disco: é dele que o `/sys` vem num PC de verdade.
+    match sysimg::verify_ramdisk() {
+        Ok(n) => {
+            kprintln!(
+                "sysimg: ramdisk de {} KiB confere ({n} arquivos)",
+                sysimg::ramdisk().map_or(0, |r| r.len() / 1024)
+            );
+            gate::pass("FS sysimg ramdisk");
+        }
+        Err(e) => {
+            kprintln!("sysimg ramdisk: {e:?}");
+            gate::fail(
+                "FS sysimg ramdisk",
+                "o ramdisk do bootloader não confere com a sysimg",
+            );
         }
     }
 }
@@ -2250,6 +2272,83 @@ fn usb(devices: &[crate::drivers::pci::Device]) {
         gate::fail(
             "USB enum",
             "o pendrive USB não foi enumerado como mass storage",
+        );
+    }
+    usb_storage();
+
+    // Teclado USB (C11b): o `usb-kbd` do QEMU configurado em boot protocol,
+    // com os relatórios na fila (a tecla de verdade é testada no perfil
+    // hardware, `HW usb keyboard`).
+    if s.keyboards == 1 && xhci::keyboard_status().is_some() && xhci::poll_keyboard().is_empty() {
+        gate::pass("USB keyboard");
+    } else {
+        gate::fail("USB keyboard", "o teclado USB não foi configurado");
+    }
+}
+
+// --- C10c-2 -------------------------------------------------------------------
+
+/// Tamanho do pendrive de teste (`xtask::core::usb_image`): 16 MiB.
+const USB_SECTORS: u64 = 16 * 2048;
+
+fn usb_storage() {
+    use crate::drivers::{ahci, block, nvme, virtio, xhci};
+
+    // INQUIRY (o QEMU responde "QEMU") e READ CAPACITY.
+    let id = xhci::disk_id(0);
+    let sectors = xhci::disk_sectors(0);
+    kprintln!("usb storage: {id:?}, {sectors:?} setores");
+    if id.as_ref().is_some_and(|(v, _)| v == "QEMU") && sectors == Some(USB_SECTORS) {
+        gate::pass("USB storage");
+    } else {
+        gate::fail(
+            "USB storage",
+            "o pendrive não respondeu INQUIRY/READ CAPACITY como esperado",
+        );
+        return;
+    }
+
+    // Leitura pelo caminho de todos os discos: o setor n do pendrive começa
+    // com n e é preenchido com n as u8 (o 0 tem o marcador).
+    let disk = virtio::disk_count() + ahci::disk_count() + nvme::disk_count();
+    let sector_ok =
+        |n: u64, s: &[u8]| s[..8] == n.to_le_bytes() && s[8..].iter().all(|&b| b == n as u8);
+    let read_ok = (|| {
+        let mut s0 = [0u8; 512];
+        block::read(disk, 0, &mut s0).ok()?;
+        let magic = &s0[..8] == b"SORAUSB0";
+        let (start, n) = (1000u64, 300usize);
+        let mut long = alloc::vec![0u8; n * 512];
+        block::read(disk, start, &mut long).ok()?;
+        let pattern = long
+            .chunks_exact(512)
+            .enumerate()
+            .all(|(k, s)| sector_ok(start + k as u64, s));
+        let mut same = true;
+        for k in [0usize, 127, 128, 255, 256, 299] {
+            let mut one = [0u8; 512];
+            block::read(disk, start + k as u64, &mut one).ok()?;
+            same &= one[..] == long[k * 512..(k + 1) * 512];
+        }
+        let mut last = [0u8; 512];
+        block::read(disk, USB_SECTORS - 1, &mut last).ok()?;
+        let end = sector_ok(USB_SECTORS - 1, &last);
+        let mut past = [0u8; 1024];
+        let refused = block::read(disk, USB_SECTORS - 1, &mut past).is_err();
+        kprintln!(
+            "usb read: marcador {magic}, padrão {pattern}, iguais {same}, último {end}, fora recusado {refused}"
+        );
+        Some(magic && pattern && same && end && refused)
+    })();
+    let named = crate::storage::disks()
+        .iter()
+        .any(|d| d.name == "usb" && d.id as usize == disk);
+    if read_ok == Some(true) && named {
+        gate::pass("USB read");
+    } else {
+        gate::fail(
+            "USB read",
+            "leitura do pendrive divergiu (ou o disco usb não apareceu)",
         );
     }
 }

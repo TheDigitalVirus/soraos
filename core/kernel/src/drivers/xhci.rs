@@ -9,8 +9,16 @@
 //!   entrada (slot + EP0), `Address Device`, e transferências de controle
 //!   (`GET_DESCRIPTOR` do dispositivo e da configuração). Hubs não são
 //!   suportados ainda.
-//! - O passo seguinte (C10c-2) usa a interface mass storage (classe 8, SCSI,
-//!   bulk-only) encontrada aqui para ler o disco.
+//! - Mass storage (C10c-2): interface bulk-only (classe 8/6/0x50): `Configure
+//!   Endpoint` (bulk IN/OUT), `SET_CONFIGURATION`, e comandos SCSI em CBW/CSW
+//!   (`INQUIRY`, `TEST UNIT READY`, `READ CAPACITY(10)`, `READ(10)`). Só
+//!   leitura: nenhum comando de escrita é enviado ao pendrive.
+//! - Teclado (C11b): interface HID boot keyboard (3/1/1), endpoint de
+//!   interrupção IN, `SET_PROTOCOL(boot)` e `SET_IDLE(0)`; 8 TRBs ficam na fila
+//!   e cada relatório que chega é guardado e o TRB devolvido à fila. Os eventos
+//!   do teclado são separados dos outros mesmo no meio de uma leitura de disco
+//!   (`handle_async`), então nenhuma tecla se perde. O `inputd` busca os
+//!   relatórios com `poll_keyboard`.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -70,18 +78,21 @@ const ERDP: usize = 0x18;
 const ERDP_EHB: u64 = 1 << 3;
 
 // Tipos de TRB.
+const TRB_NORMAL: u32 = 1;
 const TRB_SETUP: u32 = 2;
 const TRB_DATA: u32 = 3;
 const TRB_STATUS: u32 = 4;
 const TRB_LINK: u32 = 6;
 const TRB_ENABLE_SLOT: u32 = 9;
 const TRB_ADDRESS_DEVICE: u32 = 11;
+const TRB_CONFIGURE_EP: u32 = 12;
 const TRB_NOOP_CMD: u32 = 23;
 const EV_TRANSFER: u32 = 32;
 const EV_CMD_COMPLETE: u32 = 33;
 const CC_SUCCESS: u32 = 1;
 const CC_SHORT_PACKET: u32 = 13;
 
+const TRB_ISP: u32 = 1 << 2;
 const TRB_IOC: u32 = 1 << 5;
 const TRB_IDT: u32 = 1 << 6;
 
@@ -221,6 +232,17 @@ pub struct UsbDevice {
     pub product_name: String,
     /// Interface mass storage bulk-only (SCSI), se houver.
     pub storage: Option<StorageIf>,
+    /// Interface de teclado (HID boot protocol), se houver.
+    pub keyboard: Option<KeyboardIf>,
+}
+
+/// Interface HID de teclado com boot protocol (3/1/1).
+#[derive(Debug, Clone, Copy)]
+pub struct KeyboardIf {
+    pub interface: u8,
+    pub ep: u8,
+    pub mps: u16,
+    pub interval: u8,
 }
 
 /// Interface mass storage, bulk-only, SCSI transparente (classe 8/6/0x50).
@@ -256,6 +278,49 @@ struct Hc {
     buf: Dma,
     slots: Vec<(u8, Slot)>,
     devices: Vec<UsbDevice>,
+    /// Buffer das transferências bulk: 64 KiB alinhados a 64 KiB (um TRB
+    /// nunca cruza a fronteira de 64 KiB), dentro de `bulk`.
+    bulk: Dma,
+    bulk_off: usize,
+    disks: Vec<UsbDisk>,
+    kbd: Option<Keyboard>,
+}
+
+/// Relatórios na fila do teclado.
+const KBD_TRBS: usize = 8;
+
+/// O teclado USB configurado.
+struct Keyboard {
+    slot: u8,
+    dci: u8,
+    ring: Ring,
+    /// 8 relatórios de 8 bytes (um por TRB na fila), espaçados de 64 B.
+    reports: Dma,
+    /// TRB na fila (endereço físico) → espaço do relatório.
+    pending: Vec<(u64, usize)>,
+    /// Relatórios recebidos e ainda não lidos pelo `inputd`.
+    queue: alloc::collections::VecDeque<[u8; 8]>,
+    received: u64,
+}
+
+/// Setores por `READ(10)` (o buffer bulk inteiro).
+const BULK_SECTORS: usize = 128;
+const BULK_LEN: usize = BULK_SECTORS * 512;
+/// Onde ficam o CBW e o CSW dentro de `buf`.
+const CBW_AT: usize = 0;
+const CSW_AT: usize = 512;
+
+/// Um pendrive (mass storage, LUN 0) pronto para leitura.
+pub struct UsbDisk {
+    slot: u8,
+    dci_in: u8,
+    dci_out: u8,
+    ring_in: Ring,
+    ring_out: Ring,
+    tag: u32,
+    pub sectors: u64,
+    pub vendor: String,
+    pub product: String,
 }
 
 static XHCI: Mutex<Option<Hc>> = Mutex::new(None);
@@ -303,6 +368,9 @@ impl Hc {
         let mut found = None;
         let ok = wait_for(TIMEOUT_TICKS, || {
             while let Some(e) = self.poll_event() {
+                if self.handle_async(&e) {
+                    continue;
+                }
                 if e.kind() == kind && (trb == 0 || e.param == trb) {
                     found = Some(e);
                     return true;
@@ -509,8 +577,348 @@ impl Hc {
             manufacturer,
             product_name,
             storage: parse_storage(&cfg),
+            keyboard: parse_keyboard(&cfg),
         })
     }
+}
+
+impl Hc {
+    /// Configura os endpoints bulk do pendrive e a configuração do
+    /// dispositivo; depois identifica o disco por SCSI.
+    fn attach_storage(&mut self, dev: &UsbDevice) -> Result<UsbDisk, &'static str> {
+        let m = dev.storage.ok_or("sem interface mass storage")?;
+        let dci_in = (m.bulk_in & 0xF) * 2 + 1;
+        let dci_out = (m.bulk_out & 0xF) * 2;
+        let (ring_in, ring_out) = (
+            Ring::new().ok_or("sem memória")?,
+            Ring::new().ok_or("sem memória")?,
+        );
+        let (rin, rout) = (ring_in.mem.phys, ring_out.mem.phys);
+        self.configure_endpoints(
+            dev.slot,
+            &[
+                // (DCI, anel, MPS, tipo: 6 bulk IN / 2 bulk OUT, intervalo, TRB médio)
+                (dci_in, rin, m.max_in, 6, 0, 3072),
+                (dci_out, rout, m.max_out, 2, 0, 3072),
+            ],
+        )?;
+        // SET_CONFIGURATION
+        self.control(
+            dev.slot,
+            [0x00, 9, dev.config_value, 0, 0, 0, 0, 0],
+            0,
+            false,
+        )?;
+        self.disks.push(UsbDisk {
+            slot: dev.slot,
+            dci_in,
+            dci_out,
+            ring_in,
+            ring_out,
+            tag: 0,
+            sectors: 0,
+            vendor: String::new(),
+            product: String::new(),
+        });
+        let d = self.disks.len() - 1;
+        match self.identify_disk(d) {
+            Ok(()) => Ok(self.disks.pop().ok_or("disco sumiu")?),
+            Err(e) => {
+                self.disks.pop();
+                Err(e)
+            }
+        }
+    }
+
+    /// Uma transferência bulk de um TRB (`len` ≤ 64 KiB, sem cruzar 64 KiB).
+    /// Devolve os bytes transferidos.
+    fn bulk_xfer(
+        &mut self,
+        d: usize,
+        input: bool,
+        phys: u64,
+        len: u32,
+    ) -> Result<usize, &'static str> {
+        let db = self.db;
+        let disk = &mut self.disks[d];
+        let (ring, dci) = if input {
+            (&mut disk.ring_in, disk.dci_in)
+        } else {
+            (&mut disk.ring_out, disk.dci_out)
+        };
+        let trb = ring.push(Trb {
+            param: phys,
+            status: len,
+            control: TRB_NORMAL << 10 | TRB_ISP | TRB_IOC,
+        });
+        let slot = disk.slot;
+        db.write(4 * slot as usize, dci as u32);
+        let e = self.wait_event(EV_TRANSFER, trb)?;
+        match e.code() {
+            CC_SUCCESS | CC_SHORT_PACKET => Ok(len as usize - (e.status & 0xFF_FFFF) as usize),
+            code => {
+                kprintln!("[xhci] slot {slot} dci {dci}: bulk código {code}");
+                Err("transferência bulk falhou")
+            }
+        }
+    }
+
+    /// Um comando SCSI pelo protocolo bulk-only: CBW → dados (entrada, no
+    /// buffer bulk) → CSW. Devolve os bytes de dados recebidos.
+    fn scsi(&mut self, d: usize, cb: &[u8], data_len: usize) -> Result<usize, &'static str> {
+        let disk = &mut self.disks[d];
+        disk.tag = disk.tag.wrapping_add(1);
+        let tag = disk.tag;
+        let cbw = &mut self.buf.bytes()[CBW_AT..CBW_AT + 31];
+        cbw.fill(0);
+        cbw[0..4].copy_from_slice(&0x4342_5355u32.to_le_bytes()); // "USBC"
+        cbw[4..8].copy_from_slice(&tag.to_le_bytes());
+        cbw[8..12].copy_from_slice(&(data_len as u32).to_le_bytes());
+        cbw[12] = if data_len > 0 { 0x80 } else { 0 }; // dados de entrada
+        cbw[14] = cb.len() as u8;
+        cbw[15..15 + cb.len()].copy_from_slice(cb);
+        let buf = self.buf.phys;
+        fence(Ordering::SeqCst);
+        self.bulk_xfer(d, false, buf + CBW_AT as u64, 31)?;
+        let mut got = 0;
+        if data_len > 0 {
+            let phys = self.bulk.phys + self.bulk_off as u64;
+            got = self.bulk_xfer(d, true, phys, data_len as u32)?;
+        }
+        self.buf.bytes()[CSW_AT..CSW_AT + 13].fill(0);
+        self.bulk_xfer(d, true, buf + CSW_AT as u64, 13)?;
+        fence(Ordering::SeqCst);
+        let csw = &self.buf.bytes()[CSW_AT..CSW_AT + 13];
+        let sig = u32::from_le_bytes(csw[0..4].try_into().unwrap_or([0; 4]));
+        let ctag = u32::from_le_bytes(csw[4..8].try_into().unwrap_or([0; 4]));
+        if sig != 0x5342_5355 || ctag != tag {
+            return Err("CSW inválido");
+        }
+        if csw[12] != 0 {
+            return Err("comando SCSI falhou");
+        }
+        Ok(got)
+    }
+
+    fn bulk_data(&mut self, len: usize) -> &[u8] {
+        let off = self.bulk_off;
+        &self.bulk.bytes()[off..off + len]
+    }
+
+    /// INQUIRY + READ CAPACITY(10) (com TEST UNIT READY enquanto o disco não
+    /// estiver pronto).
+    fn identify_disk(&mut self, d: usize) -> Result<(), &'static str> {
+        let n = self.scsi(d, &[0x12, 0, 0, 0, 36, 0], 36)?;
+        let inq = self.bulk_data(n.max(36)).to_vec();
+        let text = |b: &[u8]| String::from(String::from_utf8_lossy(b).trim());
+        let (vendor, product) = (text(&inq[8..16]), text(&inq[16..32]));
+        let mut cap = None;
+        for _ in 0..5 {
+            if let Ok(8) = self.scsi(d, &[0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0], 8) {
+                cap = Some(self.bulk_data(8).to_vec());
+                break;
+            }
+            let _ = self.scsi(d, &[0, 0, 0, 0, 0, 0], 0); // TEST UNIT READY
+            sched::sleep_ticks(10);
+        }
+        let cap = cap.ok_or("READ CAPACITY falhou")?;
+        let last = u32::from_be_bytes([cap[0], cap[1], cap[2], cap[3]]) as u64;
+        let block = u32::from_be_bytes([cap[4], cap[5], cap[6], cap[7]]);
+        if block != 512 {
+            kprintln!("[xhci] pendrive com setor de {block} B (só 512 B por enquanto)");
+            return Err("tamanho de setor não suportado");
+        }
+        let disk = &mut self.disks[d];
+        disk.sectors = last + 1;
+        disk.vendor = vendor;
+        disk.product = product;
+        Ok(())
+    }
+
+    fn read(&mut self, d: usize, lba: u64, out: &mut [u8]) -> Result<(), &'static str> {
+        let mut done = 0;
+        while done < out.len() {
+            let n = ((out.len() - done) / 512).min(BULK_SECTORS);
+            let at = lba + (done / 512) as u64;
+            let l = (at as u32).to_be_bytes();
+            let c = (n as u16).to_be_bytes();
+            let cb = [0x28, 0, l[0], l[1], l[2], l[3], 0, c[0], c[1], 0];
+            if self.scsi(d, &cb, n * 512)? != n * 512 {
+                return Err("leitura curta");
+            }
+            let data = self.bulk_data(n * 512);
+            out[done..done + n * 512].copy_from_slice(data);
+            done += n * 512;
+        }
+        Ok(())
+    }
+}
+
+impl Hc {
+    /// `Configure Endpoint` com os endpoints dados: (DCI, anel, MPS, tipo,
+    /// intervalo, tamanho médio de TRB). O contexto de slot é copiado do
+    /// contexto do dispositivo, com "Context Entries" atualizado.
+    fn configure_endpoints(
+        &mut self,
+        slot_id: u8,
+        eps: &[(u8, u64, u16, u32, u8, u32)],
+    ) -> Result<(), &'static str> {
+        let cs = self.ctx_size;
+        let slot = self.slot_mut(slot_id).ok_or("slot inexistente")?;
+        let mut current = [0u8; 64];
+        current[..cs].copy_from_slice(&slot.dev_ctx.bytes()[..cs]);
+        let ic = slot.in_ctx.bytes();
+        ic.fill(0);
+        let put =
+            |b: &mut [u8], off: usize, v: u32| b[off..off + 4].copy_from_slice(&v.to_le_bytes());
+        let add = eps.iter().fold(1u32, |a, e| a | 1 << e.0);
+        put(ic, 4, add);
+        ic[cs..2 * cs].copy_from_slice(&current[..cs]);
+        let dw0 = u32::from_le_bytes(current[0..4].try_into().unwrap_or([0; 4]));
+        let had = dw0 >> 27;
+        let entries = eps.iter().map(|e| e.0 as u32).max().unwrap_or(1).max(had);
+        put(ic, cs, (dw0 & !(0x1F << 27)) | entries << 27);
+        for &(dci, ring, mps, kind, interval, avg) in eps {
+            let at = (dci as usize + 1) * cs;
+            put(ic, at, (interval as u32) << 16);
+            put(ic, at + 4, 3 << 1 | kind << 3 | (mps as u32) << 16); // CErr 3
+            put(ic, at + 8, ring as u32 | 1);
+            put(ic, at + 12, (ring >> 32) as u32);
+            // Interrupção: carga máxima por intervalo (ESIT) = MPS.
+            let esit = if kind == 3 || kind == 7 {
+                (mps as u32) << 16
+            } else {
+                0
+            };
+            put(ic, at + 16, avg | esit);
+        }
+        let input = slot.in_ctx.phys;
+        fence(Ordering::SeqCst);
+        self.command(Trb {
+            param: input,
+            status: 0,
+            control: TRB_CONFIGURE_EP << 10 | (slot_id as u32) << 24,
+        })?;
+        Ok(())
+    }
+
+    /// Configura o teclado: endpoint de interrupção, configuração, boot
+    /// protocol, sem repetição automática do dispositivo, e enfileira os TRBs.
+    fn attach_keyboard(&mut self, dev: &UsbDevice) -> Result<(), &'static str> {
+        let k = dev.keyboard.ok_or("sem interface de teclado")?;
+        let dci = (k.ep & 0xF) * 2 + 1;
+        // Intervalo do xHCI: expoente de 125 µs. HS/SS: bInterval-1;
+        // FS/LS: bInterval em ms → log2(ms * 8).
+        let interval = match dev.speed {
+            3 | 4 => k.interval.clamp(1, 16) - 1,
+            _ => {
+                let frames = (k.interval.max(1) as u32) * 8;
+                (31 - frames.leading_zeros()).clamp(3, 10) as u8
+            }
+        };
+        let ring = Ring::new().ok_or("sem memória")?;
+        let phys = ring.mem.phys;
+        self.configure_endpoints(dev.slot, &[(dci, phys, k.mps.max(8), 7, interval, 8)])?;
+        self.control(
+            dev.slot,
+            [0x00, 9, dev.config_value, 0, 0, 0, 0, 0],
+            0,
+            false,
+        )?;
+        // SET_PROTOCOL(boot) e SET_IDLE(0) na interface (alguns teclados
+        // recusam SET_IDLE: não é fatal).
+        self.control(dev.slot, [0x21, 0x0B, 0, 0, k.interface, 0, 0, 0], 0, false)?;
+        let _ = self.control(dev.slot, [0x21, 0x0A, 0, 0, k.interface, 0, 0, 0], 0, false);
+        let mut kbd = Keyboard {
+            slot: dev.slot,
+            dci,
+            ring,
+            reports: Dma::new(1).ok_or("sem memória")?,
+            pending: Vec::new(),
+            queue: alloc::collections::VecDeque::new(),
+            received: 0,
+        };
+        for i in 0..KBD_TRBS {
+            let at = kbd.reports.phys + 64 * i as u64;
+            let trb = kbd.ring.push(Trb {
+                param: at,
+                status: 8,
+                control: TRB_NORMAL << 10 | TRB_ISP | TRB_IOC,
+            });
+            kbd.pending.push((trb, i));
+        }
+        self.db.write(4 * dev.slot as usize, dci as u32);
+        self.kbd = Some(kbd);
+        Ok(())
+    }
+
+    /// Evento do teclado? Guarda o relatório e devolve o TRB à fila.
+    fn handle_async(&mut self, e: &Trb) -> bool {
+        let db = self.db;
+        let Some(k) = self.kbd.as_mut() else {
+            return false;
+        };
+        let (slot, dci) = ((e.control >> 24) as u8, (e.control >> 16 & 0x1F) as u8);
+        if e.kind() != EV_TRANSFER || slot != k.slot || dci != k.dci {
+            return false;
+        }
+        let Some(pos) = k.pending.iter().position(|&(p, _)| p == e.param) else {
+            return true;
+        };
+        let (_, i) = k.pending.remove(pos);
+        if e.code() == CC_SUCCESS || e.code() == CC_SHORT_PACKET {
+            let mut r = [0u8; 8];
+            r.copy_from_slice(&k.reports.bytes()[64 * i..64 * i + 8]);
+            if k.queue.len() < 64 {
+                k.queue.push_back(r);
+            }
+            k.received += 1;
+        }
+        let at = k.reports.phys + 64 * i as u64;
+        let trb = k.ring.push(Trb {
+            param: at,
+            status: 8,
+            control: TRB_NORMAL << 10 | TRB_ISP | TRB_IOC,
+        });
+        k.pending.push((trb, i));
+        db.write(4 * k.slot as usize, k.dci as u32);
+        true
+    }
+}
+
+/// Procura a interface de teclado HID com boot protocol (3/1/1) e o seu
+/// endpoint de interrupção IN.
+pub fn parse_keyboard(cfg: &[u8]) -> Option<KeyboardIf> {
+    let mut i = 0;
+    let mut current: Option<u8> = None;
+    while i + 2 <= cfg.len() {
+        let len = cfg[i] as usize;
+        if len < 2 || i + len > cfg.len() {
+            break;
+        }
+        let d = &cfg[i..i + len];
+        match d[1] {
+            4 if len >= 9 => {
+                current = (d[5] == 3 && d[6] == 1 && d[7] == 1).then_some(d[2]);
+            }
+            5 if len >= 7 => {
+                if let Some(interface) = current
+                    && d[2] & 0x80 != 0
+                    && d[3] & 3 == 3
+                {
+                    return Some(KeyboardIf {
+                        interface,
+                        ep: d[2],
+                        mps: u16::from_le_bytes([d[4], d[5]]) & 0x7FF,
+                        interval: d[6],
+                    });
+                }
+            }
+            _ => {}
+        }
+        i += len;
+    }
+    None
 }
 
 /// Procura uma interface mass storage bulk-only (8/6/0x50) e seus endpoints
@@ -677,6 +1085,10 @@ fn start(dev: &Device) -> Option<Hc> {
     ir.write64(ERDP, events.phys);
     ir.write64(ERSTBA, erst.phys);
 
+    // Buffer bulk: 128 KiB para achar 64 KiB alinhados a 64 KiB.
+    let bulk = Dma::new(2 * BULK_LEN / 4096)?;
+    let bulk_off = ((bulk.phys as usize).next_multiple_of(BULK_LEN)) - bulk.phys as usize;
+
     op.write(USBCMD, CMD_RS);
     if !wait_for(50, || op.read(USBSTS) & STS_HCH == 0) {
         kprintln!("[xhci] não ligou");
@@ -698,6 +1110,10 @@ fn start(dev: &Device) -> Option<Hc> {
         buf: Dma::new(BUF_PAGES)?,
         slots: Vec::new(),
         devices: Vec::new(),
+        bulk,
+        bulk_off,
+        disks: Vec::new(),
+        kbd: None,
     })
 }
 
@@ -707,6 +1123,10 @@ pub struct Summary {
     pub ports: usize,
     pub connected: usize,
     pub devices: usize,
+    /// Pendrives prontos para leitura.
+    pub disks: usize,
+    /// Teclados USB prontos (no máximo 1).
+    pub keyboards: usize,
     /// O comando Noop voltou (anel de comandos e de eventos funcionando).
     pub noop: bool,
 }
@@ -762,6 +1182,32 @@ pub fn probe(devices: &[Device]) -> Summary {
                     d.speed,
                     d.storage
                 );
+                if d.storage.is_some() {
+                    match hc.attach_storage(&d) {
+                        Ok(disk) => {
+                            kprintln!(
+                                "[xhci] slot {}: pendrive \"{}\" \"{}\", {} setores ({} MiB)",
+                                d.slot,
+                                disk.vendor,
+                                disk.product,
+                                disk.sectors,
+                                disk.sectors / 2048
+                            );
+                            hc.disks.push(disk);
+                            s.disks += 1;
+                        }
+                        Err(e) => kprintln!("[xhci] slot {}: mass storage: {e}", d.slot),
+                    }
+                }
+                if d.keyboard.is_some() && hc.kbd.is_none() {
+                    match hc.attach_keyboard(&d) {
+                        Ok(()) => {
+                            kprintln!("[xhci] slot {}: teclado USB pronto", d.slot);
+                            s.keyboards += 1;
+                        }
+                        Err(e) => kprintln!("[xhci] slot {}: teclado: {e}", d.slot),
+                    }
+                }
                 hc.devices.push(d);
                 s.devices += 1;
             }
@@ -778,4 +1224,63 @@ pub fn devices() -> Vec<UsbDevice> {
         .as_ref()
         .map(|h| h.devices.clone())
         .unwrap_or_default()
+}
+
+pub fn disk_count() -> usize {
+    lock().as_ref().map_or(0, |h| h.disks.len())
+}
+
+pub fn disk_sectors(i: usize) -> Option<u64> {
+    lock().as_ref()?.disks.get(i).map(|d| d.sectors)
+}
+
+/// Fabricante e produto (INQUIRY) do pendrive `i`.
+pub fn disk_id(i: usize) -> Option<(String, String)> {
+    let g = lock();
+    let d = g.as_ref()?.disks.get(i)?;
+    Some((d.vendor.clone(), d.product.clone()))
+}
+
+/// Lê setores do pendrive `i` (só leitura: não existe caminho de escrita).
+pub fn read_sectors(i: usize, lba: u64, buf: &mut [u8]) -> Result<(), ()> {
+    let mut g = lock();
+    let hc = g.as_mut().ok_or(())?;
+    let d = hc.disks.get(i).ok_or(())?;
+    if !buf.len().is_multiple_of(512)
+        || lba + (buf.len() / 512) as u64 > d.sectors
+        || lba > u32::MAX as u64
+    {
+        return Err(());
+    }
+    hc.read(i, lba, buf).map_err(|e| {
+        kprintln!("[xhci] pendrive {i}: leitura em {lba}: {e}");
+    })
+}
+
+/// Relatórios novos do teclado USB (boot protocol, 8 bytes cada). Não espera:
+/// se outra tarefa estiver usando a controladora (lendo um disco), devolve
+/// vazio — os eventos do teclado são guardados por ela e saem na próxima vez.
+pub fn poll_keyboard() -> Vec<[u8; 8]> {
+    let Some(mut g) = XHCI.try_lock() else {
+        return Vec::new();
+    };
+    let Some(hc) = g.as_mut() else {
+        return Vec::new();
+    };
+    if hc.kbd.is_none() {
+        return Vec::new();
+    }
+    while let Some(e) = hc.poll_event() {
+        // Fora de um comando, só os eventos do teclado interessam.
+        hc.handle_async(&e);
+    }
+    hc.kbd
+        .as_mut()
+        .map(|k| k.queue.drain(..).collect())
+        .unwrap_or_default()
+}
+
+/// Relatórios que o teclado USB já mandou (`None` = não há teclado USB).
+pub fn keyboard_status() -> Option<u64> {
+    lock().as_ref()?.kbd.as_ref().map(|k| k.received)
 }

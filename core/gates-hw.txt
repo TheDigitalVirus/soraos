@@ -1,0 +1,14 @@
+# Gates do perfil hardware (C11a): `cargo xtask gates hw`.
+# O QEMU simula um PC comum: sem virtio, sysimg no ramdisk do pendrive de boot.
+# (Os gates do começo do boot — BOOT, MM, ACPI, APIC, SCHED... — também saem na
+# serial, mas a lista completa é verificada pelo perfil normal.)
+BOOT entry
+ACPI madt
+APIC init
+SCHED init
+HW boot
+HW sysimg
+HW data
+HW disks
+HW shell
+HW usb keyboard

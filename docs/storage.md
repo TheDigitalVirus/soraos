@@ -12,7 +12,8 @@
 - `sora:app/storage` (capability `storage`): `disks()` e `read(disco, lba, n)`,
   setores de 512 B, n ≤ 256, **somente leitura**. Core: `core/kernel/src/storage.rs`
   (syscalls 25–26), pela camada `drivers/block.rs` (discos virtio, depois os
-  SATA/AHCI desde a C10a, depois os NVMe desde a C10b; nomes `vdN`/`sdN`/`nvN`
+  SATA/AHCI desde a C10a, os NVMe desde a C10b e os pendrives USB desde a
+  C10c-2; nomes `vdN`/`sdN`/`nvN`/`ubN`
   quando não há marcador conhecido);
   Linux: `sorad --disk IMG` (pode repetir).
 - Partições: crate `core/parts` (`sora-parts`, `no_std`): MBR, GPT com CRC32 do
@@ -64,7 +65,11 @@
 
 ## sysimg v1
 Gerada por `cargo xtask image` a partir de `core/rootfs/` → `target/soraos/sysimg.img`.
-Montada pelo kernel do primeiro disco virtio com a magic `SORAIMG1`.
+Montada pelo kernel do primeiro disco virtio com a magic `SORAIMG1`; sem esse
+disco (PC de verdade, C11a), do **ramdisk** que o bootloader carrega do pendrive
+de boot (as imagens UEFI/BIOS levam a sysimg como ramdisk). O gate `FS sysimg
+ramdisk` confere que o ramdisk é idêntico ao disco. Sem disco `SORADATA`, o
+`/data` é um FAT32 de 40 MiB na memória (`vfs::mount_ram_data`).
 
 ```
 setor 0 (512 B)
@@ -109,7 +114,7 @@ Caminho fora das montagens → `NoMount`. API de arquivo inteiro: `read`, `write
 | `scratch.img` (1 MiB, recriado a cada boot) | `virtio-blk-pci` | gate `BLK rw` |
 | `data.img` (64 MiB FAT32 `SORADATA`, **persistente**) | `virtio-blk-pci` | `/data` |
 | `conf.img` (4 MiB GPT, `SORACONF`) | **NVMe** (`nvme,serial=SORANVME`), `snapshot=on` | gates A3a, `NVME *` (C10b) |
-| `usb.img` (16 MiB, `SORAUSB0`; setor *n* começa com *n* e é preenchido com `n as u8`) | **USB** (`qemu-xhci` + `usb-storage`), `snapshot=on` | gates `XHCI init`, `USB enum` (C10c-1); leitura na C10c-2 |
+| `usb.img` (16 MiB, `SORAUSB0`; setor *n* começa com *n* e é preenchido com `n as u8`) | **USB** (`qemu-xhci` + `usb-storage`), `snapshot=on` | gates `XHCI init`, `USB enum` (C10c-1), `USB storage`, `USB read` (C10c-2); nome `usb` no `storage` |
 | `resc.img` (64 MiB: FAT32, ext4, NTFS) | **SATA** (`ahci` + `ide-hd`), `snapshot=on` (o `ide-hd` não aceita readonly) | resgate (A3b–d), gates `AHCI *` (C10a) |
 
 `cargo xtask reset-data` recria o disco de dados. `/data/boot.cnt` conta os boots.

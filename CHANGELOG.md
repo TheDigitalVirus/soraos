@@ -2,6 +2,41 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-04 — C11b (teclado USB)
+- `xhci.rs`: teclado HID no boot protocol (interface 3/1/1): endpoint de
+  interrupção, `SET_PROTOCOL(boot)`, `SET_IDLE(0)`, 8 TRBs sempre na fila;
+  eventos do teclado separados dos de comandos/discos (`handle_async`);
+  `poll_keyboard` sem esperar o lock. `Configure Endpoint` virou
+  `configure_endpoints` (pendrive e teclado).
+- `inputd`: relatórios → teclas (`keys::hid_boot_diff`, com teste no host) e
+  repetição da tecla segurada (500 ms, depois a cada 50 ms).
+- QEMU: `usb-kbd` nos dois perfis; nos gates do perfil hw, o xtask aperta "s"
+  pelo monitor do QEMU (`sendkey`) ao ver `KEYWAIT usb`.
+- Gates `USB keyboard` (93) e `HW usb keyboard` (10 no perfil hw).
+
+## 2026-12-04 — C11a (boot num PC de verdade)
+- As imagens UEFI/BIOS levam a sysimg como **ramdisk**; o kernel monta o `/sys`
+  dele quando não há disco virtio (`fs/sysimg.rs`, `Source::Ram`). Gate `FS
+  sysimg ramdisk` confere que o ramdisk é idêntico ao disco.
+- Modo hardware (`hw.rs`): sem `fw_cfg` do QEMU, o kernel não roda gates —
+  inicializa PCI/AHCI/NVMe/xHCI (e virtio se houver), `/sys` do ramdisk,
+  `/data` no disco `SORADATA` ou num FAT32 de 40 MiB na memória, teclado e
+  shell.
+- Serial opcional: sem COM1 o kernel não entra em pânico (antes, `expect`).
+- xtask: perfil `hw` do QEMU (sem nenhum virtio): `cargo xtask hw` (janela) e
+  `cargo xtask gates hw` (`core/gates-hw.txt`), incluído no `cargo xtask test`.
+- `docs/hardware.md`: como gravar o pendrive e as limitações (teclado USB
+  ainda não).
+- C10c-2 verificada (91/91).
+
+## 2026-12-04 — C10c-2 (USB mass storage, somente leitura)
+- `xhci.rs`: `Configure Endpoint` dos endpoints bulk, `SET_CONFIGURATION`, e
+  SCSI bulk-only (CBW/CSW): `INQUIRY`, `READ CAPACITY(10)`, `READ(10)` de até
+  128 setores por um buffer de 64 KiB alinhado. Sem escrita.
+- Camada de blocos e `storage` incluem os pendrives (`usb` para o de teste,
+  `ubN` sem marcador) — os apps (`disks`, `rescue`) já os enxergam.
+- Gates `USB storage`, `USB read` (91 no total). C10c-1 verificada (89/89).
+
 ## 2026-12-04 — C10c-1 (USB: xHCI e enumeração)
 - Driver `drivers/xhci.rs`: posse tomada do firmware, reset, DCBAA/scratchpad,
   anel de comandos e de eventos (polling), reset de porta, `Enable Slot`,

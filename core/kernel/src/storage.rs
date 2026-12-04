@@ -1,10 +1,11 @@
 //! `sora:app/storage` (A3a) no Core: leitura **somente** dos discos virtio e
-//! SATA (C10a) e NVMe (C10b), pela camada `drivers::block`.
+//! SATA (C10a), NVMe (C10b) e USB (C10c-2), pela camada `drivers::block`.
 //!
 //! Nomes pelos marcadores conhecidos no setor 0: `sys` (sysimg), `scratch`
 //! (`SORASCRT`), `data` (FAT32 `SORADATA`), `conf` (disco de conformance,
-//! `SORACONF`), `resc` (disco de resgate de teste, `SORARESC`); os demais são
-//! `vdN` (virtio), `sdN` (SATA) ou `nvN` (NVMe).
+//! `SORACONF`), `resc` (disco de resgate de teste, `SORARESC`), `usb` (pendrive
+//! de teste, `SORAUSB0`); os demais são
+//! `vdN` (virtio), `sdN` (SATA), `nvN` (NVMe) ou `ubN` (USB).
 
 use alloc::format;
 use alloc::string::String;
@@ -33,6 +34,9 @@ fn name(i: usize) -> String {
         if &s0[..8] == sora_fat32::testimg::MAGIC {
             return "resc".into();
         }
+        if &s0[..8] == b"SORAUSB0" {
+            return "usb".into();
+        }
         // FAT32: rótulo do volume no offset 71.
         if &s0[71..79] == b"SORADATA" {
             return "data".into();
@@ -41,6 +45,7 @@ fn name(i: usize) -> String {
     match block::locate(i) {
         Some(Bus::Sata(n)) => format!("sd{n}"),
         Some(Bus::Nvme(n)) => format!("nv{n}"),
+        Some(Bus::Usb(n)) => format!("ub{n}"),
         _ => format!("vd{i}"),
     }
 }

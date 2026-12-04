@@ -53,6 +53,8 @@ cargo xtask run-app disks --disk X.img    # discos/partições de uma imagem (so
 cargo xtask run-app rescue --disk target\soraos\resc.img -- ls resc 2   # arquivos de partição FAT32/ext4/NTFS (ls/cat/cp)
 cargo xtask gates all                     # Core: boot UEFI+BIOS no QEMU + gates
 cargo xtask qemu uefi                     # Core com janela; depois dos gates abre o shell (sair = desliga)
+cargo xtask hw                            # Core como num PC comum (sem virtio, /sys do ramdisk) — ver docs/hardware.md
+cargo xtask gates hw                      # o mesmo, verificado por core/gates-hw.txt
 cargo xtask test                          # tudo
 ```
 Toolchain: nightly (via `rust-toolchain.toml`), alvos `x86_64-unknown-none` e

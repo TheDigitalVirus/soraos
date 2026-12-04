@@ -193,7 +193,10 @@ interrompida pode estar com o lock do heap/`MAPPER`/`FRAMES`).
 
 ## Próximas fases
 - **C6 ✅:** syscalls 9–13 (gráficos, entrada, `last_error`), compositor `gui.rs`, `input.rs` + tarefa `inputd`. Detalhes em `gui.md`.
-- **C10c-1 (implementada):** `drivers/xhci.rs` (controladora USB, enumeração). Detalhes em `drivers.md`.
+- **C11b (implementada):** teclado USB (`xhci.rs` + `inputd`). Detalhes em `drivers.md` e `hardware.md`.
+- **C11a:** `hw.rs` (modo hardware: sem gates, `/sys` do ramdisk, `/data` na memória, shell), `qemu::boot()` decide o modo (sem `fw_cfg` = PC de verdade), serial opcional (sem COM1 não trava). Detalhes em `hardware.md`.
+- **C10c-2 ✅:** mass storage USB no `xhci.rs` e na camada de blocos.
+- **C10c-1 ✅:** `drivers/xhci.rs` (controladora USB, enumeração). Detalhes em `drivers.md`.
 - **C10b ✅:** `drivers/nvme.rs` (NVMe somente leitura) e `drivers/dma.rs` (DMA sem bounce, `wait_for`). Detalhes em `drivers.md`.
 - **C10a ✅:** `drivers/ahci.rs` (SATA somente leitura) e `drivers/block.rs` (numeração única de discos usada pelo `storage`). Detalhes em `drivers.md`.
 - **C6b ✅:** syscall 27 `input_wait` (mesmo registro de 20 bytes; dorme um tique por volta até o prazo); `inputd` lê o `virtio-tablet`; cursor, foco, arrasto e `×` no compositor. Detalhes em `gui.md`.

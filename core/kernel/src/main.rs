@@ -15,6 +15,7 @@ mod drivers;
 mod fs;
 mod gate;
 mod gui;
+mod hw;
 mod input;
 mod mm;
 mod net;
@@ -106,6 +107,14 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     }
     selftest::heap();
 
+    // --- Ramdisk do bootloader (a sysimg dentro do pendrive de boot, C11a) -----
+    if let Some(addr) = boot_info.ramdisk_addr.into_option() {
+        // SAFETY: o bootloader mapeou o ramdisk e o marcou como reservado no
+        // mapa de memória; ninguém o escreve nem o libera.
+        unsafe { fs::sysimg::set_ramdisk(addr, boot_info.ramdisk_len) };
+        kprintln!("ramdisk: {} KiB", boot_info.ramdisk_len / 1024);
+    }
+
     // --- ACPI + APIC -------------------------------------------------------
     let madt = boot_info
         .rsdp_addr
@@ -166,6 +175,13 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     let (tsc_hz, rtc) = time::init();
     let rng_source = rng::init(rtc.unwrap_or(0));
 
+    // --- PC de verdade (ou o perfil "hardware" do xtask): sem gates (C11a) ----
+    match qemu::boot() {
+        qemu::Boot::Gates => {}
+        qemu::Boot::Hardware => hw::run(false),
+        qemu::Boot::HardwareCheck => hw::run(true),
+    }
+
     // --- Dispositivos e armazenamento -------------------------------------
     selftest::c3();
     selftest::c3b();
@@ -216,7 +232,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // --- Mouse: cursor, clique, foco, arrasto, fechar (C6b) --------------------------
     selftest::c6b();
 
-    kprintln!("SORAOS Core pronto (fase C6b).");
+    kprintln!("SORAOS Core pronto (fase C11a).");
     if qemu::interactive() {
         shell_session();
     }

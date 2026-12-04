@@ -10,6 +10,10 @@
 //! - Ponteiro (C6b): `virtio-tablet` (posição absoluta `EV_ABS`, botões
 //!   `BTN_LEFT/RIGHT/MIDDLE`), escalado para a tela e entregue pelo compositor
 //!   (`gui::pointer_move`/`pointer_button`) à janela sob o cursor.
+//! - Teclado USB (C11b): relatórios do boot protocol (`xhci::poll_keyboard`)
+//!   viram teclas apertadas/soltas (`keys::hid_boot_diff`); como teclados USB
+//!   não repetem sozinhos, o `inputd` repete a última tecla segurada (500 ms,
+//!   depois a cada 50 ms).
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -18,8 +22,12 @@ use sora_host_common::keys;
 
 use sora_host_common::keys::Key;
 
-use crate::drivers::{ps2, virtio};
+use crate::drivers::{ps2, virtio, xhci};
 use crate::{gui, process, sched};
+
+/// Repetição do teclado USB: espera antes de repetir e intervalo (tiques de 10 ms).
+const REPEAT_DELAY_TICKS: u64 = 50;
+const REPEAT_RATE_TICKS: u64 = 5;
 
 const EV_SYN: u16 = 0;
 const EV_KEY: u16 = 1;
@@ -251,6 +259,10 @@ fn inputd() {
     let screen = crate::drivers::fb::with_canvas(|c| (c.width(), c.height())).unwrap_or((1, 1));
     let (mut px, mut py) = (screen.0 / 2, screen.1 / 2);
     let mut moved = false;
+    // Teclado USB: último relatório e a tecla que está sendo segurada
+    // (código HID, tique em que repete de novo).
+    let mut usb_prev = [0u8; 8];
+    let mut held: Option<(u32, u64)> = None;
     loop {
         while let Some(byte) = ps2::read_scancode() {
             if let Some((kind, hid)) = set1.feed(byte) {
@@ -292,6 +304,32 @@ fn inputd() {
                 };
                 route_key(kind, hid);
             }
+        }
+        // Teclado USB.
+        let now = crate::arch::apic::ticks();
+        for r in xhci::poll_keyboard() {
+            for (down, hid) in keys::hid_boot_diff(&usb_prev, &r) {
+                let kind = if down {
+                    EventKind::KeyDown
+                } else {
+                    EventKind::KeyUp
+                };
+                route_key(kind, hid);
+                if down && !(0xE0..=0xE7).contains(&hid) {
+                    held = Some((hid, now + REPEAT_DELAY_TICKS));
+                } else if !down && held.is_some_and(|(h, _)| h == hid) {
+                    held = None;
+                }
+            }
+            if !r[2..].contains(&1) {
+                usb_prev = r;
+            }
+        }
+        if let Some((hid, at)) = held
+            && now >= at
+        {
+            route_key(EventKind::KeyDown, hid);
+            held = Some((hid, now + REPEAT_RATE_TICKS));
         }
         // Um redesenho por volta, no máximo: junta os movimentos do tick.
         if core::mem::take(&mut moved) {

@@ -7,6 +7,9 @@
 //!
 //! O FAT32 só é montado se o rótulo for `SORADATA`: o kernel nunca escreve em
 //! discos que não foram preparados para o SORAOS (ver `docs/storage.md`).
+//!
+//! Sem disco de dados (um PC de verdade, C11a), `/data` é um FAT32 formatado
+//! na memória (`mount_ram_data`): funciona igual, mas some ao desligar.
 
 use alloc::collections::BTreeSet;
 use alloc::string::{String, ToString};
@@ -20,25 +23,52 @@ use crate::drivers::virtio;
 
 pub const DATA_LABEL: &str = "SORADATA";
 
-/// Disco virtio como `BlockDevice` do FAT32.
-pub struct VirtioDisk {
-    index: usize,
-    sectors: u64,
+/// Onde fica o volume de dados: um disco virtio ou a memória.
+pub enum DataDisk {
+    Virtio { index: usize, sectors: u64 },
+    Ram(Vec<u8>),
 }
 
-impl BlockDevice for VirtioDisk {
+impl BlockDevice for DataDisk {
     fn read(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), IoError> {
-        virtio::read_sectors(self.index, lba, buf).map_err(|_| IoError)
+        match self {
+            DataDisk::Virtio { index, .. } => {
+                virtio::read_sectors(*index, lba, buf).map_err(|_| IoError)
+            }
+            DataDisk::Ram(m) => {
+                let at = lba as usize * 512;
+                buf.copy_from_slice(m.get(at..at + buf.len()).ok_or(IoError)?);
+                Ok(())
+            }
+        }
     }
     fn write(&mut self, lba: u64, buf: &[u8]) -> Result<(), IoError> {
-        virtio::write_sectors(self.index, lba, buf).map_err(|_| IoError)
+        match self {
+            DataDisk::Virtio { index, .. } => {
+                virtio::write_sectors(*index, lba, buf).map_err(|_| IoError)
+            }
+            DataDisk::Ram(m) => {
+                let at = lba as usize * 512;
+                m.get_mut(at..at + buf.len())
+                    .ok_or(IoError)?
+                    .copy_from_slice(buf);
+                Ok(())
+            }
+        }
     }
     fn sectors(&self) -> u64 {
-        self.sectors
+        match self {
+            DataDisk::Virtio { sectors, .. } => *sectors,
+            DataDisk::Ram(m) => (m.len() / 512) as u64,
+        }
     }
 }
 
-static DATA: Mutex<Option<Fat32<VirtioDisk>>> = Mutex::new(None);
+static DATA: Mutex<Option<Fat32<DataDisk>>> = Mutex::new(None);
+static RAM_DATA: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Tamanho do `/data` na memória (o FAT32 pede ~33 MiB no mínimo).
+pub const RAM_DATA_BYTES: usize = 40 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -106,7 +136,7 @@ pub fn mount_data() -> Result<(), Error> {
         let Some(sectors) = virtio::disk_sectors(index) else {
             continue;
         };
-        if let Ok(fs) = Fat32::mount(VirtioDisk { index, sectors })
+        if let Ok(fs) = Fat32::mount(DataDisk::Virtio { index, sectors })
             && fs.label() == DATA_LABEL
         {
             *DATA.lock() = Some(fs);
@@ -116,11 +146,26 @@ pub fn mount_data() -> Result<(), Error> {
     Err(Error::NotMounted)
 }
 
+/// Formata um FAT32 `SORADATA` na memória e o monta em `/data` (sem disco de
+/// dados). O conteúdo some ao desligar.
+pub fn mount_ram_data() -> Result<(), Error> {
+    let mut disk = DataDisk::Ram(alloc::vec![0u8; RAM_DATA_BYTES]);
+    sora_fat32::format(&mut disk, DATA_LABEL, 0x5241_4D30)?;
+    *DATA.lock() = Some(Fat32::mount(disk)?);
+    RAM_DATA.store(true, core::sync::atomic::Ordering::Relaxed);
+    Ok(())
+}
+
+/// `/data` está na memória (não persiste)?
+pub fn data_in_ram() -> bool {
+    RAM_DATA.load(core::sync::atomic::Ordering::Relaxed)
+}
+
 /// Executa `f` com o volume de dados. Se outra tarefa estiver com ele (por
 /// exemplo, outro processo no meio de uma syscall de arquivo, que dorme
 /// esperando o disco), **cede a vez** em vez de girar: com interrupções
 /// desligadas, girar travaria a CPU inteira.
-fn with_data<T>(f: impl FnOnce(&mut Fat32<VirtioDisk>) -> Result<T, Error>) -> Result<T, Error> {
+fn with_data<T>(f: impl FnOnce(&mut Fat32<DataDisk>) -> Result<T, Error>) -> Result<T, Error> {
     let mut guard = loop {
         match DATA.try_lock() {
             Some(g) => break g,

@@ -14,9 +14,10 @@ static PORT: Mutex<Option<Uart16550Tty<PioBackend>>> = Mutex::new(None);
 
 pub fn init() {
     // SAFETY: 0x3F8 é a porta padrão de COM1; chamado uma vez no boot.
-    let port = unsafe { Uart16550Tty::new_port(0x3F8, Config::default()) }
-        .expect("configuração válida para COM1");
-    *PORT.lock() = Some(port);
+    // Muitos PCs (quase todo notebook) não têm COM1: aí a serial fica
+    // desligada e a saída vai só para o framebuffer (C11a).
+    let port = unsafe { Uart16550Tty::new_port(0x3F8, Config::default()) };
+    *PORT.lock() = port.ok();
 }
 
 #[doc(hidden)]

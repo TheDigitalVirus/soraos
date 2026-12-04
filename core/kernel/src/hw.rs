@@ -1,0 +1,187 @@
+//! Boot num PC de verdade (C11a).
+//!
+//! Sem `fw_cfg` do QEMU, o kernel não roda os gates: inicializa só o que um PC
+//! tem (PCI, SATA, NVMe, USB; virtio se houver), monta o `/sys` a partir do
+//! **ramdisk** do pendrive de boot, monta o `/data` (disco `SORADATA` se
+//! existir; senão na memória), liga o teclado e abre o shell.
+//!
+//! O mesmo caminho roda no QEMU com o perfil "hardware" (`cargo xtask hw`:
+//! interativo; `cargo xtask gates hw`: verificado pelos gates de
+//! `core/gates-hw.txt`).
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use crate::drivers::{ahci, nvme, pci, virtio, xhci};
+use crate::fs::{home, sysimg, vfs};
+use crate::{apps, gate, input, kprintln, storage};
+
+/// Inicializa tudo e abre o shell. `check`: roda uma sessão roteirizada,
+/// emite os gates `HW *` e desliga (QEMU).
+pub fn run(check: bool) -> ! {
+    kprintln!(
+        "SORAOS: modo hardware{}",
+        if check { " (verificação)" } else { "" }
+    );
+    gate::pass("HW boot");
+
+    // Dispositivos.
+    let devices = pci::init();
+    for d in &devices {
+        kprintln!(
+            "  pci {} {:04x}:{:04x} {}",
+            d.df,
+            d.info.vendor_id,
+            d.info.device_id,
+            pci::class_name(d.info.class, d.info.subclass)
+        );
+    }
+    let v = virtio::probe(&devices);
+    let a = ahci::probe(&devices);
+    let n = nvme::probe(&devices);
+    let u = xhci::probe(&devices);
+    kprintln!(
+        "discos: {} virtio, {} SATA, {} NVMe, {} USB",
+        v.blk,
+        a.disks,
+        n.namespaces,
+        u.disks
+    );
+
+    // /sys: a sysimg (do ramdisk, num PC).
+    match sysimg::mount() {
+        Ok((files, ram)) => {
+            kprintln!(
+                "/sys: {files} arquivos ({})",
+                if ram {
+                    "ramdisk do pendrive"
+                } else {
+                    "disco virtio"
+                }
+            );
+            if ram || !check {
+                gate::pass("HW sysimg");
+            } else {
+                gate::fail("HW sysimg", "a sysimg não veio do ramdisk");
+            }
+        }
+        Err(e) => {
+            kprintln!("/sys: {e:?}");
+            gate::fail("HW sysimg", "sem sysimg (nem disco, nem ramdisk)");
+            halt("sem /sys: o pendrive foi gravado com a imagem certa?");
+        }
+    }
+
+    // /data: disco SORADATA, ou na memória.
+    let data = vfs::mount_data().or_else(|_| vfs::mount_ram_data());
+    match data {
+        Ok(()) if vfs::data_in_ram() => {
+            kprintln!("/data: na memória (o que for salvo some ao desligar)");
+            gate::pass("HW data");
+        }
+        Ok(()) => {
+            kprintln!("/data: disco SORADATA");
+            if check {
+                gate::fail("HW data", "esperado /data na memória no perfil hardware");
+            } else {
+                gate::pass("HW data");
+            }
+        }
+        Err(e) => {
+            kprintln!("/data: {e:?}");
+            gate::fail("HW data", "não montou nem o /data na memória");
+        }
+    }
+    if let Err(e) = home::ensure() {
+        kprintln!("/data/home: {e:?}");
+    }
+
+    // Discos que os apps enxergam.
+    let disks = storage::disks();
+    for d in &disks {
+        kprintln!("  disco {}: {} ({} MiB)", d.id, d.name, d.sectors / 2048);
+    }
+    if !check
+        || ["resc", "conf", "usb"]
+            .iter()
+            .all(|n| disks.iter().any(|d| d.name == *n))
+    {
+        gate::pass("HW disks");
+    } else {
+        gate::fail(
+            "HW disks",
+            "esperados os discos SATA, NVMe e USB do perfil hardware",
+        );
+    }
+
+    // Teclado USB (C11b). Na verificação, o xtask aperta "s" pelo monitor do
+    // QEMU quando vê `KEYWAIT usb`; o relatório tem de chegar aqui.
+    match xhci::keyboard_status() {
+        Some(_) if check => {
+            kprintln!("KEYWAIT usb");
+            let deadline = crate::arch::apic::ticks() + 1000;
+            let mut got = false;
+            while !got && crate::arch::apic::ticks() < deadline {
+                got = xhci::poll_keyboard().iter().any(|r| r[2..].contains(&0x16));
+                crate::sched::sleep_ticks(1);
+            }
+            if got {
+                gate::pass("HW usb keyboard");
+            } else {
+                gate::fail("HW usb keyboard", "a tecla do teclado USB não chegou");
+            }
+        }
+        Some(_) => kprintln!("teclado USB: pronto"),
+        None if check => gate::fail("HW usb keyboard", "sem teclado USB"),
+        None => kprintln!("teclado USB: nenhum (teclado PS/2, se houver)"),
+    }
+
+    if let Err(e) = input::init() {
+        kprintln!("teclado: {e}");
+    }
+
+    if check {
+        let script = ["put hw.txt ok", "cat hw.txt", "disks", "sair"];
+        let out = shell(Some(script.iter().map(|s| String::from(*s)).collect()));
+        let good = out
+            .as_deref()
+            .is_some_and(|o| o.contains("sora> ok\n") && o.contains("resc") && o.contains("usb"));
+        if good {
+            gate::pass("HW shell");
+        } else {
+            kprintln!("hw shell: {out:?}");
+            gate::fail("HW shell", "o shell não rodou a sessão no modo hardware");
+        }
+        gate::done();
+    }
+
+    kprintln!("SORAOS pronto. Digite `ajuda` no shell.");
+    loop {
+        shell(None);
+        kprintln!("[shell] terminou; abrindo de novo (desligue pelo botão do PC)");
+    }
+}
+
+/// Roda o shell (no teclado, ou com um roteiro). Devolve a saída do terminal.
+fn shell(script: Option<Vec<String>>) -> Option<String> {
+    let started = apps::load("/sys/apps/shell").and_then(|(m, w)| {
+        let opts = apps::Opts {
+            term_input: script,
+            ..apps::Opts::default()
+        };
+        apps::spawn_opts(m, w, u64::MAX / 4, opts)
+    });
+    match started {
+        Ok(job) => apps::wait(job, 1 << 40).map(|f| f.term_output),
+        Err(e) => {
+            kprintln!("[shell] não abriu: {e}");
+            crate::sched::sleep_ticks(500);
+            None
+        }
+    }
+}
+
+fn halt(why: &str) -> ! {
+    kprintln!("SORAOS parado: {why}");
+    gate::done();
+}

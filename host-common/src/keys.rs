@@ -213,8 +213,46 @@ pub fn to_char(hid: u32, shift: bool) -> Option<char> {
     }
 }
 
+/// Diferença entre dois relatórios de teclado USB no *boot protocol* (8 bytes:
+/// modificadores, reservado, até 6 teclas). Devolve `(apertou, código HID)`
+/// na ordem: soltas primeiro, depois apertadas. Relatório de "rollover"
+/// (teclas = 1) é ignorado (devolve vazio). Modificadores viram 0xE0..=0xE7.
+pub fn hid_boot_diff(prev: &[u8; 8], cur: &[u8; 8]) -> Vec<(bool, u32)> {
+    if cur[2..].contains(&1) {
+        return Vec::new();
+    }
+    let keys = |r: &[u8; 8]| -> Vec<u32> {
+        let mut v: Vec<u32> = (0..8).filter(|b| r[0] & (1 << b) != 0).map(|b| 0xE0 + b).collect();
+        v.extend(r[2..].iter().filter(|&&k| k >= 4).map(|&k| k as u32));
+        v
+    };
+    let (old, new) = (keys(prev), keys(cur));
+    let mut out: Vec<(bool, u32)> = old.iter().filter(|k| !new.contains(k)).map(|&k| (false, k)).collect();
+    out.extend(new.iter().filter(|k| !old.contains(k)).map(|&k| (true, k)));
+    out
+}
+
 #[cfg(test)]
 mod tests {
+    use super::hid_boot_diff;
+    use alloc::vec;
+
+    #[test]
+    fn hid_boot_reports() {
+        let none = [0u8; 8];
+        // Shift esquerdo + "a".
+        let a = [0x02, 0, 0x04, 0, 0, 0, 0, 0];
+        assert_eq!(hid_boot_diff(&none, &a), vec![(true, 0xE1), (true, 0x04)]);
+        // Solta o shift, aperta "b" mantendo "a".
+        let ab = [0x00, 0, 0x04, 0x05, 0, 0, 0, 0];
+        assert_eq!(hid_boot_diff(&a, &ab), vec![(false, 0xE1), (true, 0x05)]);
+        // Solta tudo.
+        assert_eq!(hid_boot_diff(&ab, &none), vec![(false, 0x04), (false, 0x05)]);
+        // Rollover (teclas demais): ignorado.
+        let roll = [0, 0, 1, 1, 1, 1, 1, 1];
+        assert!(hid_boot_diff(&ab, &roll).is_empty());
+    }
+
     use super::*;
 
     #[test]
