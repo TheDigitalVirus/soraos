@@ -2,6 +2,19 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-04 — A3b (resgate de arquivos FAT32)
+- `sora-fat32`: lê nomes longos (LFN) com soma de verificação; caminhos aceitam
+  nome 8.3 ou longo; `set_long_name`; `testimg::rescue_image` (40 MiB, MBR +
+  FAT32 com nomes longos e arquivo de 70 KB). Nome fora de 8.3 → "não existe".
+- App `apps/rescue` (`ls`, `cat`, `cp`): FAT32 lido dentro do app sobre um
+  dispositivo somente leitura; copia para a pasta pessoal; detecta ext/NTFS.
+- Kernel: disco `resc` nomeado; xtask grava `resc.img` (5º disco virtio, RO).
+- Gates `FAT32 lfn`, `RESCUE fat32` (73 no total). A3a verificada (71/71).
+- Correção (1ª rodada, 72/73): o boot de verificação passou de 60 s. `xtask gates`
+  agora falha só após 90 s **sem saída** na serial (teto de 600 s) e mostra o tempo
+  total; `rescue` lê 64 setores por vez (cache de leitura antecipada); o gate
+  imprime cada passo com o tempo.
+
 ## 2026-12-04 — A3a (leitura de discos e partições)
 - ABI: interface `storage` (capability `storage`, somente leitura): `disks`,
   `read(disco, lba, setores)`. ADR-014. `host-common::storage`.

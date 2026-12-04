@@ -1313,6 +1313,7 @@ name = "sora-appvm"
 version = "0.1.0"
 dependencies = [
  "sora-host-common",
+ "sora-parts",
  "wasmi",
  "wat",
  "wit-component 0.264.0",
@@ -1328,6 +1329,10 @@ name = "sora-host-common"
 version = "0.1.0"
 
 [[package]]
+name = "sora-parts"
+version = "0.1.0"
+
+[[package]]
 name = "sorad"
 version = "0.1.0"
 dependencies = [
@@ -1335,6 +1340,7 @@ dependencies = [
  "crossterm",
  "getrandom 0.2.17",
  "sora-host-common",
+ "sora-parts",
  "wasmtime",
  "wat",
  "wit-component 0.264.0",
@@ -2180,6 +2186,7 @@ dependencies = [
  "ovmf-prebuilt",
  "sha2 0.10.9",
  "sora-fat32",
+ "sora-parts",
  "wat",
  "wit-component 0.264.0",
  "wit-parser 0.264.0",

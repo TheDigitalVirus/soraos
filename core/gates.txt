@@ -102,3 +102,6 @@ EDIT script
 PARTS gpt
 CONF a3a
 DISKS app
+# A3b — resgate de arquivos (FAT32 com nomes longos)
+FAT32 lfn
+RESCUE fat32

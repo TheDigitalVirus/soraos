@@ -18,6 +18,19 @@
 - O xtask grava `target/soraos/conf.img` e o liga ao QEMU como 4º disco virtio
   (somente leitura). App `disks` lista discos e partições.
 
+## Resgate de arquivos (A3b)
+- App `rescue` (`ls`, `cat`, `cp`): monta a partição com `sora-fat32` **dentro do
+  app**, sobre um `BlockDevice` cuja escrita sempre falha, e copia para a pasta
+  pessoal (`sora:app/fs`). ext2/3/4 e NTFS são detectados e recusados com aviso.
+- `sora-fat32` lê nomes longos (LFN, com soma de verificação; órfãs ignoradas):
+  `DirEntry::long_name`, e caminhos aceitam nome 8.3 ou longo (sem diferença de
+  maiúsculas). Continua **gravando** só 8.3; `set_long_name` existe para gerar
+  imagens de teste. Um nome que não cabe em 8.3 agora dá "não existe" (pode ser
+  um nome longo), não "nome inválido".
+- Disco de teste `resc` (`sora_fat32::testimg::rescue_image`, 40 MiB): MBR +
+  FAT32 `SORARESC` com nomes longos e um arquivo de 70 KB; xtask grava
+  `target/soraos/resc.img` e liga ao QEMU (5º disco virtio, somente leitura).
+
 ## sysimg v1
 Gerada por `cargo xtask image` a partir de `core/rootfs/` → `target/soraos/sysimg.img`.
 Montada pelo kernel do primeiro disco virtio com a magic `SORAIMG1`.

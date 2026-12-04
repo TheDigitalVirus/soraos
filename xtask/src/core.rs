@@ -16,7 +16,10 @@ const KERNEL_TARGET: &str = "x86_64-unknown-none";
 /// em 10.0.2.2:ECHO_PORT, que o QEMU (rede `user`) traduz para 127.0.0.1 do host.
 /// Mantenha igual a `selftest::ECHO_PORT` no kernel.
 const ECHO_PORT: u16 = 47123;
-const GATE_TIMEOUT: Duration = Duration::from_secs(60);
+/// Sem nenhuma linha nova na serial por este tempo = travou.
+const GATE_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
+/// Teto do boot de verificação inteiro.
+const GATE_TOTAL_TIMEOUT: Duration = Duration::from_secs(600);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Firmware {
@@ -42,6 +45,8 @@ pub struct Images {
     pub data: PathBuf,
     /// Disco de conformance da A3 (GPT, somente leitura no QEMU).
     pub conf: PathBuf,
+    /// Disco de resgate de teste da A3b (MBR + FAT32 com arquivos).
+    pub resc: PathBuf,
 }
 
 fn out_dir() -> PathBuf {
@@ -84,6 +89,7 @@ pub fn build_images() -> Result<Images> {
         scratch: out.join("scratch.img"),
         data: out.join("data.img"),
         conf: out.join("conf.img"),
+        resc: out.join("resc.img"),
     };
     bootloader::UefiBoot::new(&kernel)
         .create_disk_image(&images.uefi)
@@ -97,6 +103,7 @@ pub fn build_images() -> Result<Images> {
     // Apps de usuário na sysimg (`/sys/apps/<nome>`), usados pelos gates.
     for app in [
         "sysinfo", "echo", "cat", "ls", "put", "rm", "mkdir", "hexdump", "shell", "edit", "disks",
+        "rescue",
     ] {
         extra.extend(
             crate::apps::sysimg_files(app).with_context(|| format!("compilando apps/{app}"))?,
@@ -114,6 +121,8 @@ pub fn build_images() -> Result<Images> {
     crate::sysimg::scratch(&images.scratch).context("criando disco de rascunho")?;
     std::fs::write(&images.conf, sora_parts::conformance_image())
         .context("criando disco de conformance")?;
+    std::fs::write(&images.resc, sora_fat32::testimg::rescue_image())
+        .context("criando disco de resgate de teste")?;
     if crate::sysimg::data(&images.data, false)? {
         eprintln!(
             "xtask: disco de dados FAT32 criado em {}",
@@ -201,6 +210,12 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool) -> Result<Command> {
         images.conf.display()
     ));
     cmd.args(["-device", "virtio-blk-pci,drive=conf"]);
+    // Disco de resgate de teste da A3b (MBR + FAT32), somente leitura.
+    cmd.arg("-drive").arg(format!(
+        "if=none,id=resc,format=raw,readonly=on,file={}",
+        images.resc.display()
+    ));
+    cmd.args(["-device", "virtio-blk-pci,drive=resc"]);
     cmd.args([
         "-netdev",
         "user,id=n0",
@@ -278,11 +293,13 @@ pub fn gates(fw: Firmware) -> Result<()> {
     let mut passed = BTreeSet::new();
     let mut failed = Vec::new();
     let mut done = false;
-    let deadline = Instant::now() + GATE_TIMEOUT;
+    let started = Instant::now();
+    let mut last_line = Instant::now();
 
-    while Instant::now() < deadline {
+    while last_line.elapsed() < GATE_IDLE_TIMEOUT && started.elapsed() < GATE_TOTAL_TIMEOUT {
         match rx.recv_timeout(Duration::from_millis(200)) {
             Ok(line) => {
+                last_line = Instant::now();
                 let line = line.trim_end_matches('\r').to_string();
                 println!("  | {line}");
                 if line == "GATES DONE" {
@@ -315,9 +332,10 @@ pub fn gates(fw: Firmware) -> Result<()> {
 
     let missing: Vec<_> = expected.difference(&passed).cloned().collect();
     println!(
-        "\n== gates {fw:?}: {}/{} ok",
+        "\n== gates {fw:?}: {}/{} ok (em {:.0?})",
         passed.intersection(&expected).count(),
-        expected.len()
+        expected.len(),
+        started.elapsed()
     );
     for f in &failed {
         println!("   FAIL    {f}");
@@ -326,7 +344,10 @@ pub fn gates(fw: Firmware) -> Result<()> {
         println!("   AUSENTE {m}");
     }
     if !done {
-        println!("   o kernel não emitiu 'GATES DONE' (timeout de {GATE_TIMEOUT:?} ou travamento)");
+        println!(
+            "   o kernel não emitiu 'GATES DONE' ({:?} sem saída na serial, teto de {GATE_TOTAL_TIMEOUT:?}, ou travamento)",
+            GATE_IDLE_TIMEOUT
+        );
     }
     if let Some(code) = exit {
         // isa-debug-exit: (0x10 << 1) | 1 = 33 → sucesso

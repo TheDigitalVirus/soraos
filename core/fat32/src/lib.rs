@@ -2,8 +2,9 @@
 //! remover e formatar.
 //!
 //! - `no_std` + `alloc`; testado no host com um disco em memória.
-//! - Setores de 512 bytes. Nomes **8.3** apenas (sem LFN): entradas LFN de
-//!   outros sistemas são ignoradas na leitura. Comparação sem diferença de
+//! - Setores de 512 bytes. Grava nomes **8.3**; **lê** nomes longos (LFN) de
+//!   outros sistemas (`DirEntry::long_name`) e aceita-os nos caminhos (A3b).
+//!   `set_long_name` grava um nome longo (usado para gerar imagens de teste). Comparação sem diferença de
 //!   maiúsculas/minúsculas; nomes são gravados em maiúsculas.
 //! - API de arquivo inteiro (`read_file`/`write_file`). Leitura parcial e
 //!   handles vêm quando a ABI (WASI filesystem) precisar.
@@ -20,6 +21,7 @@ extern crate std;
 mod dir;
 mod format;
 mod name;
+pub mod testimg;
 
 use alloc::string::String;
 use alloc::vec;
@@ -276,8 +278,15 @@ impl<D: BlockDevice> Fat32<D> {
                 }
                 dir = e.first_cluster_or(self.root);
             }
-            let name = name::to_83(comp)?;
-            found = Some(self.find_in(dir, &name)?.ok_or(Error::NotFound)?);
+            // Nome 8.3 ou nome longo (sem diferença de maiúsculas).
+            let short = name::to_83(comp).ok();
+            let entry = self.entries(dir)?.into_iter().find(|e| {
+                short.as_ref() == Some(&e.name)
+                    || e.long
+                        .as_deref()
+                        .is_some_and(|l| l.eq_ignore_ascii_case(comp))
+            });
+            found = Some(entry.ok_or(Error::NotFound)?);
         }
         Ok(found)
     }
@@ -322,6 +331,26 @@ impl<D: BlockDevice> Fat32<D> {
             .filter(|e| !e.is_dot())
             .map(|e| e.public())
             .collect())
+    }
+
+    /// Dá um nome longo (LFN) a uma entrada existente: a entrada 8.3 é marcada
+    /// como apagada e regravada no fim do diretório, precedida das entradas
+    /// LFN. Usado para gerar imagens de teste (o SORAOS não cria nomes longos).
+    pub fn set_long_name(&mut self, path: &str, long: &str) -> Result<()> {
+        if long.is_empty() || long.encode_utf16().count() > 255 {
+            return Err(Error::InvalidName);
+        }
+        let (parent, _) = Self::split_parent(path)?;
+        let dir = self.dir_cluster(parent)?;
+        let e = self.lookup(path)?.ok_or(Error::NotFound)?;
+        let mut entries = dir::lfn_entries(long, &e.name);
+        let mut short = e.clone();
+        short.long = None;
+        entries.push(short.encode());
+        let mut dead = e.encode();
+        dead[0] = 0xE5;
+        self.store_raw(&e, &dead)?;
+        self.append_entries(dir, &entries)
     }
 
     /// Lê um arquivo inteiro.

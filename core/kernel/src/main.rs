@@ -204,7 +204,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // --- Leitura de discos e partições (A3a) ---------------------------------------
     selftest::a3a();
 
-    kprintln!("SORAOS Core pronto (fase A3a).");
+    // --- Resgate: arquivos de partições FAT32 (A3b) ---------------------------------
+    selftest::a3b();
+
+    kprintln!("SORAOS Core pronto (fase A3b).");
     if qemu::interactive() {
         shell_session();
     }

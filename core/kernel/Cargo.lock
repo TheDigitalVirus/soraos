@@ -282,6 +282,10 @@ name = "sora-host-common"
 version = "0.1.0"
 
 [[package]]
+name = "sora-parts"
+version = "0.1.0"
+
+[[package]]
 name = "soraos-kernel"
 version = "0.1.0"
 dependencies = [
@@ -293,6 +297,7 @@ dependencies = [
  "sora-appvm",
  "sora-fat32",
  "sora-host-common",
+ "sora-parts",
  "spin",
  "uart_16550",
  "virtio-drivers",

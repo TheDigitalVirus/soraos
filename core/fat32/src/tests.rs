@@ -131,7 +131,8 @@ fn invalid_names() {
         assert!(fs.write_file(bad, b"x").is_err(), "{bad}");
     }
     assert_eq!(fs.read_file("/nada"), Err(Error::NotFound));
-    assert_eq!(fs.read_file("/naoexiste"), Err(Error::InvalidName)); // 9 letras
+    // Nome que não cabe em 8.3 pode ser um nome longo: procurado, não encontrado.
+    assert_eq!(fs.read_file("/naoexiste"), Err(Error::NotFound));
 }
 
 #[test]
@@ -152,4 +153,56 @@ fn full_disk_reports_no_space_and_rolls_back() {
     assert_eq!(fs.write_file("/huge", &too_big), Err(Error::NoSpace));
     assert_eq!(fs.free_clusters().unwrap() as usize, free);
     assert!(!fs.exists("/huge").unwrap());
+}
+
+#[test]
+fn rescue_image_has_known_files() {
+    let img = crate::testimg::rescue_image();
+    assert_eq!(&img[..8], crate::testimg::MAGIC);
+    let part = img[crate::testimg::PART_START as usize * SECTOR..].to_vec();
+    let mut fs = Fat32::mount(MemDisk(part)).unwrap();
+    assert_eq!(fs.label(), "SORARESC");
+    assert_eq!(fs.read_file("/docs/nota.txt").unwrap(), b"ola do disco\n");
+    assert_eq!(
+        fs.read_file("/docs/grande.bin").unwrap(),
+        crate::testimg::big_file()
+    );
+    let names: Vec<_> = fs.list("/").unwrap().into_iter().map(|e| e.name).collect();
+    assert!(names.contains(&"leiame.txt".into()) && names.contains(&"vazio".into()));
+    // Nomes longos: listados e aceitos nos caminhos (sem diferença de maiúsculas).
+    let root = fs.list("/").unwrap();
+    let leia = root.iter().find(|e| e.name == "leiame.txt").unwrap();
+    assert_eq!(leia.long_name.as_deref(), Some("Leia-me primeiro.txt"));
+    assert_eq!(
+        fs.read_file("/documentos importantes/nota.txt").unwrap(),
+        b"ola do disco\n"
+    );
+    assert_eq!(
+        fs.read_file("/Leia-me primeiro.txt").unwrap(),
+        b"disco de teste do SORAOS\n"
+    );
+    assert_eq!(root.iter().filter(|e| e.name == "docs").count(), 1);
+}
+
+#[test]
+fn lfn_entries_roundtrip_and_orphans_ignored() {
+    let mut fs = fresh();
+    fs.write_file("/a.txt", b"x").unwrap();
+    fs.set_long_name("/a.txt", "um nome bem comprido para tres partes.txt")
+        .unwrap();
+    let e = fs.list("/").unwrap();
+    assert_eq!(e.len(), 1);
+    assert_eq!(
+        e[0].long_name.as_deref(),
+        Some("um nome bem comprido para tres partes.txt")
+    );
+    // Removendo pelo nome 8.3, as entradas LFN órfãs não viram nome de outra entrada.
+    fs.remove("/a.txt").unwrap();
+    fs.write_file("/b.txt", b"y").unwrap();
+    let e = fs.list("/").unwrap();
+    assert_eq!(e.len(), 1);
+    assert_eq!(
+        (e[0].name.as_str(), e[0].long_name.as_deref()),
+        ("b.txt", None)
+    );
 }

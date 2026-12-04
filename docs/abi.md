@@ -109,8 +109,8 @@ sora_sdk::export_app!(Hello);
 | A2a | `term` + `fs` (ADR-011), utilitários ✅ |
 | A2b | `proc` (um app inicia outro, ADR-012) + shell ✅ |
 | A2c | `read-key` + ANSI (ADR-013) + editor ✅ |
-| A3a | `storage` somente leitura (ADR-014) + `sora-parts` + app `disks` — implementada |
-| A3b | FAT32/ext4/NTFS somente leitura em apps |
+| A3a | `storage` somente leitura (ADR-014) + `sora-parts` + app `disks` ✅ |
+| A3b | app `rescue` (FAT32 com LFN) — sem mudança na ABI — implementada |
 | A2c | editor |
 | A2 | shell/editor portados do MOROS |
 | A3 | `sora:storage` (discos brutos, só com capability) + apps de resgate |

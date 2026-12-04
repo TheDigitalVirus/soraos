@@ -1576,3 +1576,129 @@ pub fn a3a() {
         gate::fail("DISKS app", "o app disks não listou o disco de conformance");
     }
 }
+
+// --- A3b ----------------------------------------------------------------------
+
+/// Partição como dispositivo de blocos somente leitura (para o gate `FAT32 lfn`).
+struct PartDev {
+    disk: u32,
+    start: u64,
+    sectors: u64,
+}
+
+impl sora_fat32::BlockDevice for PartDev {
+    fn read(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), sora_fat32::IoError> {
+        let n = (buf.len() / 512) as u32;
+        if lba + n as u64 > self.sectors {
+            return Err(sora_fat32::IoError);
+        }
+        let data = crate::storage::read(self.disk, self.start + lba, n)
+            .map_err(|_| sora_fat32::IoError)?;
+        buf.copy_from_slice(&data);
+        Ok(())
+    }
+    fn write(&mut self, _: u64, _: &[u8]) -> Result<(), sora_fat32::IoError> {
+        Err(sora_fat32::IoError)
+    }
+    fn sectors(&self) -> u64 {
+        self.sectors
+    }
+}
+
+pub fn a3b() {
+    use alloc::string::String;
+
+    use sora_appvm::Status;
+    use sora_fat32::testimg;
+    use sora_host_common::fs::Fs;
+
+    use crate::fs::home;
+    use crate::{apps, storage};
+
+    // 1. O kernel monta a partição FAT32 do disco `resc` (somente leitura) e lê
+    //    nomes longos.
+    let resc = storage::disks().into_iter().find(|d| d.name == "resc");
+    let fat_ok = resc.as_ref().is_some_and(|d| {
+        let dev = PartDev {
+            disk: d.id,
+            start: testimg::PART_START,
+            sectors: d.sectors - testimg::PART_START,
+        };
+        let Ok(mut fs) = sora_fat32::Fat32::mount(dev) else {
+            return false;
+        };
+        let root = fs.list("/").unwrap_or_default();
+        fs.label() == testimg::LABEL
+            && root
+                .iter()
+                .any(|e| e.long_name.as_deref() == Some("Leia-me primeiro.txt"))
+            && fs.read_file("/Documentos Importantes/nota.txt").as_deref()
+                == Ok(&b"ola do disco\n"[..])
+            && fs.read_file("/docs/grande.bin") == Ok(testimg::big_file())
+    });
+    if fat_ok {
+        gate::pass("FAT32 lfn");
+    } else {
+        gate::fail(
+            "FAT32 lfn",
+            "partição FAT32 do disco resc não foi lida como esperado",
+        );
+    }
+
+    // 2. O app `rescue` (sora-parts + sora-fat32 em WASM, só lendo o disco).
+    let rescue = |args: &[&str]| {
+        let (m, w) = apps::load("/sys/apps/rescue").ok()?;
+        let opts = apps::Opts {
+            args: args.iter().map(|s| String::from(*s)).collect(),
+            term_input: Some(Vec::new()),
+            ..apps::Opts::default()
+        };
+        let f = apps::wait(apps::spawn_opts(m, w, 2_000_000_000, opts).ok()?, 9000)?;
+        Some((f.result.ok()?.status, f.term_output))
+    };
+    let mut home_fs = home::HomeFs;
+    let _ = home_fs.remove("grande.bin");
+    let mut ok = true;
+    let mut step = |name: &str, run: &mut dyn FnMut() -> bool| {
+        let t0 = crate::arch::apic::ticks();
+        let passed = run();
+        let ms = (crate::arch::apic::ticks() - t0) * (1000 / crate::arch::apic::HZ);
+        kprintln!(
+            "rescue: {name} → {} ({ms} ms)",
+            if passed { "ok" } else { "FALHOU" }
+        );
+        ok &= passed;
+    };
+    step("ls", &mut || {
+        rescue(&["ls", "resc", "1"]).is_some_and(|(s, o)| {
+            s == Status::Ok
+                && o.contains("Leia-me primeiro.txt")
+                && o.contains("Documentos Importantes/")
+        })
+    });
+    step("cat", &mut || {
+        rescue(&["cat", "resc", "1", "Documentos Importantes/nota.txt"])
+            .is_some_and(|(s, o)| s == Status::Ok && o == "ola do disco\n")
+    });
+    step("cp", &mut || {
+        rescue(&["cp", "resc", "1", "/docs/grande.bin", "grande.bin"])
+            .is_some_and(|(s, _)| s == Status::Ok)
+            && home_fs.read("grande.bin") == Ok(testimg::big_file())
+    });
+    step("não existe", &mut || {
+        rescue(&["cat", "resc", "1", "/nada.txt"]).is_some_and(|(s, o)| {
+            s == Status::AppError("o app saiu com código 1".into())
+                && o == "rescue: /nada.txt: não existe\n"
+        })
+    });
+    step("fs desconhecido", &mut || {
+        rescue(&["ls", "conf", "2"])
+            .is_some_and(|(_, o)| o == "rescue: sistema de arquivos desconhecido\n")
+    });
+    let _ = home_fs.remove("grande.bin");
+    if ok {
+        gate::pass("RESCUE fat32");
+    } else {
+        gate::fail("RESCUE fat32", "o app rescue não leu/copiou como esperado");
+    }
+}

@@ -1,0 +1,18 @@
+[package]
+name = "rescue"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+sora-sdk = { path = "../../sdk/sora-sdk" }
+sora-parts = { path = "../../core/parts" }
+sora-fat32 = { path = "../../core/fat32" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

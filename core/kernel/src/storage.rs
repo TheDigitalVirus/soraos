@@ -2,7 +2,8 @@
 //!
 //! Nomes pelos marcadores conhecidos no setor 0: `sys` (sysimg), `scratch`
 //! (`SORASCRT`), `data` (FAT32 `SORADATA`), `conf` (disco de conformance,
-//! `SORACONF`); os demais são `vdN`.
+//! `SORACONF`), `resc` (disco de resgate de teste, `SORARESC`); os demais são
+//! `vdN`.
 
 use alloc::format;
 use alloc::string::String;
@@ -27,6 +28,9 @@ fn name(i: usize) -> String {
         }
         if &s0[..8] == sora_parts::CONFORMANCE_MAGIC {
             return "conf".into();
+        }
+        if &s0[..8] == sora_fat32::testimg::MAGIC {
+            return "resc".into();
         }
         // FAT32: rótulo do volume no offset 71.
         if &s0[71..79] == b"SORADATA" {
