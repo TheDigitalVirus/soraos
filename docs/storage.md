@@ -12,13 +12,14 @@
 - `sora:app/storage` (capability `storage`): `disks()` e `read(disco, lba, n)`,
   setores de 512 B, n ≤ 256, **somente leitura**. Core: `core/kernel/src/storage.rs`
   (syscalls 25–26), pela camada `drivers/block.rs` (discos virtio, depois os
-  SATA/AHCI desde a C10a; nomes `vdN`/`sdN` quando não há marcador conhecido);
+  SATA/AHCI desde a C10a, depois os NVMe desde a C10b; nomes `vdN`/`sdN`/`nvN`
+  quando não há marcador conhecido);
   Linux: `sorad --disk IMG` (pode repetir).
 - Partições: crate `core/parts` (`sora-parts`, `no_std`): MBR, GPT com CRC32 do
   cabeçalho e das entradas, nomes de tipos comuns; `build_gpt` e
   `conformance_image()` (4 MiB, `SORACONF`, GPT `SORA-EFI` + `SORA-DADOS`).
-- O xtask grava `target/soraos/conf.img` e o liga ao QEMU como 4º disco virtio
-  (somente leitura). App `disks` lista discos e partições.
+- O xtask grava `target/soraos/conf.img` e o liga ao QEMU como disco NVMe
+  (C10b; antes era virtio). App `disks` lista discos e partições.
 
 ## Resgate de arquivos (A3b)
 - App `rescue` (`ls`, `cat`, `cp`): monta a partição com `sora-fat32` **dentro do
@@ -107,7 +108,7 @@ Caminho fora das montagens → `NoMount`. API de arquivo inteiro: `read`, `write
 | `sysimg.img` | `virtio-blk-pci`, readonly | `/sys` |
 | `scratch.img` (1 MiB, recriado a cada boot) | `virtio-blk-pci` | gate `BLK rw` |
 | `data.img` (64 MiB FAT32 `SORADATA`, **persistente**) | `virtio-blk-pci` | `/data` |
-| `conf.img` (4 MiB GPT, `SORACONF`) | `virtio-blk-pci`, readonly | gates A3a |
+| `conf.img` (4 MiB GPT, `SORACONF`) | **NVMe** (`nvme,serial=SORANVME`), `snapshot=on` | gates A3a, `NVME *` (C10b) |
 | `resc.img` (64 MiB: FAT32, ext4, NTFS) | **SATA** (`ahci` + `ide-hd`), `snapshot=on` (o `ide-hd` não aceita readonly) | resgate (A3b–d), gates `AHCI *` (C10a) |
 
 `cargo xtask reset-data` recria o disco de dados. `/data/boot.cnt` conta os boots.

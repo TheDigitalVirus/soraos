@@ -7,7 +7,7 @@
 |---|---|---|
 | A — ABI/apps | A0 ✅, A1 ✅, A1c ✅, A2 ✅, A3a–c ✅, A3d ✅, `input.wait` (C6b) ✅ | próximo: ver C (discos reais) |
 | L — Linux Edition | L0 ✅ | próximo: **L1** (compositor Smithay + Vulkan) |
-| C — Core | C0–C6 ✅ (+ tempo/RNG, terminal com ANSI, `/data/home`, shell, leitura de discos), C6b ✅ (mouse), **C10a implementada** (AHCI/SATA) | próximo: verificar C10a (84 gates) |
+| C — Core | C0–C6 ✅ (+ tempo/RNG, terminal com ANSI, `/data/home`, shell, leitura de discos), C6b ✅ (mouse), C10a ✅ (AHCI/SATA), **C10b implementada** (NVMe) | próximo: verificar C10b (87 gates) |
 
 ## Verificado
 | O quê | Onde | Resultado |
@@ -46,7 +46,9 @@
 | Conformance `pointer` (`input.wait`): `sorad` + `appvm` headless (6 cada); host 99; clippy kernel/runtime/SDK/paint | nuvem | ✅ |
 | `cargo xtask test` — C6b (81 gates) + `paint` com o mouse em `cargo xtask qemu` | máquina do usuário | ✅ |
 | Kernel C10a (AHCI + camada de blocos): clippy | nuvem | ✅ |
-| `cargo xtask test` — C10a (84 gates; `RESCUE *` pelo SATA) | máquina do usuário | ⏳ pendente |
+| `cargo xtask test` — C10a (84 gates; `RESCUE *` pelo SATA) | máquina do usuário | ✅ (depois de trocar `readonly` por `snapshot=on`) |
+| Kernel C10b (NVMe): clippy | nuvem | ✅ |
+| `cargo xtask test` — C10b (87 gates; A3a pelo NVMe) | máquina do usuário | ⏳ pendente |
 
 ## Gates do Core (`core/gates.txt`)
 | Gate | Fase | Status |
@@ -76,15 +78,16 @@
 | `EXT4 read`, `RESCUE ext4` | A3c | ✅ |
 | `NTFS read`, `RESCUE ntfs` | A3d | ✅ |
 | `INPUT pointer`, `GUI cursor`, `CONF pointer`, `GUI pointer route` | C6b | ✅ |
-| `AHCI init`, `AHCI identify`, `AHCI read` | C10a | ⏳ |
+| `AHCI init`, `AHCI identify`, `AHCI read` | C10a | ✅ |
+| `NVME init`, `NVME identify`, `NVME read` | C10b | ⏳ |
 
 ## Próximos passos
 1. Fundação do Core: C5b ✅ → C5c ✅ → C5d-1 ✅ → C5d-2 ✅.
    C5e (heap crescente + SMEP/SMAP) implementada. Ainda na fila da fundação
    (opcional antes da A1): SMP, syscalls com interrupções ligadas.
 2. A1 ✅, A1c ✅, A2 ✅, A3a–c ✅; A3d ✅ — a trilha de resgate somente leitura
-   está completa (FAT32, ext2/3/4, NTFS). C6b ✅ (mouse + `paint`). C10a (AHCI/SATA somente
-   leitura) implementada; depois NVMe (C10b) e USB mass storage (xHCI).
+   está completa (FAT32, ext2/3/4, NTFS). C6b ✅ (mouse + `paint`). C10a ✅ (AHCI/SATA). C10b (NVMe)
+   implementada; depois USB mass storage (xHCI) e testes em hardware real.
 3. Depois, outra trilha: L1 (compositor Linux), C7 (WebGPU por software),
    hardware real (AHCI/NVMe/USB), ou A4 (`sora:ipc` +
    desktop shell).

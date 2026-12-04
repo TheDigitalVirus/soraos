@@ -1,10 +1,10 @@
 //! `sora:app/storage` (A3a) no Core: leitura **somente** dos discos virtio e
-//! SATA (C10a), pela camada `drivers::block`.
+//! SATA (C10a) e NVMe (C10b), pela camada `drivers::block`.
 //!
 //! Nomes pelos marcadores conhecidos no setor 0: `sys` (sysimg), `scratch`
 //! (`SORASCRT`), `data` (FAT32 `SORADATA`), `conf` (disco de conformance,
 //! `SORACONF`), `resc` (disco de resgate de teste, `SORARESC`); os demais são
-//! `vdN` (virtio) ou `sdN` (SATA).
+//! `vdN` (virtio), `sdN` (SATA) ou `nvN` (NVMe).
 
 use alloc::format;
 use alloc::string::String;
@@ -40,6 +40,7 @@ fn name(i: usize) -> String {
     }
     match block::locate(i) {
         Some(Bus::Sata(n)) => format!("sd{n}"),
+        Some(Bus::Nvme(n)) => format!("nv{n}"),
         _ => format!("vd{i}"),
     }
 }

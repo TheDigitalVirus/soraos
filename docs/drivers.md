@@ -15,9 +15,11 @@
 | IRQs virtio (INTx → IOAPIC, ISR lido sem lock) | `drivers/virtio/irq.rs` | C5b | ⏳ `VIRTIO irq`, `NET irq` |
 | virtio-input (só init; eventos com `sora:input`) | `drivers/virtio/mod.rs` | C3a | ✅ |
 | virtio-gpu 2D | — | C6 | detectada, sem driver |
-| AHCI/SATA (somente leitura, polling; `IDENTIFY` + `READ DMA EXT`) | `drivers/ahci.rs` | C10a | implementada |
-| Camada de blocos (virtio + SATA numa numeração só) | `drivers/block.rs` | C10a | implementada |
-| NVMe, xHCI (USB) | — | C10 | planejado (essencial p/ resgate em hardware real) |
+| AHCI/SATA (somente leitura, polling; `IDENTIFY` + `READ DMA EXT`) | `drivers/ahci.rs` | C10a | ✅ |
+| NVMe (somente leitura, polling; `Identify` + `Read`, 1 par de filas) | `drivers/nvme.rs` | C10b | implementada |
+| Memória de DMA sem bounce + espera com prazo | `drivers/dma.rs` | C10b | implementada |
+| Camada de blocos (virtio + SATA + NVMe numa numeração só) | `drivers/block.rs` | C10a/b | ✅ |
+| xHCI (USB) | — | C10 | planejado (essencial p/ resgate em hardware real) |
 | virtio-gpu 3D (Venus) | — | C8 | spike |
 
 ### Detalhes
@@ -56,6 +58,13 @@
   setores. Não existe caminho de escrita (resgate nunca escreve no disco do
   usuário). Porta sem nada (`DET = 0`) não espera o prazo do link. Testado no
   QEMU (`ich9-ahci`); hardware real pode precisar de COMRESET e mais tolerância.
+
+- **NVMe (C10b):** controladora 01:08:02, registradores na BAR0. Desliga
+  (`CC.EN = 0`, espera `CSTS.RDY` no prazo de `CAP.TO`), fila de administração
+  de 16 entradas, liga; `Identify` da controladora (modelo, série, `MDTS`) e
+  dos namespaces 1..16 (só setor de 512 B); cria um par de filas de E/S (id 1)
+  sem interrupção. Leituras por um buffer de 64 KiB: PRP1, PRP2 (2 páginas) ou
+  uma lista de PRPs fixa; respeita `MDTS`. Não existe comando de escrita.
 
 ### Regras para drivers do Core
 - Nada de espera infinita em hardware.

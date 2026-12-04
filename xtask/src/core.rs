@@ -233,12 +233,13 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool) -> Result<Command> {
         images.data.display()
     ));
     cmd.args(["-device", "virtio-blk-pci,drive=data"]);
-    // Disco de conformance da A3 (GPT, `SORACONF`), somente leitura.
+    // Disco de conformance da A3 (GPT, `SORACONF`), num disco NVMe (C10b).
+    // Como no SATA, `snapshot=on` mantém o arquivo intocado.
     cmd.arg("-drive").arg(format!(
-        "if=none,id=conf,format=raw,readonly=on,file={}",
+        "if=none,id=conf,format=raw,snapshot=on,file={}",
         images.conf.display()
     ));
-    cmd.args(["-device", "virtio-blk-pci,drive=conf"]);
+    cmd.args(["-device", "nvme,serial=SORANVME,drive=conf"]);
     // Disco de resgate de teste (MBR: FAT32, ext4, NTFS), somente leitura, num
     // disco SATA de uma controladora AHCI (C10a) — como um HD de verdade.
     cmd.arg("-drive").arg(format!(

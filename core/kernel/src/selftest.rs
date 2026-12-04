@@ -225,6 +225,8 @@ pub fn c3() {
 
     // Discos SATA (C10a): o disco de resgate de teste fica numa controladora AHCI.
     sata(&devices);
+    // NVMe (C10b): o disco de conformance da A3a fica numa controladora NVMe.
+    nvme(&devices);
 
     blk_rw();
     sysimg();
@@ -2119,6 +2121,81 @@ fn sata(devices: &[crate::drivers::pci::Device]) {
         gate::fail(
             "AHCI read",
             "leitura SATA divergiu (ou o disco resc não apareceu)",
+        );
+    }
+}
+
+// --- C10b ---------------------------------------------------------------------
+
+/// Tamanho do disco de conformance (`sora_parts::conformance_image`): 4 MiB.
+const CONF_SECTORS: u64 = 8192;
+
+fn nvme(devices: &[crate::drivers::pci::Device]) {
+    use crate::drivers::{ahci, block, nvme, virtio};
+
+    let s = nvme::probe(devices);
+    kprintln!(
+        "nvme: {} controladora(s), versão {:#x}, {} namespace(s)",
+        s.controllers,
+        s.version,
+        s.namespaces
+    );
+    if s.controllers > 0 && s.namespaces > 0 {
+        gate::pass("NVME init");
+    } else {
+        gate::fail("NVME init", "nenhuma controladora NVMe com namespace");
+        return;
+    }
+
+    // Identify: o xtask dá ao disco o número de série SORANVME.
+    let id = nvme::disk_id(0);
+    let sectors = nvme::disk_sectors(0);
+    if id
+        .as_ref()
+        .is_some_and(|(m, s)| !m.is_empty() && s == "SORANVME")
+        && sectors == Some(CONF_SECTORS)
+    {
+        gate::pass("NVME identify");
+    } else {
+        kprintln!("nvme identify: {id:?} {sectors:?}");
+        gate::fail(
+            "NVME identify",
+            "Identify não devolveu a série/tamanho esperados",
+        );
+    }
+
+    // Leitura: marcador no setor 0, leitura longa (vários comandos e listas de
+    // PRP) igual a leituras setor a setor, fora do disco recusada.
+    let disk = virtio::disk_count() + ahci::disk_count();
+    let read_ok = (|| {
+        let mut s0 = [0u8; 512];
+        block::read(disk, 0, &mut s0).ok()?;
+        let magic = &s0[..8] == sora_parts::CONFORMANCE_MAGIC;
+        let (start, n) = (1u64, 300usize);
+        let mut long = alloc::vec![0u8; n * 512];
+        block::read(disk, start, &mut long).ok()?;
+        let mut same = true;
+        for k in [0usize, 7, 8, 127, 128, 255, 256, 299] {
+            let mut one = [0u8; 512];
+            block::read(disk, start + k as u64, &mut one).ok()?;
+            same &= one[..] == long[k * 512..(k + 1) * 512];
+        }
+        // O setor 1 é o cabeçalho da GPT.
+        let gpt = &long[..8] == b"EFI PART";
+        let mut past = [0u8; 1024];
+        let refused = block::read(disk, CONF_SECTORS - 1, &mut past).is_err();
+        kprintln!("nvme read: marcador {magic}, gpt {gpt}, iguais {same}, fora recusado {refused}");
+        Some(magic && gpt && same && refused)
+    })();
+    let named = crate::storage::disks()
+        .iter()
+        .any(|d| d.name == "conf" && d.id as usize == disk);
+    if read_ok == Some(true) && named {
+        gate::pass("NVME read");
+    } else {
+        gate::fail(
+            "NVME read",
+            "leitura NVMe divergiu (ou o disco conf não apareceu)",
         );
     }
 }

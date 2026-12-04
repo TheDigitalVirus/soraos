@@ -2,6 +2,17 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-04 — C10b (discos NVMe, somente leitura)
+- Driver `drivers/nvme.rs`: desliga/liga a controladora, fila de administração,
+  `Identify` (controladora e namespaces de 512 B), um par de filas de E/S e
+  `Read` por polling, com PRP1/PRP2/lista de PRPs e limite `MDTS`. Sem escrita.
+- `drivers/dma.rs`: DMA sem bounce e `wait_for`, compartilhados com o AHCI.
+- Camada de blocos e `storage` incluem os namespaces NVMe (`nvN` sem marcador).
+- QEMU: o disco de conformance (`conf`) agora é NVMe (`serial=SORANVME`,
+  `snapshot=on`), então `PARTS gpt`, `CONF a3a` e `DISKS app` leem pelo driver.
+- Gates `NVME init`, `NVME identify`, `NVME read` (87 no total). C10a
+  verificada (84/84; `ide-hd` exigiu `snapshot=on` no lugar de `readonly=on`).
+
 ## 2026-12-04 — C10a (discos SATA/AHCI, somente leitura)
 - Driver `drivers/ahci.rs`: reset da controladora, portas com disco ATA,
   `IDENTIFY DEVICE` (modelo, série, LBA48) e `READ DMA EXT` em blocos de até

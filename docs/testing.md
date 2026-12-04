@@ -28,6 +28,7 @@ que **toda edição** precisa executar igual.
 | A1 | draw (pixels exatos), draw sem `gfx` (trap), badpresent (`err`), input com evento, input sem evento | ✅ | ✅ headless (`core/appvm/tests`) + ring 3 (`CONF a1`) |
 | A1c | wasi (args/env/relógios/aleatório), exit(ok), exit-with-code(3), pollable (trap), args extras | ✅ | headless (`core/appvm/tests`) + ring 3 (`CONF a1c`, 4 casos) |
 | A2a | term com/sem entrada, fs (operações + 3 mensagens de erro), fs sem capability | ✅ | headless + ring 3 (`CONF a2a`, `/data/home` real) |
+| C10b | (sem ABI nova) | driver NVMe: controladora + namespace (`NVME init`), `Identify` com a série `SORANVME` (`NVME identify`), leitura longa (lista de PRPs) = setor a setor, fora recusado, `conf` visível no `storage` (`NVME read`); `PARTS gpt`/`CONF a3a`/`DISKS app` agora leem pelo NVMe | gates |
 | C10a | (sem ABI nova) | driver AHCI: controladora + disco (`AHCI init`), `IDENTIFY` (`AHCI identify`), leitura longa = setor a setor, fora do disco recusado, `resc` visível no `storage` (`AHCI read`); os gates `RESCUE *` agora leem pelo SATA | gates |
 | C6b | `input.wait` + clique (`conformance/a1/pointer.wat`, nas duas edições) | escala do tablet (`INPUT pointer`), cursor com save-under (`GUI cursor`), `CONF pointer` em ring 3, `GUI pointer route` (app `paint`: traço, `×`) | gates |
 | A3d | (sem ABI nova) `sora-ntfs` com imagem real (4 testes, inclusive `$ATTRIBUTE_LIST`); kernel lê NTFS (`NTFS read`); `rescue` ls/cat/cp (`RESCUE ntfs`) | — | gates |

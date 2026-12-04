@@ -120,3 +120,7 @@ GUI pointer route
 AHCI init
 AHCI identify
 AHCI read
+# C10b — discos NVMe (somente leitura)
+NVME init
+NVME identify
+NVME read
