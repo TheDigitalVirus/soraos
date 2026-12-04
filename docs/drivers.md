@@ -16,10 +16,11 @@
 | virtio-input (só init; eventos com `sora:input`) | `drivers/virtio/mod.rs` | C3a | ✅ |
 | virtio-gpu 2D | — | C6 | detectada, sem driver |
 | AHCI/SATA (somente leitura, polling; `IDENTIFY` + `READ DMA EXT`) | `drivers/ahci.rs` | C10a | ✅ |
-| NVMe (somente leitura, polling; `Identify` + `Read`, 1 par de filas) | `drivers/nvme.rs` | C10b | implementada |
-| Memória de DMA sem bounce + espera com prazo | `drivers/dma.rs` | C10b | implementada |
+| NVMe (somente leitura, polling; `Identify` + `Read`, 1 par de filas) | `drivers/nvme.rs` | C10b | ✅ |
+| xHCI (USB): controladora, anéis, enumeração das portas raiz | `drivers/xhci.rs` | C10c-1 | implementada |
+| Memória de DMA sem bounce + espera com prazo | `drivers/dma.rs` | C10b | ✅ |
 | Camada de blocos (virtio + SATA + NVMe numa numeração só) | `drivers/block.rs` | C10a/b | ✅ |
-| xHCI (USB) | — | C10 | planejado (essencial p/ resgate em hardware real) |
+| USB mass storage (bulk-only + SCSI) | — | C10c-2 | planejado (essencial p/ resgate em hardware real) |
 | virtio-gpu 3D (Venus) | — | C8 | spike |
 
 ### Detalhes
@@ -65,6 +66,16 @@
   dos namespaces 1..16 (só setor de 512 B); cria um par de filas de E/S (id 1)
   sem interrupção. Leituras por um buffer de 64 KiB: PRP1, PRP2 (2 páginas) ou
   uma lista de PRPs fixa; respeita `MDTS`. Não existe comando de escrita.
+
+- **xHCI (C10c-1):** controladora 0C:03:30, BAR0. Pede a posse ao firmware
+  (USB Legacy Support), para, `HCRST`, até 8 slots, DCBAA (+ scratchpad se
+  pedido), anel de comandos (256 TRBs com Link) e anel de eventos de um
+  segmento lido por polling (interrupção desligada; INTx desligado no PCI).
+  Portas raiz: reset nas USB 2 (USB 3 habilita no treino do link), `Enable
+  Slot`, contexto de entrada (slot + EP0, MPS por velocidade), `Address
+  Device`; transferências de controle (Setup/Data/Status) para os descritores
+  de dispositivo, configuração e strings. Acha a interface mass storage
+  bulk-only (8/6/0x50) e seus endpoints. Hubs ainda não.
 
 ### Regras para drivers do Core
 - Nada de espera infinita em hardware.

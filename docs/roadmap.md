@@ -52,6 +52,8 @@ Este arquivo é o resumo operacional. Status atual em `STATUS.md`.
 | C9 | `sysimg` A/B assinado | — |
 | C10 | SMP, W^X, fuzzing, WASM em Ring 3, NVMe/AHCI/xHCI | — |
 | C10a | AHCI/SATA somente leitura + camada de blocos; disco de resgate do QEMU passa a ser SATA (`AHCI init`, `AHCI identify`, `AHCI read`) | ✅ |
-| C10b | NVMe somente leitura; disco de conformance do QEMU passa a ser NVMe (`NVME init`, `NVME identify`, `NVME read`) | implementada |
+| C10b | NVMe somente leitura; disco de conformance do QEMU passa a ser NVMe (`NVME init`, `NVME identify`, `NVME read`) | ✅ |
+| C10c-1 | USB: controladora xHCI + enumeração; pendrive de teste no QEMU (`XHCI init`, `USB enum`) | implementada |
+| C10c-2 | USB mass storage: bulk-only + SCSI (`READ(10)`), na camada de blocos | — |
 
 Ordem sugerida: C2 → (A1 + L1) → C3 → C4 (prova da tese: mesmo `hello` no Core).

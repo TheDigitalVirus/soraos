@@ -47,6 +47,25 @@ pub struct Images {
     pub conf: PathBuf,
     /// Disco de resgate de teste da A3b (MBR + FAT32 com arquivos).
     pub resc: PathBuf,
+    /// Pendrive USB de teste (C10c): setores com um padrão conhecido.
+    pub usb: PathBuf,
+}
+
+/// Marcador do pendrive de teste (setor 0).
+pub const USB_MAGIC: &[u8; 8] = b"SORAUSB0";
+/// Tamanho do pendrive de teste: 16 MiB.
+const USB_SECTORS: u64 = 16 * 2048;
+
+/// Pendrive de teste: o setor `n` começa com `n` (u64 LE) e é preenchido com
+/// `n as u8`; o setor 0 começa com `SORAUSB0`.
+fn usb_image() -> Vec<u8> {
+    let mut img = vec![0u8; (USB_SECTORS * 512) as usize];
+    for (n, s) in img.chunks_exact_mut(512).enumerate() {
+        s.fill(n as u8);
+        s[..8].copy_from_slice(&(n as u64).to_le_bytes());
+    }
+    img[..8].copy_from_slice(USB_MAGIC);
+    img
 }
 
 /// Disco de resgate de teste: partição 1 FAT32 (`sora_fat32::testimg`),
@@ -118,6 +137,7 @@ pub fn build_images() -> Result<Images> {
         data: out.join("data.img"),
         conf: out.join("conf.img"),
         resc: out.join("resc.img"),
+        usb: out.join("usb.img"),
     };
     bootloader::UefiBoot::new(&kernel)
         .create_disk_image(&images.uefi)
@@ -150,6 +170,7 @@ pub fn build_images() -> Result<Images> {
     std::fs::write(&images.conf, sora_parts::conformance_image())
         .context("criando disco de conformance")?;
     std::fs::write(&images.resc, resc_image()?).context("criando disco de resgate de teste")?;
+    std::fs::write(&images.usb, usb_image()).context("criando pendrive de teste")?;
     if crate::sysimg::data(&images.data, false)? {
         eprintln!(
             "xtask: disco de dados FAT32 criado em {}",
@@ -251,6 +272,13 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool) -> Result<Command> {
     ));
     cmd.args(["-device", "ahci,id=ahci0"]);
     cmd.args(["-device", "ide-hd,drive=resc,bus=ahci0.0"]);
+    // Pendrive USB de teste (C10c): controladora xHCI + `usb-storage`.
+    cmd.arg("-drive").arg(format!(
+        "if=none,id=usbstick,format=raw,snapshot=on,file={}",
+        images.usb.display()
+    ));
+    cmd.args(["-device", "qemu-xhci,id=xhci"]);
+    cmd.args(["-device", "usb-storage,bus=xhci.0,drive=usbstick"]);
     cmd.args([
         "-netdev",
         "user,id=n0",

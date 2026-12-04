@@ -109,6 +109,7 @@ Caminho fora das montagens → `NoMount`. API de arquivo inteiro: `read`, `write
 | `scratch.img` (1 MiB, recriado a cada boot) | `virtio-blk-pci` | gate `BLK rw` |
 | `data.img` (64 MiB FAT32 `SORADATA`, **persistente**) | `virtio-blk-pci` | `/data` |
 | `conf.img` (4 MiB GPT, `SORACONF`) | **NVMe** (`nvme,serial=SORANVME`), `snapshot=on` | gates A3a, `NVME *` (C10b) |
+| `usb.img` (16 MiB, `SORAUSB0`; setor *n* começa com *n* e é preenchido com `n as u8`) | **USB** (`qemu-xhci` + `usb-storage`), `snapshot=on` | gates `XHCI init`, `USB enum` (C10c-1); leitura na C10c-2 |
 | `resc.img` (64 MiB: FAT32, ext4, NTFS) | **SATA** (`ahci` + `ide-hd`), `snapshot=on` (o `ide-hd` não aceita readonly) | resgate (A3b–d), gates `AHCI *` (C10a) |
 
 `cargo xtask reset-data` recria o disco de dados. `/data/boot.cnt` conta os boots.

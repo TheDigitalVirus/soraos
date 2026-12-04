@@ -124,3 +124,6 @@ AHCI read
 NVME init
 NVME identify
 NVME read
+# C10c-1 — USB: controladora xHCI e enumeração
+XHCI init
+USB enum

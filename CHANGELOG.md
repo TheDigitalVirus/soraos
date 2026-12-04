@@ -2,6 +2,18 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-04 — C10c-1 (USB: xHCI e enumeração)
+- Driver `drivers/xhci.rs`: posse tomada do firmware, reset, DCBAA/scratchpad,
+  anel de comandos e de eventos (polling), reset de porta, `Enable Slot`,
+  `Address Device`, transferências de controle e leitura dos descritores
+  (dispositivo, configuração, strings); acha a interface mass storage
+  bulk-only e os endpoints bulk.
+- QEMU: `qemu-xhci` + `usb-storage` com o pendrive de teste `usb.img`
+  (16 MiB, padrão por setor, `SORAUSB0`).
+- Gates `XHCI init`, `USB enum` (89 no total). C10b verificada (87/87) depois
+  de desligar o INTx do AHCI e do NVMe (o boot BIOS travava após `UTIL
+  coreutils`).
+
 ## 2026-12-04 — C10b (discos NVMe, somente leitura)
 - Driver `drivers/nvme.rs`: desliga/liga a controladora, fila de administração,
   `Identify` (controladora e namespaces de 512 B), um par de filas de E/S e

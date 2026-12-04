@@ -227,6 +227,8 @@ pub fn c3() {
     sata(&devices);
     // NVMe (C10b): o disco de conformance da A3a fica numa controladora NVMe.
     nvme(&devices);
+    // USB (C10c-1): controladora xHCI e enumeração (o pendrive de teste).
+    usb(&devices);
 
     blk_rw();
     sysimg();
@@ -2196,6 +2198,58 @@ fn nvme(devices: &[crate::drivers::pci::Device]) {
         gate::fail(
             "NVME read",
             "leitura NVMe divergiu (ou o disco conf não apareceu)",
+        );
+    }
+}
+
+// --- C10c-1 -------------------------------------------------------------------
+
+fn usb(devices: &[crate::drivers::pci::Device]) {
+    use crate::drivers::xhci;
+
+    let s = xhci::probe(devices);
+    kprintln!(
+        "xhci: {} controladora(s), {} porta(s), {} conectada(s), {} dispositivo(s), noop {}",
+        s.controllers,
+        s.ports,
+        s.connected,
+        s.devices,
+        s.noop
+    );
+    if s.controllers == 1 && s.noop {
+        gate::pass("XHCI init");
+    } else {
+        gate::fail(
+            "XHCI init",
+            "controladora xHCI não ligou (ou o comando Noop não voltou)",
+        );
+        return;
+    }
+    // O pendrive do QEMU (`usb-storage`): 46f4:0001, mass storage bulk-only
+    // com um endpoint bulk de entrada e um de saída.
+    for d in xhci::devices() {
+        kprintln!(
+            "usb: porta {}, classe {:#x}, interface mass storage {:?}",
+            d.port,
+            d.class,
+            d.storage.map(|m| m.interface)
+        );
+    }
+    let stick = xhci::devices()
+        .into_iter()
+        .find(|d| d.vendor == 0x46f4 && d.product == 0x0001);
+    let ok = stick.as_ref().is_some_and(|d| {
+        d.storage.is_some_and(|m| {
+            m.bulk_in & 0x80 != 0 && m.bulk_out & 0x80 == 0 && m.max_in > 0 && m.max_out > 0
+        }) && d.config_value != 0
+    });
+    if ok {
+        gate::pass("USB enum");
+    } else {
+        kprintln!("usb: {stick:?}");
+        gate::fail(
+            "USB enum",
+            "o pendrive USB não foi enumerado como mass storage",
         );
     }
 }
