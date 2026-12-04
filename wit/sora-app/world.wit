@@ -1,4 +1,4 @@
-/// ABI de apps do SORAOS — versão 0.2.0 (marcos A0 + A1 + A1c + A2a + A2b + A2c + A3a).
+/// ABI de apps do SORAOS — versão 0.2.0 (marcos A0 + A1 + A1c + A2a + A2b + A2c + A3a + C6b).
 ///
 /// Este é o contrato entre apps (.wasm) e qualquer edição do SORAOS
 /// (Linux Edition ou Core). Um app nunca deve depender de nada fora daqui.
@@ -84,7 +84,8 @@ interface input {
         kind: event-kind,
         /// Superfície que tem o foco (0 = nenhuma).
         surface: u32,
-        /// Tecla (código de uso HID) ou botão do ponteiro.
+        /// Tecla (código de uso HID) ou botão do ponteiro (1 = esquerdo,
+        /// 2 = direito, 3 = meio).
         code: u32,
         /// Posição do ponteiro na superfície, em pixels.
         x: s32,
@@ -93,6 +94,11 @@ interface input {
 
     /// Próximo evento pendente, se houver. Não bloqueia.
     poll: func() -> option<event>;
+
+    /// Espera até `timeout-ms` milissegundos pelo próximo evento (C6b).
+    /// `none` = nada chegou no prazo. Com 0, é igual a `poll`. Na Linux
+    /// Edition headless, a fila é fixa: não há espera real.
+    wait: func(timeout-ms: u32) -> option<event>;
 }
 
 /// Mundo mínimo: todo app SORAOS implementa.

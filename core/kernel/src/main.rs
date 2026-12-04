@@ -213,7 +213,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // --- Resgate: NTFS (A3d) -------------------------------------------------------------
     selftest::a3d();
 
-    kprintln!("SORAOS Core pronto (fase A3d).");
+    // --- Mouse: cursor, clique, foco, arrasto, fechar (C6b) --------------------------
+    selftest::c6b();
+
+    kprintln!("SORAOS Core pronto (fase C6b).");
     if qemu::interactive() {
         shell_session();
     }

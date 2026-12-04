@@ -7,6 +7,9 @@
 //!   processo dono da janela em foco (`gui::focused`).
 //! - Se a janela em foco é um **terminal** (A2a), as teclas viram caracteres
 //!   (layout US, com shift) e vão para a linha em edição do processo.
+//! - Ponteiro (C6b): `virtio-tablet` (posição absoluta `EV_ABS`, botões
+//!   `BTN_LEFT/RIGHT/MIDDLE`), escalado para a tela e entregue pelo compositor
+//!   (`gui::pointer_move`/`pointer_button`) à janela sob o cursor.
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -18,7 +21,50 @@ use sora_host_common::keys::Key;
 use crate::drivers::{ps2, virtio};
 use crate::{gui, process, sched};
 
+const EV_SYN: u16 = 0;
 const EV_KEY: u16 = 1;
+const EV_ABS: u16 = 3;
+const ABS_X: u16 = 0;
+const ABS_Y: u16 = 1;
+const BTN_LEFT: u16 = 0x110;
+const BTN_RIGHT: u16 = 0x111;
+const BTN_MIDDLE: u16 = 0x112;
+
+/// Botão do evdev → código do evento da ABI (1 esquerdo, 2 direito, 3 meio).
+fn button_code(code: u16) -> Option<u32> {
+    match code {
+        BTN_LEFT => Some(1),
+        BTN_RIGHT => Some(2),
+        BTN_MIDDLE => Some(3),
+        _ => None,
+    }
+}
+
+/// Valor absoluto do eixo (min..=max) → pixel (0..size).
+pub fn scale(value: u32, min: u32, max: u32, size: usize) -> usize {
+    if max <= min || size == 0 {
+        return 0;
+    }
+    let v = value.clamp(min, max) - min;
+    (v as u64 * (size as u64 - 1) / (max - min) as u64) as usize
+}
+
+/// Entrega eventos de ponteiro do compositor aos processos.
+fn deliver(evs: gui::Deliveries) {
+    for (owner, ev) in evs {
+        process::push_event(owner, ev);
+    }
+}
+
+/// Simula o ponteiro indo para (x, y) da tela (autotestes).
+pub fn inject_move(x: usize, y: usize) {
+    deliver(gui::pointer_move(x, y));
+}
+
+/// Simula um botão do ponteiro (autotestes).
+pub fn inject_button(button: u32, down: bool) {
+    deliver(gui::pointer_button(button, down));
+}
 
 /// Scancode set 1 / evdev (teclas sem prefixo) → uso HID.
 fn hid_from_set1(code: u8) -> Option<u32> {
@@ -187,6 +233,24 @@ pub fn route_key(kind: EventKind, hid: u32) -> bool {
 
 fn inputd() {
     let mut set1 = Set1::default();
+    // Faixa dos eixos absolutos de cada dispositivo virtio-input (o tablet do
+    // QEMU usa 0..=32767); teclados não têm eixos.
+    let ranges: alloc::vec::Vec<((u32, u32), (u32, u32))> = virtio::INPUT
+        .lock()
+        .iter_mut()
+        .map(|d| {
+            let axis = |d: &mut virtio::Input, a: u8| {
+                d.abs_info(a)
+                    .ok()
+                    .filter(|i| i.max > i.min)
+                    .map_or((0, 32767), |i| (i.min, i.max))
+            };
+            (axis(d, ABS_X as u8), axis(d, ABS_Y as u8))
+        })
+        .collect();
+    let screen = crate::drivers::fb::with_canvas(|c| (c.width(), c.height())).unwrap_or((1, 1));
+    let (mut px, mut py) = (screen.0 / 2, screen.1 / 2);
+    let mut moved = false;
     loop {
         while let Some(byte) = ps2::read_scancode() {
             if let Some((kind, hid)) = set1.feed(byte) {
@@ -195,13 +259,30 @@ fn inputd() {
         }
         // virtio-input em polling (a IRQ só desarma a linha compartilhada).
         let mut pending = alloc::vec::Vec::new();
-        for dev in virtio::INPUT.lock().iter_mut() {
+        for (i, dev) in virtio::INPUT.lock().iter_mut().enumerate() {
             while let Some(ev) = dev.pop_pending_event() {
-                pending.push(ev);
+                pending.push((i, ev));
             }
         }
-        for ev in pending {
-            if ev.event_type == EV_KEY
+        for (dev, ev) in pending {
+            let ((x0, x1), (y0, y1)) = ranges.get(dev).copied().unwrap_or(((0, 32767), (0, 32767)));
+            if ev.event_type == EV_ABS && ev.code == ABS_X {
+                px = scale(ev.value, x0, x1, screen.0);
+                moved = true;
+            } else if ev.event_type == EV_ABS && ev.code == ABS_Y {
+                py = scale(ev.value, y0, y1, screen.1);
+                moved = true;
+            } else if ev.event_type == EV_KEY
+                && let Some(b) = button_code(ev.code)
+            {
+                // A posição vem antes do botão.
+                if core::mem::take(&mut moved) {
+                    inject_move(px, py);
+                }
+                inject_button(b, ev.value != 0);
+            } else if ev.event_type == EV_SYN {
+                // Fim de um pacote: aplica o movimento acumulado abaixo.
+            } else if ev.event_type == EV_KEY
                 && let Some(hid) = hid_from_evdev(ev.code)
             {
                 let kind = if ev.value == 0 {
@@ -211,6 +292,10 @@ fn inputd() {
                 };
                 route_key(kind, hid);
             }
+        }
+        // Um redesenho por volta, no máximo: junta os movimentos do tick.
+        if core::mem::take(&mut moved) {
+            inject_move(px, py);
         }
         sched::sleep_ticks(1);
     }

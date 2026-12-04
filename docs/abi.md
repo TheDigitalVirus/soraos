@@ -11,7 +11,7 @@ Arquivo: `wit/sora-app/world.wit`. Mundos: `app` (mínimo) e `gui-app` (completo
 | `surface` | `create(title, w, h) -> result<u32, string>` | `gfx` |
 | `surface` | `present(id, pixels: list<u8>, damage: list<rect>) -> result<_, string>` | `gfx` |
 | `surface` | `destroy(id)` | `gfx` |
-| `input` | `poll() -> option<event { kind, surface, code, x, y }>` | `input` |
+| `input` | `poll() -> option<event { kind, surface, code, x, y }>`, `wait(timeout-ms) -> option<event>` (C6b); ponteiro: `code` 1 esquerdo, 2 direito, 3 meio | `input` |
 | `term` | `write(text)`, `size() -> tuple<u32, u32>`, `read-line() -> option<string>`, `read-key() -> option<key>` | `term` |
 | `fs` | `read`, `write`, `list-dir -> list<dir-entry>`, `mkdir`, `remove` (todos `result<_, string>`) | `fs` |
 | `proc` | `run(name, args: list<string>) -> result<_, string>`, `list-apps() -> list<string>` | `proc` |
@@ -112,7 +112,8 @@ sora_sdk::export_app!(Hello);
 | A3a | `storage` somente leitura (ADR-014) + `sora-parts` + app `disks` ✅ |
 | A3b | app `rescue` (FAT32 com LFN) — sem mudança na ABI ✅ |
 | A3c | `rescue` lê ext2/3/4 (`sora-ext4`) — sem mudança na ABI ✅ |
-| A3d | `rescue` lê NTFS (`sora-ntfs`) — sem mudança na ABI — implementada |
+| A3d | `rescue` lê NTFS (`sora-ntfs`) — sem mudança na ABI ✅ |
+| C6b | `input.wait` (aditivo, 0.2.0); ponteiro no Core; conformance `a1/pointer` — implementada |
 | A2c | editor |
 | A2 | shell/editor portados do MOROS |
 | A3 | `sora:storage` (discos brutos, só com capability) + apps de resgate |

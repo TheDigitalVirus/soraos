@@ -131,7 +131,7 @@ pub fn build_images() -> Result<Images> {
     // Apps de usuário na sysimg (`/sys/apps/<nome>`), usados pelos gates.
     for app in [
         "sysinfo", "echo", "cat", "ls", "put", "rm", "mkdir", "hexdump", "shell", "edit", "disks",
-        "rescue",
+        "rescue", "paint",
     ] {
         extra.extend(
             crate::apps::sysimg_files(app).with_context(|| format!("compilando apps/{app}"))?,
@@ -213,7 +213,9 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool) -> Result<Command> {
         "if=none,id=boot,format=raw,file={}",
         boot.display()
     ));
-    cmd.args(["-device", "ide-hd,drive=boot,bootindex=0"]);
+    // Barramento IDE explícito: com a controladora AHCI presente, o disco de
+    // boot continua no IDE da placa (PIIX).
+    cmd.args(["-device", "ide-hd,drive=boot,bus=ide.0,bootindex=0"]);
     // Dispositivos virtio (C3a): sysimg (somente leitura), rascunho, rede, teclado.
     cmd.arg("-drive").arg(format!(
         "if=none,id=sys,format=raw,readonly=on,file={}",
@@ -237,12 +239,17 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool) -> Result<Command> {
         images.conf.display()
     ));
     cmd.args(["-device", "virtio-blk-pci,drive=conf"]);
-    // Disco de resgate de teste da A3b (MBR + FAT32), somente leitura.
+    // Disco de resgate de teste (MBR: FAT32, ext4, NTFS), somente leitura, num
+    // disco SATA de uma controladora AHCI (C10a) — como um HD de verdade.
     cmd.arg("-drive").arg(format!(
-        "if=none,id=resc,format=raw,readonly=on,file={}",
+        // `ide-hd` não aceita disco somente leitura: `snapshot=on` mantém o
+        // arquivo intocado (escritas, que o driver nem tem, iriam para uma
+        // cópia temporária).
+        "if=none,id=resc,format=raw,snapshot=on,file={}",
         images.resc.display()
     ));
-    cmd.args(["-device", "virtio-blk-pci,drive=resc"]);
+    cmd.args(["-device", "ahci,id=ahci0"]);
+    cmd.args(["-device", "ide-hd,drive=resc,bus=ahci0.0"]);
     cmd.args([
         "-netdev",
         "user,id=n0",
@@ -250,6 +257,8 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool) -> Result<Command> {
         "virtio-net-pci,netdev=n0",
     ]);
     cmd.args(["-device", "virtio-keyboard-pci"]);
+    // Ponteiro absoluto (C6b): o cursor do Core segue o mouse da janela do QEMU.
+    cmd.args(["-device", "virtio-tablet-pci"]);
     match fw {
         Firmware::Uefi => {
             use ovmf_prebuilt::{Arch, FileType, Prebuilt, Source};

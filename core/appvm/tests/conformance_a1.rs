@@ -115,3 +115,24 @@ fn input_without_events_reports_none() {
     );
     assert_eq!(r.unwrap().status, Status::AppError("sem evento".into()));
 }
+
+#[test]
+fn pointer_click_with_wait() {
+    let ev = InputEvent {
+        kind: EventKind::PointerDown,
+        surface: 1,
+        code: 1,
+        x: 10,
+        y: 20,
+    };
+    let (r, _) = run_with(
+        &manifest("\"log\", \"input\""),
+        &component("pointer.wat"),
+        1_000_000,
+        Headless::with_events([ev]),
+    );
+    let r = r.unwrap();
+    assert_eq!(r.status, Status::Ok);
+    let logs: Vec<&str> = r.logs.iter().map(|(_, m)| m.as_str()).collect();
+    assert_eq!(logs, ["clique ok", "fim"]);
+}

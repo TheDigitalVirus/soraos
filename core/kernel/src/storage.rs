@@ -1,9 +1,10 @@
-//! `sora:app/storage` (A3a) no Core: leitura **somente** dos discos virtio.
+//! `sora:app/storage` (A3a) no Core: leitura **somente** dos discos virtio e
+//! SATA (C10a), pela camada `drivers::block`.
 //!
 //! Nomes pelos marcadores conhecidos no setor 0: `sys` (sysimg), `scratch`
 //! (`SORASCRT`), `data` (FAT32 `SORADATA`), `conf` (disco de conformance,
 //! `SORACONF`), `resc` (disco de resgate de teste, `SORARESC`); os demais são
-//! `vdN`.
+//! `vdN` (virtio) ou `sdN` (SATA).
 
 use alloc::format;
 use alloc::string::String;
@@ -12,14 +13,14 @@ use alloc::vec::Vec;
 
 use sora_host_common::storage::{DiskInfo, SECTOR, check_read, no_disk};
 
-use crate::drivers::virtio;
+use crate::drivers::block::{self, Bus};
 
 /// Setores por requisição ao dispositivo (limita os bounce buffers).
 const CHUNK: u32 = 64;
 
 fn name(i: usize) -> String {
     let mut s0 = [0u8; SECTOR as usize];
-    if virtio::read_sectors(i, 0, &mut s0).is_ok() {
+    if block::read(i, 0, &mut s0).is_ok() {
         if &s0[..8] == crate::fs::sysimg::MAGIC {
             return "sys".into();
         }
@@ -37,16 +38,19 @@ fn name(i: usize) -> String {
             return "data".into();
         }
     }
-    format!("vd{i}")
+    match block::locate(i) {
+        Some(Bus::Sata(n)) => format!("sd{n}"),
+        _ => format!("vd{i}"),
+    }
 }
 
 pub fn disks() -> Vec<DiskInfo> {
-    (0..virtio::disk_count())
+    (0..block::count())
         .filter_map(|i| {
             Some(DiskInfo {
                 id: i as u32,
                 name: name(i),
-                sectors: virtio::disk_sectors(i)?,
+                sectors: block::sectors(i)?,
                 read_only: true,
             })
         })
@@ -54,7 +58,7 @@ pub fn disks() -> Vec<DiskInfo> {
 }
 
 pub fn read(disk: u32, lba: u64, count: u32) -> Result<Vec<u8>, String> {
-    let sectors = virtio::disk_sectors(disk as usize).ok_or_else(|| no_disk(disk))?;
+    let sectors = block::sectors(disk as usize).ok_or_else(|| no_disk(disk))?;
     check_read(sectors, lba, count)?;
     let mut buf = vec![0u8; count as usize * SECTOR as usize];
     let mut done = 0u32;
@@ -62,7 +66,7 @@ pub fn read(disk: u32, lba: u64, count: u32) -> Result<Vec<u8>, String> {
         let n = (count - done).min(CHUNK);
         let a = done as usize * SECTOR as usize;
         let b = a + n as usize * SECTOR as usize;
-        virtio::read_sectors(disk as usize, lba + done as u64, &mut buf[a..b])
+        block::read(disk as usize, lba + done as u64, &mut buf[a..b])
             .map_err(|()| format!("erro de leitura no disco {disk}"))?;
         done += n;
     }

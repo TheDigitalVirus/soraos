@@ -111,3 +111,12 @@ RESCUE ext4
 # A3d — resgate de arquivos NTFS
 NTFS read
 RESCUE ntfs
+# C6b — mouse (cursor, clique, foco, fechar)
+INPUT pointer
+GUI cursor
+CONF pointer
+GUI pointer route
+# C10a — discos SATA (AHCI, somente leitura)
+AHCI init
+AHCI identify
+AHCI read

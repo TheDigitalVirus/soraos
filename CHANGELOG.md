@@ -2,6 +2,30 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-04 — C10a (discos SATA/AHCI, somente leitura)
+- Driver `drivers/ahci.rs`: reset da controladora, portas com disco ATA,
+  `IDENTIFY DEVICE` (modelo, série, LBA48) e `READ DMA EXT` em blocos de até
+  128 setores, por polling. Sem caminho de escrita.
+- Camada `drivers/block.rs`: discos virtio e SATA numa numeração só; o
+  `storage` (apps) passa por ela. Discos SATA sem marcador viram `sdN`.
+- QEMU: controladora `ahci`; o disco de resgate de teste (`resc`) agora é SATA,
+  então os gates `RESCUE *` leem pelo driver novo. Boot fixo em `ide.0`.
+- Gates `AHCI init`, `AHCI identify`, `AHCI read` (84 no total). C6b verificada.
+
+## 2026-12-04 — C6b (mouse no Core)
+- ABI: `input.wait(timeout-ms)` (aditivo em 0.2.0) — espera um evento sem gastar
+  CPU. Linux (`sorad`), runtime do Core e syscall 27 (`SYS_INPUT_WAIT`); SDK
+  `input::wait`. Conformance `a1/pointer` (clique + espera) nas duas edições.
+- Core: `virtio-tablet-pci` no QEMU; `inputd` escala `EV_ABS` para a tela e
+  traduz `BTN_LEFT/RIGHT/MIDDLE` (1/2/3).
+- Compositor: cursor com save-under (`with_screen` em todo desenho), clique traz
+  a janela para a frente, arrastar pela barra move, `×` manda `close`, eventos
+  `pointer-*` em coordenadas locais com captura; janela coberta recompõe a tela.
+- App `paint` (gfx, input): desenha com o mouse (esquerdo preto, direito
+  vermelho, C limpa).
+- Gates `INPUT pointer`, `GUI cursor`, `CONF pointer`, `GUI pointer route`
+  (81 no total). A3d verificada (77/77, commit `7dba068`).
+
 ## 2026-12-04 — A3d (resgate de arquivos NTFS)
 - Crate `core/ntfs` (`sora-ntfs`, `no_std`, somente leitura): MFT, fixups,
   runlists (esparsos), `$ATTRIBUTE_LIST`, índices B-tree `$I30`, hard links.

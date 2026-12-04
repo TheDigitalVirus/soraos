@@ -353,6 +353,24 @@ fn linker<P: Platform + 'static>(engine: &Engine) -> Result<Linker<State<P>>, wa
         },
     )?;
 
+    linker.func_wrap(
+        "sora:app/input@0.2.0",
+        "wait",
+        |mut caller: Cx<'_, P>, timeout_ms: i32, ret: i32| -> Result<(), wasmi::Error> {
+            require(&mut caller, Capability::Input)?;
+            let mut rec = [0u8; 24];
+            if let Some(ev) = caller.data_mut().platform.wait(timeout_ms as u32) {
+                rec[0] = 1;
+                rec[4] = ev.kind as u8;
+                rec[8..12].copy_from_slice(&ev.surface.to_le_bytes());
+                rec[12..16].copy_from_slice(&ev.code.to_le_bytes());
+                rec[16..20].copy_from_slice(&ev.x.to_le_bytes());
+                rec[20..24].copy_from_slice(&ev.y.to_le_bytes());
+            }
+            write_bytes(&mut caller, ret, &rec)
+        },
+    )?;
+
     wasi::add_to_linker(&mut linker)?;
     term_fs::add_to_linker(&mut linker)?;
     proc_abi::add_to_linker(&mut linker)?;

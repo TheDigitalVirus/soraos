@@ -13,6 +13,18 @@ use sora_host_common::wasi::EDITION_VAR;
 
 use crate::sys;
 
+/// Evento de 20 bytes do kernel (kind, surface, code, x, y; LE).
+fn parse_event(ev: &[u8; 20]) -> Option<InputEvent> {
+    let u = |i: usize| u32::from_le_bytes([ev[i], ev[i + 1], ev[i + 2], ev[i + 3]]);
+    Some(InputEvent {
+        kind: EventKind::from_u8(u(0) as u8)?,
+        surface: u(4),
+        code: u(8),
+        x: u(12) as i32,
+        y: u(16) as i32,
+    })
+}
+
 pub struct Syscalls {
     /// Argumentos do app (depois do nome), vindos do kernel.
     pub args: Vec<String>,
@@ -66,15 +78,11 @@ impl Platform for Syscalls {
     }
 
     fn poll(&mut self) -> Option<InputEvent> {
-        let ev = sys::input_poll()?;
-        let u = |i: usize| u32::from_le_bytes([ev[i], ev[i + 1], ev[i + 2], ev[i + 3]]);
-        Some(InputEvent {
-            kind: EventKind::from_u8(u(0) as u8)?,
-            surface: u(4),
-            code: u(8),
-            x: u(12) as i32,
-            y: u(16) as i32,
-        })
+        parse_event(&sys::input_poll()?)
+    }
+
+    fn wait(&mut self, timeout_ms: u32) -> Option<InputEvent> {
+        parse_event(&sys::input_wait(timeout_ms)?)
     }
 
     fn args(&mut self) -> Vec<String> {

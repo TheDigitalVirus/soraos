@@ -32,6 +32,10 @@ pub trait Platform: Fs {
     ) -> Result<(), String>;
     fn destroy(&mut self, id: u32);
     fn poll(&mut self) -> Option<InputEvent>;
+    /// Espera até `timeout_ms` por um evento (padrão: igual a `poll`).
+    fn wait(&mut self, _timeout_ms: u32) -> Option<InputEvent> {
+        self.poll()
+    }
 
     /// Argumentos do app **depois** do nome (o runtime põe o nome na frente).
     fn args(&mut self) -> Vec<String>;

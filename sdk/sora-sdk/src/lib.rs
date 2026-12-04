@@ -99,7 +99,7 @@ pub mod gfx {
 
 /// Eventos de entrada. Requer `capabilities = ["input"]`.
 pub mod input {
-    pub use crate::bindings::sora::app::input::{Event, EventKind, poll};
+    pub use crate::bindings::sora::app::input::{Event, EventKind, poll, wait};
 }
 
 /// Log. Requer `capabilities = ["log"]` no `app.toml`.

@@ -11,7 +11,9 @@
 ## Discos para apps (A3a, ADR-014)
 - `sora:app/storage` (capability `storage`): `disks()` e `read(disco, lba, n)`,
   setores de 512 B, n ≤ 256, **somente leitura**. Core: `core/kernel/src/storage.rs`
-  (syscalls 25–26); Linux: `sorad --disk IMG` (pode repetir).
+  (syscalls 25–26), pela camada `drivers/block.rs` (discos virtio, depois os
+  SATA/AHCI desde a C10a; nomes `vdN`/`sdN` quando não há marcador conhecido);
+  Linux: `sorad --disk IMG` (pode repetir).
 - Partições: crate `core/parts` (`sora-parts`, `no_std`): MBR, GPT com CRC32 do
   cabeçalho e das entradas, nomes de tipos comuns; `build_gpt` e
   `conformance_image()` (4 MiB, `SORACONF`, GPT `SORA-EFI` + `SORA-DADOS`).
@@ -105,5 +107,7 @@ Caminho fora das montagens → `NoMount`. API de arquivo inteiro: `read`, `write
 | `sysimg.img` | `virtio-blk-pci`, readonly | `/sys` |
 | `scratch.img` (1 MiB, recriado a cada boot) | `virtio-blk-pci` | gate `BLK rw` |
 | `data.img` (64 MiB FAT32 `SORADATA`, **persistente**) | `virtio-blk-pci` | `/data` |
+| `conf.img` (4 MiB GPT, `SORACONF`) | `virtio-blk-pci`, readonly | gates A3a |
+| `resc.img` (64 MiB: FAT32, ext4, NTFS) | **SATA** (`ahci` + `ide-hd`), `snapshot=on` (o `ide-hd` não aceita readonly) | resgate (A3b–d), gates `AHCI *` (C10a) |
 
 `cargo xtask reset-data` recria o disco de dados. `/data/boot.cnt` conta os boots.

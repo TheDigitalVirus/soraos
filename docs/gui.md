@@ -63,11 +63,30 @@ por processo) → `gui::present` → framebuffer.
 - ANSI (A2c): a grade interpreta `ESC[2J`, `ESC[H`, `ESC[l;cH`, `ESC[K`,
   `ESC[7m`/`ESC[0m` (células com vídeo inverso) e `ESC[?25l/h`; uma linha só
   fica suja se uma célula mudou (o editor redesenha a tela toda a cada tecla).
-- Locks: `PROCS` → `GUI` → framebuffer.
+- Locks: `PROCS` → `GUI` → framebuffer → `CURSOR`.
+
+## Mouse no Core (C6b)
+- Dispositivo: `virtio-tablet-pci` (posição absoluta). O `inputd` lê `EV_ABS`
+  (`ABS_X`/`ABS_Y`, faixa por `abs_info`, padrão 0..=32767) e escala para a tela
+  (`input::scale`); `BTN_LEFT/RIGHT/MIDDLE` viram os botões 1/2/3. Movimentos do
+  mesmo tique são juntados (um redesenho por volta); a posição é aplicada antes
+  de cada botão.
+- Cursor: seta 11×16 desenhada por cima de tudo com *save-under* (`CURSOR`).
+  Todo desenho na tela passa por `with_screen`, que esconde o cursor, desenha e o
+  mostra de novo — nunca sobra rastro.
+- Clique (`gui::pointer_button`): a janela sob o ponteiro vem para a frente (e
+  ganha o foco do teclado). Na barra de título, botão 1 arrasta a janela; o `×`
+  (direita da barra) manda `close` ao app; no conteúdo, `pointer-down` com
+  coordenadas locais e captura até soltar (`pointer-move`/`pointer-up` vão à
+  mesma janela, mesmo fora dela). Sem botão, `pointer-move` vai à janela sob o
+  cursor. Terminais não recebem ponteiro (o `×` do terminal não faz nada ainda).
+- Janela coberta por outra: `present`/escrita no terminal recompõem a tela toda
+  (`repaint_all`) em vez de desenhar por cima de quem está na frente.
+- `input.wait(timeout-ms)` (ABI): espera um evento sem gastar CPU; no Core é a
+  syscall 27 (dorme um tique por volta até o prazo).
 
 ## Próximos passos
-- Core: ponteiro (virtio-tablet/PS/2 mouse), foco por clique, `close` pela barra
-  de título, blit por linha (hoje pixel a pixel), damage parcial, sair do kernel
+- Core: mouse PS/2 (hoje só `virtio-tablet`), redimensionar, blit por linha (hoje pixel a pixel), damage parcial, sair do kernel
   para um serviço/app de shell (A4).
 - **L1 (Linux):** compositor Smithay + Vulkan no lugar do headless.
 - Pendências de desenho: evitar a cópia de `present` (memória compartilhada),

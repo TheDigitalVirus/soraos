@@ -30,6 +30,7 @@ const SYS_PROC_LIST: u64 = 23;
 const SYS_TERM_READ_KEY: u64 = 24;
 const SYS_STORAGE_DISKS: u64 = 25;
 const SYS_STORAGE_READ: u64 = 26;
+const SYS_INPUT_WAIT: u64 = 27;
 
 /// Operações de `SYS_FS`.
 pub const FS_READ: u64 = 0;
@@ -243,6 +244,12 @@ pub fn proc_list() -> Vec<String> {
         .filter(|s| !s.is_empty())
         .map(String::from)
         .collect()
+}
+
+/// Espera até `timeout_ms` por um evento (bloqueia dormindo no kernel).
+pub fn input_wait(timeout_ms: u32) -> Option<[u8; 20]> {
+    let mut ev = [0u8; 20];
+    (syscall(SYS_INPUT_WAIT, ev.as_mut_ptr() as u64, timeout_ms as u64) == 1).then_some(ev)
 }
 
 pub fn input_poll() -> Option<[u8; 20]> {

@@ -16,7 +16,7 @@ Este arquivo é o resumo operacional. Status atual em `STATUS.md`.
 | A3a | `storage` somente leitura + MBR/GPT + app `disks` (`CONF a3a`, ADR-014) | ✅ |
 | A3b | resgate FAT32 (com LFN) no app `rescue` (`FAT32 lfn`, `RESCUE fat32`) | ✅ |
 | A3c | ext2/3/4 somente leitura (`sora-ext4`) no `rescue` (`EXT4 read`, `RESCUE ext4`) | ✅ |
-| A3d | NTFS somente leitura (`sora-ntfs`) no `rescue` (`NTFS read`, `RESCUE ntfs`) | implementada |
+| A3d | NTFS somente leitura (`sora-ntfs`) no `rescue` (`NTFS read`, `RESCUE ntfs`) | ✅ |
 | A4 | `sora:ipc` + desktop shell em WASM | — |
 | A5 | `wasi:webgpu` (subset) + demo 3D | — |
 
@@ -46,9 +46,11 @@ Este arquivo é o resumo operacional. Status atual em `STATUS.md`.
 | C5d-2 | carregador ELF + runtime WASM como processo de usuário | ✅ |
 | C5e | heap do kernel crescente + SMEP/SMAP | ✅ |
 | C6 | compositor sw (`CONF a1`) | ✅ |
+| C6b | mouse: `virtio-tablet`, cursor, foco/arrasto/fechar por clique, `input.wait`, app `paint` (`INPUT pointer`, `GUI cursor`, `CONF pointer`, `GUI pointer route`) | ✅ |
 | C7 | WebGPU sw | — |
 | C8 | spike Venus → serviço de GPU | — |
 | C9 | `sysimg` A/B assinado | — |
 | C10 | SMP, W^X, fuzzing, WASM em Ring 3, NVMe/AHCI/xHCI | — |
+| C10a | AHCI/SATA somente leitura + camada de blocos; disco de resgate do QEMU passa a ser SATA (`AHCI init`, `AHCI identify`, `AHCI read`) | implementada |
 
 Ordem sugerida: C2 → (A1 + L1) → C3 → C4 (prova da tese: mesmo `hello` no Core).

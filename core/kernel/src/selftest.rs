@@ -223,6 +223,9 @@ pub fn c3() {
         gate::fail("INPUT virtio", "nenhum dispositivo virtio-input");
     }
 
+    // Discos SATA (C10a): o disco de resgate de teste fica numa controladora AHCI.
+    sata(&devices);
+
     blk_rw();
     sysimg();
 
@@ -1921,6 +1924,201 @@ pub fn a3d() {
         gate::fail(
             "RESCUE ntfs",
             "o app rescue não leu/copiou a partição NTFS como esperado",
+        );
+    }
+}
+
+// --- C6b ----------------------------------------------------------------------
+
+pub fn c6b() {
+    use sora_appvm::Status;
+    use sora_host_common::Manifest;
+    use sora_host_common::gfx::{EventKind, InputEvent};
+
+    use crate::fs::vfs;
+    use crate::gui::{self, Hit};
+    use crate::input::{inject_button, inject_move, scale};
+    use crate::{apps, sched};
+
+    // 1. Escala do tablet (0..=32767) para a tela.
+    let scale_ok = scale(0, 0, 32767, 1280) == 0
+        && scale(32767, 0, 32767, 1280) == 1279
+        && scale(16384, 0, 32767, 1280) == 639
+        && scale(99999, 0, 32767, 800) == 799;
+    if scale_ok {
+        gate::pass("INPUT pointer");
+    } else {
+        gate::fail("INPUT pointer", "escala do tablet para a tela errada");
+    }
+
+    // 2. Cursor aparece e devolve exatamente o que estava embaixo.
+    if gui::cursor_selftest(100, 100) {
+        gate::pass("GUI cursor");
+    } else {
+        gate::fail(
+            "GUI cursor",
+            "o cursor não foi desenhado ou não restaurou o fundo",
+        );
+    }
+
+    // 3. Conformance do clique com `input.wait`, em ring 3.
+    let pointer = vfs::read("/sys/conformance/a1/pointer.wasm").ok().and_then(|wasm| {
+        let m = Manifest::parse(
+            "name = \"conf-ptr\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"log\", \"input\"]",
+        )
+        .ok()?;
+        let click = InputEvent {
+            kind: EventKind::PointerDown,
+            surface: 1,
+            code: 1,
+            x: 10,
+            y: 20,
+        };
+        let f = apps::wait(apps::spawn_with_events(m, wasm, 5_000_000, alloc::vec![click]).ok()?, 3000)?;
+        f.result.ok()
+    });
+    let conf_ok = pointer.is_some_and(|r| {
+        r.status == Status::Ok
+            && r.logs.iter().map(|(_, m)| m.as_str()).collect::<Vec<_>>() == ["clique ok", "fim"]
+    });
+    if conf_ok {
+        gate::pass("CONF pointer");
+    } else {
+        gate::fail(
+            "CONF pointer",
+            "clique com input.wait divergiu da Linux Edition",
+        );
+    }
+
+    // 4. Caminho inteiro: o app `paint` aberto, o ponteiro injetado como se
+    //    viesse do tablet: traço de (10,10) a (30,10), depois clique no ×.
+    let route = (|| {
+        let (m, w) = apps::load("/sys/apps/paint").ok()?;
+        let job = apps::spawn(m, w, 200_000_000).ok()?;
+        let task = apps::task_of(job)?;
+        // Espera a janela aparecer (superfície 1).
+        let mut rect = None;
+        for _ in 0..500 {
+            rect = gui::window_rect(task, 1);
+            if rect.is_some() {
+                break;
+            }
+            sched::sleep_ticks(1);
+        }
+        let (wx, wy, ww, _) = rect?;
+        let hit_ok = gui::hit_test(wx + 10, wy + 10) == Some((task, 1, Hit::Content(10, 10)))
+            && gui::hit_test(wx + ww - 4, wy - 6) == Some((task, 1, Hit::Close));
+        inject_move(wx + 10, wy + 10);
+        inject_button(1, true);
+        sched::sleep_ticks(5);
+        inject_move(wx + 30, wy + 10);
+        sched::sleep_ticks(5);
+        inject_button(1, false);
+        sched::sleep_ticks(5);
+        // Botão × da barra de título → `close` → o app termina.
+        inject_move(wx + ww - 4, wy - 6);
+        inject_button(1, true);
+        inject_button(1, false);
+        let f = apps::wait(job, 3000)?;
+        let ok_status = f.result.as_ref().is_ok_and(|r| r.status == Status::Ok);
+        let frame = f.frames.first()?;
+        let px = |x: usize, y: usize| {
+            let i = (y * frame.width as usize + x) * 4;
+            [frame.pixels[i], frame.pixels[i + 1], frame.pixels[i + 2]]
+        };
+        kprintln!(
+            "pointer: hit {hit_ok}, status ok {ok_status}, (20,10)={:?} (5,5)={:?}",
+            px(20, 10),
+            px(5, 5)
+        );
+        Some(
+            hit_ok
+                && ok_status
+                && px(10, 10) == [0, 0, 0]
+                && px(20, 10) == [0, 0, 0]
+                && px(30, 10) == [0, 0, 0]
+                && px(5, 5) == [255, 255, 255],
+        )
+    })();
+    if route == Some(true) {
+        gate::pass("GUI pointer route");
+    } else {
+        gate::fail(
+            "GUI pointer route",
+            "clique/arrasto/fechar não chegaram ao app paint como esperado",
+        );
+    }
+}
+
+// --- C10a ----------------------------------------------------------------------
+
+/// Tamanho do disco de resgate de teste (`xtask::core::resc_image`): 64 MiB.
+const RESC_SECTORS: u64 = 64 * 2048;
+
+fn sata(devices: &[crate::drivers::pci::Device]) {
+    use crate::drivers::{ahci, block};
+
+    let s = ahci::probe(devices);
+    kprintln!(
+        "ahci: {} controladora(s), versão {:#x}, {} porta(s), {} disco(s)",
+        s.controllers,
+        s.version,
+        s.ports,
+        s.disks
+    );
+    if s.controllers > 0 && s.disks > 0 {
+        gate::pass("AHCI init");
+    } else {
+        gate::fail("AHCI init", "nenhuma controladora AHCI com disco");
+        return;
+    }
+
+    // IDENTIFY: o QEMU informa o modelo "QEMU HARDDISK" e o tamanho do disco.
+    let id = ahci::disk_id(0);
+    let sectors = ahci::disk_sectors(0);
+    if id.as_ref().is_some_and(|(m, _)| m == "QEMU HARDDISK") && sectors == Some(RESC_SECTORS) {
+        gate::pass("AHCI identify");
+    } else {
+        kprintln!("ahci identify: {id:?} {sectors:?}");
+        gate::fail(
+            "AHCI identify",
+            "IDENTIFY não devolveu o modelo/tamanho esperados",
+        );
+    }
+
+    // Leitura: setor 0 com o marcador; leitura longa (atravessa o buffer de
+    // 128 setores) igual a leituras setor a setor; fora do disco é recusada.
+    let disk = crate::drivers::virtio::disk_count();
+    let read_ok = (|| {
+        let mut s0 = [0u8; 512];
+        block::read(disk, 0, &mut s0).ok()?;
+        let magic = &s0[..8] == sora_fat32::testimg::MAGIC;
+        let (start, n) = (2000u64, 300usize);
+        let mut long = alloc::vec![0u8; n * 512];
+        block::read(disk, start, &mut long).ok()?;
+        let mut same = true;
+        for k in [0usize, 127, 128, 255, 256, 299] {
+            let mut one = [0u8; 512];
+            block::read(disk, start + k as u64, &mut one).ok()?;
+            same &= one[..] == long[k * 512..(k + 1) * 512];
+        }
+        let nonzero = long.iter().any(|&b| b != 0);
+        let mut past = [0u8; 1024];
+        let refused = block::read(disk, RESC_SECTORS - 1, &mut past).is_err();
+        kprintln!(
+            "ahci read: marcador {magic}, iguais {same}, dados {nonzero}, fora recusado {refused}"
+        );
+        Some(magic && same && nonzero && refused)
+    })();
+    let named = crate::storage::disks()
+        .iter()
+        .any(|d| d.name == "resc" && d.id as usize == disk);
+    if read_ok == Some(true) && named {
+        gate::pass("AHCI read");
+    } else {
+        gate::fail(
+            "AHCI read",
+            "leitura SATA divergiu (ou o disco resc não apareceu)",
         );
     }
 }

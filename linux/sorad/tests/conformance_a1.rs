@@ -105,3 +105,24 @@ fn input_without_events_reports_none() {
         .unwrap();
     assert_eq!(out.result, Err("sem evento".to_string()));
 }
+
+#[test]
+fn pointer_click_with_wait() {
+    let ev = Event {
+        kind: EventKind::PointerDown,
+        surface: 1,
+        code: 1,
+        x: 10,
+        y: 20,
+    };
+    let out = runtime()
+        .run_with_events(
+            manifest("\"log\", \"input\""),
+            &component("pointer.wat"),
+            vec![ev],
+        )
+        .unwrap();
+    assert_eq!(out.result, Ok(()));
+    let logs: Vec<&str> = out.logs.iter().map(|(_, m)| m.as_str()).collect();
+    assert_eq!(logs, ["clique ok", "fim"]);
+}

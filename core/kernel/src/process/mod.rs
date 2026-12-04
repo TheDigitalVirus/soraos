@@ -533,6 +533,21 @@ pub(crate) fn input_poll() -> Result<Option<InputEvent>, String> {
     .unwrap_or_else(|| Err("sem processo".into()))
 }
 
+/// `input.wait` do processo atual: dorme até um evento ou o prazo.
+pub(crate) fn input_wait(timeout_ms: u32) -> Result<Option<InputEvent>, String> {
+    let ms_per_tick = 1000 / crate::arch::apic::HZ;
+    let deadline = crate::arch::apic::ticks() + (timeout_ms as u64).div_ceil(ms_per_tick);
+    loop {
+        if let Some(ev) = input_poll()? {
+            return Ok(Some(ev));
+        }
+        if crate::arch::apic::ticks() >= deadline {
+            return Ok(None);
+        }
+        sched::sleep_ticks(1);
+    }
+}
+
 /// Executa `f` sobre o processo dono do terminal do processo atual.
 fn with_term<T>(f: impl FnOnce(TaskId, &mut Proc) -> T) -> Option<T> {
     let id = sched::current();

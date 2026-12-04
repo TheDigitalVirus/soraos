@@ -1,13 +1,13 @@
 # STATUS — onde o SORAOS está
 
-*Atualize este arquivo ao fim de toda tarefa.* Última atualização: 2026-12-03.
+*Atualize este arquivo ao fim de toda tarefa.* Última atualização: 2026-12-04.
 
 ## Fase atual
 | Trilha | Fase | Situação |
 |---|---|---|
-| A — ABI/apps | A0 ✅, A1 ✅, A1c ✅, A2 ✅, A3a–c ✅, **A3d implementada** (resgate NTFS) | próximo: verificar A3d → nova trilha (ver abaixo) |
+| A — ABI/apps | A0 ✅, A1 ✅, A1c ✅, A2 ✅, A3a–c ✅, A3d ✅, `input.wait` (C6b) ✅ | próximo: ver C (discos reais) |
 | L — Linux Edition | L0 ✅ | próximo: **L1** (compositor Smithay + Vulkan) |
-| C — Core | C0–C6 ✅ (+ tempo/RNG, terminal com ANSI, `/data/home`, shell, leitura de discos) | próximo: verificar A3d (77 gates) |
+| C — Core | C0–C6 ✅ (+ tempo/RNG, terminal com ANSI, `/data/home`, shell, leitura de discos), C6b ✅ (mouse), **C10a implementada** (AHCI/SATA) | próximo: verificar C10a (84 gates) |
 
 ## Verificado
 | O quê | Onde | Resultado |
@@ -42,7 +42,11 @@
 | `sora-ext4` com imagens reais ext4/ext2 (3); clippy kernel/apps | nuvem | ✅ |
 | `cargo xtask test` — A3c (75 gates) + `rescue ... 2` no shell | máquina do usuário | ✅ |
 | `sora-ntfs` com imagem real (4, inclusive `$ATTRIBUTE_LIST`); clippy kernel/apps | nuvem | ✅ |
-| `cargo xtask test` — A3d (77 gates) + `rescue ... 3` | máquina do usuário | ⏳ pendente |
+| `cargo xtask test` — A3d (77 gates) + `rescue ... 3` | máquina do usuário | ✅ (commit `7dba068`) |
+| Conformance `pointer` (`input.wait`): `sorad` + `appvm` headless (6 cada); host 99; clippy kernel/runtime/SDK/paint | nuvem | ✅ |
+| `cargo xtask test` — C6b (81 gates) + `paint` com o mouse em `cargo xtask qemu` | máquina do usuário | ✅ |
+| Kernel C10a (AHCI + camada de blocos): clippy | nuvem | ✅ |
+| `cargo xtask test` — C10a (84 gates; `RESCUE *` pelo SATA) | máquina do usuário | ⏳ pendente |
 
 ## Gates do Core (`core/gates.txt`)
 | Gate | Fase | Status |
@@ -70,16 +74,19 @@
 | `PARTS gpt`, `CONF a3a`, `DISKS app` | A3a | ✅ |
 | `FAT32 lfn`, `RESCUE fat32` | A3b | ✅ |
 | `EXT4 read`, `RESCUE ext4` | A3c | ✅ |
-| `NTFS read`, `RESCUE ntfs` | A3d | ⏳ |
+| `NTFS read`, `RESCUE ntfs` | A3d | ✅ |
+| `INPUT pointer`, `GUI cursor`, `CONF pointer`, `GUI pointer route` | C6b | ✅ |
+| `AHCI init`, `AHCI identify`, `AHCI read` | C10a | ⏳ |
 
 ## Próximos passos
 1. Fundação do Core: C5b ✅ → C5c ✅ → C5d-1 ✅ → C5d-2 ✅.
    C5e (heap crescente + SMEP/SMAP) implementada. Ainda na fila da fundação
    (opcional antes da A1): SMP, syscalls com interrupções ligadas.
-2. A1 ✅, A1c ✅, A2 ✅, A3a–c ✅; A3d (`rescue` lê NTFS) implementada — a trilha
-   de resgate somente leitura fica completa (FAT32, ext2/3/4, NTFS).
+2. A1 ✅, A1c ✅, A2 ✅, A3a–c ✅; A3d ✅ — a trilha de resgate somente leitura
+   está completa (FAT32, ext2/3/4, NTFS). C6b ✅ (mouse + `paint`). C10a (AHCI/SATA somente
+   leitura) implementada; depois NVMe (C10b) e USB mass storage (xHCI).
 3. Depois, outra trilha: L1 (compositor Linux), C7 (WebGPU por software),
-   mouse/ponteiro no Core, hardware real (AHCI/NVMe/USB), ou A4 (`sora:ipc` +
+   hardware real (AHCI/NVMe/USB), ou A4 (`sora:ipc` +
    desktop shell).
 
 ## Problemas conhecidos / dívidas

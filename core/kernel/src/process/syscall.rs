@@ -27,6 +27,7 @@
 //!
 //! | 22 | `proc_run` | rdi = nome, rsi = len, rdx = args (`host_common::proc::encode_args`), r10 = len | 0 (bloqueia até o filho terminar) |
 //! | 24 | `term_read_key` | rdi = ptr p/ 12 bytes (código, caractere, ctrl; u32 cada) | 1 = tecla; -2 = fim da entrada (bloqueia) |
+//! | 27 | `input_wait` | rdi = ptr p/ 20 bytes, rsi = prazo em ms | 1 = evento, 0 = prazo esgotado (bloqueia) |
 //! | 25 | `storage_disks` | — | bytes da resposta (`host_common::storage::encode_disks`, lida com 21) |
 //! | 26 | `storage_read` | rdi = disco, rsi = lba, rdx = setores (1..=256) | bytes da resposta (lida com 21) |
 //! | 23 | `proc_list` | — | bytes da resposta (nomes separados por `\n`, lida com `fs_reply`) |
@@ -78,6 +79,7 @@ pub const SYS_PROC_LIST: u64 = 23;
 pub const SYS_TERM_READ_KEY: u64 = 24;
 pub const SYS_STORAGE_DISKS: u64 = 25;
 pub const SYS_STORAGE_READ: u64 = 26;
+pub const SYS_INPUT_WAIT: u64 = 27;
 
 /// "Fim da entrada" de `term_read_line`.
 const EOF: i64 = -2;
@@ -164,7 +166,11 @@ pub fn handle(r: &mut Regs) -> i64 {
             super::gfx_destroy(r.rdi as u32);
             0
         }
-        SYS_INPUT_POLL => match super::input_poll() {
+        SYS_INPUT_POLL | SYS_INPUT_WAIT => match if r.rax == SYS_INPUT_WAIT {
+            super::input_wait(r.rsi.min(u32::MAX as u64) as u32)
+        } else {
+            super::input_poll()
+        } {
             Ok(Some(ev)) => {
                 let mut rec = [0u8; 20];
                 rec[0..4].copy_from_slice(&(ev.kind as u32).to_le_bytes());

@@ -15,7 +15,9 @@
 | IRQs virtio (INTx → IOAPIC, ISR lido sem lock) | `drivers/virtio/irq.rs` | C5b | ⏳ `VIRTIO irq`, `NET irq` |
 | virtio-input (só init; eventos com `sora:input`) | `drivers/virtio/mod.rs` | C3a | ✅ |
 | virtio-gpu 2D | — | C6 | detectada, sem driver |
-| NVMe, AHCI, xHCI (USB) | — | C10 | planejado (essencial p/ resgate em hardware real) |
+| AHCI/SATA (somente leitura, polling; `IDENTIFY` + `READ DMA EXT`) | `drivers/ahci.rs` | C10a | implementada |
+| Camada de blocos (virtio + SATA numa numeração só) | `drivers/block.rs` | C10a | implementada |
+| NVMe, xHCI (USB) | — | C10 | planejado (essencial p/ resgate em hardware real) |
 | virtio-gpu 3D (Venus) | — | C8 | spike |
 
 ### Detalhes
@@ -45,6 +47,15 @@
   a CPU em vez de girar. HAL: DMA em frames
   contíguos (`alloc_contiguous`), `share`/`unshare` com bounce buffers (heap
   não é contíguo fisicamente), MMIO via `map_mmio`.
+
+- **AHCI (C10a):** controladora 01:06:01, registradores na BAR5. Reset da
+  controladora (`GHC.HR`), `AE` ligado, interrupções desligadas — cada comando
+  é esperado por polling cedendo a CPU (prazo 5 s). Por porta com disco: uma
+  página de DMA (lista de comandos, FIS recebidos, tabela com 1 PRD) e um
+  buffer de 64 KiB; leituras maiores viram vários `READ DMA EXT` de até 128
+  setores. Não existe caminho de escrita (resgate nunca escreve no disco do
+  usuário). Porta sem nada (`DET = 0`) não espera o prazo do link. Testado no
+  QEMU (`ich9-ahci`); hardware real pode precisar de COMRESET e mais tolerância.
 
 ### Regras para drivers do Core
 - Nada de espera infinita em hardware.

@@ -13,7 +13,14 @@
 //!   `term_write` atualiza a grade e redesenha só as linhas que mudaram
 //!   (também conferidas contra o framebuffer).
 //!
-//! Locks: `GUI` → framebuffer. O compositor nunca trava `PROCS` (quem chama
+//! - Ponteiro (C6b): cursor desenhado por cima de tudo com "save-under" (`CURSOR`,
+//!   escondido durante qualquer desenho); clique traz a janela para a frente e
+//!   dá o foco; arrastar pela barra de título move a janela; o botão × manda
+//!   `close` ao app; eventos `pointer-*` vão para a janela sob o cursor (ou a
+//!   que recebeu o botão, até soltar), em coordenadas locais.
+//! - Janela coberta por outra: `present`/terminal redesenham tudo (sem conferir).
+//!
+//! Locks: `GUI` → framebuffer → `CURSOR`. O compositor nunca trava `PROCS` (quem chama
 //! pode estar com ele).
 
 use alloc::string::String;
@@ -24,6 +31,7 @@ use x86_64::instructions::interrupts::without_interrupts;
 
 use crate::drivers::fb::{self, CHAR_H, CHAR_W, Canvas, Rgb};
 use crate::sched::TaskId;
+use sora_host_common::gfx::{EventKind, InputEvent};
 
 const DESKTOP: Rgb = (18, 22, 44);
 const TITLE_BG: Rgb = (52, 86, 160);
@@ -32,6 +40,99 @@ const BORDER: Rgb = (96, 128, 200);
 const TITLE_H: usize = CHAR_H + 6;
 const CASCADE: usize = 32;
 const ORIGIN: usize = 24;
+const CLOSE_BG: Rgb = (170, 60, 60);
+
+/// Cursor: `X` contorno preto, `#` branco, `.` transparente.
+const CURSOR_ART: [&[u8; 11]; 16] = [
+    b"X..........",
+    b"XX.........",
+    b"X#X........",
+    b"X##X.......",
+    b"X###X......",
+    b"X####X.....",
+    b"X#####X....",
+    b"X######X...",
+    b"X#######X..",
+    b"X########X.",
+    b"X#####XXXXX",
+    b"X##X##X....",
+    b"X#X.X##X...",
+    b"XX..X##X...",
+    b"X....X##X..",
+    b".....XXXX..",
+];
+const CURSOR_W: usize = 11;
+const CURSOR_H: usize = 16;
+
+/// Cursor do ponteiro com o que estava embaixo dele.
+struct Cursor {
+    x: usize,
+    y: usize,
+    /// Só aparece depois do primeiro movimento do ponteiro.
+    visible: bool,
+    drawn: bool,
+    saved: [Option<Rgb>; CURSOR_W * CURSOR_H],
+}
+
+impl Cursor {
+    fn hide(&mut self, c: &mut Canvas) {
+        if !self.drawn {
+            return;
+        }
+        for (i, px) in self.saved.iter().enumerate() {
+            if let Some(px) = px {
+                c.put(self.x + i % CURSOR_W, self.y + i / CURSOR_W, *px);
+            }
+        }
+        self.drawn = false;
+    }
+
+    fn show(&mut self, c: &mut Canvas) {
+        if !self.visible || self.drawn {
+            return;
+        }
+        for (row, art) in CURSOR_ART.iter().enumerate() {
+            for (col, &b) in art.iter().enumerate() {
+                let (x, y) = (self.x + col, self.y + row);
+                self.saved[row * CURSOR_W + col] = c.get(x, y);
+                match b {
+                    b'X' => c.put(x, y, (0, 0, 0)),
+                    b'#' => c.put(x, y, (255, 255, 255)),
+                    _ => {}
+                }
+            }
+        }
+        self.drawn = true;
+    }
+}
+
+static CURSOR: Mutex<Cursor> = Mutex::new(Cursor {
+    x: 0,
+    y: 0,
+    visible: false,
+    drawn: false,
+    saved: [None; CURSOR_W * CURSOR_H],
+});
+
+/// Desenha na tela com o cursor escondido (e o mostra de novo no fim).
+fn with_screen<R>(f: impl FnOnce(&mut Canvas) -> R) -> Option<R> {
+    fb::with_canvas(|c| {
+        let mut cur = CURSOR.lock();
+        cur.hide(c);
+        let r = f(c);
+        cur.show(c);
+        r
+    })
+}
+
+/// Onde o ponteiro está em relação a uma janela.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hit {
+    /// Conteúdo, em coordenadas locais.
+    Content(i32, i32),
+    Title,
+    Close,
+}
 
 /// Id da janela de terminal de um processo (superfícies começam em 1).
 pub const TERM_ID: u32 = 0;
@@ -288,6 +389,11 @@ struct Gui {
     /// Escritas em terminais e pixels de texto ("tinta") desenhados.
     term_writes: u64,
     term_ink: u64,
+    /// Ponteiro: posição, arrasto (janela, deslocamento) e captura do botão.
+    px: usize,
+    py: usize,
+    drag: Option<(TaskId, u32, isize, isize)>,
+    capture: Option<(TaskId, u32)>,
 }
 
 static GUI: Mutex<Gui> = Mutex::new(Gui {
@@ -299,6 +405,10 @@ static GUI: Mutex<Gui> = Mutex::new(Gui {
     mismatches: 0,
     term_writes: 0,
     term_ink: 0,
+    px: 0,
+    py: 0,
+    drag: None,
+    capture: None,
 });
 
 fn draw_window(c: &mut Canvas, win: &Window) {
@@ -319,13 +429,59 @@ fn draw_window(c: &mut Canvas, win: &Window) {
         &win.title,
         TITLE_FG,
         TITLE_BG,
-        win.w.saturating_sub(12),
+        win.w.saturating_sub(12 + TITLE_H),
     );
+    // Botão de fechar (×) na direita da barra.
+    if win.w > TITLE_H * 2 {
+        let bx = x + win.w - TITLE_H;
+        c.fill_rect(bx, top, TITLE_H, TITLE_H, CLOSE_BG);
+        c.draw_text(
+            bx + (TITLE_H - CHAR_W) / 2,
+            top + 3,
+            "x",
+            TITLE_FG,
+            CLOSE_BG,
+            CHAR_W,
+        );
+    }
     c.blit_bgra(x, y, win.w, win.h, &win.pixels);
 }
 
+/// Retângulo ocupado pela janela (com borda e barra de título).
+fn frame_rect(w: &Window) -> (usize, usize, usize, usize) {
+    let top = w.y.saturating_sub(TITLE_H + 1);
+    (w.x.saturating_sub(1), top, w.w + 2, w.h + TITLE_H + 2)
+}
+
+fn overlaps(a: (usize, usize, usize, usize), b: (usize, usize, usize, usize)) -> bool {
+    a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
+}
+
+/// Alguma janela acima da `i` a cobre (mesmo que em parte)?
+fn covered(g: &Gui, i: usize) -> bool {
+    let r = frame_rect(&g.windows[i]);
+    g.windows[i + 1..]
+        .iter()
+        .any(|w| overlaps(r, frame_rect(w)))
+}
+
+/// Janela mais de cima sob (x, y) e o que foi atingido.
+fn hit(g: &Gui, x: usize, y: usize) -> Option<(usize, Hit)> {
+    g.windows.iter().enumerate().rev().find_map(|(i, w)| {
+        let inside_x = x >= w.x && x < w.x + w.w;
+        if inside_x && y >= w.y && y < w.y + w.h {
+            return Some((i, Hit::Content((x - w.x) as i32, (y - w.y) as i32)));
+        }
+        if inside_x && y + TITLE_H >= w.y && y < w.y {
+            let close = w.w > TITLE_H * 2 && x >= w.x + w.w - TITLE_H;
+            return Some((i, if close { Hit::Close } else { Hit::Title }));
+        }
+        None
+    })
+}
+
 fn repaint_all(g: &Gui) {
-    fb::with_canvas(|c| {
+    with_screen(|c| {
         c.fill_rect(0, 0, c.width(), c.height(), DESKTOP);
         for w in &g.windows {
             draw_window(c, w);
@@ -338,7 +494,7 @@ fn open(g: &mut Gui, owner: TaskId, id: u32, title: &str, w: usize, h: usize, gr
         g.active = true;
         fb::suspend_console();
         crate::kprintln!("[gui] compositor ativo (console da tela suspenso; log segue na serial)");
-        fb::with_canvas(|c| c.fill_rect(0, 0, c.width(), c.height(), DESKTOP));
+        with_screen(|c| c.fill_rect(0, 0, c.width(), c.height(), DESKTOP));
     }
     let slot = (g.created as usize) % 8;
     let win = Window {
@@ -352,7 +508,7 @@ fn open(g: &mut Gui, owner: TaskId, id: u32, title: &str, w: usize, h: usize, gr
         pixels: alloc::vec![0; w * h * 4],
         grid,
     };
-    fb::with_canvas(|c| draw_window(c, &win));
+    with_screen(|c| draw_window(c, &win));
     g.windows.push(win);
     g.created += 1;
 }
@@ -385,22 +541,30 @@ pub fn term_write(owner: TaskId, title: &str, text: &str) {
             let (w, h) = (TERM_COLS * CHAR_W, TERM_ROWS * CHAR_H);
             open(g, owner, TERM_ID, title, w, h, Some(Grid::new()));
         }
-        let Some(win) = g
+        let Some(idx) = g
             .windows
-            .iter_mut()
-            .find(|w| w.owner == owner && w.id == TERM_ID)
+            .iter()
+            .position(|w| w.owner == owner && w.id == TERM_ID)
         else {
             return;
         };
+        let hidden = covered(g, idx);
+        let win = &mut g.windows[idx];
         let Some(grid) = win.grid.as_mut() else {
             return;
         };
         grid.write(text);
         let dirty = grid.render(&mut win.pixels, win.w);
+        if hidden {
+            g.term_writes += 1;
+            repaint_all(g);
+            return;
+        }
+        let win = &g.windows[idx];
         let (x, y, w) = (win.x, win.y, win.w);
         let pixels = &win.pixels;
         let (mut ok, mut bad, mut ink) = (0u64, 0u64, 0u64);
-        fb::with_canvas(|c| {
+        with_screen(|c| {
             for row in (0..TERM_ROWS).filter(|r| dirty[*r]) {
                 let band = &pixels[row * CHAR_H * w * 4..(row + 1) * CHAR_H * w * 4];
                 c.blit_bgra(x, y + row * CHAR_H, w, CHAR_H, band);
@@ -443,6 +607,11 @@ pub fn present(owner: TaskId, id: u32, pixels: &[u8]) {
             return;
         };
         g.windows[i].pixels.copy_from_slice(pixels);
+        if covered(&g, i) {
+            g.presents += 1;
+            repaint_all(&g);
+            return;
+        }
         let (x, y, w, h) = (
             g.windows[i].x,
             g.windows[i].y,
@@ -450,7 +619,7 @@ pub fn present(owner: TaskId, id: u32, pixels: &[u8]) {
             g.windows[i].h,
         );
         let expected = (pixels[2], pixels[1], pixels[0]);
-        let seen = fb::with_canvas(|c| {
+        let seen = with_screen(|c| {
             c.blit_bgra(x, y, w, h, pixels);
             c.get(x, y)
         })
@@ -508,5 +677,179 @@ pub fn stats() -> (u64, u64, u64, u64) {
     without_interrupts(|| {
         let g = GUI.lock();
         (g.created, g.presents, g.verified, g.mismatches)
+    })
+}
+
+/// Posição da área de conteúdo de uma janela: (x, y, largura, altura).
+pub fn window_rect(owner: TaskId, id: u32) -> Option<(usize, usize, usize, usize)> {
+    without_interrupts(|| {
+        GUI.lock()
+            .windows
+            .iter()
+            .find(|w| w.owner == owner && w.id == id)
+            .map(|w| (w.x, w.y, w.w, w.h))
+    })
+}
+
+/// O que há sob (x, y): dono, superfície e onde.
+pub fn hit_test(x: usize, y: usize) -> Option<(TaskId, u32, Hit)> {
+    without_interrupts(|| {
+        let g = GUI.lock();
+        hit(&g, x, y).map(|(i, h)| (g.windows[i].owner, g.windows[i].id, h))
+    })
+}
+
+/// Eventos de ponteiro a entregar (processo, evento).
+pub type Deliveries = Vec<(TaskId, InputEvent)>;
+
+fn pointer_event(kind: EventKind, surface: u32, code: u32, x: i32, y: i32) -> InputEvent {
+    InputEvent {
+        kind,
+        surface,
+        code,
+        x,
+        y,
+    }
+}
+
+/// O ponteiro foi para (x, y) da tela.
+pub fn pointer_move(x: usize, y: usize) -> Deliveries {
+    without_interrupts(|| {
+        let mut g = GUI.lock();
+        let g = &mut *g;
+        g.px = x;
+        g.py = y;
+        fb::with_canvas(|c| {
+            let mut cur = CURSOR.lock();
+            cur.hide(c);
+            cur.x = x.min(c.width().saturating_sub(1));
+            cur.y = y.min(c.height().saturating_sub(1));
+            cur.visible = true;
+            cur.show(c);
+        });
+        if let Some((owner, id, dx, dy)) = g.drag {
+            if let Some(w) = g
+                .windows
+                .iter_mut()
+                .find(|w| w.owner == owner && w.id == id)
+            {
+                w.x = (x as isize - dx).max(1) as usize;
+                w.y = (y as isize - dy).max(TITLE_H as isize + 1) as usize;
+            }
+            repaint_all(g);
+            return Vec::new();
+        }
+        let target = match g.capture {
+            Some((owner, id)) => g
+                .windows
+                .iter()
+                .find(|w| w.owner == owner && w.id == id)
+                .map(|w| (owner, id, x as i32 - w.x as i32, y as i32 - w.y as i32)),
+            None => match hit(g, x, y) {
+                Some((i, Hit::Content(lx, ly))) => {
+                    Some((g.windows[i].owner, g.windows[i].id, lx, ly))
+                }
+                _ => None,
+            },
+        };
+        match target {
+            Some((owner, id, lx, ly)) if id != TERM_ID => {
+                alloc::vec![(owner, pointer_event(EventKind::PointerMove, id, 0, lx, ly))]
+            }
+            _ => Vec::new(),
+        }
+    })
+}
+
+/// Botão `button` (1 esquerdo, 2 direito, 3 meio) apertado ou solto.
+pub fn pointer_button(button: u32, down: bool) -> Deliveries {
+    without_interrupts(|| {
+        let mut g = GUI.lock();
+        let g = &mut *g;
+        let (x, y) = (g.px, g.py);
+        if !down {
+            g.drag = None;
+            let Some((owner, id)) = g.capture.take() else {
+                return Vec::new();
+            };
+            let Some(w) = g.windows.iter().find(|w| w.owner == owner && w.id == id) else {
+                return Vec::new();
+            };
+            let (lx, ly) = (x as i32 - w.x as i32, y as i32 - w.y as i32);
+            return alloc::vec![(
+                owner,
+                pointer_event(EventKind::PointerUp, id, button, lx, ly)
+            )];
+        }
+        let Some((i, h)) = hit(g, x, y) else {
+            return Vec::new();
+        };
+        // Traz para a frente (e dá o foco do teclado).
+        let i = if i + 1 != g.windows.len() {
+            let w = g.windows.remove(i);
+            g.windows.push(w);
+            repaint_all(g);
+            g.windows.len() - 1
+        } else {
+            i
+        };
+        let (owner, id, wx, wy) = {
+            let w = &g.windows[i];
+            (w.owner, w.id, w.x, w.y)
+        };
+        match h {
+            Hit::Title if button == 1 => {
+                g.drag = Some((
+                    owner,
+                    id,
+                    x as isize - wx as isize,
+                    y as isize - wy as isize,
+                ));
+                Vec::new()
+            }
+            Hit::Close if id != TERM_ID => {
+                alloc::vec![(owner, pointer_event(EventKind::Close, id, 0, 0, 0))]
+            }
+            Hit::Content(lx, ly) if id != TERM_ID => {
+                g.capture = Some((owner, id));
+                alloc::vec![(
+                    owner,
+                    pointer_event(EventKind::PointerDown, id, button, lx, ly)
+                )]
+            }
+            _ => Vec::new(),
+        }
+    })
+}
+
+/// Autoteste do cursor: aparece em (x, y) e, ao sair, devolve exatamente os
+/// pixels que estavam embaixo. Restaura o estado anterior do cursor.
+pub fn cursor_selftest(x: usize, y: usize) -> bool {
+    without_interrupts(|| {
+        let _g = GUI.lock();
+        fb::with_canvas(|c| {
+            let grab = |c: &Canvas| -> Vec<Option<Rgb>> {
+                (0..CURSOR_W * CURSOR_H)
+                    .map(|i| c.get(x + i % CURSOR_W, y + i / CURSOR_W))
+                    .collect()
+            };
+            let mut cur = CURSOR.lock();
+            cur.hide(c);
+            let (ox, oy, ov) = (cur.x, cur.y, cur.visible);
+            let before = grab(c);
+            cur.x = x;
+            cur.y = y;
+            cur.visible = true;
+            cur.show(c);
+            let drawn = grab(c) != before && c.get(x, y) == Some((0, 0, 0));
+            cur.hide(c);
+            let restored = grab(c) == before;
+            cur.x = ox;
+            cur.y = oy;
+            cur.visible = ov;
+            cur.show(c);
+            drawn && restored
+        })
+        .unwrap_or(false)
     })
 }

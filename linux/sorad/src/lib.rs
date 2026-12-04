@@ -142,6 +142,12 @@ impl sora::app::input::Host for AppState {
         self.require(Capability::Input, "sora:app/input")?;
         Ok(self.events.pop_front())
     }
+
+    /// Headless: a fila de eventos é fixa, então não há o que esperar.
+    fn wait(&mut self, _timeout_ms: u32) -> wasmtime::Result<Option<Event>> {
+        self.require(Capability::Input, "sora:app/input")?;
+        Ok(self.events.pop_front())
+    }
 }
 
 /// Resultado de uma execução.

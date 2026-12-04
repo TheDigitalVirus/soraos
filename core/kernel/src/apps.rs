@@ -67,6 +67,11 @@ pub struct Opts {
 }
 
 static JOBS: Mutex<Vec<Option<Job>>> = Mutex::new(Vec::new());
+
+/// Tarefa (processo) de um app em execução.
+pub fn task_of(job: JobId) -> Option<TaskId> {
+    JOBS.lock().get(job)?.as_ref().map(|j| j.task)
+}
 static RUNTIME: Once<Result<Vec<u8>, &'static str>> = Once::new();
 
 fn runtime_elf() -> Result<&'static [u8], &'static str> {

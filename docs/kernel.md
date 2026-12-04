@@ -192,4 +192,6 @@ interrompida pode estar com o lock do heap/`MAPPER`/`FRAMES`).
 - Work queue: `workqueue::push(fn(u64), arg)` (seguro em IRQ) → `kworker`.
 
 ## Próximas fases
-- **C6 (implementada):** syscalls 9–13 (gráficos, entrada, `last_error`), compositor `gui.rs`, `input.rs` + tarefa `inputd`. Detalhes em `gui.md`.
+- **C6 ✅:** syscalls 9–13 (gráficos, entrada, `last_error`), compositor `gui.rs`, `input.rs` + tarefa `inputd`. Detalhes em `gui.md`.
+- **C10a (implementada):** `drivers/ahci.rs` (SATA somente leitura) e `drivers/block.rs` (numeração única de discos usada pelo `storage`). Detalhes em `drivers.md`.
+- **C6b ✅:** syscall 27 `input_wait` (mesmo registro de 20 bytes; dorme um tique por volta até o prazo); `inputd` lê o `virtio-tablet`; cursor, foco, arrasto e `×` no compositor. Detalhes em `gui.md`.
