@@ -1085,7 +1085,6 @@ pub fn a2a() {
 
     use crate::fs::{home, vfs};
     use crate::input::{Set1, term_key};
-    use crate::process::TermKey;
     use crate::{apps, gui};
 
     // 1. Teclas → caracteres do terminal (set 1 com shift).
@@ -1097,17 +1096,18 @@ pub fn a2a() {
             if hid == sora_host_common::keys::LEFT_SHIFT {
                 shift = kind == EventKind::KeyDown;
             } else if kind == EventKind::KeyDown
-                && let Some(k) = term_key(hid, shift)
+                && let Some(k) = term_key(hid, shift, false)
             {
                 typed.push(k);
             }
         }
     }
+    use sora_host_common::keys::{Key, KeyCode};
     let want = [
-        TermKey::Char('A'),
-        TermKey::Char('a'),
-        TermKey::Char('-'),
-        TermKey::Enter,
+        Key::char('A'),
+        Key::char('a'),
+        Key::char('-'),
+        Key::special(KeyCode::Enter),
     ];
     if typed == want {
         gate::pass("TERM keys");
@@ -1384,5 +1384,101 @@ pub fn a2b() {
             "SHELL script",
             "a sessão roteirizada do shell não saiu como esperado",
         );
+    }
+}
+
+// --- A2c ----------------------------------------------------------------------
+
+pub fn a2c() {
+    use alloc::string::String;
+
+    use sora_appvm::Status;
+    use sora_host_common::Manifest;
+    use sora_host_common::fs::Fs;
+    use sora_host_common::keys::parse_script;
+
+    use crate::apps;
+    use crate::fs::{home, vfs};
+    use crate::gui::Grid;
+
+    // 1. Subconjunto ANSI na grade do terminal.
+    let mut g = Grid::new();
+    g.write("ola\nmundo\x1b[2J\x1b[3;5Hxy\x1b[7mz\x1b[0m!\x1b[3;6H\x1b[K\x1b[2;1Hab\x1b[?25l");
+    let ansi_ok = g.char_at(0, 0) == ' '
+        && g.char_at(0, 1) == 'a'
+        && g.char_at(1, 1) == 'b'
+        && g.char_at(4, 2) == 'x'
+        && g.char_at(5, 2) == ' '
+        && g.char_at(6, 2) == ' '
+        && g.cursor() == (2, 1);
+    let mut inv = Grid::new();
+    inv.write("\x1b[7mz\x1b[0m!");
+    if ansi_ok && inv.inverse_at(0, 0) && !inv.inverse_at(1, 0) {
+        gate::pass("TERM ansi");
+    } else {
+        gate::fail(
+            "TERM ansi",
+            "a grade do terminal não interpretou o ANSI da ABI",
+        );
+    }
+
+    // 2. Conformance A2c: teclas cruas roteirizadas + ANSI passando direto.
+    let keys_run = |script: &str| {
+        let wasm = vfs::read("/sys/conformance/a2c/keys.wasm").ok()?;
+        let m = Manifest::parse(
+            "name = \"conf-a2c\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"term\"]",
+        )
+        .ok()?;
+        let opts = apps::Opts {
+            term_keys: parse_script(script),
+            ..apps::Opts::default()
+        };
+        let f = apps::wait(apps::spawn_opts(m, wasm, 5_000_000, opts).ok()?, 3000)?;
+        f.result.as_ref().ok().filter(|r| r.status == Status::Ok)?;
+        Some(f.term_output)
+    };
+    let a = keys_run("aB<enter><up><ctrl-s><esc>");
+    let b = keys_run("");
+    let conf_ok =
+        a.as_deref() == Some("\x1b[2J\x1b[HaBEu^sX") && b.as_deref() == Some("\x1b[2J\x1b[H");
+    kprintln!(
+        "conf a2c: teclas → {}",
+        if conf_ok { "ok" } else { "DIVERGIU" }
+    );
+    if conf_ok {
+        gate::pass("CONF a2c");
+    } else {
+        kprintln!("conf a2c: {a:?} / {b:?}");
+        gate::fail("CONF a2c", "a conformance A2c divergiu da Linux Edition");
+    }
+
+    // 3. O editor de verdade, com teclas roteirizadas, na pasta pessoal.
+    let mut fs = home::HomeFs;
+    let _ = fs.remove("edtest.txt");
+    let edit = |script: &str| {
+        let (m, w) = apps::load("/sys/apps/edit").ok()?;
+        let opts = apps::Opts {
+            args: alloc::vec![String::from("edtest.txt")],
+            term_keys: parse_script(script),
+            ..apps::Opts::default()
+        };
+        let f = apps::wait(apps::spawn_opts(m, w, 500_000_000, opts).ok()?, 6000)?;
+        f.result.ok().map(|r| r.status)
+    };
+    let first = edit("ola<enter>mundo<ctrl-s><ctrl-q>");
+    let after_first = fs.read("edtest.txt");
+    // Ctrl+Q com alteração pede confirmação; depois salva e sai.
+    let second = edit("<down><end>!<ctrl-q><ctrl-s><ctrl-q>");
+    let after_second = fs.read("edtest.txt");
+    let _ = fs.remove("edtest.txt");
+    let edit_ok = first == Some(Status::Ok)
+        && second == Some(Status::Ok)
+        && after_first.as_deref() == Ok(&b"ola\nmundo\n"[..])
+        && after_second.as_deref() == Ok(&b"ola\nmundo!\n"[..]);
+    if edit_ok {
+        gate::pass("EDIT script");
+    } else {
+        kprintln!("edit: {first:?} {after_first:?} / {second:?} {after_second:?}");
+        gate::fail("EDIT script", "o editor não gravou o texto esperado");
     }
 }

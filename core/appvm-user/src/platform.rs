@@ -113,6 +113,10 @@ impl Platform for Syscalls {
         sys::term_read_line()
     }
 
+    fn term_read_key(&mut self) -> Option<sora_host_common::keys::Key> {
+        sys::term_read_key()
+    }
+
     fn proc_run(&mut self, name: &str, args: &[String]) -> Result<(), String> {
         sys::proc_run(name, args)
     }

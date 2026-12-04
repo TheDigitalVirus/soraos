@@ -94,3 +94,7 @@ UTIL coreutils
 # A2b — um app inicia outro + shell
 CONF a2b
 SHELL script
+# A2c — teclas cruas, ANSI e editor
+TERM ansi
+CONF a2c
+EDIT script

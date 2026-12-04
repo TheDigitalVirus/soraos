@@ -28,6 +28,7 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 
 use sora_host_common::Capability;
 use sora_host_common::gfx::{Frame, InputEvent, Surfaces};
+use sora_host_common::keys::{Key, KeyCode};
 
 use spin::Mutex;
 use x86_64::instructions::interrupts::without_interrupts;
@@ -98,10 +99,12 @@ struct Proc {
     last_error: String,
     /// Título das janelas do processo (nome do app).
     label: String,
-    /// `sora:app/term`: linhas fixas (testes; acabou = fim da entrada) ou
-    /// `None` = teclado (linhas montadas por `term_key`).
+    /// `sora:app/term` roteirizado (testes): linhas e teclas; acabou = fim da
+    /// entrada. Os dois `None` = teclado de verdade.
     term_input: Option<VecDeque<String>>,
-    term_lines: VecDeque<String>,
+    script_keys: Option<VecDeque<Key>>,
+    /// Teclas do teclado ainda não lidas, e a linha em edição por `read-line`.
+    keys_in: VecDeque<Key>,
     term_line: String,
     /// Tudo o que o processo escreveu no terminal (até `MAX_TERM_OUTPUT`).
     term_output: String,
@@ -114,13 +117,15 @@ struct Proc {
     depth: usize,
 }
 
-/// Tecla para o terminal do processo em foco.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TermKey {
-    Char(char),
-    Enter,
-    Backspace,
+impl Proc {
+    /// Terminal com entrada roteirizada (testes)?
+    fn scripted(&self) -> bool {
+        self.term_input.is_some() || self.script_keys.is_some()
+    }
 }
+
+/// Mais teclas pendentes por terminal (o excesso é descartado).
+const MAX_KEYS: usize = 256;
 
 /// Saída de terminal guardada por processo (o excesso só vai para a tela).
 const MAX_TERM_OUTPUT: usize = 64 * 1024;
@@ -139,6 +144,8 @@ pub struct Spawn {
     pub label: String,
     /// Linhas para `term.read-line` (`None` = teclado).
     pub term_input: Option<Vec<String>>,
+    /// Teclas para `term.read-key` (com `term_input`, roteiro; `None` = teclado).
+    pub term_keys: Option<Vec<Key>>,
     /// Usar o terminal deste processo (filho de `proc.run`).
     pub term_owner: Option<TaskId>,
     pub depth: usize,
@@ -370,7 +377,8 @@ pub fn spawn_image(name: &'static str, img: &Image, opts: Spawn) -> Result<TaskI
                 opts.label
             },
             term_input: opts.term_input.map(VecDeque::from),
-            term_lines: VecDeque::new(),
+            script_keys: opts.term_keys.map(VecDeque::from),
+            keys_in: VecDeque::new(),
             term_line: String::new(),
             term_output: String::new(),
             reply: Vec::new(),
@@ -550,24 +558,38 @@ pub(crate) fn term_write(text: &str) -> Result<(), String> {
 }
 
 /// `term.read-line` do processo atual. Bloqueia (dormindo) até haver uma
-/// linha; `Ok(None)` = fim da entrada.
+/// linha; `Ok(None)` = fim da entrada. No teclado, consome as teclas da fila
+/// do dono do terminal, com eco e Backspace.
 pub(crate) fn term_read_line() -> Result<Option<String>, String> {
     with_current(|p| require(p, Capability::Term)).unwrap_or_else(|| Err("sem processo".into()))?;
     loop {
-        let step = with_term(|owner, p| -> Result<Option<Option<String>>, String> {
-            if let Some(script) = p.term_input.as_mut() {
-                return Ok(Some(script.pop_front()));
-            }
-            if let Some(line) = p.term_lines.pop_front() {
-                return Ok(Some(Some(line)));
+        let step = with_term(|owner, p| -> Option<Option<String>> {
+            if p.scripted() {
+                return Some(p.term_input.as_mut().and_then(VecDeque::pop_front));
             }
             // Garante a janela (para receber o foco e o teclado).
             if p.term_output.is_empty() {
                 crate::gui::term_write(owner, &p.label, "");
             }
-            Ok(None)
+            while let Some(k) = p.keys_in.pop_front() {
+                let mut buf = [0u8; 4];
+                let echo: &str = match k.code {
+                    KeyCode::Enter => {
+                        crate::gui::term_write(owner, &p.label, "\n");
+                        return Some(Some(core::mem::take(&mut p.term_line)));
+                    }
+                    KeyCode::Backspace if p.term_line.pop().is_some() => "\u{8}",
+                    KeyCode::Char if !k.ctrl && p.term_line.len() < MAX_TERM_LINE => {
+                        p.term_line.push(k.ch);
+                        k.ch.encode_utf8(&mut buf)
+                    }
+                    _ => continue,
+                };
+                crate::gui::term_write(owner, &p.label, echo);
+            }
+            None
         })
-        .unwrap_or_else(|| Err("terminal não existe mais".into()))?;
+        .ok_or_else(|| String::from("terminal não existe mais"))?;
         match step {
             Some(r) => return Ok(r),
             None => sched::sleep_ticks(1),
@@ -575,37 +597,39 @@ pub(crate) fn term_read_line() -> Result<Option<String>, String> {
     }
 }
 
-/// Tecla para o terminal do processo `id` (eco na janela; Enter fecha a linha).
-pub fn term_key(id: TaskId, key: TermKey) {
+/// `term.read-key` do processo atual: próxima tecla da fila do dono do
+/// terminal, sem eco (bloqueia dormindo); `Ok(None)` = fim da entrada.
+pub(crate) fn term_read_key() -> Result<Option<Key>, String> {
+    with_current(|p| require(p, Capability::Term)).unwrap_or_else(|| Err("sem processo".into()))?;
+    loop {
+        let step = with_term(|owner, p| -> Option<Option<Key>> {
+            if p.scripted() {
+                return Some(p.script_keys.as_mut().and_then(VecDeque::pop_front));
+            }
+            if p.term_output.is_empty() {
+                crate::gui::term_write(owner, &p.label, "");
+            }
+            p.keys_in.pop_front().map(Some)
+        })
+        .ok_or_else(|| String::from("terminal não existe mais"))?;
+        match step {
+            Some(r) => return Ok(r),
+            None => sched::sleep_ticks(1),
+        }
+    }
+}
+
+/// Tecla do teclado para o terminal do processo `id` (a janela em foco).
+pub fn term_key(id: TaskId, key: Key) {
     without_interrupts(|| {
         let mut procs = PROCS.lock();
-        let Some(p) = procs.get_mut(id).and_then(Option::as_mut) else {
-            return;
-        };
-        if !p.caps.contains(&Capability::Term) || p.term_input.is_some() {
-            return;
+        if let Some(p) = procs.get_mut(id).and_then(Option::as_mut)
+            && p.caps.contains(&Capability::Term)
+            && !p.scripted()
+            && p.keys_in.len() < MAX_KEYS
+        {
+            p.keys_in.push_back(key);
         }
-        let echo: &str = match key {
-            TermKey::Char(c) if p.term_line.len() < MAX_TERM_LINE => {
-                p.term_line.push(c);
-                let mut b = [0u8; 4];
-                crate::gui::term_write(id, &p.label, c.encode_utf8(&mut b));
-                return;
-            }
-            TermKey::Char(_) => return,
-            TermKey::Backspace => {
-                if p.term_line.pop().is_none() {
-                    return;
-                }
-                "\u{8}"
-            }
-            TermKey::Enter => {
-                let line = core::mem::take(&mut p.term_line);
-                p.term_lines.push_back(line);
-                "\n"
-            }
-        };
-        crate::gui::term_write(id, &p.label, echo);
     });
 }
 

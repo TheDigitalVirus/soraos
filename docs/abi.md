@@ -1,6 +1,6 @@
 # ABI de apps
 
-## Estado: `sora:app@0.2.0` (marcos A0 + A1 + A1c + A2a + A2b)
+## Estado: `sora:app@0.2.0` (marcos A0 + A1 + A1c + A2a + A2b + A2c)
 Arquivo: `wit/sora-app/world.wit`. Mundos: `app` (mínimo) e `gui-app` (completo: `app` +
 `surface` + `input` + `term` + `fs` + `proc`). Objetos do host por identificador `u32` (ADR-009).
 
@@ -12,7 +12,7 @@ Arquivo: `wit/sora-app/world.wit`. Mundos: `app` (mínimo) e `gui-app` (completo
 | `surface` | `present(id, pixels: list<u8>, damage: list<rect>) -> result<_, string>` | `gfx` |
 | `surface` | `destroy(id)` | `gfx` |
 | `input` | `poll() -> option<event { kind, surface, code, x, y }>` | `input` |
-| `term` | `write(text)`, `size() -> tuple<u32, u32>`, `read-line() -> option<string>` | `term` |
+| `term` | `write(text)`, `size() -> tuple<u32, u32>`, `read-line() -> option<string>`, `read-key() -> option<key>` | `term` |
 | `fs` | `read`, `write`, `list-dir -> list<dir-entry>`, `mkdir`, `remove` (todos `result<_, string>`) | `fs` |
 | `proc` | `run(name, args: list<string>) -> result<_, string>`, `list-apps() -> list<string>` | `proc` |
 | export | `run() -> result<_, string>` | — |
@@ -33,6 +33,13 @@ Arquivo: `wit/sora-app/world.wit`. Mundos: `app` (mínimo) e `gui-app` (completo
   minúsculas (`[a-z0-9_-]`, base ≤ 8, ext ≤ 3), profundidade ≤ 8, arquivos ≤ 16
   MiB, listagem em ordem alfabética. Mensagens de erro iguais nas duas edições
   (`não existe: X`, `caminho inválido: X`, `pasta não está vazia: X`, ...).
+
+### Teclas cruas e ANSI (A2c, ADR-013)
+`read-key` devolve `key { code: key-code, ch: char, ctrl: bool }` sem eco
+(`key-code`: character, enter, backspace, delete, tab, escape, setas, home,
+end, page-up, page-down; Ctrl+S = `{character, 's', true}`). `write` aceita o
+subconjunto ANSI `ESC[2J`, `ESC[H`, `ESC[l;cH`, `ESC[K`, `ESC[7m`, `ESC[0m`,
+`ESC[?25l/h` nas duas edições; o resto é ignorado.
 
 ### Executar apps (A2b, ADR-012)
 `proc.run` executa o app até o fim, no mesmo terminal e pasta pessoal; o filho
@@ -99,7 +106,8 @@ sora_sdk::export_app!(Hello);
 | A1b | `surface`/`input` no Core (`appvm` + compositor C6), `CONF a1` — implementada |
 | A1c | WASI cli/clocks/random (subconjunto plano, ADR-010) ✅ |
 | A2a | `term` + `fs` (ADR-011), utilitários ✅ |
-| A2b | `proc` (um app inicia outro, ADR-012) + shell — implementada |
+| A2b | `proc` (um app inicia outro, ADR-012) + shell ✅ |
+| A2c | `read-key` + ANSI (ADR-013) + editor — implementada |
 | A2c | editor |
 | A2 | shell/editor portados do MOROS |
 | A3 | `sora:storage` (discos brutos, só com capability) + apps de resgate |

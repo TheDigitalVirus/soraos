@@ -93,7 +93,7 @@ pub fn build_images() -> Result<Images> {
     extra.extend(crate::apps::sysimg_files("gradient").context("compilando apps/gradient")?);
     // Apps de usuário na sysimg (`/sys/apps/<nome>`), usados pelos gates.
     for app in [
-        "sysinfo", "echo", "cat", "ls", "put", "rm", "mkdir", "hexdump", "shell",
+        "sysinfo", "echo", "cat", "ls", "put", "rm", "mkdir", "hexdump", "shell", "edit",
     ] {
         extra.extend(
             crate::apps::sysimg_files(app).with_context(|| format!("compilando apps/{app}"))?,
@@ -104,6 +104,7 @@ pub fn build_images() -> Result<Images> {
     extra.extend(crate::apps::conformance_a1c()?);
     extra.extend(crate::apps::conformance_a2a()?);
     extra.extend(crate::apps::conformance_a2b()?);
+    extra.extend(crate::apps::conformance("a2c", &["keys"])?);
     extra.push(crate::apps::runtime_elf().context("compilando o runtime de ring 3")?);
     let n = crate::sysimg::build(&images.sysimg, extra).context("criando sysimg")?;
     crate::sysimg::scratch(&images.scratch).context("criando disco de rascunho")?;

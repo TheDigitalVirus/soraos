@@ -197,7 +197,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // --- Um app inicia outro + shell (A2b) --------------------------------------
     selftest::a2b();
 
-    kprintln!("SORAOS Core pronto (fase A2b).");
+    // --- Teclas cruas, ANSI e editor (A2c) ----------------------------------------
+    selftest::a2c();
+
+    kprintln!("SORAOS Core pronto (fase A2c).");
     if qemu::interactive() {
         shell_session();
     }

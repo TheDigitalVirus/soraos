@@ -40,22 +40,83 @@ pub const TERM_ROWS: usize = 25;
 const TERM_BG: Rgb = (12, 12, 20);
 const TERM_FG: Rgb = (210, 230, 210);
 
-/// Grade de texto de um terminal.
-struct Grid {
-    cells: Vec<char>,
+/// Célula do terminal: caractere e vídeo inverso.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Cell {
+    c: char,
+    inverse: bool,
+}
+
+const BLANK: Cell = Cell {
+    c: ' ',
+    inverse: false,
+};
+
+/// Estado do interpretador de sequências ANSI.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Esc {
+    None,
+    /// Recebeu ESC.
+    Start,
+    /// Dentro de `ESC[`: parâmetros (até 2) e se tem `?`.
+    Csi {
+        params: [u16; 2],
+        n: usize,
+        private: bool,
+    },
+}
+
+/// Grade de texto de um terminal, com o subconjunto ANSI da ABI (A2c):
+/// `ESC[2J`, `ESC[H`/`ESC[l;cH`, `ESC[K`, `ESC[7m`/`ESC[0m`, `ESC[?25l/h`.
+pub struct Grid {
+    cells: Vec<Cell>,
     cx: usize,
     cy: usize,
+    inverse: bool,
+    cursor_visible: bool,
+    esc: Esc,
     dirty: [bool; TERM_ROWS],
 }
 
 impl Grid {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self {
-            cells: alloc::vec![' '; TERM_COLS * TERM_ROWS],
+            cells: alloc::vec![BLANK; TERM_COLS * TERM_ROWS],
             cx: 0,
             cy: 0,
+            inverse: false,
+            cursor_visible: true,
+            esc: Esc::None,
             dirty: [true; TERM_ROWS],
         }
+    }
+
+    /// Caractere na posição (para testes).
+    pub fn char_at(&self, col: usize, row: usize) -> char {
+        self.cells[row * TERM_COLS + col].c
+    }
+
+    pub fn inverse_at(&self, col: usize, row: usize) -> bool {
+        self.cells[row * TERM_COLS + col].inverse
+    }
+
+    pub fn cursor(&self) -> (usize, usize) {
+        (self.cx, self.cy)
+    }
+
+    fn set(&mut self, col: usize, row: usize, cell: Cell) {
+        let i = row * TERM_COLS + col;
+        if self.cells[i] != cell {
+            self.cells[i] = cell;
+            self.dirty[row] = true;
+        }
+    }
+
+    fn move_to(&mut self, col: usize, row: usize) {
+        self.dirty[self.cy] = true; // cursor antigo
+        self.cx = col.min(TERM_COLS - 1);
+        self.cy = row.min(TERM_ROWS - 1);
+        self.dirty[self.cy] = true;
     }
 
     fn newline(&mut self) {
@@ -65,22 +126,97 @@ impl Grid {
             self.cy += 1;
         } else {
             self.cells.drain(..TERM_COLS);
-            self.cells.extend(core::iter::repeat_n(' ', TERM_COLS));
+            self.cells.extend(core::iter::repeat_n(BLANK, TERM_COLS));
             self.dirty = [true; TERM_ROWS];
         }
         self.dirty[self.cy] = true;
     }
 
-    fn write(&mut self, text: &str) {
+    fn csi(&mut self, cmd: char, params: [u16; 2], n: usize, private: bool) {
+        let p = |i: usize| if i < n { params[i] as usize } else { 0 };
+        match (cmd, private) {
+            ('H' | 'f', false) => self.move_to(p(1).max(1) - 1, p(0).max(1) - 1),
+            ('J', false) if p(0) == 2 => {
+                for row in 0..TERM_ROWS {
+                    for col in 0..TERM_COLS {
+                        self.set(col, row, BLANK);
+                    }
+                }
+            }
+            ('K', false) if p(0) == 0 => {
+                for col in self.cx..TERM_COLS {
+                    self.set(col, self.cy, BLANK);
+                }
+            }
+            ('m', false) => match p(0) {
+                0 => self.inverse = false,
+                7 => self.inverse = true,
+                _ => {}
+            },
+            ('l' | 'h', true) if p(0) == 25 => {
+                self.cursor_visible = cmd == 'h';
+                self.dirty[self.cy] = true;
+            }
+            _ => {}
+        }
+    }
+
+    pub fn write(&mut self, text: &str) {
         for c in text.chars() {
-            self.dirty[self.cy] = true;
+            match self.esc {
+                Esc::Start => {
+                    self.esc = if c == '[' {
+                        Esc::Csi {
+                            params: [0; 2],
+                            n: 0,
+                            private: false,
+                        }
+                    } else {
+                        Esc::None
+                    };
+                    continue;
+                }
+                Esc::Csi {
+                    mut params,
+                    mut n,
+                    mut private,
+                } => {
+                    match c {
+                        '?' if n == 0 => private = true,
+                        '0'..='9' => {
+                            if n == 0 {
+                                n = 1;
+                            }
+                            if n <= 2 {
+                                let v = &mut params[n - 1];
+                                *v = v.saturating_mul(10).saturating_add(c as u16 - '0' as u16);
+                            }
+                        }
+                        ';' => n = (n.max(1) + 1).min(3),
+                        c if c.is_ascii_alphabetic() => {
+                            self.esc = Esc::None;
+                            self.csi(c, params, n.min(2), private);
+                            continue;
+                        }
+                        _ => {
+                            self.esc = Esc::None;
+                            continue;
+                        }
+                    }
+                    self.esc = Esc::Csi { params, n, private };
+                    continue;
+                }
+                Esc::None => {}
+            }
             match c {
+                '\u{1b}' => self.esc = Esc::Start,
                 '\n' => self.newline(),
-                '\r' => self.cx = 0,
+                '\r' => self.move_to(0, self.cy),
                 '\u{8}' => {
                     if self.cx > 0 {
-                        self.cx -= 1;
-                        self.cells[self.cy * TERM_COLS + self.cx] = ' ';
+                        let (x, y) = (self.cx - 1, self.cy);
+                        self.move_to(x, y);
+                        self.set(x, y, BLANK);
                     }
                 }
                 '\t' => {
@@ -88,7 +224,7 @@ impl Grid {
                     if next >= TERM_COLS {
                         self.newline();
                     } else {
-                        self.cx = next;
+                        self.move_to(next, self.cy);
                     }
                 }
                 c if c.is_control() => {}
@@ -96,12 +232,16 @@ impl Grid {
                     if self.cx >= TERM_COLS {
                         self.newline();
                     }
-                    self.cells[self.cy * TERM_COLS + self.cx] = c;
+                    let cell = Cell {
+                        c,
+                        inverse: self.inverse,
+                    };
+                    self.set(self.cx, self.cy, cell);
                     self.cx += 1;
+                    self.dirty[self.cy] = true;
                 }
             }
         }
-        self.dirty[self.cy] = true;
     }
 
     /// Desenha as linhas sujas no buffer da janela; devolve quais eram.
@@ -109,14 +249,14 @@ impl Grid {
         let dirty = core::mem::replace(&mut self.dirty, [false; TERM_ROWS]);
         for (row, _) in dirty.iter().enumerate().filter(|(_, d)| **d) {
             for col in 0..TERM_COLS {
-                let cursor = row == self.cy && col == self.cx;
-                let (fg, bg) = if cursor {
+                let cell = self.cells[row * TERM_COLS + col];
+                let cursor = self.cursor_visible && row == self.cy && col == self.cx;
+                let (fg, bg) = if cell.inverse != cursor {
                     (TERM_BG, TERM_FG)
                 } else {
                     (TERM_FG, TERM_BG)
                 };
-                let c = self.cells[row * TERM_COLS + col];
-                fb::draw_char_bgra(pixels, w, col * CHAR_W, row * CHAR_H, c, fg, bg);
+                fb::draw_char_bgra(pixels, w, col * CHAR_W, row * CHAR_H, cell.c, fg, bg);
             }
         }
         dirty

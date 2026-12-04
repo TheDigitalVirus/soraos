@@ -26,6 +26,7 @@
 //! | 21 | `fs_reply` | rdi = ptr, rsi = len | bytes copiados (e a resposta é descartada) |
 //!
 //! | 22 | `proc_run` | rdi = nome, rsi = len, rdx = args (`host_common::proc::encode_args`), r10 = len | 0 (bloqueia até o filho terminar) |
+//! | 24 | `term_read_key` | rdi = ptr p/ 12 bytes (código, caractere, ctrl; u32 cada) | 1 = tecla; -2 = fim da entrada (bloqueia) |
 //! | 23 | `proc_list` | — | bytes da resposta (nomes separados por `\n`, lida com `fs_reply`) |
 //!
 //! `fs` ops: 0 read, 1 write, 2 list (listagem codificada por
@@ -72,6 +73,7 @@ pub const SYS_FS: u64 = 20;
 pub const SYS_FS_REPLY: u64 = 21;
 pub const SYS_PROC_RUN: u64 = 22;
 pub const SYS_PROC_LIST: u64 = 23;
+pub const SYS_TERM_READ_KEY: u64 = 24;
 
 /// "Fim da entrada" de `term_read_line`.
 const EOF: i64 = -2;
@@ -246,6 +248,17 @@ pub fn handle(r: &mut Regs) -> i64 {
             };
             fail_or(res, |()| 0)
         }
+        SYS_TERM_READ_KEY => match super::term_read_key() {
+            Ok(Some(k)) => {
+                let mut rec = [0u8; 12];
+                rec[0..4].copy_from_slice(&(k.code as u32).to_le_bytes());
+                rec[4..8].copy_from_slice(&(k.ch as u32).to_le_bytes());
+                rec[8..12].copy_from_slice(&u32::from(k.ctrl).to_le_bytes());
+                if copy_to_user(r.rdi, &rec) { 1 } else { EINVAL }
+            }
+            Ok(None) => EOF,
+            Err(e) => fail_or::<()>(Err(e), |()| 0),
+        },
         SYS_PROC_LIST => fail_or(super::proc_list(), |n| n as i64),
         SYS_FS_REPLY => {
             let reply = super::take_reply();

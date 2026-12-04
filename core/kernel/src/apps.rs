@@ -58,6 +58,8 @@ pub struct Opts {
     pub args: Vec<String>,
     /// Linhas para `term.read-line` (`None` = teclado).
     pub term_input: Option<Vec<String>>,
+    /// Teclas para `term.read-key` (`None` = teclado).
+    pub term_keys: Option<Vec<sora_host_common::keys::Key>>,
     /// Usar o terminal deste processo (filho de `proc.run`).
     pub term_owner: Option<crate::sched::TaskId>,
     /// Nível na cadeia de `proc.run`.
@@ -132,6 +134,7 @@ pub fn spawn_opts(
         events: opts.events,
         label: manifest.name.clone(),
         term_input: opts.term_input,
+        term_keys: opts.term_keys,
         term_owner: opts.term_owner,
         depth: opts.depth,
     };

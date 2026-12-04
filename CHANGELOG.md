@@ -2,6 +2,18 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-04 — A2c (teclas cruas, ANSI e editor)
+- ABI: `term.read-key -> option<key>` e subconjunto ANSI em `term.write`. ADR-013.
+- `host-common::keys`: `Key`/`KeyCode`, `parse_script`, `from_hid` (Shift/Ctrl).
+- `sorad`: `crossterm` (leitura crua, tamanho do terminal, VT no Windows);
+  `Runtime::term_keys`; roteiro de terminal (`TermScript`) herdado pelos filhos.
+- `appvm`: `read-key`; `Headless::term_keys`.
+- Kernel: syscall 24; fila de teclas por terminal (`read-line` edita a partir
+  dela); Ctrl, Esc, Delete, Home/End, PgUp/PgDn; grade do terminal com ANSI e
+  vídeo inverso, redesenhando só o que mudou.
+- SDK: `term::read_key`, `term::ansi`. App `apps/edit` (Ctrl+S, Ctrl+Q).
+- Gates `TERM ansi`, `CONF a2c`, `EDIT script` (68 no total). A2b verificada (65/65).
+
 ## 2026-12-04 — A2b (um app inicia outro + shell)
 - ABI: interface `proc` (capability `proc`): `run(nome, args)` síncrono no mesmo
   terminal e `list-apps`. ADR-012. `host-common::proc` (regras e mensagens).

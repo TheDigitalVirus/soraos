@@ -16,6 +16,11 @@ fn usage() -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    // Windows: liga o processamento de ANSI no console (o subconjunto de
+    // `sora:app/term` passa direto para o terminal).
+    #[cfg(windows)]
+    let _ = crossterm::ansi_support::supports_ansi();
+
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // Tudo depois de `--` vai para o app.
     let app_args = match args.iter().position(|a| a == "--") {

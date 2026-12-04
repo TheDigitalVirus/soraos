@@ -27,6 +27,7 @@ const SYS_FS: u64 = 20;
 const SYS_FS_REPLY: u64 = 21;
 const SYS_PROC_RUN: u64 = 22;
 const SYS_PROC_LIST: u64 = 23;
+const SYS_TERM_READ_KEY: u64 = 24;
 
 /// Operações de `SYS_FS`.
 pub const FS_READ: u64 = 0;
@@ -147,6 +148,21 @@ pub fn term_read_line() -> Option<String> {
     }
     buf.truncate(n as usize);
     Some(String::from_utf8_lossy(&buf).into_owned())
+}
+
+/// Bloqueia até uma tecla (sem eco); `None` = fim da entrada.
+pub fn term_read_key() -> Option<sora_host_common::keys::Key> {
+    use sora_host_common::keys::{Key, KeyCode};
+    let mut rec = [0u8; 12];
+    if syscall(SYS_TERM_READ_KEY, rec.as_mut_ptr() as u64, 0) != 1 {
+        return None;
+    }
+    let u = |i: usize| u32::from_le_bytes(rec[i..i + 4].try_into().unwrap());
+    Some(Key {
+        code: KeyCode::from_u8(u(0) as u8)?,
+        ch: char::from_u32(u(4)).unwrap_or('\0'),
+        ctrl: u(8) != 0,
+    })
 }
 
 pub fn term_size() -> (u32, u32) {

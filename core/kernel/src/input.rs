@@ -13,7 +13,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use sora_host_common::gfx::{EventKind, InputEvent};
 use sora_host_common::keys;
 
-use crate::process::TermKey;
+use sora_host_common::keys::Key;
 
 use crate::drivers::{ps2, virtio};
 use crate::{gui, process, sched};
@@ -59,6 +59,7 @@ fn hid_from_set1(code: u8) -> Option<u32> {
         0x0F => 0x2B,                               // Tab
         0x39 => 0x2C,                               // Espaço
         0x2A => keys::LEFT_SHIFT,
+        0x1D => keys::LEFT_CTRL,
         0x36 => keys::RIGHT_SHIFT,
         0x0C => 0x2D, // - _
         0x0D => 0x2E, // = +
@@ -75,13 +76,20 @@ fn hid_from_set1(code: u8) -> Option<u32> {
     })
 }
 
-/// Teclas com prefixo 0xE0 no set 1 (setas).
+/// Teclas com prefixo 0xE0 no set 1.
 fn hid_from_set1_extended(code: u8) -> Option<u32> {
     Some(match code {
-        0x48 => 0x52, // ↑
-        0x50 => 0x51, // ↓
-        0x4B => 0x50, // ←
-        0x4D => 0x4F, // →
+        0x48 => keys::UP,
+        0x50 => keys::DOWN,
+        0x4B => keys::LEFT,
+        0x4D => keys::RIGHT,
+        0x47 => keys::HOME,
+        0x4F => keys::END,
+        0x49 => keys::PAGE_UP,
+        0x51 => keys::PAGE_DOWN,
+        0x53 => keys::DELETE,
+        0x1D => keys::RIGHT_CTRL,
+        0x1C => keys::ENTER, // Enter do teclado numérico
         _ => return None,
     })
 }
@@ -89,10 +97,17 @@ fn hid_from_set1_extended(code: u8) -> Option<u32> {
 /// Código evdev (virtio-input) → uso HID.
 pub fn hid_from_evdev(code: u16) -> Option<u32> {
     match code {
-        103 => Some(0x52), // KEY_UP
-        108 => Some(0x51), // KEY_DOWN
-        105 => Some(0x50), // KEY_LEFT
-        106 => Some(0x4F), // KEY_RIGHT
+        103 => Some(keys::UP),
+        108 => Some(keys::DOWN),
+        105 => Some(keys::LEFT),
+        106 => Some(keys::RIGHT),
+        102 => Some(keys::HOME),
+        107 => Some(keys::END),
+        104 => Some(keys::PAGE_UP),
+        109 => Some(keys::PAGE_DOWN),
+        111 => Some(keys::DELETE),
+        97 => Some(keys::RIGHT_CTRL),
+        96 => Some(keys::ENTER),
         c if c < 0x80 => hid_from_set1(c as u8),
         _ => None,
     }
@@ -126,16 +141,13 @@ impl Set1 {
     }
 }
 
-/// Shift pressionado (qualquer lado).
+/// Shift / Ctrl pressionados (qualquer lado).
 static SHIFT: AtomicBool = AtomicBool::new(false);
+static CTRL: AtomicBool = AtomicBool::new(false);
 
 /// Tecla de terminal correspondente (só em `key-down`).
-pub fn term_key(hid: u32, shift: bool) -> Option<TermKey> {
-    match hid {
-        keys::ENTER => Some(TermKey::Enter),
-        keys::BACKSPACE => Some(TermKey::Backspace),
-        h => keys::to_char(h, shift).map(TermKey::Char),
-    }
+pub fn term_key(hid: u32, shift: bool, ctrl: bool) -> Option<Key> {
+    keys::from_hid(hid, shift, ctrl)
 }
 
 /// Entrega um evento de tecla ao processo em foco. Retorna se havia foco.
@@ -143,12 +155,19 @@ pub fn route_key(kind: EventKind, hid: u32) -> bool {
     if hid == keys::LEFT_SHIFT || hid == keys::RIGHT_SHIFT {
         SHIFT.store(kind == EventKind::KeyDown, Ordering::Relaxed);
     }
+    if hid == keys::LEFT_CTRL || hid == keys::RIGHT_CTRL {
+        CTRL.store(kind == EventKind::KeyDown, Ordering::Relaxed);
+    }
     let Some((owner, surface)) = gui::focused() else {
         return false;
     };
     if surface == gui::TERM_ID {
         if kind == EventKind::KeyDown
-            && let Some(k) = term_key(hid, SHIFT.load(Ordering::Relaxed))
+            && let Some(k) = term_key(
+                hid,
+                SHIFT.load(Ordering::Relaxed),
+                CTRL.load(Ordering::Relaxed),
+            )
         {
             process::term_key(owner, k);
         }

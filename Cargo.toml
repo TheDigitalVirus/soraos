@@ -4,7 +4,7 @@ members = ["host-common", "linux/sorad", "xtask", "core/fat32", "core/appvm"]
 # Fora do workspace principal, porque compilam para alvos próprios:
 # - core/kernel  → x86_64-unknown-none
 # - sdk, apps/*  → wasm32-unknown-unknown
-exclude = ["core/kernel", "core/appvm-user", "sdk/sora-sdk", "apps/hello", "apps/gradient", "apps/sysinfo", "apps/echo", "apps/cat", "apps/ls", "apps/put", "apps/rm", "apps/mkdir", "apps/hexdump", "apps/shell"]
+exclude = ["core/kernel", "core/appvm-user", "sdk/sora-sdk", "apps/hello", "apps/gradient", "apps/sysinfo", "apps/echo", "apps/cat", "apps/ls", "apps/put", "apps/rm", "apps/mkdir", "apps/hexdump", "apps/shell", "apps/edit"]
 
 [workspace.package]
 version = "0.1.0"

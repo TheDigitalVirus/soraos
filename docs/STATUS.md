@@ -5,9 +5,9 @@
 ## Fase atual
 | Trilha | Fase | Situação |
 |---|---|---|
-| A — ABI/apps | A0 ✅, A1 ✅, A1c ✅, A2a ✅, **A2b implementada** (`proc` + shell) | próximo: verificar A2b → **A2c** (editor) ou A3 |
+| A — ABI/apps | A0 ✅, A1 ✅, A1c ✅, A2a ✅, A2b ✅, **A2c implementada** (editor) | próximo: verificar A2c → **A3** (`sora:storage` + resgate) |
 | L — Linux Edition | L0 ✅ | próximo: **L1** (compositor Smithay + Vulkan) |
-| C — Core | C0–C6 ✅ (+ tempo/RNG, terminal, `/data/home`, shell interativo) | próximo: verificar A2b (65 gates + `cargo xtask qemu`) |
+| C — Core | C0–C6 ✅ (+ tempo/RNG, terminal com ANSI, `/data/home`, shell interativo) | próximo: verificar A2c (68 gates) |
 
 ## Verificado
 | O quê | Onde | Resultado |
@@ -32,7 +32,9 @@
 | Conformance A2a: `sorad` (4) + `appvm` headless (4); clippy kernel/runtime/SDK/apps | nuvem | ✅ |
 | `cargo xtask test` — A2a (63 gates) | máquina do usuário | ✅ (commit `47444ea`) |
 | Conformance A2b: `sorad` (2) + `appvm` headless (2); clippy de tudo | nuvem | ✅ |
-| `cargo xtask test` — A2b (65 gates) + shell em `cargo xtask qemu` e `run-app shell` | máquina do usuário | ⏳ pendente |
+| `cargo xtask test` — A2b (65 gates) + shell em `cargo xtask qemu` e `run-app shell` | máquina do usuário | ✅ |
+| Conformance A2c: `sorad` (2) + `appvm` headless (2); grade ANSI testada no host; clippy | nuvem | ✅ |
+| `cargo xtask test` — A2c (68 gates) + `edit` no shell (Core e Linux) | máquina do usuário | ⏳ pendente |
 
 ## Gates do Core (`core/gates.txt`)
 | Gate | Fase | Status |
@@ -55,15 +57,16 @@
 | `INPUT translate`, `SYS cap check`, `CONF a1`, `GUI compositor`, `GUI gradient`, `INPUT inputd` | C6 | ✅ |
 | `TIME clock`, `RNG seed`, `CONF a1c`, `WASM sysinfo` | A1c | ✅ |
 | `TERM keys`, `FS home`, `CONF a2a`, `GUI terminal`, `UTIL coreutils` | A2a | ✅ |
-| `CONF a2b`, `SHELL script` | A2b | ⏳ |
+| `CONF a2b`, `SHELL script` | A2b | ✅ |
+| `TERM ansi`, `CONF a2c`, `EDIT script` | A2c | ⏳ |
 
 ## Próximos passos
 1. Fundação do Core: C5b ✅ → C5c ✅ → C5d-1 ✅ → C5d-2 ✅.
    C5e (heap crescente + SMEP/SMAP) implementada. Ainda na fila da fundação
    (opcional antes da A1): SMP, syscalls com interrupções ligadas.
-2. A1 ✅, A1c ✅, A2a ✅; A2b (`proc` + shell; shell interativo no Core) implementada.
-3. Depois: **A2c** (editor de texto em WASM) ou **A3** (`sora:storage` + apps de
-   resgate: GPT/MBR, FAT32/ext4/NTFS somente leitura).
+2. A1 ✅, A1c ✅, A2a ✅, A2b ✅; A2c (`read-key` + ANSI + editor) implementada.
+3. Depois: **A3** — `sora:storage` (discos crus, somente leitura por padrão) +
+   apps de resgate: GPT/MBR, FAT32/ext4/NTFS somente leitura.
 
 ## Problemas conhecidos / dívidas
 - virtio: INTx compartilhado (sem MSI-X); bounce buffer em todo I/O (uma cópia extra);

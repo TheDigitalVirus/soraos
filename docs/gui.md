@@ -60,6 +60,9 @@ por processo) → `gui::present` → framebuffer.
   (`host_common::keys`, US + shift) e montam a linha (`process::term_key`, eco,
   Backspace, Enter).
 - Filhos de `proc.run` escrevem na janela de terminal do pai (`term_owner`).
+- ANSI (A2c): a grade interpreta `ESC[2J`, `ESC[H`, `ESC[l;cH`, `ESC[K`,
+  `ESC[7m`/`ESC[0m` (células com vídeo inverso) e `ESC[?25l/h`; uma linha só
+  fica suja se uma célula mudou (o editor redesenha a tela toda a cada tecla).
 - Locks: `PROCS` → `GUI` → framebuffer.
 
 ## Próximos passos

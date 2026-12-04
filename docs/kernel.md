@@ -145,6 +145,9 @@ a metade baixa. Novas regiões fixas do kernel vão na metade baixa.
 - Syscalls (A2b): 22 `proc_run` (bloqueia até o filho terminar; o filho usa o
   terminal do pai via `Proc::term_owner`), 23 `proc_list` (resposta lida com 21).
   Apps em `/sys/apps/<nome>`; profundidade ≤ 4.
+- Syscall (A2c): 24 `term_read_key` (bloqueia; -2 = fim). O teclado do terminal
+  em foco vira `Key` (`host_common::keys::from_hid`, com Shift/Ctrl e teclas
+  estendidas E0) numa fila do dono do terminal; `read-line` edita a partir dela.
 - Boot interativo: `qemu::interactive()` lê `opt/soraos/mode` do `fw_cfg`
   (o `cargo xtask qemu` passa `interactive`); depois dos gates o kernel abre
   `/sys/apps/shell` no teclado e desliga o QEMU quando ele termina.

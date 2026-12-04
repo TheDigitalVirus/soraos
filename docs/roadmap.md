@@ -11,8 +11,8 @@ Este arquivo é o resumo operacional. Status atual em `STATUS.md`.
 | A1b | `surface`/`input` no Core + compositor (`CONF a1`) | ✅ |
 | A1c | WASI cli/clocks/random (`CONF a1c`, ADR-010) | ✅ |
 | A2a | terminal + arquivos + utilitários (`CONF a2a`, ADR-011) | ✅ |
-| A2b | `proc` + shell (`CONF a2b`, `SHELL script`, ADR-012) | implementada |
-| A2c | editor | — |
+| A2b | `proc` + shell (`CONF a2b`, `SHELL script`, ADR-012) | ✅ |
+| A2c | `read-key` + ANSI + editor (`CONF a2c`, `EDIT script`, ADR-013) | implementada |
 | A3 | `sora:storage` + apps de resgate (GPT/MBR, FAT32/ext4/NTFS RO) | — |
 | A4 | `sora:ipc` + desktop shell em WASM | — |
 | A5 | `wasi:webgpu` (subset) + demo 3D | — |

@@ -209,6 +209,29 @@ pub mod term {
     pub fn read_line() -> Option<String> {
         raw::read_line()
     }
+
+    pub use raw::{Key, KeyCode};
+
+    /// Espera uma tecla, sem eco; `None` = fim da entrada.
+    pub fn read_key() -> Option<Key> {
+        raw::read_key()
+    }
+
+    /// Sequências ANSI aceitas pelas duas edições (ver `sora:app/term`).
+    pub mod ansi {
+        pub const CLEAR: &str = "\x1b[2J";
+        pub const HOME: &str = "\x1b[H";
+        pub const CLEAR_LINE: &str = "\x1b[K";
+        pub const INVERSE: &str = "\x1b[7m";
+        pub const RESET: &str = "\x1b[0m";
+        pub const HIDE_CURSOR: &str = "\x1b[?25l";
+        pub const SHOW_CURSOR: &str = "\x1b[?25h";
+
+        /// Move o cursor (linha e coluna a partir de 1).
+        pub fn goto(row: u32, col: u32) -> String {
+            format!("\x1b[{row};{col}H")
+        }
+    }
 }
 
 /// Escreve no terminal (`sora:app/term`), sem quebra de linha.

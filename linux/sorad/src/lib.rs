@@ -56,8 +56,8 @@ pub struct AppState {
     /// `wasi:cli/environment`: `[nome do app, argumentos...]` e ambiente.
     args: Vec<String>,
     env: Vec<(String, String)>,
-    /// `sora:app/term`: linhas fixas (testes) ou `None` = stdin.
-    term_input: Option<VecDeque<String>>,
+    /// `sora:app/term`: roteiro (testes) ou `None` = terminal de verdade.
+    term_input: Option<TermScript>,
     term_output: String,
     echo_term: bool,
     /// `sora:app/fs`: pasta pessoal.
@@ -166,8 +166,11 @@ pub struct Runtime {
     pub args: Vec<String>,
     /// Pasta pessoal de `sora:app/fs` (padrão: [`default_home`]).
     pub home: PathBuf,
-    /// Linhas para `term.read-line` (`None` = ler de stdin).
+    /// Linhas para `term.read-line` (`None` = ler de stdin). Com isto ou
+    /// `term_keys`, o terminal é roteirizado (o que faltar = fim da entrada).
     pub term_input: Option<Vec<String>>,
+    /// Teclas para `term.read-key` (`None` = teclado de verdade).
+    pub term_keys: Option<Vec<sora_host_common::keys::Key>>,
     /// Se `true`, `term.write` vai para stdout.
     pub echo_term: bool,
     /// Onde `sora:app/proc` procura apps (`<dir>/<nome>/app.toml`). Padrão:
@@ -191,6 +194,7 @@ impl Runtime {
             args: Vec::new(),
             home: default_home(),
             term_input: None,
+            term_keys: None,
             echo_term: true,
             apps_dirs: std::env::var_os("SORA_APPS")
                 .map(|v| std::env::split_paths(&v).collect())
@@ -222,7 +226,11 @@ impl Runtime {
             home: self.home.clone(),
             apps_dirs: self.apps_dirs.clone(),
         });
-        let term_input = self.term_input.clone().map(VecDeque::from);
+        let term_input =
+            (self.term_input.is_some() || self.term_keys.is_some()).then(|| TermScript {
+                lines: self.term_input.clone().unwrap_or_default().into(),
+                keys: self.term_keys.clone().unwrap_or_default().into(),
+            });
         let (r, _) = run_inner(&ctx, manifest, wasm, events, &self.args, term_input, 0);
         r.map_err(|f| f.error)
     }
@@ -267,6 +275,14 @@ pub fn locate_app(path: &Path) -> Result<(Manifest, PathBuf)> {
         }
     };
     Ok((manifest, wasm_path))
+}
+
+/// Entrada roteirizada do terminal (testes): linhas para `read-line` e teclas
+/// para `read-key`. Acabou = fim da entrada.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct TermScript {
+    pub lines: VecDeque<String>,
+    pub keys: VecDeque<sora_host_common::keys::Key>,
 }
 
 /// Configuração compartilhada entre um app e os que ele inicia (`sora:app/proc`).
@@ -317,12 +333,9 @@ pub(crate) fn run_inner(
     wasm: &[u8],
     events: Vec<Event>,
     extra_args: &[String],
-    term_input: Option<VecDeque<String>>,
+    term_input: Option<TermScript>,
     depth: usize,
-) -> (
-    std::result::Result<RunOutcome, Failure>,
-    Option<VecDeque<String>>,
-) {
+) -> (std::result::Result<RunOutcome, Failure>, Option<TermScript>) {
     let component = match Component::new(&ctx.engine, wasm) {
         Ok(c) => c,
         Err(e) => {

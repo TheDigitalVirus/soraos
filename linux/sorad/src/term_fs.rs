@@ -10,10 +10,82 @@ use std::path::{Path, PathBuf};
 
 use sora_host_common::Capability;
 use sora_host_common::fs::{self as rules, Entry, Fs, FsError, MAX_FILE};
+use sora_host_common::keys::{Key, KeyCode};
 
 use crate::AppState;
 use crate::sora::app::fs::{self as abi_fs, DirEntry};
 use crate::sora::app::term;
+
+fn to_abi_key(k: Key) -> term::Key {
+    use term::KeyCode as A;
+    let code = match k.code {
+        KeyCode::Char => A::Character,
+        KeyCode::Enter => A::Enter,
+        KeyCode::Backspace => A::Backspace,
+        KeyCode::Delete => A::Delete,
+        KeyCode::Tab => A::Tab,
+        KeyCode::Escape => A::Escape,
+        KeyCode::Up => A::Up,
+        KeyCode::Down => A::Down,
+        KeyCode::Left => A::Left,
+        KeyCode::Right => A::Right,
+        KeyCode::Home => A::Home,
+        KeyCode::End => A::End,
+        KeyCode::PageUp => A::PageUp,
+        KeyCode::PageDown => A::PageDown,
+    };
+    term::Key {
+        code,
+        ch: k.ch,
+        ctrl: k.ctrl,
+    }
+}
+
+/// Uma tecla do terminal de verdade (modo cru só durante a leitura).
+fn read_key_interactive() -> Option<Key> {
+    use crossterm::event::{self, Event, KeyCode as C, KeyEventKind, KeyModifiers};
+    crossterm::terminal::enable_raw_mode().ok()?;
+    let key = loop {
+        let Ok(ev) = event::read() else { break None };
+        let Event::Key(k) = ev else { continue };
+        if k.kind != KeyEventKind::Press {
+            continue;
+        }
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        let special = |code| {
+            Some(Key {
+                code,
+                ch: '\0',
+                ctrl,
+            })
+        };
+        let key = match k.code {
+            C::Char(c) if ctrl => c
+                .is_ascii_alphabetic()
+                .then(|| Key::ctrl(c.to_ascii_lowercase())),
+            C::Char(c) => Some(Key::char(c)),
+            C::Enter => special(KeyCode::Enter),
+            C::Backspace => special(KeyCode::Backspace),
+            C::Delete => special(KeyCode::Delete),
+            C::Tab => special(KeyCode::Tab),
+            C::Esc => special(KeyCode::Escape),
+            C::Up => special(KeyCode::Up),
+            C::Down => special(KeyCode::Down),
+            C::Left => special(KeyCode::Left),
+            C::Right => special(KeyCode::Right),
+            C::Home => special(KeyCode::Home),
+            C::End => special(KeyCode::End),
+            C::PageUp => special(KeyCode::PageUp),
+            C::PageDown => special(KeyCode::PageDown),
+            _ => None,
+        };
+        if key.is_some() {
+            break key;
+        }
+    };
+    let _ = crossterm::terminal::disable_raw_mode();
+    key
+}
 
 /// Pasta pessoal padrão: `$SORA_HOME` ou `~/.local/share/soraos/home`.
 pub fn default_home() -> PathBuf {
@@ -143,13 +215,28 @@ impl term::Host for AppState {
 
     fn size(&mut self) -> wasmtime::Result<(u32, u32)> {
         self.require(Capability::Term, "sora:app/term")?;
+        if self.term_input.is_none()
+            && self.echo_term
+            && let Ok((c, r)) = crossterm::terminal::size()
+        {
+            return Ok((u32::from(c), u32::from(r)));
+        }
         Ok((80, 24))
+    }
+
+    fn read_key(&mut self) -> wasmtime::Result<Option<term::Key>> {
+        self.require(Capability::Term, "sora:app/term")?;
+        let key = match self.term_input.as_mut() {
+            Some(script) => script.keys.pop_front(),
+            None => read_key_interactive(),
+        };
+        Ok(key.map(to_abi_key))
     }
 
     fn read_line(&mut self) -> wasmtime::Result<Option<String>> {
         self.require(Capability::Term, "sora:app/term")?;
-        if let Some(lines) = self.term_input.as_mut() {
-            return Ok(lines.pop_front());
+        if let Some(script) = self.term_input.as_mut() {
+            return Ok(script.lines.pop_front());
         }
         let mut line = String::new();
         match std::io::stdin().lock().read_line(&mut line) {

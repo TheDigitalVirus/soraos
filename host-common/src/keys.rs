@@ -1,11 +1,187 @@
-//! Usos HID (página de teclado) → caracteres, layout US. Usado pelo terminal
-//! do Core para montar linhas a partir das teclas.
+//! Teclas: usos HID (página de teclado) → caracteres (layout US) e o tipo
+//! [`Key`] de `term.read-key` (A2c), com roteiros de teclas para testes.
+
+use alloc::vec::Vec;
 
 /// Shift esquerdo/direito.
 pub const LEFT_SHIFT: u32 = 0xE1;
 pub const RIGHT_SHIFT: u32 = 0xE5;
+pub const LEFT_CTRL: u32 = 0xE0;
+pub const RIGHT_CTRL: u32 = 0xE4;
 pub const ENTER: u32 = 0x28;
+pub const ESCAPE: u32 = 0x29;
 pub const BACKSPACE: u32 = 0x2A;
+pub const TAB: u32 = 0x2B;
+pub const HOME: u32 = 0x4A;
+pub const PAGE_UP: u32 = 0x4B;
+pub const DELETE: u32 = 0x4C;
+pub const END: u32 = 0x4D;
+pub const PAGE_DOWN: u32 = 0x4E;
+pub const RIGHT: u32 = 0x4F;
+pub const LEFT: u32 = 0x50;
+pub const DOWN: u32 = 0x51;
+pub const UP: u32 = 0x52;
+
+/// `key-code` da ABI (mesma ordem do WIT).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum KeyCode {
+    Char = 0,
+    Enter,
+    Backspace,
+    Delete,
+    Tab,
+    Escape,
+    Up,
+    Down,
+    Left,
+    Right,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+}
+
+impl KeyCode {
+    const ALL: [KeyCode; 14] = [
+        KeyCode::Char,
+        KeyCode::Enter,
+        KeyCode::Backspace,
+        KeyCode::Delete,
+        KeyCode::Tab,
+        KeyCode::Escape,
+        KeyCode::Up,
+        KeyCode::Down,
+        KeyCode::Left,
+        KeyCode::Right,
+        KeyCode::Home,
+        KeyCode::End,
+        KeyCode::PageUp,
+        KeyCode::PageDown,
+    ];
+
+    pub fn from_u8(v: u8) -> Option<Self> {
+        Self::ALL.get(v as usize).copied()
+    }
+
+    /// Nome usado nos roteiros (`<enter>`, `<page-up>`...).
+    pub fn name(self) -> &'static str {
+        match self {
+            KeyCode::Char => "char",
+            KeyCode::Enter => "enter",
+            KeyCode::Backspace => "backspace",
+            KeyCode::Delete => "delete",
+            KeyCode::Tab => "tab",
+            KeyCode::Escape => "esc",
+            KeyCode::Up => "up",
+            KeyCode::Down => "down",
+            KeyCode::Left => "left",
+            KeyCode::Right => "right",
+            KeyCode::Home => "home",
+            KeyCode::End => "end",
+            KeyCode::PageUp => "page-up",
+            KeyCode::PageDown => "page-down",
+        }
+    }
+}
+
+/// Tecla de `term.read-key`. `ch` só vale para `KeyCode::Char` (senão `'\0'`);
+/// com Ctrl, `ch` é a letra minúscula (Ctrl+S = `{Char, 's', ctrl}`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Key {
+    pub code: KeyCode,
+    pub ch: char,
+    pub ctrl: bool,
+}
+
+impl Key {
+    pub fn special(code: KeyCode) -> Self {
+        Key {
+            code,
+            ch: '\0',
+            ctrl: false,
+        }
+    }
+
+    pub fn char(ch: char) -> Self {
+        Key {
+            code: KeyCode::Char,
+            ch,
+            ctrl: false,
+        }
+    }
+
+    pub fn ctrl(ch: char) -> Self {
+        Key {
+            code: KeyCode::Char,
+            ch,
+            ctrl: true,
+        }
+    }
+}
+
+/// Roteiro de teclas para testes: texto literal com `<enter>`, `<up>`,
+/// `<ctrl-s>`, `<lt>` (para `<`)... `None` se tiver nome desconhecido.
+pub fn parse_script(s: &str) -> Option<Vec<Key>> {
+    let mut out = Vec::new();
+    let mut rest = s;
+    while let Some(c) = rest.chars().next() {
+        if c == '<' {
+            let end = rest.find('>')?;
+            let name = &rest[1..end];
+            rest = &rest[end + 1..];
+            let key = if let Some(l) = name.strip_prefix("ctrl-") {
+                let mut it = l.chars();
+                match (it.next(), it.next()) {
+                    (Some(c), None) if c.is_ascii_lowercase() => Key::ctrl(c),
+                    _ => return None,
+                }
+            } else if name == "lt" {
+                Key::char('<')
+            } else {
+                Key::special(*KeyCode::ALL[1..].iter().find(|k| k.name() == name)?)
+            };
+            out.push(key);
+        } else {
+            out.push(Key::char(c));
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    Some(out)
+}
+
+/// Tecla do teclado do Core (uso HID + modificadores) → [`Key`].
+pub fn from_hid(hid: u32, shift: bool, ctrl: bool) -> Option<Key> {
+    let special = match hid {
+        ENTER => Some(KeyCode::Enter),
+        ESCAPE => Some(KeyCode::Escape),
+        BACKSPACE => Some(KeyCode::Backspace),
+        TAB => Some(KeyCode::Tab),
+        HOME => Some(KeyCode::Home),
+        PAGE_UP => Some(KeyCode::PageUp),
+        DELETE => Some(KeyCode::Delete),
+        END => Some(KeyCode::End),
+        PAGE_DOWN => Some(KeyCode::PageDown),
+        RIGHT => Some(KeyCode::Right),
+        LEFT => Some(KeyCode::Left),
+        DOWN => Some(KeyCode::Down),
+        UP => Some(KeyCode::Up),
+        _ => None,
+    };
+    if let Some(code) = special {
+        return Some(Key {
+            code,
+            ch: '\0',
+            ctrl,
+        });
+    }
+    if ctrl {
+        return to_char(hid, false)
+            .filter(char::is_ascii_lowercase)
+            .map(Key::ctrl);
+    }
+    to_char(hid, shift).map(Key::char)
+}
 
 /// Caractere de uma tecla (`None` para teclas sem caractere).
 pub fn to_char(hid: u32, shift: bool) -> Option<char> {
@@ -21,7 +197,6 @@ pub fn to_char(hid: u32, shift: bool) -> Option<char> {
             pick((b'1' + i as u8) as char, SHIFTED[i] as char)
         }
         0x27 => pick('0', ')'),
-        0x2B => Some('\t'),
         0x2C => Some(' '),
         0x2D => pick('-', '_'),
         0x2E => pick('=', '+'),
@@ -49,5 +224,26 @@ mod tests {
         assert_eq!(to_char(0x1E, true), Some('!'));
         assert_eq!(to_char(0x37, false), Some('.'));
         assert_eq!(to_char(0x28, false), None);
+    }
+
+    #[test]
+    fn scripts_and_hid() {
+        let k = parse_script("aB<enter><up><ctrl-s><lt>").unwrap();
+        assert_eq!(
+            k,
+            [
+                Key::char('a'),
+                Key::char('B'),
+                Key::special(KeyCode::Enter),
+                Key::special(KeyCode::Up),
+                Key::ctrl('s'),
+                Key::char('<'),
+            ]
+        );
+        assert!(parse_script("<nada>").is_none());
+        assert_eq!(from_hid(0x16, false, true), Some(Key::ctrl('s')));
+        assert_eq!(from_hid(UP, false, false), Some(Key::special(KeyCode::Up)));
+        assert_eq!(from_hid(0x04, true, false), Some(Key::char('A')));
+        assert_eq!(KeyCode::from_u8(13), Some(KeyCode::PageDown));
     }
 }

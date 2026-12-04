@@ -136,7 +136,7 @@ pub fn conformance_a1c() -> Result<Vec<(String, Vec<u8>)>> {
     conformance("a1c", &["wasi", "exit", "exitcode", "pollable"])
 }
 
-fn conformance(suite: &str, names: &[&str]) -> Result<Vec<(String, Vec<u8>)>> {
+pub fn conformance(suite: &str, names: &[&str]) -> Result<Vec<(String, Vec<u8>)>> {
     names
         .iter()
         .map(|name| {

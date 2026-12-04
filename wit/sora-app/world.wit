@@ -1,4 +1,4 @@
-/// ABI de apps do SORAOS — versão 0.2.0 (marcos A0 + A1 + A1c + A2a + A2b).
+/// ABI de apps do SORAOS — versão 0.2.0 (marcos A0 + A1 + A1c + A2a + A2b + A2c).
 ///
 /// Este é o contrato entre apps (.wasm) e qualquer edição do SORAOS
 /// (Linux Edition ou Core). Um app nunca deve depender de nada fora daqui.
@@ -100,6 +100,12 @@ interface input {
 ///
 /// Linux Edition: stdout/stdin do `sorad`. Core: uma janela de terminal no
 /// compositor; o teclado vai para ela quando está em foco.
+///
+/// `write` aceita um subconjunto de ANSI igual nas duas edições (A2c):
+/// `ESC[2J` (limpa a tela), `ESC[H` / `ESC[<lin>;<col>H` (move o cursor, a
+/// partir de 1), `ESC[K` (apaga até o fim da linha), `ESC[7m` / `ESC[0m`
+/// (vídeo inverso liga/desliga), `ESC[?25l` / `ESC[?25h` (esconde/mostra o
+/// cursor). Outras sequências são ignoradas.
 interface term {
     /// Escreve texto UTF-8 (`\n` quebra a linha).
     write: func(text: string);
@@ -110,6 +116,35 @@ interface term {
     /// Espera uma linha digitada e a devolve sem o `\n`.
     /// `none` = fim da entrada (não há mais o que ler).
     read-line: func() -> option<string>;
+
+    /// Teclas cruas (A2c).
+    enum key-code {
+        character,
+        enter,
+        backspace,
+        delete,
+        tab,
+        escape,
+        up,
+        down,
+        left,
+        right,
+        home,
+        end,
+        page-up,
+        page-down,
+    }
+
+    /// `ch` só vale para `key-code.character` (senão `'\0'`). Com Ctrl, `ch` é a
+    /// letra minúscula: Ctrl+S = `{ code: character, ch: 's', ctrl: true }`.
+    record key {
+        code: key-code,
+        ch: char,
+        ctrl: bool,
+    }
+
+    /// Espera uma tecla, **sem eco** (editores, jogos). `none` = fim da entrada.
+    read-key: func() -> option<key>;
 }
 
 /// Arquivos na pasta pessoal do usuário. Requer a capability `fs`. (A2a)

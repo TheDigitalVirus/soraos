@@ -57,6 +57,19 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
         write_bytes(&mut c, ret, &rec)
     })?;
 
+    // option<key>: disc @0; key { code u8 @4, ch u32 @8, ctrl u8 @12 }
+    linker.func_wrap(&term, "read-key", |mut c: Cx<'_, P>, ret: i32| {
+        require(&mut c, Capability::Term)?;
+        let mut rec = [0u8; 16];
+        if let Some(k) = c.data_mut().platform.term_read_key() {
+            rec[0] = 1;
+            rec[4] = k.code as u8;
+            rec[8..12].copy_from_slice(&(k.ch as u32).to_le_bytes());
+            rec[12] = u8::from(k.ctrl);
+        }
+        write_bytes(&mut c, ret, &rec)
+    })?;
+
     let fs = module("fs");
     linker.func_wrap(
         &fs,

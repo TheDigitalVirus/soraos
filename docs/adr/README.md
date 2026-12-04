@@ -117,3 +117,18 @@ plano, pipes e `sora:ipc` ficam para a A4. No Core, o kernel avisa pelo
 `fw_cfg` (`opt/soraos/mode=interactive`) quando o boot é interativo, e então
 abre o shell no teclado depois dos gates.
 
+## ADR-013 — Teclas cruas e um subconjunto fixo de ANSI (A2c)
+**Contexto.** Um editor de tela cheia precisa ler teclas sem eco (setas, Ctrl)
+e posicionar o cursor. Uma API própria de "desenhar texto" não funcionaria nos
+terminais de verdade da Linux Edition; ANSI completo é grande demais para o
+terminal do Core.
+**Decisão.** `term.read-key -> option<key>` (`key-code` + `ch` + `ctrl`) e um
+**subconjunto fixo** de ANSI em `term.write`: `ESC[2J`, `ESC[H`,
+`ESC[<l>;<c>H`, `ESC[K`, `ESC[7m`, `ESC[0m`, `ESC[?25l/h`; o resto é ignorado.
+Linux: os bytes vão direto ao terminal (Windows: VT ligado pelo `crossterm`);
+leitura crua com `crossterm` só durante `read-key`. Core: a grade do terminal
+interpreta o subconjunto e redesenha só células que mudaram. Testes usam
+roteiros de teclas (`host_common::keys::parse_script`, ex. `ola<enter><ctrl-s>`).
+**Consequência.** O mesmo editor roda nas duas edições. Cores e outras
+sequências podem entrar depois (aditivo, sempre nas duas edições).
+

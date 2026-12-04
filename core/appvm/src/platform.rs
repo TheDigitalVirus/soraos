@@ -16,6 +16,7 @@ use sora_host_common::Manifest;
 
 use sora_host_common::fs::{Entry, Fs, FsError, MemFs};
 use sora_host_common::gfx::{Frame, InputEvent, Surfaces};
+use sora_host_common::keys::Key;
 use sora_host_common::wasi::EDITION_VAR;
 
 /// `Fs` = `sora:app/fs` (pasta pessoal do usuário).
@@ -50,6 +51,8 @@ pub trait Platform: Fs {
     fn term_size(&mut self) -> (u32, u32);
     /// Linha digitada (sem `\n`); `None` = fim da entrada.
     fn term_read_line(&mut self) -> Option<String>;
+    /// Tecla crua, sem eco; `None` = fim da entrada.
+    fn term_read_key(&mut self) -> Option<Key>;
 
     /// `sora:app/proc`: executa o app `name` até o fim (mensagens de
     /// `host_common::proc`).
@@ -96,6 +99,9 @@ impl Platform for NoPlatform {
     fn term_read_line(&mut self) -> Option<String> {
         None
     }
+    fn term_read_key(&mut self) -> Option<Key> {
+        None
+    }
     fn proc_run(&mut self, name: &str, _: &[String]) -> Result<(), String> {
         Err(sora_host_common::proc::not_found(name))
     }
@@ -140,6 +146,8 @@ pub struct Headless {
     rng: u64,
     /// Linhas para `term.read-line` (acabou = fim da entrada).
     pub term_input: VecDeque<String>,
+    /// Teclas para `term.read-key` (acabou = fim da entrada).
+    pub term_keys: VecDeque<Key>,
     /// Tudo o que o app escreveu no terminal.
     pub term_output: String,
     /// Pasta pessoal em memória.
@@ -163,6 +171,7 @@ impl Default for Headless {
             wall: (1_767_225_600, 0),
             rng: 0x5EED_5014_0505,
             term_input: VecDeque::new(),
+            term_keys: VecDeque::new(),
             term_output: String::new(),
             fs: MemFs::default(),
             apps: BTreeMap::new(),
@@ -240,6 +249,9 @@ impl Platform for Headless {
     fn term_read_line(&mut self) -> Option<String> {
         self.term_input.pop_front()
     }
+    fn term_read_key(&mut self) -> Option<Key> {
+        self.term_keys.pop_front()
+    }
     /// Executa o filho com outro `Headless` que herda terminal e pasta pessoal.
     fn proc_run(&mut self, name: &str, args: &[String]) -> Result<(), String> {
         use sora_host_common::proc::{MAX_DEPTH, not_found, too_deep};
@@ -253,6 +265,7 @@ impl Platform for Headless {
             args: args.to_vec(),
             env: self.env.clone(),
             term_input: core::mem::take(&mut self.term_input),
+            term_keys: core::mem::take(&mut self.term_keys),
             fs: core::mem::take(&mut self.fs),
             apps: self.apps.clone(),
             depth: self.depth + 1,
@@ -261,6 +274,7 @@ impl Platform for Headless {
         };
         let (r, child) = crate::run_with(&manifest, &wasm, self.child_fuel, child);
         self.term_input = child.term_input;
+        self.term_keys = child.term_keys;
         self.fs = child.fs;
         self.term_output.push_str(&child.term_output);
         crate::proc_result(&r, name)
