@@ -210,7 +210,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // --- Resgate: ext2/3/4 (A3c) -------------------------------------------------------
     selftest::a3c();
 
-    kprintln!("SORAOS Core pronto (fase A3c).");
+    // --- Resgate: NTFS (A3d) -------------------------------------------------------------
+    selftest::a3d();
+
+    kprintln!("SORAOS Core pronto (fase A3d).");
     if qemu::interactive() {
         shell_session();
     }

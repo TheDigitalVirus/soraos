@@ -28,6 +28,7 @@ que **toda edição** precisa executar igual.
 | A1 | draw (pixels exatos), draw sem `gfx` (trap), badpresent (`err`), input com evento, input sem evento | ✅ | ✅ headless (`core/appvm/tests`) + ring 3 (`CONF a1`) |
 | A1c | wasi (args/env/relógios/aleatório), exit(ok), exit-with-code(3), pollable (trap), args extras | ✅ | headless (`core/appvm/tests`) + ring 3 (`CONF a1c`, 4 casos) |
 | A2a | term com/sem entrada, fs (operações + 3 mensagens de erro), fs sem capability | ✅ | headless + ring 3 (`CONF a2a`, `/data/home` real) |
+| A3d | (sem ABI nova) `sora-ntfs` com imagem real (4 testes, inclusive `$ATTRIBUTE_LIST`); kernel lê NTFS (`NTFS read`); `rescue` ls/cat/cp (`RESCUE ntfs`) | — | gates |
 | A3c | (sem ABI nova) `sora-ext4` com imagens reais (3 testes); kernel lê ext4 (`EXT4 read`); `rescue` ls/htree/cat/cp (`RESCUE ext4`) | — | gates |
 | A3b | (sem ABI nova) kernel lê FAT32 com LFN no disco `resc` (`FAT32 lfn`); app `rescue` ls/cat/cp/erros (`RESCUE fat32`) | — | gates |
 | A3a | acha o disco de conformance, 3 erros de leitura, cabeçalho GPT, sem capability | ✅ | headless + ring 3 (`CONF a3a`); GPT no kernel (`PARTS gpt`); app (`DISKS app`) |

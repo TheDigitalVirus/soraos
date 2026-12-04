@@ -2,6 +2,21 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-04 — A3d (resgate de arquivos NTFS)
+- Crate `core/ntfs` (`sora-ntfs`, `no_std`, somente leitura): MFT, fixups,
+  runlists (esparsos), `$ATTRIBUTE_LIST`, índices B-tree `$I30`, hard links.
+  Imagem de teste real (`fixtures/ntfs.img.gz`) e `make.sh` (mkntfs + ntfs-3g).
+- `rescue` abre FAT32, ext4 ou NTFS automaticamente.
+- Disco `resc` ganha a partição 3 NTFS (64 MiB no total).
+- Gates `NTFS read`, `RESCUE ntfs` (77 no total). A3c verificada (75/75).
+- Correção (1ª rodada, 76/77, 306 s): o `PartDev` do gate do kernel pedia mais
+  de 256 setores de uma vez ao `storage::read`; agora em pedaços (e `sora-ext4`/
+  `sora-ntfs` também quebram leituras em pedaços de 128 setores).
+- Desempenho: a tarefa ociosa cede a vez assim que uma interrupção acorda alguém
+  (antes, cada E/S esperava o próximo tique: até 10 ms); `sora-fat32` com cache
+  de um setor da FAT (escrita adiada, descarregada no fim de cada operação) e
+  clusters consecutivos em blocos de até 64 setores (300 KB: ~6000 → <40 E/S).
+
 ## 2026-12-04 — A3c (resgate de arquivos ext2/3/4)
 - Crate `core/ext4` (`sora-ext4`, `no_std`, somente leitura): extents, 64 bits,
   blocos indiretos, htree, links simbólicos. Imagens de teste reais

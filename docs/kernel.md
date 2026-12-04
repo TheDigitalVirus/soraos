@@ -150,6 +150,8 @@ a metade baixa. Novas regiões fixas do kernel vão na metade baixa.
   estendidas E0) numa fila do dono do terminal; `read-line` edita a partir dela.
 - Syscalls (A3a): 25 `storage_disks`, 26 `storage_read` (somente leitura; em
   blocos de 64 setores; resposta lida com 21). `storage.rs` nomeia os discos.
+- Escalonador: a tarefa `idle` cede a vez logo que uma interrupção deixa outra
+  tarefa pronta (`sti; hlt` atômico), em vez de esperar o próximo tique.
 - Boot interativo: `qemu::interactive()` lê `opt/soraos/mode` do `fw_cfg`
   (o `cargo xtask qemu` passa `interactive`); depois dos gates o kernel abre
   `/sys/apps/shell` no teclado e desliga o QEMU quando ele termina.

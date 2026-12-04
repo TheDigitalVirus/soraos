@@ -1586,6 +1586,12 @@ struct PartDev {
     sectors: u64,
 }
 
+impl sora_ntfs::SectorReader for PartDev {
+    fn read(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), sora_ntfs::IoError> {
+        sora_fat32::BlockDevice::read(self, lba, buf).map_err(|_| sora_ntfs::IoError)
+    }
+}
+
 impl sora_ext4::SectorReader for PartDev {
     fn read(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), sora_ext4::IoError> {
         sora_fat32::BlockDevice::read(self, lba, buf).map_err(|_| sora_ext4::IoError)
@@ -1593,14 +1599,21 @@ impl sora_ext4::SectorReader for PartDev {
 }
 
 impl sora_fat32::BlockDevice for PartDev {
+    /// Em pedaços de até 256 setores (o limite de `storage::read`).
     fn read(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), sora_fat32::IoError> {
-        let n = (buf.len() / 512) as u32;
-        if lba + n as u64 > self.sectors {
+        let total = (buf.len() / 512) as u64;
+        if lba + total > self.sectors {
             return Err(sora_fat32::IoError);
         }
-        let data = crate::storage::read(self.disk, self.start + lba, n)
-            .map_err(|_| sora_fat32::IoError)?;
-        buf.copy_from_slice(&data);
+        let mut done = 0u64;
+        while done < total {
+            let n = (total - done).min(256);
+            let data = crate::storage::read(self.disk, self.start + lba + done, n as u32)
+                .map_err(|_| sora_fat32::IoError)?;
+            let a = done as usize * 512;
+            buf[a..a + data.len()].copy_from_slice(&data);
+            done += n;
+        }
         Ok(())
     }
     fn write(&mut self, _: u64, _: &[u8]) -> Result<(), sora_fat32::IoError> {
@@ -1810,6 +1823,104 @@ pub fn a3c() {
         gate::fail(
             "RESCUE ext4",
             "o app rescue não leu/copiou a partição ext4 como esperado",
+        );
+    }
+}
+
+// --- A3d ----------------------------------------------------------------------
+
+pub fn a3d() {
+    use alloc::string::String;
+
+    use sora_appvm::Status;
+    use sora_host_common::fs::Fs;
+    use sora_ntfs::Ntfs;
+    use sora_parts::{Table, read_table};
+
+    use crate::fs::home;
+    use crate::{apps, storage};
+
+    let big = || (0..300_000).map(|i| (i % 251) as u8).collect::<Vec<u8>>();
+
+    // 1. O kernel lê a partição 3 (NTFS) do disco `resc` com o mesmo crate do app.
+    let resc = storage::disks().into_iter().find(|d| d.name == "resc");
+    let part = resc.as_ref().and_then(|d| {
+        match read_table(d.sectors, |lba, n| storage::read(d.id, lba, n)) {
+            Ok(Table::Mbr(p)) => p.into_iter().find(|p| p.index == 3).map(|p| (d.id, p)),
+            _ => None,
+        }
+    });
+    let ntfs_ok = part.is_some_and(|(disk, p)| {
+        let dev = PartDev {
+            disk,
+            start: p.first_lba,
+            sectors: p.sectors(),
+        };
+        let Ok(mut fs) = Ntfs::mount(dev) else {
+            return false;
+        };
+        fs.label() == "SORANTFS"
+            && fs.list("/muitos").is_ok_and(|l| l.len() == 300)
+            && fs.list("/links").is_ok_and(|l| l.len() == 31)
+            && fs.read_file("/dados/grande.bin", 1 << 20) == Ok(big())
+            && fs
+                .read_file("/dados/esparso.bin", 2 << 20)
+                .is_ok_and(|d| d.len() == 1_048_582 && d.ends_with(b"fim!\n\n"))
+    });
+    if ntfs_ok {
+        gate::pass("NTFS read");
+    } else {
+        gate::fail(
+            "NTFS read",
+            "partição NTFS do disco resc não foi lida como esperado",
+        );
+    }
+
+    // 2. O app `rescue` com a partição NTFS.
+    let rescue = |args: &[&str]| {
+        let (m, w) = apps::load("/sys/apps/rescue").ok()?;
+        let opts = apps::Opts {
+            args: args.iter().map(|s| String::from(*s)).collect(),
+            term_input: Some(Vec::new()),
+            ..apps::Opts::default()
+        };
+        let f = apps::wait(apps::spawn_opts(m, w, 4_000_000_000, opts).ok()?, 12000)?;
+        Some((f.result.ok()?.status, f.term_output))
+    };
+    let mut home_fs = home::HomeFs;
+    let _ = home_fs.remove("grandent.bin");
+    let mut ok = true;
+    let mut step = |name: &str, run: &mut dyn FnMut() -> bool| {
+        let t0 = crate::arch::apic::ticks();
+        let passed = run();
+        let ms = (crate::arch::apic::ticks() - t0) * (1000 / crate::arch::apic::HZ);
+        kprintln!(
+            "rescue ntfs: {name} → {} ({ms} ms)",
+            if passed { "ok" } else { "FALHOU" }
+        );
+        ok &= passed;
+    };
+    step("ls", &mut || {
+        rescue(&["ls", "resc", "3"]).is_some_and(|(s, o)| {
+            s == Status::Ok && o.contains("Documentos Importantes/") && o.contains("links/")
+        })
+    });
+    step("cat (sem maiúsculas, acento)", &mut || {
+        rescue(&["cat", "resc", "3", "documentos importantes/relatório.txt"])
+            .is_some_and(|(s, o)| s == Status::Ok && o == "acentuação: ção\n")
+    });
+    step("cp", &mut || {
+        rescue(&["cp", "resc", "3", "/dados/grande.bin", "grandent.bin"])
+            .is_some_and(|(s, _)| s == Status::Ok)
+            && home_fs.read("grandent.bin") == Ok(big())
+    });
+    let _ = home_fs.remove("grandent.bin");
+    if ok {
+        gate::pass("RESCUE ntfs");
+    } else {
+        gate::fail(
+            "RESCUE ntfs",
+            "o app rescue não leu/copiou a partição NTFS como esperado",
         );
     }
 }

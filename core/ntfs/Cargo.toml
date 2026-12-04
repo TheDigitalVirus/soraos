@@ -1,0 +1,11 @@
+[package]
+name = "sora-ntfs"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "NTFS somente leitura (MFT, runlists, índices B-tree, esparsos) no_std para o SORAOS."
+
+[dependencies]
+
+[dev-dependencies]
+flate2 = "1"

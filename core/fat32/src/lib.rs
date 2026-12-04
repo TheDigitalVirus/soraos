@@ -8,7 +8,10 @@
 //!   maiúsculas/minúsculas; nomes são gravados em maiúsculas.
 //! - API de arquivo inteiro (`read_file`/`write_file`). Leitura parcial e
 //!   handles vêm quando a ABI (WASI filesystem) precisar.
-//! - Sem cache: cada operação lê/grava os setores necessários.
+//! - Cache de **um setor da FAT** com escrita adiada: as alterações vão para
+//!   todas as cópias da FAT no fim de cada operação pública que altera o volume
+//!   (ou quando outro setor da FAT é necessário). Clusters consecutivos são lidos
+//!   e gravados em blocos de até `RUN_SECTORS` setores.
 //! - Datas gravadas como zero; FSInfo marcado como "desconhecido".
 
 #![no_std]
@@ -90,7 +93,13 @@ pub struct Fat32<D: BlockDevice> {
     label: String,
     /// Onde começar a procurar cluster livre.
     hint: u32,
+    /// Setor da FAT em cache (índice dentro de uma cópia), e se foi alterado.
+    fat_cache: Option<(u64, [u8; SECTOR])>,
+    fat_dirty: bool,
 }
+
+/// Maior bloco de setores consecutivos lido/gravado de uma vez.
+const RUN_SECTORS: u64 = 64;
 
 impl<D: BlockDevice> Fat32<D> {
     /// Lê o setor de boot e valida que é um FAT32 com setores de 512 B.
@@ -129,6 +138,8 @@ impl<D: BlockDevice> Fat32<D> {
             root,
             label,
             hint: 2,
+            fat_cache: None,
+            fat_dirty: false,
         })
     }
 
@@ -156,27 +167,60 @@ impl<D: BlockDevice> Fat32<D> {
         self.data_start + (c as u64 - 2) * self.spc as u64
     }
 
+    /// Grava o setor da FAT em cache em todas as cópias, se foi alterado.
+    fn flush_fat(&mut self) -> Result<()> {
+        if self.fat_dirty
+            && let Some((idx, s)) = self.fat_cache
+        {
+            for copy in 0..self.num_fats {
+                self.dev
+                    .write(self.fat_start + copy * self.fat_size + idx, &s)?;
+            }
+        }
+        self.fat_dirty = false;
+        Ok(())
+    }
+
+    /// Setor `idx` da FAT (primeira cópia), pelo cache.
+    fn fat_sector(&mut self, idx: u64) -> Result<&mut [u8; SECTOR]> {
+        if self.fat_cache.map(|(i, _)| i) != Some(idx) {
+            self.flush_fat()?;
+            let mut s = [0u8; SECTOR];
+            self.dev.read(self.fat_start + idx, &mut s)?;
+            self.fat_cache = Some((idx, s));
+        }
+        Ok(&mut self.fat_cache.as_mut().expect("acabou de ser preenchido").1)
+    }
+
     fn fat_get(&mut self, c: u32) -> Result<u32> {
         let off = c as u64 * 4;
-        let mut s = [0u8; SECTOR];
-        self.dev
-            .read(self.fat_start + off / SECTOR as u64, &mut s)?;
-        Ok(u32_at(&s, (off % SECTOR as u64) as usize) & 0x0FFF_FFFF)
+        let s = self.fat_sector(off / SECTOR as u64)?;
+        Ok(u32_at(s, (off % SECTOR as u64) as usize) & 0x0FFF_FFFF)
     }
 
     fn fat_set(&mut self, c: u32, value: u32) -> Result<()> {
         let off = c as u64 * 4;
         let at = (off % SECTOR as u64) as usize;
-        for copy in 0..self.num_fats {
-            let lba = self.fat_start + copy * self.fat_size + off / SECTOR as u64;
-            let mut s = [0u8; SECTOR];
-            self.dev.read(lba, &mut s)?;
-            let old = u32_at(&s, at);
-            let new = (old & 0xF000_0000) | (value & 0x0FFF_FFFF);
-            s[at..at + 4].copy_from_slice(&new.to_le_bytes());
-            self.dev.write(lba, &s)?;
-        }
+        let s = self.fat_sector(off / SECTOR as u64)?;
+        let old = u32_at(s, at);
+        let new = (old & 0xF000_0000) | (value & 0x0FFF_FFFF);
+        s[at..at + 4].copy_from_slice(&new.to_le_bytes());
+        self.fat_dirty = true;
         Ok(())
+    }
+
+    /// Clusters de `chain` agrupados em trechos contíguos no disco:
+    /// (primeiro cluster, quantos), cada trecho com até `RUN_SECTORS` setores.
+    fn runs(&self, chain: &[u32]) -> Vec<(u32, usize)> {
+        let max = (RUN_SECTORS / self.spc as u64).max(1) as usize;
+        let mut out: Vec<(u32, usize)> = Vec::new();
+        for &c in chain {
+            match out.last_mut() {
+                Some((first, n)) if *first + *n as u32 == c && *n < max => *n += 1,
+                _ => out.push((c, 1)),
+            }
+        }
+        out
     }
 
     /// Cadeia de clusters a partir de `first` (vazia se `first == 0`).
@@ -245,17 +289,13 @@ impl<D: BlockDevice> Fat32<D> {
 
     fn read_cluster(&mut self, c: u32, buf: &mut [u8]) -> Result<()> {
         let lba = self.cluster_lba(c);
-        for (i, chunk) in buf.chunks_mut(SECTOR).enumerate() {
-            self.dev.read(lba + i as u64, chunk)?;
-        }
+        self.dev.read(lba, buf)?;
         Ok(())
     }
 
     fn write_cluster(&mut self, c: u32, buf: &[u8]) -> Result<()> {
         let lba = self.cluster_lba(c);
-        for (i, chunk) in buf.chunks(SECTOR).enumerate() {
-            self.dev.write(lba + i as u64, chunk)?;
-        }
+        self.dev.write(lba, buf)?;
         Ok(())
     }
 
@@ -337,6 +377,12 @@ impl<D: BlockDevice> Fat32<D> {
     /// como apagada e regravada no fim do diretório, precedida das entradas
     /// LFN. Usado para gerar imagens de teste (o SORAOS não cria nomes longos).
     pub fn set_long_name(&mut self, path: &str, long: &str) -> Result<()> {
+        let r = self.set_long_name_inner(path, long);
+        self.flush_fat()?;
+        r
+    }
+
+    fn set_long_name_inner(&mut self, path: &str, long: &str) -> Result<()> {
         if long.is_empty() || long.encode_utf16().count() > 255 {
             return Err(Error::InvalidName);
         }
@@ -360,13 +406,13 @@ impl<D: BlockDevice> Fat32<D> {
             return Err(Error::IsADirectory);
         }
         let size = e.size as usize;
+        let cs = self.cluster_size();
+        let mut chain = self.chain(e.first_cluster())?;
+        chain.truncate(size.div_ceil(cs));
         let mut out = Vec::with_capacity(size);
-        let mut buf = vec![0u8; self.cluster_size()];
-        for c in self.chain(e.first_cluster())? {
-            if out.len() >= size {
-                break;
-            }
-            self.read_cluster(c, &mut buf)?;
+        for (first, n) in self.runs(&chain) {
+            let mut buf = vec![0u8; n * cs];
+            self.dev.read(self.cluster_lba(first), &mut buf)?;
             let take = (size - out.len()).min(buf.len());
             out.extend_from_slice(&buf[..take]);
         }
@@ -378,6 +424,12 @@ impl<D: BlockDevice> Fat32<D> {
 
     /// Cria ou substitui um arquivo com `data`. O diretório pai precisa existir.
     pub fn write_file(&mut self, path: &str, data: &[u8]) -> Result<()> {
+        let r = self.write_file_inner(path, data);
+        self.flush_fat()?;
+        r
+    }
+
+    fn write_file_inner(&mut self, path: &str, data: &[u8]) -> Result<()> {
         let (parent, leaf) = Self::split_parent(path)?;
         let name = name::to_83(leaf)?;
         let dir = self.dir_cluster(parent)?;
@@ -393,11 +445,13 @@ impl<D: BlockDevice> Fat32<D> {
         // cadeia antiga (uma falha no meio não perde o arquivo anterior).
         let cs = self.cluster_size();
         let chain = self.alloc_chain(data.len().div_ceil(cs))?;
-        let mut buf = vec![0u8; cs];
-        for (c, chunk) in chain.iter().zip(data.chunks(cs)) {
-            buf[..chunk.len()].copy_from_slice(chunk);
-            buf[chunk.len()..].fill(0);
-            self.write_cluster(*c, &buf)?;
+        let mut done = 0usize;
+        for (first, n) in self.runs(&chain) {
+            let mut buf = vec![0u8; n * cs];
+            let take = (data.len() - done).min(buf.len());
+            buf[..take].copy_from_slice(&data[done..done + take]);
+            self.dev.write(self.cluster_lba(first), &buf)?;
+            done += take;
         }
         let first = chain.first().copied().unwrap_or(0);
 
@@ -426,6 +480,12 @@ impl<D: BlockDevice> Fat32<D> {
 
     /// Cria um diretório. O pai precisa existir.
     pub fn mkdir(&mut self, path: &str) -> Result<()> {
+        let r = self.mkdir_inner(path);
+        self.flush_fat()?;
+        r
+    }
+
+    fn mkdir_inner(&mut self, path: &str) -> Result<()> {
         let (parent, leaf) = Self::split_parent(path)?;
         let name = name::to_83(leaf)?;
         let pdir = self.dir_cluster(parent)?;
@@ -451,6 +511,12 @@ impl<D: BlockDevice> Fat32<D> {
 
     /// Remove um arquivo ou diretório vazio.
     pub fn remove(&mut self, path: &str) -> Result<()> {
+        let r = self.remove_inner(path);
+        self.flush_fat()?;
+        r
+    }
+
+    fn remove_inner(&mut self, path: &str) -> Result<()> {
         let e = self.lookup(path)?.ok_or(Error::InvalidName)?; // não remove a raiz
         if e.is_dir() {
             let c = e.first_cluster_or(self.root);

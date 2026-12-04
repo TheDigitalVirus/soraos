@@ -359,11 +359,38 @@ fn schedule() {
 }
 
 /// Tarefa ociosa: libera pilhas de tarefas mortas e espera interrupções.
+///
+/// Se uma interrupção (ex.: fim de leitura do disco) acordou alguém, cede a vez
+/// **na hora**, em vez de esperar o próximo tique do timer (até 10 ms por
+/// operação de E/S). A checagem e o `hlt` são atômicos (`sti; hlt`).
 fn idle() {
+    use x86_64::instructions::interrupts;
     loop {
         reap();
-        x86_64::instructions::hlt();
+        interrupts::disable();
+        if anyone_ready() {
+            interrupts::enable();
+            yield_now();
+        } else {
+            interrupts::enable_and_hlt();
+        }
     }
+}
+
+/// Alguma tarefa além da atual está pronta? (interrupções desligadas)
+fn anyone_ready() -> bool {
+    let s = SCHED.lock();
+    let cur = s.current;
+    s.tasks.iter().enumerate().any(|(i, t)| {
+        i != cur
+            && matches!(
+                t,
+                Some(Task {
+                    state: State::Ready,
+                    ..
+                })
+            )
+    })
 }
 
 /// Libera os slots de tarefas mortas (contexto de tarefa, nunca de IRQ).

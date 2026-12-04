@@ -5,9 +5,9 @@
 ## Fase atual
 | Trilha | Fase | Situação |
 |---|---|---|
-| A — ABI/apps | A0 ✅, A1 ✅, A1c ✅, A2 ✅, A3a ✅, A3b ✅, **A3c implementada** (resgate ext4) | próximo: verificar A3c → **A3d** (NTFS RO) ou outra trilha |
+| A — ABI/apps | A0 ✅, A1 ✅, A1c ✅, A2 ✅, A3a–c ✅, **A3d implementada** (resgate NTFS) | próximo: verificar A3d → nova trilha (ver abaixo) |
 | L — Linux Edition | L0 ✅ | próximo: **L1** (compositor Smithay + Vulkan) |
-| C — Core | C0–C6 ✅ (+ tempo/RNG, terminal com ANSI, `/data/home`, shell, leitura de discos) | próximo: verificar A3c (75 gates) |
+| C — Core | C0–C6 ✅ (+ tempo/RNG, terminal com ANSI, `/data/home`, shell, leitura de discos) | próximo: verificar A3d (77 gates) |
 
 ## Verificado
 | O quê | Onde | Resultado |
@@ -40,7 +40,9 @@
 | `sora-fat32` com LFN (11 testes) + imagem `resc`; clippy kernel/apps | nuvem | ✅ |
 | `cargo xtask test` — A3b (73 gates) + `rescue` no shell | máquina do usuário | ✅ |
 | `sora-ext4` com imagens reais ext4/ext2 (3); clippy kernel/apps | nuvem | ✅ |
-| `cargo xtask test` — A3c (75 gates) + `rescue ... 2` no shell | máquina do usuário | ⏳ pendente |
+| `cargo xtask test` — A3c (75 gates) + `rescue ... 2` no shell | máquina do usuário | ✅ |
+| `sora-ntfs` com imagem real (4, inclusive `$ATTRIBUTE_LIST`); clippy kernel/apps | nuvem | ✅ |
+| `cargo xtask test` — A3d (77 gates) + `rescue ... 3` | máquina do usuário | ⏳ pendente |
 
 ## Gates do Core (`core/gates.txt`)
 | Gate | Fase | Status |
@@ -67,15 +69,18 @@
 | `TERM ansi`, `CONF a2c`, `EDIT script` | A2c | ✅ |
 | `PARTS gpt`, `CONF a3a`, `DISKS app` | A3a | ✅ |
 | `FAT32 lfn`, `RESCUE fat32` | A3b | ✅ |
-| `EXT4 read`, `RESCUE ext4` | A3c | ⏳ |
+| `EXT4 read`, `RESCUE ext4` | A3c | ✅ |
+| `NTFS read`, `RESCUE ntfs` | A3d | ⏳ |
 
 ## Próximos passos
 1. Fundação do Core: C5b ✅ → C5c ✅ → C5d-1 ✅ → C5d-2 ✅.
    C5e (heap crescente + SMEP/SMAP) implementada. Ainda na fila da fundação
    (opcional antes da A1): SMP, syscalls com interrupções ligadas.
-2. A1 ✅, A1c ✅, A2 ✅, A3a ✅, A3b ✅; A3c (`rescue` lê ext2/3/4) implementada.
-3. Depois: **A3d** (NTFS somente leitura), ou outra trilha: L1 (compositor
-   Linux), C7 (WebGPU por software), mouse no Core.
+2. A1 ✅, A1c ✅, A2 ✅, A3a–c ✅; A3d (`rescue` lê NTFS) implementada — a trilha
+   de resgate somente leitura fica completa (FAT32, ext2/3/4, NTFS).
+3. Depois, outra trilha: L1 (compositor Linux), C7 (WebGPU por software),
+   mouse/ponteiro no Core, hardware real (AHCI/NVMe/USB), ou A4 (`sora:ipc` +
+   desktop shell).
 
 ## Problemas conhecidos / dívidas
 - virtio: INTx compartilhado (sem MSI-X); bounce buffer em todo I/O (uma cópia extra);
@@ -93,8 +98,8 @@
 - Tempo: TSC suposto invariante; RTC lido só no boot (sem NTP); fuso sempre UTC.
 - RNG: sem RDRAND a semente é fraca (TSC+RTC); sem reseed periódico.
 - WASI: sem stdout/stderr/arquivos WASI (usamos `sora:app/term`/`fs`, ADR-011).
-- rescue: FAT32 e ext2/3/4 (NTFS detectado e recusado; ext4 sem replay do journal,
-  sem `inline_data`/`meta_bg`/criptografia); leitura sem cache (um
+- rescue: FAT32, ext2/3/4 e NTFS, só leitura (sem replay de journal/`$LogFile`; ext4 sem
+  `inline_data`/`meta_bg`/criptografia; NTFS sem arquivos comprimidos/criptografados); leitura sem cache (um
   setor por chamada, lento em arquivos grandes).
 - fs: só nomes 8.3 minúsculos; pasta pessoal compartilhada por todos os apps com `fs`.
 - Terminal do Core: só teclado US; sem cores/escapes ANSI; sem histórico; shell interativo só no

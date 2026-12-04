@@ -286,6 +286,10 @@ name = "sora-host-common"
 version = "0.1.0"
 
 [[package]]
+name = "sora-ntfs"
+version = "0.1.0"
+
+[[package]]
 name = "sora-parts"
 version = "0.1.0"
 
@@ -302,6 +306,7 @@ dependencies = [
  "sora-ext4",
  "sora-fat32",
  "sora-host-common",
+ "sora-ntfs",
  "sora-parts",
  "spin",
  "uart_16550",

@@ -108,3 +108,6 @@ RESCUE fat32
 # A3c — resgate de arquivos ext2/3/4
 EXT4 read
 RESCUE ext4
+# A3d — resgate de arquivos NTFS
+NTFS read
+RESCUE ntfs

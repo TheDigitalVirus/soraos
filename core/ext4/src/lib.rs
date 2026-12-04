@@ -204,8 +204,20 @@ impl<D: SectorReader> Ext4<D> {
         self.needs_recovery
     }
 
+    /// Lê `[offset, offset + len)`, em pedaços de até `CHUNK` setores (alguns
+    /// dispositivos limitam o tamanho de cada pedido).
     fn read_bytes(&mut self, offset: u64, buf: &mut [u8]) -> Result<()> {
-        // Lê os setores que cobrem [offset, offset + len).
+        const CHUNK: usize = 128 * SECTOR;
+        let mut done = 0;
+        while done < buf.len() {
+            let n = (buf.len() - done).min(CHUNK);
+            self.read_span(offset + done as u64, &mut buf[done..done + n])?;
+            done += n;
+        }
+        Ok(())
+    }
+
+    fn read_span(&mut self, offset: u64, buf: &mut [u8]) -> Result<()> {
         let first = offset / SECTOR as u64;
         let skip = (offset % SECTOR as u64) as usize;
         let total = (skip + buf.len()).div_ceil(SECTOR);

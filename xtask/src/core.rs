@@ -49,23 +49,31 @@ pub struct Images {
     pub resc: PathBuf,
 }
 
-/// Disco de resgate de teste: partição 1 FAT32 (`sora_fat32::testimg`) e
-/// partição 2 ext4 (`core/ext4/fixtures/ext4.img.gz`, tipo 0x83) logo depois.
+/// Disco de resgate de teste: partição 1 FAT32 (`sora_fat32::testimg`),
+/// partição 2 ext4 (`core/ext4/fixtures/ext4.img.gz`, tipo 0x83) e partição 3
+/// NTFS (`core/ntfs/fixtures/ntfs.img.gz`, tipo 0x07), uma depois da outra.
 fn resc_image() -> Result<Vec<u8>> {
     use std::io::Read;
     let mut img = sora_fat32::testimg::rescue_image();
-    let start = (img.len() / 512) as u32;
-    let gz: &[u8] = include_bytes!("../../core/ext4/fixtures/ext4.img.gz");
-    let mut ext = Vec::new();
-    flate2::read::GzDecoder::new(gz)
-        .read_to_end(&mut ext)
-        .context("descomprimindo a imagem ext4 de teste")?;
-    let sectors = (ext.len() / 512) as u32;
-    img.extend_from_slice(&ext);
-    let e = &mut img[462..478];
-    e[4] = 0x83;
-    e[8..12].copy_from_slice(&start.to_le_bytes());
-    e[12..16].copy_from_slice(&sectors.to_le_bytes());
+    let parts: [(&[u8], u8); 2] = [
+        (include_bytes!("../../core/ext4/fixtures/ext4.img.gz"), 0x83),
+        (include_bytes!("../../core/ntfs/fixtures/ntfs.img.gz"), 0x07),
+    ];
+    for (slot, (gz, kind)) in parts.into_iter().enumerate() {
+        let mut fs = Vec::new();
+        flate2::read::GzDecoder::new(gz)
+            .read_to_end(&mut fs)
+            .context("descomprimindo imagem de teste")?;
+        let start = (img.len() / 512) as u32;
+        let sectors = (fs.len() / 512) as u32;
+        img.extend_from_slice(&fs);
+        // Entradas 2 e 3 da MBR (a 1 é a FAT32).
+        let at = 446 + (slot + 1) * 16;
+        let e = &mut img[at..at + 16];
+        e[4] = kind;
+        e[8..12].copy_from_slice(&start.to_le_bytes());
+        e[12..16].copy_from_slice(&sectors.to_le_bytes());
+    }
     Ok(img)
 }
 

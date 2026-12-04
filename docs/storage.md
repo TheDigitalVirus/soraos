@@ -29,8 +29,9 @@
   um nome longo), não "nome inválido".
 - Disco de teste `resc` (5º disco virtio, somente leitura), montado pelo xtask
   em `target/soraos/resc.img`: partição 1 FAT32 `SORARESC`
-  (`sora_fat32::testimg::rescue_image`, nomes longos, arquivo de 70 KB) e
-  partição 2 ext4 (`core/ext4/fixtures/ext4.img.gz`, tipo 0x83).
+  (`sora_fat32::testimg::rescue_image`, nomes longos, arquivo de 70 KB),
+  partição 2 ext4 (`core/ext4/fixtures/ext4.img.gz`, tipo 0x83) e partição 3
+  NTFS (`core/ntfs/fixtures/ntfs.img.gz`, tipo 0x07). Total: 64 MiB.
 
 ## ext2/3/4 (A3c)
 - Crate `core/ext4` (`sora-ext4`, `no_std`, **somente leitura**): blocos de
@@ -42,8 +43,21 @@
 - Imagens de teste reais em `core/ext4/fixtures/` (geradas por `make.sh` com
   `mke2fs -d` + `e2fsck -fD`): ext4 moderna (64bit, metadata_csum, pasta de 300
   arquivos com htree, link) e ext2 com blocos de 1 KiB (indireto duplo).
-- `rescue` tenta FAT32 e depois ext4 automaticamente; `ls` mostra links como
+- `rescue` tenta FAT32, ext4 e NTFS automaticamente; `ls` mostra links como
   `nome -> destino`.
+
+## NTFS (A3d)
+- Crate `core/ntfs` (`sora-ntfs`, `no_std`, **somente leitura**): MFT (inclusive
+  fragmentada), fixups, atributos residentes/não residentes, runlists com
+  buracos (esparsos), `$ATTRIBUTE_LIST` (atributos em registros de extensão),
+  índices `$I30` em árvore B, nomes Win32/POSIX (DOS ignorados), hard links,
+  rótulo. Recusa arquivos comprimidos e criptografados. Nomes sem diferença de
+  maiúsculas (aproximação da `$UpCase`). Não lê o `$LogFile`; esconde os
+  registros do sistema (0–23).
+- Imagem de teste real em `core/ntfs/fixtures/` (gerada por `make.sh` com
+  `mkntfs` + `ntfs-3g` via FUSE): pasta de 300 arquivos (índice em árvore B),
+  arquivo esparso de 1 MiB, acentos, e 30 hard links de nome longo que forçam um
+  `$ATTRIBUTE_LIST`.
 
 ## sysimg v1
 Gerada por `cargo xtask image` a partir de `core/rootfs/` → `target/soraos/sysimg.img`.

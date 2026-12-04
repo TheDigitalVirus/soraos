@@ -20,6 +20,7 @@ sha2 = { version = "0.10", default-features = false }
 sora-fat32 = { path = "../fat32" }
 sora-parts = { path = "../parts" }
 sora-ext4 = { path = "../ext4" }
+sora-ntfs = { path = "../ntfs" }
 sora-appvm = { path = "../appvm" }
 sora-host-common = { path = "../../host-common" }
 smoltcp = { version = "0.14", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "proto-dns", "socket-tcp", "socket-udp", "socket-dhcpv4", "socket-dns", "socket-icmp", "auto-icmp-echo-reply"] }

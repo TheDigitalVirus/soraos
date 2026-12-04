@@ -15,8 +15,8 @@ Este arquivo é o resumo operacional. Status atual em `STATUS.md`.
 | A2c | `read-key` + ANSI + editor (`CONF a2c`, `EDIT script`, ADR-013) | ✅ |
 | A3a | `storage` somente leitura + MBR/GPT + app `disks` (`CONF a3a`, ADR-014) | ✅ |
 | A3b | resgate FAT32 (com LFN) no app `rescue` (`FAT32 lfn`, `RESCUE fat32`) | ✅ |
-| A3c | ext2/3/4 somente leitura (`sora-ext4`) no `rescue` (`EXT4 read`, `RESCUE ext4`) | implementada |
-| A3d | NTFS somente leitura no `rescue` | — |
+| A3c | ext2/3/4 somente leitura (`sora-ext4`) no `rescue` (`EXT4 read`, `RESCUE ext4`) | ✅ |
+| A3d | NTFS somente leitura (`sora-ntfs`) no `rescue` (`NTFS read`, `RESCUE ntfs`) | implementada |
 | A4 | `sora:ipc` + desktop shell em WASM | — |
 | A5 | `wasi:webgpu` (subset) + demo 3D | — |
 

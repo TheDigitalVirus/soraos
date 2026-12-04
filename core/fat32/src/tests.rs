@@ -206,3 +206,54 @@ fn lfn_entries_roundtrip_and_orphans_ignored() {
         ("b.txt", None)
     );
 }
+
+/// Disco em memória que conta operações (para garantir o agrupamento).
+struct Counting {
+    disk: MemDisk,
+    reads: usize,
+    writes: usize,
+}
+
+impl BlockDevice for Counting {
+    fn read(&mut self, lba: u64, buf: &mut [u8]) -> core::result::Result<(), IoError> {
+        self.reads += 1;
+        self.disk.read(lba, buf)
+    }
+    fn write(&mut self, lba: u64, buf: &[u8]) -> core::result::Result<(), IoError> {
+        self.writes += 1;
+        self.disk.write(lba, buf)
+    }
+    fn sectors(&self) -> u64 {
+        self.disk.sectors()
+    }
+}
+
+#[test]
+fn big_file_uses_few_disk_operations() {
+    let mut d = MemDisk(vec![0; 40 * 1024 * 1024]);
+    format(&mut d, "SORADATA", 1).unwrap();
+    let mut fs = Fat32::mount(Counting {
+        disk: d,
+        reads: 0,
+        writes: 0,
+    })
+    .unwrap();
+    let data: Vec<u8> = (0..300_000).map(|i| (i % 251) as u8).collect();
+    fs.write_file("/grande.bin", &data).unwrap();
+    let (r, w) = (fs.dev.reads, fs.dev.writes);
+    // 586 clusters de 512 B: antes ~6000 operações; agora blocos de 64 setores
+    // e a FAT gravada uma vez por setor tocado (2 cópias).
+    assert!(w < 40, "{w} escritas");
+    assert!(r < 40, "{r} leituras");
+    fs.dev.reads = 0;
+    assert_eq!(fs.read_file("/grande.bin").unwrap(), data);
+    assert!(fs.dev.reads < 30, "{} leituras", fs.dev.reads);
+    // Tudo chegou ao disco (FAT descarregada): remontar e ler de novo.
+    let Counting { disk, .. } = fs.into_inner();
+    let mut fs = Fat32::mount(disk).unwrap();
+    assert_eq!(fs.read_file("/grande.bin").unwrap(), data);
+    fs.remove("/grande.bin").unwrap();
+    let free_before = fs.free_clusters().unwrap();
+    let mut fs = Fat32::mount(fs.into_inner()).unwrap();
+    assert_eq!(fs.free_clusters().unwrap(), free_before);
+}

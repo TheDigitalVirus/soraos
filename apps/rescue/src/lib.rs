@@ -1,6 +1,6 @@
 //! `rescue` — lê arquivos de partições de disco **sem escrever nelas** e copia
-//! para a pasta pessoal. FAT32 (com nomes longos, A3b) e ext2/3/4 (A3c); NTFS é
-//! detectado e recusado com aviso.
+//! para a pasta pessoal. FAT32 (com nomes longos, A3b), ext2/3/4 (A3c) e NTFS
+//! (A3d).
 //!
 //! ```text
 //! rescue ls  <disco> <partição> [caminho]
@@ -12,6 +12,7 @@
 
 use sora_ext4::{Ext4, Kind, SectorReader};
 use sora_fat32::{BlockDevice, Fat32, IoError};
+use sora_ntfs::Ntfs;
 use sora_parts::{Table, read_table};
 use sora_sdk::storage::{self, DiskInfo};
 use sora_sdk::{App, env, fs, print, println, process};
@@ -84,6 +85,12 @@ impl BlockDevice for PartDev {
     }
 }
 
+impl sora_ntfs::SectorReader for PartDev {
+    fn read(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), sora_ntfs::IoError> {
+        BlockDevice::read(self, lba, buf).map_err(|_| sora_ntfs::IoError)
+    }
+}
+
 impl SectorReader for PartDev {
     fn read(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), sora_ext4::IoError> {
         BlockDevice::read(self, lba, buf).map_err(|_| sora_ext4::IoError)
@@ -97,6 +104,7 @@ const MAX_FILE: u64 = 16 * 1024 * 1024;
 enum Volume {
     Fat(Fat32<PartDev>),
     Ext(Ext4<PartDev>),
+    Ntfs(Ntfs<PartDev>),
 }
 
 /// Entrada para `ls`.
@@ -139,6 +147,17 @@ impl Volume {
                     })
                     .collect())
             }
+            Volume::Ntfs(fs) => Ok(fs
+                .list(path)
+                .map_err(|e| why_ntfs(path, e))?
+                .into_iter()
+                .map(|e| Item {
+                    name: e.name,
+                    dir: e.is_dir,
+                    size: e.size,
+                    link: None,
+                })
+                .collect()),
         }
     }
 
@@ -146,6 +165,7 @@ impl Volume {
         match self {
             Volume::Fat(fs) => fs.read_file(path).map_err(|e| why(path, e)),
             Volume::Ext(fs) => fs.read_file(path, MAX_FILE).map_err(|e| why_ext(path, e)),
+            Volume::Ntfs(fs) => fs.read_file(path, MAX_FILE).map_err(|e| why_ntfs(path, e)),
         }
     }
 }
@@ -162,6 +182,22 @@ fn why_ext(path: &str, e: sora_ext4::Error) -> String {
         E::NotExt => "não é ext",
         E::Corrupt(m) => m,
         E::Unsupported(m) => return format!("ext4 com recurso não suportado: {m}"),
+    };
+    format!("{path}: {what}")
+}
+
+/// Mensagem legível para um erro do NTFS.
+fn why_ntfs(path: &str, e: sora_ntfs::Error) -> String {
+    use sora_ntfs::Error as E;
+    let what = match e {
+        E::NotFound => "não existe",
+        E::NotADirectory => "não é uma pasta",
+        E::IsADirectory => "é uma pasta",
+        E::TooLarge => "arquivo grande demais (máx. 16 MiB)",
+        E::Io => "erro de leitura",
+        E::NotNtfs => "não é NTFS",
+        E::Corrupt(m) => m,
+        E::Unsupported(m) => return format!("{path}: NTFS com recurso não suportado: {m}"),
     };
     format!("{path}: {what}")
 }
@@ -241,9 +277,10 @@ fn mount(dev: PartDev) -> Volume {
         }
         Err(_) => {}
     }
-    let s0 = storage::read(disk, start, 1).unwrap_or_default();
-    if s0.get(3..11) == Some(b"NTFS    ") {
-        fail("NTFS ainda não é suportado")
+    match Ntfs::mount(PartDev::new(disk, start, sectors)) {
+        Ok(fs) => return Volume::Ntfs(fs),
+        Err(sora_ntfs::Error::NotNtfs) => {}
+        Err(e) => fail(&format!("NTFS ilegível: {e:?}")),
     }
     fail("sistema de arquivos desconhecido")
 }
