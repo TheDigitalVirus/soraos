@@ -5,9 +5,9 @@
 ## Fase atual
 | Trilha | Fase | Situação |
 |---|---|---|
-| A — ABI/apps | A0 ✅, A1 ✅, A1c ✅, A2 ✅, A3a–c ✅, A3d ✅, `input.wait` (C6b) ✅ | próximo: ver C (discos reais) |
+| A — ABI/apps | A0 ✅, A1 ✅, A1c ✅, A2 ✅, A3 ✅, `input.wait` (C6b) ✅, **A4a implementada** (canais + spawn) | próximo: verificar A4a → A4b (desktop shell) |
 | L — Linux Edition | L0 ✅ | próximo: **L1** (compositor Smithay + Vulkan) |
-| C — Core | C0–C6 ✅ (+ tempo/RNG, terminal com ANSI, `/data/home`, shell, leitura de discos), C6b ✅ (mouse), C10a ✅ (AHCI/SATA), C10b ✅ (NVMe), C10c-1 ✅ (xHCI), C10c-2 ✅ (pendrive USB), C11a ✅ (boot em PC de verdade), C11b ✅ (teclado USB), **C11c implementada** (hubs USB) | próximo: verificar C11c (94 gates + 10 no perfil hw) |
+| C — Core | C0–C6 ✅ (+ tempo/RNG, terminal com ANSI, `/data/home`, shell, leitura de discos), C6b ✅ (mouse), C10a ✅ (AHCI/SATA), C10b ✅ (NVMe), C10c-1 ✅ (xHCI), C10c-2 ✅ (pendrive USB), C11a ✅ (boot em PC de verdade), C11b ✅ (teclado USB), C11c ✅ (hubs USB) | depois da A4: C10 (SMP, W^X), C7 + A5 |
 
 ## Verificado
 | O quê | Onde | Resultado |
@@ -58,7 +58,9 @@
 | `keys::hid_boot_diff` (host); kernel C11b: clippy | nuvem | ✅ |
 | `cargo xtask test` — C11b (93 gates + 10 no perfil hw) | máquina do usuário | ✅ |
 | Kernel C11c (hubs USB): clippy | nuvem | ✅ |
-| `cargo xtask test` — C11c (94 gates + 10 no perfil hw) | máquina do usuário | ⏳ pendente |
+| `cargo xtask test` — C11c (94 gates + 10 no perfil hw) | máquina do usuário | ✅ |
+| Conformance A4a: `sorad` (2) + `appvm` headless (2); `host_common::ipc` (3); host 107; clippy de tudo | nuvem | ✅ |
+| `cargo xtask test` — A4a (95 gates + 10 no perfil hw) | máquina do usuário | ⏳ pendente |
 | Boot num PC de verdade pelo pendrive (`soraos-uefi.img`) | máquina do usuário | ⏳ quando quiser (ver `docs/hardware.md`) |
 
 ## Gates do Core (`core/gates.txt`)
@@ -95,7 +97,8 @@
 | `USB storage`, `USB read` | C10c-2 | ✅ |
 | `FS sysimg ramdisk` (+ `HW *` em `gates-hw.txt`) | C11a | ✅ |
 | `USB keyboard` (+ `HW usb keyboard`) | C11b | ✅ |
-| `USB hub` | C11c | ⏳ |
+| `USB hub` | C11c | ✅ |
+| `CONF a4a` | A4a | ⏳ |
 
 ## Próximos passos
 1. Fundação do Core: C5b ✅ → C5c ✅ → C5d-1 ✅ → C5d-2 ✅.
@@ -103,8 +106,9 @@
    (opcional antes da A1): SMP, syscalls com interrupções ligadas.
 2. A1 ✅, A1c ✅, A2 ✅, A3a–c ✅; A3d ✅ — a trilha de resgate somente leitura
    está completa (FAT32, ext2/3/4, NTFS). C6b ✅ (mouse + `paint`). C10a ✅ (AHCI/SATA). C10b ✅ (NVMe). C10c-1 ✅ (xHCI). C10c-2 ✅ (pendrive USB).
-   C11a ✅ (boot pelo pendrive), C11b ✅ (teclado USB). C11c (hubs USB)
-   implementada; depois o primeiro teste num PC de verdade.
+   C11a ✅ (boot pelo pendrive), C11b ✅ (teclado USB), C11c ✅ (hubs USB).
+   A4a (canais + spawn) implementada. Ordem combinada: A4b (desktop shell) →
+   C10 (SMP, W^X, fuzzing) → C7 + A5 (WebGPU). Teste num PC de verdade quando der.
 3. Depois, outra trilha: L1 (compositor Linux), C7 (WebGPU por software),
    hardware real (AHCI/NVMe/USB), ou A4 (`sora:ipc` +
    desktop shell).

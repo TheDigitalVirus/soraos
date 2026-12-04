@@ -222,12 +222,19 @@ pub fn hid_boot_diff(prev: &[u8; 8], cur: &[u8; 8]) -> Vec<(bool, u32)> {
         return Vec::new();
     }
     let keys = |r: &[u8; 8]| -> Vec<u32> {
-        let mut v: Vec<u32> = (0..8).filter(|b| r[0] & (1 << b) != 0).map(|b| 0xE0 + b).collect();
+        let mut v: Vec<u32> = (0..8)
+            .filter(|b| r[0] & (1 << b) != 0)
+            .map(|b| 0xE0 + b)
+            .collect();
         v.extend(r[2..].iter().filter(|&&k| k >= 4).map(|&k| k as u32));
         v
     };
     let (old, new) = (keys(prev), keys(cur));
-    let mut out: Vec<(bool, u32)> = old.iter().filter(|k| !new.contains(k)).map(|&k| (false, k)).collect();
+    let mut out: Vec<(bool, u32)> = old
+        .iter()
+        .filter(|k| !new.contains(k))
+        .map(|&k| (false, k))
+        .collect();
     out.extend(new.iter().filter(|k| !old.contains(k)).map(|&k| (true, k)));
     out
 }
@@ -247,7 +254,10 @@ mod tests {
         let ab = [0x00, 0, 0x04, 0x05, 0, 0, 0, 0];
         assert_eq!(hid_boot_diff(&a, &ab), vec![(false, 0xE1), (true, 0x05)]);
         // Solta tudo.
-        assert_eq!(hid_boot_diff(&ab, &none), vec![(false, 0x04), (false, 0x05)]);
+        assert_eq!(
+            hid_boot_diff(&ab, &none),
+            vec![(false, 0x04), (false, 0x05)]
+        );
         // Rollover (teclas demais): ignorado.
         let roll = [0, 0, 1, 1, 1, 1, 1, 1];
         assert!(hid_boot_diff(&ab, &roll).is_empty());

@@ -20,6 +20,7 @@ extern crate std;
 extern crate alloc;
 
 mod component;
+mod ipc_abi;
 pub mod platform;
 mod proc_abi;
 mod storage_abi;
@@ -375,6 +376,7 @@ fn linker<P: Platform + 'static>(engine: &Engine) -> Result<Linker<State<P>>, wa
     term_fs::add_to_linker(&mut linker)?;
     proc_abi::add_to_linker(&mut linker)?;
     storage_abi::add_to_linker(&mut linker)?;
+    ipc_abi::add_to_linker(&mut linker)?;
     Ok(linker)
 }
 

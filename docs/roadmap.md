@@ -17,7 +17,8 @@ Este arquivo é o resumo operacional. Status atual em `STATUS.md`.
 | A3b | resgate FAT32 (com LFN) no app `rescue` (`FAT32 lfn`, `RESCUE fat32`) | ✅ |
 | A3c | ext2/3/4 somente leitura (`sora-ext4`) no `rescue` (`EXT4 read`, `RESCUE ext4`) | ✅ |
 | A3d | NTFS somente leitura (`sora-ntfs`) no `rescue` (`NTFS read`, `RESCUE ntfs`) | ✅ |
-| A4 | `sora:ipc` + desktop shell em WASM | — |
+| A4a | `sora:ipc` (canais por handle) + `proc.spawn`/`proc.wait` (`CONF a4a`, ADR-015) | implementada |
+| A4b | desktop shell em WASM: janelas, lançador, barra de tarefas | — |
 | A5 | `wasi:webgpu` (subset) + demo 3D | — |
 
 ## Trilha L — Linux Edition
@@ -50,12 +51,12 @@ Este arquivo é o resumo operacional. Status atual em `STATUS.md`.
 | C7 | WebGPU sw | — |
 | C8 | spike Venus → serviço de GPU | — |
 | C9 | `sysimg` A/B assinado | — |
-| C10 | SMP, W^X, fuzzing, WASM em Ring 3, NVMe/AHCI/xHCI | — |
+| C10 | SMP, W^X, fuzzing, WASM em Ring 3, NVMe/AHCI/xHCI | parcial: WASM em ring 3 ✅ (C5d-2), AHCI/NVMe/xHCI ✅ somente leitura (C10a–c); **falta SMP, W^X, fuzzing** |
 | C10a | AHCI/SATA somente leitura + camada de blocos; disco de resgate do QEMU passa a ser SATA (`AHCI init`, `AHCI identify`, `AHCI read`) | ✅ |
 | C10b | NVMe somente leitura; disco de conformance do QEMU passa a ser NVMe (`NVME init`, `NVME identify`, `NVME read`) | ✅ |
 | C10c-1 | USB: controladora xHCI + enumeração; pendrive de teste no QEMU (`XHCI init`, `USB enum`) | ✅ |
 | C10c-2 | USB mass storage: bulk-only + SCSI (`READ(10)`), na camada de blocos (`USB storage`, `USB read`) | ✅ |
-| C11a | Boot em PC de verdade: sysimg no ramdisk, modo hardware sem gates, `/data` na memória, perfil `hw` no QEMU (`FS sysimg ramdisk`, `core/gates-hw.txt`) | implementada |
+| C11a | Boot em PC de verdade: sysimg no ramdisk, modo hardware sem gates, `/data` na memória, perfil `hw` no QEMU (`FS sysimg ramdisk`, `core/gates-hw.txt`) | ✅ |
 | C11b | Teclado USB (HID boot protocol), repetição no `inputd`; tecla de verdade pelo monitor do QEMU (`USB keyboard`, `HW usb keyboard`) | ✅ |
 | C11c | Hubs USB 2/1.1 (teclados/pendrives atrás de hub); teclado do QEMU atrás de um `usb-hub` (`USB hub`) | implementada |
 

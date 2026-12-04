@@ -147,3 +147,23 @@ duas edições.
 **Consequência.** Nenhum caminho de escrita em disco cru existe na ABI. Escrita
 (reparo) virá depois, com capability própria e confirmação explícita.
 
+## ADR-015 — Canais por handle e `spawn` sem esperar (A4a)
+**Contexto.** Um desktop shell (e serviços do sistema) precisa iniciar apps
+que continuam rodando e conversar com eles. `proc.run` (ADR-012) espera o
+filho terminar e só compartilha o terminal.
+**Decisão.** Interface `ipc` (capability `ipc`): canais de duas pontas,
+mensagens de bytes em ordem, pontas como `u32` numerados por app (sem
+`resource`, como no ADR-009). Pontas só mudam de dono no `proc.spawn` (o pai
+perde, o filho ganha, em `ipc.inherited()`), o que dá um modelo de
+capabilities: um app só fala com quem lhe entregou uma ponta. Nada de nomes
+globais nem descoberta de serviços por enquanto. `proc.spawn` não espera;
+`proc.wait(id, prazo)` colhe o resultado. Quando um app termina, as pontas dele
+fecham. As regras (filas, limites, mensagens de erro) ficam em
+`host_common::ipc::Hub`, o mesmo código nas duas edições: Linux guarda o hub
+num `Mutex` e roda cada filho numa thread; o Core guarda o hub no kernel
+(syscalls 28–34) e cada filho é um processo de ring 3.
+**Consequência.** Serviços (desktop, depois áudio, rede...) podem ser apps
+comuns que recebem pontas. Passar pontas dentro de mensagens, nomes de
+serviço e notificação de várias pontas ao mesmo tempo (`select`) ficam para
+quando um app precisar — sempre aditivos.
+

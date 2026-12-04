@@ -1,4 +1,4 @@
-/// ABI de apps do SORAOS — versão 0.2.0 (marcos A0 + A1 + A1c + A2a + A2b + A2c + A3a + C6b).
+/// ABI de apps do SORAOS — versão 0.2.0 (marcos A0 + A1 + A1c + A2a + A2b + A2c + A3a + C6b + A4a).
 ///
 /// Este é o contrato entre apps (.wasm) e qualquer edição do SORAOS
 /// (Linux Edition ou Core). Um app nunca deve depender de nada fora daqui.
@@ -192,6 +192,47 @@ interface proc {
 
     /// Nomes dos apps instalados, em ordem alfabética.
     list-apps: func() -> list<string>;
+
+    /// Inicia um app **sem esperar** (A4a). Não compartilha o terminal (o
+    /// filho tem o próprio, se usar `term`) nem conta como nível de `run`.
+    /// As pontas de canal em `ends` passam para o filho — o chamador as perde —
+    /// e aparecem, na mesma ordem, em `ipc.inherited()` dele. Devolve um
+    /// identificador para `wait`. Erros: "app não encontrado: x",
+    /// "ponta inválida: N" (nada é transferido).
+    spawn: func(name: string, args: list<string>, ends: list<u32>) -> result<u32, string>;
+
+    /// Espera até `timeout-ms` um filho iniciado com `spawn` terminar.
+    /// `none` = ainda rodando; `some` = terminou, com o resultado (mesmas
+    /// mensagens de `run`), e o identificador deixa de valer. Identificador
+    /// que não é de um filho: `some(err("processo inexistente: N"))`.
+    wait: func(pid: u32, timeout-ms: u32) -> option<result<_, string>>;
+}
+
+/// Canais entre apps (A4a). Requer a capability `ipc`.
+///
+/// Um canal tem duas pontas; cada ponta é um número do processo (1, 2, ...).
+/// Mensagens são bytes (até 64 KiB), em ordem; até 64 esperando em cada
+/// ponta. Pontas só mudam de dono pelo `proc.spawn`. Quando um app termina,
+/// as pontas dele fecham: a outra ponta ainda recebe o que estava na fila e
+/// depois vê "canal fechado".
+interface ipc {
+    /// Cria um canal e devolve as duas pontas.
+    channel: func() -> result<tuple<u32, u32>, string>;
+
+    /// Envia para a outra ponta. Erros: "ponta inválida: N", "canal fechado",
+    /// "fila cheia (máximo 64 mensagens)", "mensagem grande demais (...)".
+    send: func(end: u32, msg: list<u8>) -> result<_, string>;
+
+    /// Espera até `timeout-ms` por uma mensagem. `ok(none)` = nada no prazo;
+    /// `err("canal fechado")` = a outra ponta fechou e não sobrou nada.
+    recv: func(end: u32, timeout-ms: u32) -> result<option<list<u8>>, string>;
+
+    /// Fecha a ponta (a outra passa a ver "canal fechado"). Ponta inválida é
+    /// ignorada.
+    close: func(end: u32);
+
+    /// Pontas recebidas de quem iniciou este app com `proc.spawn`, na ordem.
+    inherited: func() -> list<u32>;
 }
 
 /// Leitura de discos crus, em setores de 512 bytes. Requer a capability
@@ -240,4 +281,5 @@ world gui-app {
     import fs;
     import proc;
     import storage;
+    import ipc;
 }

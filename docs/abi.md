@@ -1,6 +1,6 @@
 # ABI de apps
 
-## Estado: `sora:app@0.2.0` (marcos A0 + A1 + A1c + A2a + A2b + A2c + A3a)
+## Estado: `sora:app@0.2.0` (marcos A0 + A1 + A1c + A2a + A2b + A2c + A3a + C6b + A4a)
 Arquivo: `wit/sora-app/world.wit`. Mundos: `app` (mínimo) e `gui-app` (completo: `app` +
 `surface` + `input` + `term` + `fs` + `proc` + `storage`). Objetos do host por identificador `u32` (ADR-009).
 
@@ -47,6 +47,23 @@ subconjunto ANSI `ESC[2J`, `ESC[H`, `ESC[l;cH`, `ESC[K`, `ESC[7m`, `ESC[0m`,
 usa as capabilities do próprio manifesto; até 4 níveis. Erros:
 `app não encontrado: x`, `o app saiu com código N`, o `err` do próprio app,
 `o app usou 'cap' sem a capability`, `trap: ...`, `apps aninhados demais`.
+
+### Iniciar sem esperar e canais entre apps (A4a, ADR-015)
+- `proc.spawn(nome, args, pontas) -> result<u32>`: inicia o app e volta na
+  hora; o filho não herda o terminal (tem o próprio, se usar `term`). As
+  pontas passadas mudam de dono e aparecem em `ipc.inherited()` do filho.
+  Até 16 filhos não esperados por app.
+- `proc.wait(id, prazo-ms) -> option<result>`: `none` = rodando; `some` =
+  terminou (mesmas mensagens de `run`). Id que não é filho:
+  `processo inexistente: N`.
+- `ipc` (capability `ipc`): `channel() -> (a, b)`, `send(ponta, bytes)`,
+  `recv(ponta, prazo-ms) -> option<bytes>`, `close(ponta)`, `inherited()`.
+  Pontas numeradas por app (1, 2, ...); até 64 por app; mensagens até 64 KiB,
+  até 64 na fila de cada ponta. Quando um app termina, as pontas dele fecham:
+  o outro lado recebe o que restou e depois `canal fechado`. Outros erros:
+  `ponta inválida: N`, `fila cheia (máximo 64 mensagens)`,
+  `mensagem grande demais (máximo 65536 bytes)`, `pontas demais (máximo 64)`.
+  Regras em `host-common/src/ipc.rs` (o mesmo código nas duas edições).
 
 Apps continuam compilando para `wasm32-unknown-unknown` (wit-bindgen com
 `generate_all`); o SDK expõe `env`, `time`, `random`, `process::exit`.
@@ -113,7 +130,9 @@ sora_sdk::export_app!(Hello);
 | A3b | app `rescue` (FAT32 com LFN) — sem mudança na ABI ✅ |
 | A3c | `rescue` lê ext2/3/4 (`sora-ext4`) — sem mudança na ABI ✅ |
 | A3d | `rescue` lê NTFS (`sora-ntfs`) — sem mudança na ABI ✅ |
-| C6b | `input.wait` (aditivo, 0.2.0); ponteiro no Core; conformance `a1/pointer` — implementada |
+| C6b | `input.wait` (aditivo, 0.2.0); ponteiro no Core; conformance `a1/pointer` ✅ |
+| A4a | `ipc` + `proc.spawn`/`proc.wait` (aditivos, 0.2.0; ADR-015); conformance `a4a` — implementada |
+| A4b | desktop shell em WASM (janelas, lançador) — próximo |
 | A2c | editor |
 | A2 | shell/editor portados do MOROS |
 | A3 | `sora:storage` (discos brutos, só com capability) + apps de resgate |

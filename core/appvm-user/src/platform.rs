@@ -140,4 +140,32 @@ impl Platform for Syscalls {
     fn storage_read(&mut self, disk: u32, lba: u64, count: u32) -> Result<Vec<u8>, String> {
         sys::storage_read(disk, lba, count)
     }
+
+    fn proc_spawn(&mut self, name: &str, args: &[String], ends: &[u32]) -> Result<u32, String> {
+        sys::proc_spawn(name, args, ends)
+    }
+
+    fn proc_wait(&mut self, pid: u32, timeout_ms: u32) -> Option<Result<(), String>> {
+        sys::proc_wait(pid, timeout_ms)
+    }
+
+    fn ipc_channel(&mut self) -> Result<(u32, u32), String> {
+        sys::ipc_channel()
+    }
+
+    fn ipc_send(&mut self, end: u32, msg: &[u8]) -> Result<(), String> {
+        sys::ipc_send(end, msg)
+    }
+
+    fn ipc_recv(&mut self, end: u32, timeout_ms: u32) -> Result<Option<Vec<u8>>, String> {
+        sys::ipc_recv(end, timeout_ms)
+    }
+
+    fn ipc_close(&mut self, end: u32) {
+        sys::ipc_close(end);
+    }
+
+    fn ipc_inherited(&mut self) -> Vec<u32> {
+        sys::ipc_inherited()
+    }
 }

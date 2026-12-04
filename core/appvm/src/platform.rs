@@ -8,6 +8,8 @@
 
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::rc::Rc;
+use core::cell::{Cell, RefCell};
+use sora_host_common::ipc::{Detached, Hub, Pid};
 
 use alloc::string::String;
 use alloc::vec;
@@ -67,7 +69,34 @@ pub trait Platform: Fs {
     /// `sora:app/storage` (somente leitura; regras de `host_common::storage`).
     fn storage_disks(&mut self) -> Vec<DiskInfo>;
     fn storage_read(&mut self, disk: u32, lba: u64, count: u32) -> Result<Vec<u8>, String>;
+
+    /// `proc.spawn` (A4a): inicia sem esperar, passando as pontas `ends`.
+    fn proc_spawn(&mut self, name: &str, _args: &[String], _ends: &[u32]) -> Result<u32, String> {
+        Err(sora_host_common::proc::not_found(name))
+    }
+    /// `proc.wait` (A4a): `None` = ainda rodando.
+    fn proc_wait(&mut self, pid: u32, _timeout_ms: u32) -> Option<Result<(), String>> {
+        Some(Err(sora_host_common::ipc::no_child(pid)))
+    }
+
+    /// `sora:app/ipc` (A4a; regras de `host_common::ipc`).
+    fn ipc_channel(&mut self) -> Result<(u32, u32), String> {
+        Err(NO_IPC.into())
+    }
+    fn ipc_send(&mut self, _end: u32, _msg: &[u8]) -> Result<(), String> {
+        Err(NO_IPC.into())
+    }
+    fn ipc_recv(&mut self, _end: u32, _timeout_ms: u32) -> Result<Option<Vec<u8>>, String> {
+        Err(NO_IPC.into())
+    }
+    fn ipc_close(&mut self, _end: u32) {}
+    fn ipc_inherited(&mut self) -> Vec<u32> {
+        Vec::new()
+    }
 }
+
+/// Erro de `ipc` num host sem canais.
+pub const NO_IPC: &str = "canais indisponíveis neste host";
 
 /// Host sem gráficos nem entrada.
 pub struct NoPlatform;
@@ -175,6 +204,26 @@ pub struct Headless {
     pub child_fuel: u64,
     /// Discos para `sora:app/storage`: (nome, imagem). id = posição.
     pub disks: Vec<(String, Rc<Vec<u8>>)>,
+    /// Canais (A4a), compartilhados com os filhos; este app é `pid`.
+    pub ipc: Rc<RefCell<Hub>>,
+    pub pid: Pid,
+    next_pid: Rc<Cell<Pid>>,
+    /// Filhos de `spawn` que ainda não rodaram (o Headless é de uma thread só:
+    /// eles rodam inteiros quando o pai espera por algo — `recv` sem mensagem
+    /// ou `wait`).
+    pending: Vec<Pending>,
+    /// Resultados de filhos que já terminaram.
+    finished: BTreeMap<u32, Result<(), String>>,
+    next_child: u32,
+}
+
+struct Pending {
+    id: u32,
+    name: String,
+    manifest: Manifest,
+    wasm: Rc<Vec<u8>>,
+    args: Vec<String>,
+    ends: Vec<Detached>,
 }
 
 impl Default for Headless {
@@ -195,6 +244,12 @@ impl Default for Headless {
             depth: 0,
             child_fuel: 10_000_000,
             disks: Vec::new(),
+            ipc: Rc::new(RefCell::new(Hub::new())),
+            pid: 1,
+            next_pid: Rc::new(Cell::new(2)),
+            pending: Vec::new(),
+            finished: BTreeMap::new(),
+            next_child: 0,
         }
     }
 }
@@ -209,6 +264,33 @@ impl Headless {
 
     pub fn into_frames(self) -> Vec<Frame> {
         self.surfaces.into_frames()
+    }
+
+    /// Roda, até o fim, os filhos de `spawn` que estão esperando.
+    fn run_pending(&mut self) {
+        for job in core::mem::take(&mut self.pending) {
+            let pid = self.next_pid.get();
+            self.next_pid.set(pid + 1);
+            self.ipc.borrow_mut().add_process(pid, job.ends);
+            let child = Headless {
+                args: job.args,
+                env: self.env.clone(),
+                apps: self.apps.clone(),
+                depth: self.depth,
+                child_fuel: self.child_fuel,
+                disks: self.disks.clone(),
+                ipc: self.ipc.clone(),
+                pid,
+                next_pid: self.next_pid.clone(),
+                ..Headless::default()
+            };
+            let (r, mut child) = crate::run_with(&job.manifest, &job.wasm, self.child_fuel, child);
+            // Netos que o filho não esperou rodam agora (o filho acabou).
+            child.run_pending();
+            self.ipc.borrow_mut().remove_process(pid);
+            self.finished
+                .insert(job.id, crate::proc_result(&r, &job.name));
+        }
     }
 }
 
@@ -300,6 +382,52 @@ impl Platform for Headless {
     }
     fn proc_list(&mut self) -> Vec<String> {
         self.apps.keys().cloned().collect()
+    }
+    fn proc_spawn(&mut self, name: &str, args: &[String], ends: &[u32]) -> Result<u32, String> {
+        let Some((manifest, wasm)) = self.apps.get(name).cloned() else {
+            return Err(sora_host_common::proc::not_found(name));
+        };
+        let ends = self.ipc.borrow_mut().detach(self.pid, ends)?;
+        self.next_child += 1;
+        self.pending.push(Pending {
+            id: self.next_child,
+            name: name.into(),
+            manifest,
+            wasm,
+            args: args.to_vec(),
+            ends,
+        });
+        Ok(self.next_child)
+    }
+    fn proc_wait(&mut self, pid: u32, _timeout_ms: u32) -> Option<Result<(), String>> {
+        if self.pending.iter().any(|p| p.id == pid) {
+            self.run_pending();
+        }
+        Some(
+            self.finished
+                .remove(&pid)
+                .unwrap_or_else(|| Err(sora_host_common::ipc::no_child(pid))),
+        )
+    }
+    fn ipc_channel(&mut self) -> Result<(u32, u32), String> {
+        self.ipc.borrow_mut().channel(self.pid)
+    }
+    fn ipc_send(&mut self, end: u32, msg: &[u8]) -> Result<(), String> {
+        self.ipc.borrow_mut().send(self.pid, end, msg)
+    }
+    fn ipc_recv(&mut self, end: u32, _timeout_ms: u32) -> Result<Option<Vec<u8>>, String> {
+        let r = self.ipc.borrow_mut().try_recv(self.pid, end);
+        if matches!(r, Ok(None)) && !self.pending.is_empty() {
+            self.run_pending();
+            return self.ipc.borrow_mut().try_recv(self.pid, end);
+        }
+        r
+    }
+    fn ipc_close(&mut self, end: u32) {
+        self.ipc.borrow_mut().close(self.pid, end);
+    }
+    fn ipc_inherited(&mut self) -> Vec<u32> {
+        self.ipc.borrow_mut().inherited(self.pid)
     }
     fn storage_disks(&mut self) -> Vec<DiskInfo> {
         self.disks

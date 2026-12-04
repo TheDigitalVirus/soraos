@@ -31,6 +31,15 @@ const SYS_TERM_READ_KEY: u64 = 24;
 const SYS_STORAGE_DISKS: u64 = 25;
 const SYS_STORAGE_READ: u64 = 26;
 const SYS_INPUT_WAIT: u64 = 27;
+const SYS_PROC_SPAWN: u64 = 28;
+const SYS_PROC_WAIT: u64 = 29;
+const SYS_IPC_CHANNEL: u64 = 30;
+const SYS_IPC_SEND: u64 = 31;
+const SYS_IPC_RECV: u64 = 32;
+const SYS_IPC_CLOSE: u64 = 33;
+const SYS_IPC_INHERITED: u64 = 34;
+/// `SYS_IPC_RECV`: nada chegou no prazo.
+const IPC_NONE: i64 = -3;
 
 /// Operações de `SYS_FS`.
 pub const FS_READ: u64 = 0;
@@ -331,4 +340,66 @@ impl<const N: usize> core::fmt::Write for FixedBuf<N> {
         }
         Ok(())
     }
+}
+
+/// `proc.spawn` (A4a): nome e argumentos no mesmo blob (`[nome, args...]`),
+/// pontas como u32 LE.
+pub fn proc_spawn(name: &str, args: &[String], ends: &[u32]) -> Result<u32, String> {
+    let mut all = Vec::with_capacity(args.len() + 1);
+    all.push(String::from(name));
+    all.extend(args.iter().cloned());
+    let blob = sora_host_common::proc::encode_args(&all);
+    let ends: Vec<u8> = ends.iter().flat_map(|e| e.to_le_bytes()).collect();
+    let r = syscall5(
+        SYS_PROC_SPAWN,
+        blob.as_ptr() as u64,
+        blob.len() as u64,
+        ends.as_ptr() as u64,
+        (ends.len() / 4) as u64,
+        0,
+    );
+    if r >= 0 { Ok(r as u32) } else { Err(last_error()) }
+}
+
+/// `proc.wait`: 0 = terminou bem, 1 = terminou com erro, 2 = rodando.
+pub fn proc_wait(pid: u32, timeout_ms: u32) -> Option<Result<(), String>> {
+    match syscall(SYS_PROC_WAIT, pid as u64, timeout_ms as u64) {
+        0 => Some(Ok(())),
+        2 => None,
+        _ => Some(Err(last_error())),
+    }
+}
+
+pub fn ipc_channel() -> Result<(u32, u32), String> {
+    let r = syscall(SYS_IPC_CHANNEL, 0, 0);
+    if r >= 0 {
+        Ok(((r >> 32) as u32, r as u32))
+    } else {
+        Err(last_error())
+    }
+}
+
+pub fn ipc_send(end: u32, msg: &[u8]) -> Result<(), String> {
+    let r = syscall5(SYS_IPC_SEND, end as u64, msg.as_ptr() as u64, msg.len() as u64, 0, 0);
+    if r == 0 { Ok(()) } else { Err(last_error()) }
+}
+
+pub fn ipc_recv(end: u32, timeout_ms: u32) -> Result<Option<Vec<u8>>, String> {
+    match syscall(SYS_IPC_RECV, end as u64, timeout_ms as u64) {
+        IPC_NONE => Ok(None),
+        n if n >= 0 => Ok(Some(take_reply(n))),
+        _ => Err(last_error()),
+    }
+}
+
+pub fn ipc_close(end: u32) {
+    syscall(SYS_IPC_CLOSE, end as u64, 0);
+}
+
+pub fn ipc_inherited() -> Vec<u32> {
+    let n = syscall(SYS_IPC_INHERITED, 0, 0);
+    take_reply(n)
+        .chunks_exact(4)
+        .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .collect()
 }

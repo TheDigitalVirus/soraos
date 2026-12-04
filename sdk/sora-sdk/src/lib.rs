@@ -295,6 +295,46 @@ pub mod proc {
     pub fn list() -> Vec<String> {
         raw::list_apps()
     }
+
+    /// Inicia o app `name` **sem esperar** (A4a), passando pontas de canal
+    /// (que deixam de ser deste app). Devolve o identificador para [`wait`].
+    pub fn spawn(name: &str, args: &[&str], ends: &[u32]) -> Result<u32, String> {
+        let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        raw::spawn(name, &args, ends)
+    }
+
+    /// Espera até `timeout_ms` o filho terminar: `None` = ainda rodando.
+    pub fn wait(pid: u32, timeout_ms: u32) -> Option<Result<(), String>> {
+        raw::wait(pid, timeout_ms)
+    }
+}
+
+/// Canais entre apps (A4a). Requer `capabilities = ["ipc"]`.
+pub mod ipc {
+    use crate::bindings::sora::app::ipc as raw;
+
+    /// Cria um canal: as duas pontas.
+    pub fn channel() -> Result<(u32, u32), String> {
+        raw::channel()
+    }
+
+    pub fn send(end: u32, msg: &[u8]) -> Result<(), String> {
+        raw::send(end, msg)
+    }
+
+    /// `Ok(None)` = nada em `timeout_ms`; `Err("canal fechado")` = acabou.
+    pub fn recv(end: u32, timeout_ms: u32) -> Result<Option<Vec<u8>>, String> {
+        raw::recv(end, timeout_ms)
+    }
+
+    pub fn close(end: u32) {
+        raw::close(end)
+    }
+
+    /// Pontas recebidas de quem iniciou este app.
+    pub fn inherited() -> Vec<u32> {
+        raw::inherited()
+    }
 }
 
 /// Leitura de discos crus (setores de 512 bytes). Requer `capabilities = ["storage"]`.

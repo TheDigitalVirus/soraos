@@ -232,7 +232,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // --- Mouse: cursor, clique, foco, arrasto, fechar (C6b) --------------------------
     selftest::c6b();
 
-    kprintln!("SORAOS Core pronto (fase C11a).");
+    // --- Canais entre apps + iniciar sem esperar (A4a) -------------------------------
+    selftest::a4a();
+
+    kprintln!("SORAOS Core pronto (fase A4a).");
     if qemu::interactive() {
         shell_session();
     }

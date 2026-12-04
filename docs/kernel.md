@@ -193,7 +193,8 @@ interrompida pode estar com o lock do heap/`MAPPER`/`FRAMES`).
 
 ## Próximas fases
 - **C6 ✅:** syscalls 9–13 (gráficos, entrada, `last_error`), compositor `gui.rs`, `input.rs` + tarefa `inputd`. Detalhes em `gui.md`.
-- **C11c (implementada):** hubs USB 2/1.1 no `xhci.rs`.
+- **A4a (implementada):** hub de canais no kernel (`process::IPC`, regras de `host_common::ipc`), syscalls 28–34 (`proc_spawn`, `proc_wait`, `ipc_*`); as pontas de um processo fecham em `set_exit`.
+- **C11c ✅:** hubs USB 2/1.1 no `xhci.rs`.
 - **C11b ✅:** teclado USB (`xhci.rs` + `inputd`). Detalhes em `drivers.md` e `hardware.md`.
 - **C11a:** `hw.rs` (modo hardware: sem gates, `/sys` do ramdisk, `/data` na memória, shell), `qemu::boot()` decide o modo (sem `fw_cfg` = PC de verdade), serial opcional (sem COM1 não trava). Detalhes em `hardware.md`.
 - **C10c-2 ✅:** mass storage USB no `xhci.rs` e na camada de blocos.

@@ -28,6 +28,7 @@ que **toda edição** precisa executar igual.
 | A1 | draw (pixels exatos), draw sem `gfx` (trap), badpresent (`err`), input com evento, input sem evento | ✅ | ✅ headless (`core/appvm/tests`) + ring 3 (`CONF a1`) |
 | A1c | wasi (args/env/relógios/aleatório), exit(ok), exit-with-code(3), pollable (trap), args extras | ✅ | headless (`core/appvm/tests`) + ring 3 (`CONF a1c`, 4 casos) |
 | A2a | term com/sem entrada, fs (operações + 3 mensagens de erro), fs sem capability | ✅ | headless + ring 3 (`CONF a2a`, `/data/home` real) |
+| A4a | `ipc` + `spawn`/`wait`: `conformance/a4a` (pai ↔ `pong` por canal, canal fechado, ponta transferida, app inexistente, sem capability) nas duas edições; `host_common::ipc` (3 testes) | `CONF a4a` em ring 3 | host + gates |
 | C11c | (sem ABI nova) | `usb-hub` com o teclado na porta 1: hub configurado e teclado com route string 1 (`USB hub`); `USB keyboard` e `HW usb keyboard` passam a atravessar o hub | gates |
 | C11b | (sem ABI nova) | `keys::hid_boot_diff` (teste do host); `usb-kbd` configurado (`USB keyboard`); no perfil hw o xtask manda `sendkey s` pelo monitor do QEMU ao ver `KEYWAIT usb` e o relatório tem de chegar (`HW usb keyboard`) | gates + host |
 | C11a | (sem ABI nova) | ramdisk idêntico à sysimg do disco (`FS sysimg ramdisk`); boot no perfil hardware (`cargo xtask gates hw`): `HW boot`, `HW sysimg` (do ramdisk), `HW data` (na memória), `HW disks` (SATA+NVMe+USB), `HW shell` (sessão roteirizada) | gates (+ `gates-hw.txt`) |

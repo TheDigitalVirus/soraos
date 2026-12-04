@@ -2370,3 +2370,46 @@ fn usb_storage() {
         );
     }
 }
+
+// --- A4a ----------------------------------------------------------------------
+
+/// `sora:app/ipc` + `proc.spawn`/`wait` em ring 3: o pai conversa com o app
+/// `pong` por um canal (mesmas expectativas da Linux Edition).
+pub fn a4a() {
+    use sora_appvm::Status;
+    use sora_host_common::Manifest;
+
+    use crate::apps;
+    use crate::fs::vfs;
+
+    let run = |caps: &str| {
+        let wasm = vfs::read("/sys/conformance/a4a/parent.wasm").ok()?;
+        let m = Manifest::parse(&alloc::format!(
+            "name = \"conf-a4a\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [{caps}]"
+        ))
+        .ok()?;
+        apps::wait(apps::spawn(m, wasm, 20_000_000).ok()?, 3000)?
+            .result
+            .ok()
+    };
+    let full = run("\"log\", \"proc\", \"ipc\"");
+    let full_ok = full.as_ref().is_some_and(|r| {
+        r.status == Status::Ok
+            && r.logs.iter().map(|(_, m)| m.as_str()).collect::<Vec<_>>()
+                == [
+                    "recebeu pong",
+                    "filho terminou",
+                    "canal fechado",
+                    "ponta inválida: 2",
+                    "app não encontrado: nada",
+                ]
+    });
+    let denied =
+        run("\"log\", \"proc\"").is_some_and(|r| r.status == Status::CapabilityDenied("ipc"));
+    if full_ok && denied {
+        gate::pass("CONF a4a");
+    } else {
+        kprintln!("conf a4a: {full:?} / sem capability ok? {denied}");
+        gate::fail("CONF a4a", "a conformance A4a divergiu da Linux Edition");
+    }
+}

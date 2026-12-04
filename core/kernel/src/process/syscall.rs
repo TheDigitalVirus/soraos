@@ -31,6 +31,13 @@
 //! | 25 | `storage_disks` | — | bytes da resposta (`host_common::storage::encode_disks`, lida com 21) |
 //! | 26 | `storage_read` | rdi = disco, rsi = lba, rdx = setores (1..=256) | bytes da resposta (lida com 21) |
 //! | 23 | `proc_list` | — | bytes da resposta (nomes separados por `\n`, lida com `fs_reply`) |
+//! | 28 | `proc_spawn` | rdi = `encode_args([nome, args...])`, rsi = len, rdx = pontas (u32 LE), r10 = quantas | id do filho (A4a) |
+//! | 29 | `proc_wait` | rdi = id, rsi = prazo em ms | 0 = terminou bem, 1 = terminou com erro (`last_error`), 2 = rodando (bloqueia) |
+//! | 30 | `ipc_channel` | — | ponta a << 32 \| ponta b |
+//! | 31 | `ipc_send` | rdi = ponta, rsi = ptr, rdx = len (≤ 64 KiB) | 0 |
+//! | 32 | `ipc_recv` | rdi = ponta, rsi = prazo em ms | bytes da mensagem (lida com 21); -3 = nada no prazo (bloqueia) |
+//! | 33 | `ipc_close` | rdi = ponta | 0 |
+//! | 34 | `ipc_inherited` | — | bytes da resposta (u32 LE cada, lida com 21) |
 //!
 //! `fs` ops: 0 read, 1 write, 2 list (listagem codificada por
 //! `host_common::fs::encode_list`), 3 mkdir, 4 remove.
@@ -80,6 +87,15 @@ pub const SYS_TERM_READ_KEY: u64 = 24;
 pub const SYS_STORAGE_DISKS: u64 = 25;
 pub const SYS_STORAGE_READ: u64 = 26;
 pub const SYS_INPUT_WAIT: u64 = 27;
+pub const SYS_PROC_SPAWN: u64 = 28;
+pub const SYS_PROC_WAIT: u64 = 29;
+pub const SYS_IPC_CHANNEL: u64 = 30;
+pub const SYS_IPC_SEND: u64 = 31;
+pub const SYS_IPC_RECV: u64 = 32;
+pub const SYS_IPC_CLOSE: u64 = 33;
+pub const SYS_IPC_INHERITED: u64 = 34;
+/// `ipc_recv`: nada chegou no prazo.
+const IPC_NONE: i64 = -3;
 
 /// "Fim da entrada" de `term_read_line`.
 const EOF: i64 = -2;
@@ -275,6 +291,51 @@ pub fn handle(r: &mut Regs) -> i64 {
             |n| n as i64,
         ),
         SYS_PROC_LIST => fail_or(super::proc_list(), |n| n as i64),
+        SYS_PROC_SPAWN => {
+            let all = copy_from_user(r.rdi, r.rsi, 64 * 1024)
+                .and_then(|b| sora_host_common::proc::decode_args(&b));
+            let ends = copy_from_user(
+                r.rdx,
+                r.r10.saturating_mul(4),
+                4 * sora_host_common::ipc::MAX_ENDS as u64,
+            );
+            let res = match (all, ends) {
+                (Some(all), Some(ends)) if !all.is_empty() => {
+                    let ends: alloc::vec::Vec<u32> = ends
+                        .chunks_exact(4)
+                        .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                        .collect();
+                    super::proc_spawn(&all[0], all[1..].to_vec(), &ends)
+                }
+                _ => Err("nome, argumentos ou pontas inválidos".into()),
+            };
+            fail_or(res, |id| id as i64)
+        }
+        SYS_PROC_WAIT => match super::proc_wait(r.rdi as u32, r.rsi.min(u32::MAX as u64) as u32) {
+            Ok(None) => 2,
+            Ok(Some(Ok(()))) => 0,
+            Ok(Some(Err(msg))) => {
+                super::set_last_error(msg);
+                1
+            }
+            Err(e) => fail_or::<()>(Err(e), |()| 0),
+        },
+        SYS_IPC_CHANNEL => fail_or(super::ipc_channel(), |(a, b)| ((a as i64) << 32) | b as i64),
+        SYS_IPC_SEND => {
+            let len = r.rdx.min(sora_host_common::ipc::MAX_MSG as u64 + 1);
+            let res = match copy_from_user(r.rsi, len, sora_host_common::ipc::MAX_MSG as u64 + 1) {
+                Some(msg) => super::ipc_send(r.rdi as u32, &msg),
+                None => Err("mensagem inválida".into()),
+            };
+            fail_or(res, |()| 0)
+        }
+        SYS_IPC_RECV => match super::ipc_recv(r.rdi as u32, r.rsi.min(u32::MAX as u64) as u32) {
+            Ok(Some(n)) => n as i64,
+            Ok(None) => IPC_NONE,
+            Err(e) => fail_or::<()>(Err(e), |()| 0),
+        },
+        SYS_IPC_CLOSE => fail_or(super::ipc_close(r.rdi as u32), |()| 0),
+        SYS_IPC_INHERITED => fail_or(super::ipc_inherited(), |n| n as i64),
         SYS_FS_REPLY => {
             let reply = super::take_reply();
             let n = (r.rsi as usize).min(reply.len());

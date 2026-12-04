@@ -96,6 +96,25 @@ pub fn conformance_a1() -> Result<Vec<(String, Vec<u8>)>> {
 
 /// Conformance A2b para a sysimg: o pai em `/conformance/a2b/parent.wasm` e o
 /// filho instalado como o app `child` (`/apps/child`).
+/// Conformance A4a para a sysimg: o pai em `/conformance/a4a/parent.wasm` e o
+/// filho instalado como o app `pong` (`/apps/pong`).
+pub fn conformance_a4a() -> Result<Vec<(String, Vec<u8>)>> {
+    let comp = |name: &str| -> Result<Vec<u8>> {
+        let wat = root().join(format!("conformance/a4a/{name}.wat"));
+        let module = wat::parse_file(&wat).with_context(|| format!("lendo {}", wat.display()))?;
+        componentize(module)
+    };
+    Ok(vec![
+        ("/conformance/a4a/parent.wasm".into(), comp("parent")?),
+        (
+            "/apps/pong/app.toml".into(),
+            b"name = \"pong\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"ipc\"]\n"
+                .to_vec(),
+        ),
+        ("/apps/pong/pong.wasm".into(), comp("pong")?),
+    ])
+}
+
 pub fn conformance_a2b() -> Result<Vec<(String, Vec<u8>)>> {
     let comp = |name: &str| -> Result<Vec<u8>> {
         let wat = root().join(format!("conformance/a2b/{name}.wat"));

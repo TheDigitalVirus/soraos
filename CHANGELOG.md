@@ -2,6 +2,19 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-04 — A4a (canais entre apps + spawn)
+- ABI (aditiva, 0.2.0): interface `ipc` (capability nova `ipc`): `channel`,
+  `send`, `recv` com prazo, `close`, `inherited`; e `proc.spawn` (inicia sem
+  esperar, passando pontas) + `proc.wait` (com prazo). ADR-015.
+- `host_common::ipc::Hub`: as regras (pontas por app, filas, limites, erros),
+  com testes; o mesmo código nas duas edições.
+- Linux (`sorad`): hub num `Mutex` por execução; `spawn` roda o filho numa
+  thread. Core: runtime (`appvm`, ABI canônica à mão; o `Headless` roda os
+  filhos quando o pai espera), syscalls 28–34 no kernel, pontas fechadas no
+  fim do processo. SDK: `proc::spawn`/`wait` e o módulo `ipc`.
+- Conformance `a4a` (pai ↔ app `pong`) nas duas edições e gate `CONF a4a`
+  (95 no total). C11c verificada.
+
 ## 2026-12-04 — C11c (hubs USB)
 - `xhci.rs`: hubs USB 2/1.1 em cascata (até 5): slot marcado como hub, portas
   ligadas e resetadas por requisições de classe, dispositivos atrás deles

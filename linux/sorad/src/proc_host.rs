@@ -1,13 +1,44 @@
 //! `sora:app/proc` (A2b) na Linux Edition: executa outro app até o fim, na
-//! mesma thread, compartilhando terminal e pasta pessoal.
+//! mesma thread, compartilhando terminal e pasta pessoal. `spawn` (A4a) roda o
+//! filho numa thread própria (com o próprio terminal: stdout), e `wait`
+//! espera por ela com prazo.
 
 use std::collections::BTreeSet;
 
 use sora_host_common::Capability;
 use sora_host_common::proc::{MAX_ARGS, MAX_DEPTH, not_found, too_deep, valid_name};
 
+use std::time::{Duration, Instant};
+
+use sora_host_common::Manifest;
+use sora_host_common::ipc::no_child;
+
 use crate::sora::app::proc;
 use crate::{AppState, locate_app, run_inner};
+
+/// Filhos de `spawn` ainda não esperados, por app.
+const MAX_CHILDREN: usize = 16;
+
+impl AppState {
+    /// Manifesto e componente do app instalado `name`.
+    fn find_app(&self, name: &str) -> Result<(Manifest, Vec<u8>), String> {
+        let found = valid_name(name)
+            .then(|| {
+                self.ctx
+                    .apps_dirs
+                    .iter()
+                    .map(|d| d.join(name))
+                    .find(|d| d.join("app.toml").is_file())
+            })
+            .flatten();
+        let Some(dir) = found else {
+            return Err(not_found(name));
+        };
+        locate_app(&dir)
+            .and_then(|(m, path)| Ok((m, std::fs::read(path)?)))
+            .map_err(|e| format!("{name}: {e:#}"))
+    }
+}
 
 impl proc::Host for AppState {
     fn run(&mut self, name: String, args: Vec<String>) -> wasmtime::Result<Result<(), String>> {
@@ -18,22 +49,9 @@ impl proc::Host for AppState {
         if args.len() > MAX_ARGS {
             return Ok(Err(format!("argumentos demais (máximo {MAX_ARGS})")));
         }
-        let found = valid_name(&name)
-            .then(|| {
-                self.ctx
-                    .apps_dirs
-                    .iter()
-                    .map(|d| d.join(&name))
-                    .find(|d| d.join("app.toml").is_file())
-            })
-            .flatten();
-        let Some(dir) = found else {
-            return Ok(Err(not_found(&name)));
-        };
-        let loaded = locate_app(&dir).and_then(|(m, path)| Ok((m, std::fs::read(path)?)));
-        let (manifest, wasm) = match loaded {
+        let (manifest, wasm) = match self.find_app(&name) {
             Ok(x) => x,
-            Err(e) => return Ok(Err(format!("{name}: {e:#}"))),
+            Err(e) => return Ok(Err(e)),
         };
 
         let ctx = self.ctx.clone();
@@ -46,6 +64,7 @@ impl proc::Host for AppState {
             &args,
             input,
             self.depth + 1,
+            Vec::new(),
         );
         self.term_input = input;
         Ok(match r {
@@ -55,6 +74,76 @@ impl proc::Host for AppState {
             }
             Err(f) => Err(f.message()),
         })
+    }
+
+    fn spawn(
+        &mut self,
+        name: String,
+        args: Vec<String>,
+        ends: Vec<u32>,
+    ) -> wasmtime::Result<Result<u32, String>> {
+        self.require(Capability::Proc, "sora:app/proc")?;
+        if !ends.is_empty() {
+            self.require(Capability::Ipc, "sora:app/ipc")?;
+        }
+        if args.len() > MAX_ARGS {
+            return Ok(Err(format!("argumentos demais (máximo {MAX_ARGS})")));
+        }
+        if self.children.len() >= MAX_CHILDREN {
+            return Ok(Err(format!(
+                "filhos demais (máximo {MAX_CHILDREN}); use wait"
+            )));
+        }
+        let (manifest, wasm) = match self.find_app(&name) {
+            Ok(x) => x,
+            Err(e) => return Ok(Err(e)),
+        };
+        let pid = self.pid;
+        let moved = match self
+            .ctx
+            .ipc
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .detach(pid, &ends)
+        {
+            Ok(m) => m,
+            Err(e) => return Ok(Err(e)),
+        };
+        let ctx = self.ctx.clone();
+        let depth = self.depth;
+        let child_name = name.clone();
+        let thread = std::thread::Builder::new()
+            .name(format!("app-{name}"))
+            .spawn(move || {
+                let (r, _) =
+                    run_inner(&ctx, manifest, &wasm, Vec::new(), &args, None, depth, moved);
+                match r {
+                    Ok(out) => out.result,
+                    Err(f) => Err(f.message()),
+                }
+            })
+            .map_err(|e| wasmtime::Error::msg(format!("criando a thread de {child_name}: {e}")))?;
+        self.next_child += 1;
+        self.children.insert(self.next_child, (name, thread));
+        Ok(Ok(self.next_child))
+    }
+
+    fn wait(&mut self, pid: u32, timeout_ms: u32) -> wasmtime::Result<Option<Result<(), String>>> {
+        self.require(Capability::Proc, "sora:app/proc")?;
+        let Some((_, thread)) = self.children.get(&pid) else {
+            return Ok(Some(Err(no_child(pid))));
+        };
+        let deadline = Instant::now() + Duration::from_millis(timeout_ms as u64);
+        while !thread.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        if !thread.is_finished() {
+            return Ok(None);
+        }
+        let (name, thread) = self.children.remove(&pid).expect("filho existe");
+        Ok(Some(thread.join().unwrap_or_else(|_| {
+            Err(format!("{name}: a thread do app falhou"))
+        })))
     }
 
     fn list_apps(&mut self) -> wasmtime::Result<Vec<String>> {

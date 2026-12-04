@@ -136,3 +136,5 @@ FS sysimg ramdisk
 USB keyboard
 # C11c — hub USB (o teclado do QEMU fica atrás dele)
 USB hub
+# A4a — canais entre apps + proc.spawn/wait
+CONF a4a

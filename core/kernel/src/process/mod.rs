@@ -115,6 +115,8 @@ struct Proc {
     term_owner: TaskId,
     /// Nível na cadeia de apps iniciados uns pelos outros (0 = primeiro).
     depth: usize,
+    /// Filhos de `proc.spawn` ainda não esperados (A4a).
+    children: Vec<crate::apps::JobId>,
 }
 
 impl Proc {
@@ -167,6 +169,10 @@ pub struct Finished {
 }
 
 static PROCS: Mutex<Vec<Option<Proc>>> = Mutex::new(Vec::new());
+
+/// Canais entre apps (`sora:app/ipc`, A4a). Regras em `host_common::ipc`;
+/// o processo é identificado pelo `TaskId`. Nunca travado junto com `PROCS`.
+static IPC: Mutex<sora_host_common::ipc::Hub> = Mutex::new(sora_host_common::ipc::Hub::new());
 /// Frames em uso por espaços de endereçamento de processos (tabelas + páginas).
 static LIVE_FRAMES: AtomicUsize = AtomicUsize::new(0);
 static LIVE_SPACES: AtomicUsize = AtomicUsize::new(0);
@@ -384,6 +390,7 @@ pub fn spawn_image(name: &'static str, img: &Image, opts: Spawn) -> Result<TaskI
             reply: Vec::new(),
             term_owner: opts.term_owner.unwrap_or(id),
             depth: opts.depth,
+            children: Vec::new(),
         });
         Ok(id)
     })
@@ -395,6 +402,8 @@ fn set_exit(id: TaskId, exit: Exit) {
     {
         p.exit = exit;
     }
+    // As pontas de canal do processo fecham assim que ele termina.
+    without_interrupts(|| IPC.lock().remove_process(id as u64));
 }
 
 /// Encerra o processo atual (syscall `exit`).
@@ -799,4 +808,126 @@ pub fn live_frames() -> usize {
 
 pub fn live_spaces() -> usize {
     LIVE_SPACES.load(Ordering::Relaxed)
+}
+
+// --- `proc.spawn`/`wait` e `sora:app/ipc` (A4a) ---------------------------------
+
+/// Filhos de `spawn` não esperados, por processo.
+const MAX_CHILDREN: usize = 16;
+
+fn ms_to_ticks(ms: u32) -> u64 {
+    (ms as u64).div_ceil(10)
+}
+
+/// `proc.spawn`: inicia `/sys/apps/<name>` sem esperar, com as pontas `ends`
+/// passadas ao filho. Roda com interrupções desligadas (syscall): o filho só
+/// começa depois que as pontas já são dele.
+pub(crate) fn proc_spawn(name: &str, args: Vec<String>, ends: &[u32]) -> Result<u32, String> {
+    use sora_host_common::proc::{MAX_ARGS, not_found, valid_name};
+    let id = sched::current();
+    let (depth, children) = with_current(|p| {
+        require(p, Capability::Proc)?;
+        if !ends.is_empty() {
+            require(p, Capability::Ipc)?;
+        }
+        Ok::<_, String>((p.depth, p.children.len()))
+    })
+    .unwrap_or_else(|| Err("sem processo".into()))?;
+    if args.len() > MAX_ARGS {
+        return Err(alloc::format!("argumentos demais (máximo {MAX_ARGS})"));
+    }
+    if children >= MAX_CHILDREN {
+        return Err(alloc::format!(
+            "filhos demais (máximo {MAX_CHILDREN}); use wait"
+        ));
+    }
+    if !valid_name(name) {
+        return Err(not_found(name));
+    }
+    let (manifest, wasm) =
+        crate::apps::load(&alloc::format!("/sys/apps/{name}")).map_err(|_| not_found(name))?;
+    let moved = without_interrupts(|| IPC.lock().detach(id as u64, ends))?;
+    let opts = crate::apps::Opts {
+        args,
+        depth,
+        ..crate::apps::Opts::default()
+    };
+    let job = match crate::apps::spawn_opts(manifest, wasm, sora_appvm::DEFAULT_FUEL, opts) {
+        Ok(job) => job,
+        Err(e) => {
+            without_interrupts(|| IPC.lock().discard(moved));
+            return Err(e.into());
+        }
+    };
+    if let Some(task) = crate::apps::task_of(job) {
+        without_interrupts(|| IPC.lock().add_process(task as u64, moved));
+    }
+    with_current(|p| p.children.push(job));
+    Ok(job as u32)
+}
+
+/// `proc.wait`: `Ok(None)` = ainda rodando.
+pub(crate) fn proc_wait(job: u32, timeout_ms: u32) -> Result<Option<Result<(), String>>, String> {
+    let mine = with_current(|p| {
+        require(p, Capability::Proc)?;
+        Ok::<_, String>(p.children.contains(&(job as usize)))
+    })
+    .unwrap_or_else(|| Err("sem processo".into()))?;
+    if !mine {
+        return Ok(Some(Err(sora_host_common::ipc::no_child(job))));
+    }
+    // Pelo menos um tique (o `wait` dos apps confere antes de cada espera).
+    let Some(done) = crate::apps::wait(job as usize, ms_to_ticks(timeout_ms).max(1)) else {
+        return Ok(None);
+    };
+    with_current(|p| p.children.retain(|&c| c != job as usize));
+    Ok(Some(sora_appvm::proc_result(&done.result, &done.name)))
+}
+
+fn ipc_require() -> Result<u64, String> {
+    with_current(|p| require(p, Capability::Ipc)).unwrap_or_else(|| Err("sem processo".into()))?;
+    Ok(sched::current() as u64)
+}
+
+pub(crate) fn ipc_channel() -> Result<(u32, u32), String> {
+    let pid = ipc_require()?;
+    without_interrupts(|| IPC.lock().channel(pid))
+}
+
+pub(crate) fn ipc_send(end: u32, msg: &[u8]) -> Result<(), String> {
+    let pid = ipc_require()?;
+    without_interrupts(|| IPC.lock().send(pid, end, msg))
+}
+
+/// `ipc.recv`: espera até o prazo (dormindo); a mensagem vai para a resposta
+/// pendente (lida com `fs_reply`). `Ok(None)` = nada no prazo.
+pub(crate) fn ipc_recv(end: u32, timeout_ms: u32) -> Result<Option<usize>, String> {
+    let pid = ipc_require()?;
+    let deadline = crate::arch::apic::ticks() + ms_to_ticks(timeout_ms);
+    loop {
+        match without_interrupts(|| IPC.lock().try_recv(pid, end))? {
+            Some(msg) => {
+                let n = msg.len();
+                with_current(|p| p.reply = msg);
+                return Ok(Some(n));
+            }
+            None if crate::arch::apic::ticks() < deadline => sched::sleep_ticks(1),
+            None => return Ok(None),
+        }
+    }
+}
+
+pub(crate) fn ipc_close(end: u32) -> Result<(), String> {
+    let pid = ipc_require()?;
+    without_interrupts(|| IPC.lock().close(pid, end));
+    Ok(())
+}
+
+pub(crate) fn ipc_inherited() -> Result<usize, String> {
+    let pid = ipc_require()?;
+    let ends = without_interrupts(|| IPC.lock().inherited(pid));
+    let reply: Vec<u8> = ends.iter().flat_map(|e| e.to_le_bytes()).collect();
+    let n = reply.len();
+    with_current(|p| p.reply = reply);
+    Ok(n)
 }

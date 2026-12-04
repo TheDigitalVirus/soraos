@@ -10,7 +10,8 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, anyhow};
 use sora_host_common::wasi as abi_wasi;
@@ -21,6 +22,7 @@ use wasmtime::{Config, Engine, Store};
 use sora_host_common::gfx;
 pub use sora_host_common::gfx::Frame;
 
+mod ipc_host;
 mod proc_host;
 mod storage_host;
 mod term_fs;
@@ -68,6 +70,17 @@ pub struct AppState {
     depth: usize,
     /// Capability que o app tentou usar sem ter (para a mensagem de `proc`).
     denied: Option<&'static str>,
+    /// `sora:app/ipc`: identificador deste app no hub de canais.
+    pid: u64,
+    /// Filhos iniciados com `proc.spawn`: id → (nome, thread).
+    children: std::collections::BTreeMap<
+        u32,
+        (
+            String,
+            std::thread::JoinHandle<std::result::Result<(), String>>,
+        ),
+    >,
+    next_child: u32,
 }
 
 impl AppState {
@@ -236,13 +249,24 @@ impl Runtime {
             home: self.home.clone(),
             apps_dirs: self.apps_dirs.clone(),
             disks: self.disks.clone(),
+            ipc: Mutex::new(sora_host_common::ipc::Hub::new()),
+            next_pid: AtomicU64::new(1),
         });
         let term_input =
             (self.term_input.is_some() || self.term_keys.is_some()).then(|| TermScript {
                 lines: self.term_input.clone().unwrap_or_default().into(),
                 keys: self.term_keys.clone().unwrap_or_default().into(),
             });
-        let (r, _) = run_inner(&ctx, manifest, wasm, events, &self.args, term_input, 0);
+        let (r, _) = run_inner(
+            &ctx,
+            manifest,
+            wasm,
+            events,
+            &self.args,
+            term_input,
+            0,
+            Vec::new(),
+        );
         r.map_err(|f| f.error)
     }
 
@@ -306,6 +330,9 @@ pub(crate) struct Ctx {
     home: PathBuf,
     apps_dirs: Vec<PathBuf>,
     disks: Vec<PathBuf>,
+    /// Canais entre os apps desta execução (`sora:app/ipc`).
+    ipc: Mutex<sora_host_common::ipc::Hub>,
+    next_pid: AtomicU64,
 }
 
 /// Falha que não é "o app devolveu erro": trap, capability negada, carga.
@@ -339,6 +366,7 @@ impl Failure {
 
 /// Executa um app; devolve também a entrada de terminal que sobrou (para o
 /// app que o iniciou continuar lendo dela).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_inner(
     ctx: &Arc<Ctx>,
     manifest: Manifest,
@@ -347,7 +375,26 @@ pub(crate) fn run_inner(
     extra_args: &[String],
     term_input: Option<TermScript>,
     depth: usize,
+    inherited: Vec<sora_host_common::ipc::Detached>,
 ) -> (std::result::Result<RunOutcome, Failure>, Option<TermScript>) {
+    // Registra o app no hub de canais já com as pontas herdadas; ao terminar
+    // (qualquer que seja o caminho), as pontas dele fecham.
+    let pid = ctx.next_pid.fetch_add(1, Ordering::Relaxed);
+    ctx.ipc
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .add_process(pid, inherited);
+    struct Unregister<'a>(&'a Ctx, u64);
+    impl Drop for Unregister<'_> {
+        fn drop(&mut self) {
+            self.0
+                .ipc
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove_process(self.1);
+        }
+    }
+    let _unregister = Unregister(ctx, pid);
     let component = match Component::new(&ctx.engine, wasm) {
         Ok(c) => c,
         Err(e) => {
@@ -378,6 +425,9 @@ pub(crate) fn run_inner(
             ctx: ctx.clone(),
             depth,
             denied: None,
+            pid,
+            children: std::collections::BTreeMap::new(),
+            next_child: 0,
         },
     );
     if let Err(e) = store.set_fuel(ctx.fuel) {
