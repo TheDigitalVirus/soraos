@@ -15,3 +15,4 @@ sora-host-common = { path = "../../host-common" }
 wat = "1.264"
 wit-component = "0.264"
 wit-parser = "0.264"
+sora-parts = { path = "../parts" }

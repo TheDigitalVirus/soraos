@@ -132,3 +132,18 @@ roteiros de teclas (`host_common::keys::parse_script`, ex. `ola<enter><ctrl-s>`)
 **Consequência.** O mesmo editor roda nas duas edições. Cores e outras
 sequências podem entrar depois (aditivo, sempre nas duas edições).
 
+## ADR-014 — Leitura de discos crus, somente leitura, e partições no app (A3a)
+**Contexto.** Apps de resgate precisam ver discos e partições. Escrever em
+disco de usuário é o maior risco de uma plataforma de resgate.
+**Decisão.** Interface `storage` (capability `storage`): `disks()` e
+`read(disco, lba, setores)` em setores de 512 bytes, até 256 por chamada,
+**somente leitura** nas duas edições. Core: discos virtio (nomes por marcador:
+`sys`, `scratch`, `data`, `conf`, senão `vdN`). Linux: imagens passadas com
+`--disk` (nada de `/dev` cru por padrão). A interpretação (MBR/GPT, depois
+sistemas de arquivos) fica **no app**, com crates `no_std` compartilhados
+(`sora-parts`), que também rodam no kernel e nos testes. Um disco de
+conformance gerado por código (`sora_parts::conformance_image`) é o mesmo nas
+duas edições.
+**Consequência.** Nenhum caminho de escrita em disco cru existe na ABI. Escrita
+(reparo) virá depois, com capability própria e confirmação explícita.
+

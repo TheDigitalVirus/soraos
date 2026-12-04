@@ -22,6 +22,7 @@ use sora_host_common::gfx;
 pub use sora_host_common::gfx::Frame;
 
 mod proc_host;
+mod storage_host;
 mod term_fs;
 mod wasi_host;
 
@@ -176,6 +177,8 @@ pub struct Runtime {
     /// Onde `sora:app/proc` procura apps (`<dir>/<nome>/app.toml`). Padrão:
     /// `$SORA_APPS` (lista de diretórios, como o `PATH`).
     pub apps_dirs: Vec<PathBuf>,
+    /// Imagens de disco para `sora:app/storage` (id = posição na lista).
+    pub disks: Vec<PathBuf>,
 }
 
 impl Runtime {
@@ -199,6 +202,7 @@ impl Runtime {
             apps_dirs: std::env::var_os("SORA_APPS")
                 .map(|v| std::env::split_paths(&v).collect())
                 .unwrap_or_default(),
+            disks: Vec::new(),
         })
     }
 
@@ -225,6 +229,7 @@ impl Runtime {
             echo_term: self.echo_term,
             home: self.home.clone(),
             apps_dirs: self.apps_dirs.clone(),
+            disks: self.disks.clone(),
         });
         let term_input =
             (self.term_input.is_some() || self.term_keys.is_some()).then(|| TermScript {
@@ -294,6 +299,7 @@ pub(crate) struct Ctx {
     echo_term: bool,
     home: PathBuf,
     apps_dirs: Vec<PathBuf>,
+    disks: Vec<PathBuf>,
 }
 
 /// Falha que não é "o app devolveu erro": trap, capability negada, carga.

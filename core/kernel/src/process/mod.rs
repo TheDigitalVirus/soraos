@@ -679,6 +679,26 @@ pub(crate) fn proc_list() -> Result<usize, String> {
     Ok(n)
 }
 
+/// `storage.disks`: lista codificada na resposta pendente.
+pub(crate) fn storage_disks() -> Result<usize, String> {
+    with_current(|p| require(p, Capability::Storage))
+        .unwrap_or_else(|| Err("sem processo".into()))?;
+    let reply = sora_host_common::storage::encode_disks(&crate::storage::disks());
+    let n = reply.len();
+    with_current(|p| p.reply = reply);
+    Ok(n)
+}
+
+/// `storage.read` (roda sem `PROCS`: o disco dorme); setores na resposta pendente.
+pub(crate) fn storage_read(disk: u32, lba: u64, count: u32) -> Result<usize, String> {
+    with_current(|p| require(p, Capability::Storage))
+        .unwrap_or_else(|| Err("sem processo".into()))?;
+    let reply = crate::storage::read(disk, lba, count)?;
+    let n = reply.len();
+    with_current(|p| p.reply = reply);
+    Ok(n)
+}
+
 /// Operações de `sora:app/fs` (números da syscall `fs`).
 pub mod fs_op {
     pub const READ: u64 = 0;

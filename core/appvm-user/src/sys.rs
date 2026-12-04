@@ -28,6 +28,8 @@ const SYS_FS_REPLY: u64 = 21;
 const SYS_PROC_RUN: u64 = 22;
 const SYS_PROC_LIST: u64 = 23;
 const SYS_TERM_READ_KEY: u64 = 24;
+const SYS_STORAGE_DISKS: u64 = 25;
+const SYS_STORAGE_READ: u64 = 26;
 
 /// Operações de `SYS_FS`.
 pub const FS_READ: u64 = 0;
@@ -201,6 +203,30 @@ pub fn proc_run(name: &str, args: &[String]) -> Result<(), String> {
         0,
     );
     if r == 0 { Ok(()) } else { Err(last_error()) }
+}
+
+/// Pega a resposta pendente de `n` bytes (syscall 21).
+fn take_reply(n: i64) -> Vec<u8> {
+    let mut reply = alloc::vec![0u8; n.max(0) as usize];
+    if n > 0 {
+        let got = syscall(SYS_FS_REPLY, reply.as_mut_ptr() as u64, reply.len() as u64);
+        reply.truncate(got.max(0) as usize);
+    }
+    reply
+}
+
+pub fn storage_disks() -> Vec<sora_host_common::storage::DiskInfo> {
+    let n = syscall(SYS_STORAGE_DISKS, 0, 0);
+    sora_host_common::storage::decode_disks(&take_reply(n)).unwrap_or_default()
+}
+
+pub fn storage_read(disk: u32, lba: u64, count: u32) -> Result<Vec<u8>, String> {
+    let n = syscall5(SYS_STORAGE_READ, disk as u64, lba, count as u64, 0, 0);
+    if n < 0 {
+        Err(last_error())
+    } else {
+        Ok(take_reply(n))
+    }
 }
 
 /// Apps instalados.

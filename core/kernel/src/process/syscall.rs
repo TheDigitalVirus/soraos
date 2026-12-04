@@ -27,6 +27,8 @@
 //!
 //! | 22 | `proc_run` | rdi = nome, rsi = len, rdx = args (`host_common::proc::encode_args`), r10 = len | 0 (bloqueia até o filho terminar) |
 //! | 24 | `term_read_key` | rdi = ptr p/ 12 bytes (código, caractere, ctrl; u32 cada) | 1 = tecla; -2 = fim da entrada (bloqueia) |
+//! | 25 | `storage_disks` | — | bytes da resposta (`host_common::storage::encode_disks`, lida com 21) |
+//! | 26 | `storage_read` | rdi = disco, rsi = lba, rdx = setores (1..=256) | bytes da resposta (lida com 21) |
 //! | 23 | `proc_list` | — | bytes da resposta (nomes separados por `\n`, lida com `fs_reply`) |
 //!
 //! `fs` ops: 0 read, 1 write, 2 list (listagem codificada por
@@ -74,6 +76,8 @@ pub const SYS_FS_REPLY: u64 = 21;
 pub const SYS_PROC_RUN: u64 = 22;
 pub const SYS_PROC_LIST: u64 = 23;
 pub const SYS_TERM_READ_KEY: u64 = 24;
+pub const SYS_STORAGE_DISKS: u64 = 25;
+pub const SYS_STORAGE_READ: u64 = 26;
 
 /// "Fim da entrada" de `term_read_line`.
 const EOF: i64 = -2;
@@ -259,6 +263,11 @@ pub fn handle(r: &mut Regs) -> i64 {
             Ok(None) => EOF,
             Err(e) => fail_or::<()>(Err(e), |()| 0),
         },
+        SYS_STORAGE_DISKS => fail_or(super::storage_disks(), |n| n as i64),
+        SYS_STORAGE_READ => fail_or(
+            super::storage_read(r.rdi as u32, r.rsi, r.rdx as u32),
+            |n| n as i64,
+        ),
         SYS_PROC_LIST => fail_or(super::proc_list(), |n| n as i64),
         SYS_FS_REPLY => {
             let reply = super::take_reply();

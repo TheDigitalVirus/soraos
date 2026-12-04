@@ -15,6 +15,7 @@ pub mod gfx;
 pub mod keys;
 pub mod manifest;
 pub mod proc;
+pub mod storage;
 pub mod wasi;
 
 pub use manifest::{Capability, Manifest, ManifestError};

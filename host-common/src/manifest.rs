@@ -30,6 +30,8 @@ pub enum Capability {
     Fs,
     /// `sora:app/proc` (iniciar outros apps)
     Proc,
+    /// `sora:app/storage` (ler discos crus)
+    Storage,
 }
 
 impl Capability {
@@ -41,6 +43,7 @@ impl Capability {
             "term" => Some(Self::Term),
             "fs" => Some(Self::Fs),
             "proc" => Some(Self::Proc),
+            "storage" => Some(Self::Storage),
             _ => None,
         }
     }
@@ -53,6 +56,7 @@ impl Capability {
             Self::Term => "term",
             Self::Fs => "fs",
             Self::Proc => "proc",
+            Self::Storage => "storage",
         }
     }
 }

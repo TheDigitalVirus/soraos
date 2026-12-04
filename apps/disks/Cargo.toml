@@ -1,0 +1,17 @@
+[package]
+name = "disks"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+sora-sdk = { path = "../../sdk/sora-sdk" }
+sora-parts = { path = "../../core/parts" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

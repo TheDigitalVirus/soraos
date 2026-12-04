@@ -24,6 +24,7 @@ mod rng;
 mod sched;
 mod selftest;
 mod serial;
+mod storage;
 mod time;
 
 use bootloader_api::config::{BootloaderConfig, Mapping};
@@ -200,7 +201,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // --- Teclas cruas, ANSI e editor (A2c) ----------------------------------------
     selftest::a2c();
 
-    kprintln!("SORAOS Core pronto (fase A2c).");
+    // --- Leitura de discos e partições (A3a) ---------------------------------------
+    selftest::a3a();
+
+    kprintln!("SORAOS Core pronto (fase A3a).");
     if qemu::interactive() {
         shell_session();
     }

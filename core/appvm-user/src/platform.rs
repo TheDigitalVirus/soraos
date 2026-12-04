@@ -124,4 +124,12 @@ impl Platform for Syscalls {
     fn proc_list(&mut self) -> Vec<String> {
         sys::proc_list()
     }
+
+    fn storage_disks(&mut self) -> Vec<sora_host_common::storage::DiskInfo> {
+        sys::storage_disks()
+    }
+
+    fn storage_read(&mut self, disk: u32, lba: u64, count: u32) -> Result<Vec<u8>, String> {
+        sys::storage_read(disk, lba, count)
+    }
 }

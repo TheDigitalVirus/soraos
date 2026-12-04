@@ -17,6 +17,7 @@ use sora_host_common::Manifest;
 use sora_host_common::fs::{Entry, Fs, FsError, MemFs};
 use sora_host_common::gfx::{Frame, InputEvent, Surfaces};
 use sora_host_common::keys::Key;
+use sora_host_common::storage::{DiskInfo, SECTOR, check_read, no_disk};
 use sora_host_common::wasi::EDITION_VAR;
 
 /// `Fs` = `sora:app/fs` (pasta pessoal do usuário).
@@ -58,6 +59,10 @@ pub trait Platform: Fs {
     /// `host_common::proc`).
     fn proc_run(&mut self, name: &str, args: &[String]) -> Result<(), String>;
     fn proc_list(&mut self) -> Vec<String>;
+
+    /// `sora:app/storage` (somente leitura; regras de `host_common::storage`).
+    fn storage_disks(&mut self) -> Vec<DiskInfo>;
+    fn storage_read(&mut self, disk: u32, lba: u64, count: u32) -> Result<Vec<u8>, String>;
 }
 
 /// Host sem gráficos nem entrada.
@@ -107,6 +112,12 @@ impl Platform for NoPlatform {
     }
     fn proc_list(&mut self) -> Vec<String> {
         Vec::new()
+    }
+    fn storage_disks(&mut self) -> Vec<DiskInfo> {
+        Vec::new()
+    }
+    fn storage_read(&mut self, disk: u32, _: u64, _: u32) -> Result<Vec<u8>, String> {
+        Err(sora_host_common::storage::no_disk(disk))
     }
 }
 
@@ -158,6 +169,8 @@ pub struct Headless {
     pub depth: usize,
     /// Combustível de cada app filho.
     pub child_fuel: u64,
+    /// Discos para `sora:app/storage`: (nome, imagem). id = posição.
+    pub disks: Vec<(String, Rc<Vec<u8>>)>,
 }
 
 impl Default for Headless {
@@ -177,6 +190,7 @@ impl Default for Headless {
             apps: BTreeMap::new(),
             depth: 0,
             child_fuel: 10_000_000,
+            disks: Vec::new(),
         }
     }
 }
@@ -270,6 +284,7 @@ impl Platform for Headless {
             apps: self.apps.clone(),
             depth: self.depth + 1,
             child_fuel: self.child_fuel,
+            disks: self.disks.clone(),
             ..Headless::default()
         };
         let (r, child) = crate::run_with(&manifest, &wasm, self.child_fuel, child);
@@ -281,6 +296,24 @@ impl Platform for Headless {
     }
     fn proc_list(&mut self) -> Vec<String> {
         self.apps.keys().cloned().collect()
+    }
+    fn storage_disks(&mut self) -> Vec<DiskInfo> {
+        self.disks
+            .iter()
+            .enumerate()
+            .map(|(i, (name, img))| DiskInfo {
+                id: i as u32,
+                name: name.clone(),
+                sectors: img.len() as u64 / SECTOR,
+                read_only: true,
+            })
+            .collect()
+    }
+    fn storage_read(&mut self, disk: u32, lba: u64, count: u32) -> Result<Vec<u8>, String> {
+        let (_, img) = self.disks.get(disk as usize).ok_or_else(|| no_disk(disk))?;
+        check_read(img.len() as u64 / SECTOR, lba, count)?;
+        let a = (lba * SECTOR) as usize;
+        Ok(img[a..a + count as usize * SECTOR as usize].to_vec())
     }
 }
 

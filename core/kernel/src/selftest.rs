@@ -1482,3 +1482,97 @@ pub fn a2c() {
         gate::fail("EDIT script", "o editor não gravou o texto esperado");
     }
 }
+
+// --- A3a ----------------------------------------------------------------------
+
+pub fn a3a() {
+    use alloc::string::String;
+
+    use sora_appvm::Status;
+    use sora_host_common::Manifest;
+    use sora_parts::{Table, read_table};
+
+    use crate::fs::vfs;
+    use crate::{apps, storage};
+
+    // 1. O kernel lê a GPT do disco de conformance com o mesmo crate dos apps.
+    let disks = storage::disks();
+    kprintln!(
+        "discos: {}",
+        disks
+            .iter()
+            .map(|d| alloc::format!("{}={}({})", d.id, d.name, d.sectors))
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+    let conf = disks.iter().find(|d| d.name == "conf");
+    let table = conf.map(|d| read_table(d.sectors, |lba, n| storage::read(d.id, lba, n)));
+    let parts_ok = matches!(&table, Some(Ok(Table::Gpt { partitions, .. }))
+        if partitions.len() == 2
+            && partitions[0].name == "SORA-EFI"
+            && partitions[0].type_name() == "EFI System"
+            && partitions[1].name == "SORA-DADOS"
+            && partitions[1].last_lba == 8158);
+    if parts_ok {
+        gate::pass("PARTS gpt");
+    } else {
+        kprintln!("parts: {table:?}");
+        gate::fail(
+            "PARTS gpt",
+            "GPT do disco de conformance não foi lida como esperado",
+        );
+    }
+
+    // 2. Conformance A3a em ring 3.
+    let run = |caps: &str| {
+        let wasm = vfs::read("/sys/conformance/a3a/storage.wasm").ok()?;
+        let m = Manifest::parse(&alloc::format!(
+            "name = \"conf-a3a\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [{caps}]"
+        ))
+        .ok()?;
+        apps::wait(apps::spawn(m, wasm, 20_000_000).ok()?, 3000)?
+            .result
+            .ok()
+    };
+    let full = run("\"log\", \"storage\"");
+    let full_ok = full.as_ref().is_some_and(|r| {
+        r.status == Status::Ok
+            && r.logs.iter().map(|(_, m)| m.as_str()).collect::<Vec<_>>()
+                == [
+                    "achou conf",
+                    "fora do disco: lba 8192",
+                    "disco não existe: 99",
+                    "quantidade inválida: 0",
+                    "gpt ok",
+                ]
+    });
+    let denied = run("\"log\"").is_some_and(|r| r.status == Status::CapabilityDenied("storage"));
+    if full_ok && denied {
+        gate::pass("CONF a3a");
+    } else {
+        kprintln!("conf a3a: {full:?} / sem capability ok? {denied}");
+        gate::fail("CONF a3a", "a conformance A3a divergiu da Linux Edition");
+    }
+
+    // 3. O app `disks` (Rust + sora-parts em WASM).
+    let out = apps::load("/sys/apps/disks").ok().and_then(|(m, w)| {
+        let opts = apps::Opts {
+            term_input: Some(Vec::new()),
+            ..apps::Opts::default()
+        };
+        let f = apps::wait(apps::spawn_opts(m, w, 500_000_000, opts).ok()?, 6000)?;
+        f.result.ok().filter(|r| r.status == Status::Ok)?;
+        Some(f.term_output)
+    });
+    let out: String = out.unwrap_or_default();
+    if out.contains("conf")
+        && out.contains("GPT")
+        && out.contains("SORA-EFI")
+        && out.contains("SORA-DADOS")
+    {
+        gate::pass("DISKS app");
+    } else {
+        kprintln!("disks: {out:?}");
+        gate::fail("DISKS app", "o app disks não listou o disco de conformance");
+    }
+}

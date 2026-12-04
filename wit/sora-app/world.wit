@@ -1,4 +1,4 @@
-/// ABI de apps do SORAOS — versão 0.2.0 (marcos A0 + A1 + A1c + A2a + A2b + A2c).
+/// ABI de apps do SORAOS — versão 0.2.0 (marcos A0 + A1 + A1c + A2a + A2b + A2c + A3a).
 ///
 /// Este é o contrato entre apps (.wasm) e qualquer edição do SORAOS
 /// (Linux Edition ou Core). Um app nunca deve depender de nada fora daqui.
@@ -188,6 +188,26 @@ interface proc {
     list-apps: func() -> list<string>;
 }
 
+/// Leitura de discos crus, em setores de 512 bytes. Requer a capability
+/// `storage`. **Somente leitura.** (A3a)
+///
+/// Core: os discos do computador (virtio). Linux Edition: imagens passadas ao
+/// `sorad` com `--disk`. Erros: "disco não existe: N", "fora do disco: lba N",
+/// "quantidade inválida: N".
+interface storage {
+    record disk-info {
+        id: u32,
+        name: string,
+        sectors: u64,
+        read-only: bool,
+    }
+
+    disks: func() -> list<disk-info>;
+
+    /// `count` setores (1..=256) a partir de `lba`.
+    read: func(disk: u32, lba: u64, count: u32) -> result<list<u8>, string>;
+}
+
 world app {
     import log;
     import host;
@@ -213,4 +233,5 @@ world gui-app {
     import term;
     import fs;
     import proc;
+    import storage;
 }

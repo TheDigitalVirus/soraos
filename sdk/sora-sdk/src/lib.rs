@@ -296,3 +296,21 @@ pub mod proc {
         raw::list_apps()
     }
 }
+
+/// Leitura de discos crus (setores de 512 bytes). Requer `capabilities = ["storage"]`.
+/// Somente leitura.
+pub mod storage {
+    use crate::bindings::sora::app::storage as raw;
+    pub use raw::DiskInfo;
+
+    pub const SECTOR: u64 = 512;
+
+    pub fn disks() -> Vec<DiskInfo> {
+        raw::disks()
+    }
+
+    /// `count` setores (1..=256) a partir de `lba`.
+    pub fn read(disk: u32, lba: u64, count: u32) -> Result<Vec<u8>, String> {
+        raw::read(disk, lba, count)
+    }
+}

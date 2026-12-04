@@ -25,6 +25,7 @@ que **toda edição** precisa executar igual.
 | A1 | draw (pixels exatos), draw sem `gfx` (trap), badpresent (`err`), input com evento, input sem evento | ✅ | ✅ headless (`core/appvm/tests`) + ring 3 (`CONF a1`) |
 | A1c | wasi (args/env/relógios/aleatório), exit(ok), exit-with-code(3), pollable (trap), args extras | ✅ | headless (`core/appvm/tests`) + ring 3 (`CONF a1c`, 4 casos) |
 | A2a | term com/sem entrada, fs (operações + 3 mensagens de erro), fs sem capability | ✅ | headless + ring 3 (`CONF a2a`, `/data/home` real) |
+| A3a | acha o disco de conformance, 3 erros de leitura, cabeçalho GPT, sem capability | ✅ | headless + ring 3 (`CONF a3a`); GPT no kernel (`PARTS gpt`); app (`DISKS app`) |
 | A2c | roteiro de teclas `aB<enter><up><ctrl-s><esc>` e vazio, ANSI passando direto | ✅ | headless + ring 3 (`CONF a2c`); grade ANSI (`TERM ansi`); editor (`EDIT script`) |
 | A2b | pai roda `child` (mesmo terminal), filho com código 3, app inexistente, `list-apps`, sem capability | ✅ | headless + ring 3 (`CONF a2b`); sessão do shell (`SHELL script`) |
 

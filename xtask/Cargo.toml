@@ -11,6 +11,7 @@ bootloader = "0.11.17"
 ovmf-prebuilt = "0.2"
 sha2 = "0.10"
 sora-fat32 = { path = "../core/fat32" }
+sora-parts = { path = "../core/parts" }
 wit-component.workspace = true
 wat.workspace = true
 wit-parser = "0.264"

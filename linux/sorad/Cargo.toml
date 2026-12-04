@@ -16,3 +16,4 @@ sora-host-common = { path = "../../host-common", features = ["std"] }
 wat.workspace = true
 wit-component.workspace = true
 wit-parser = "0.264"
+sora-parts = { path = "../../core/parts" }

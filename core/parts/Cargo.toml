@@ -1,0 +1,8 @@
+[package]
+name = "sora-parts"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Tabelas de partição (MBR e GPT): leitura com CRC conferido e geração de imagens de teste. no_std + alloc."
+
+[dependencies]

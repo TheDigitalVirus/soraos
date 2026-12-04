@@ -8,6 +8,16 @@
 - Sistema **somente leitura e verificado** (`sysimg`); dados graváveis em
   partição separada (FAT32, C3b).
 
+## Discos para apps (A3a, ADR-014)
+- `sora:app/storage` (capability `storage`): `disks()` e `read(disco, lba, n)`,
+  setores de 512 B, n ≤ 256, **somente leitura**. Core: `core/kernel/src/storage.rs`
+  (syscalls 25–26); Linux: `sorad --disk IMG` (pode repetir).
+- Partições: crate `core/parts` (`sora-parts`, `no_std`): MBR, GPT com CRC32 do
+  cabeçalho e das entradas, nomes de tipos comuns; `build_gpt` e
+  `conformance_image()` (4 MiB, `SORACONF`, GPT `SORA-EFI` + `SORA-DADOS`).
+- O xtask grava `target/soraos/conf.img` e o liga ao QEMU como 4º disco virtio
+  (somente leitura). App `disks` lista discos e partições.
+
 ## sysimg v1
 Gerada por `cargo xtask image` a partir de `core/rootfs/` → `target/soraos/sysimg.img`.
 Montada pelo kernel do primeiro disco virtio com a magic `SORAIMG1`.

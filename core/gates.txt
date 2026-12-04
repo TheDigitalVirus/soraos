@@ -98,3 +98,7 @@ SHELL script
 TERM ansi
 CONF a2c
 EDIT script
+# A3a — leitura de discos e partições
+PARTS gpt
+CONF a3a
+DISKS app

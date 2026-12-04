@@ -40,6 +40,8 @@ pub struct Images {
     pub sysimg: PathBuf,
     pub scratch: PathBuf,
     pub data: PathBuf,
+    /// Disco de conformance da A3 (GPT, somente leitura no QEMU).
+    pub conf: PathBuf,
 }
 
 fn out_dir() -> PathBuf {
@@ -81,6 +83,7 @@ pub fn build_images() -> Result<Images> {
         sysimg: out.join("sysimg.img"),
         scratch: out.join("scratch.img"),
         data: out.join("data.img"),
+        conf: out.join("conf.img"),
     };
     bootloader::UefiBoot::new(&kernel)
         .create_disk_image(&images.uefi)
@@ -93,7 +96,7 @@ pub fn build_images() -> Result<Images> {
     extra.extend(crate::apps::sysimg_files("gradient").context("compilando apps/gradient")?);
     // Apps de usuário na sysimg (`/sys/apps/<nome>`), usados pelos gates.
     for app in [
-        "sysinfo", "echo", "cat", "ls", "put", "rm", "mkdir", "hexdump", "shell", "edit",
+        "sysinfo", "echo", "cat", "ls", "put", "rm", "mkdir", "hexdump", "shell", "edit", "disks",
     ] {
         extra.extend(
             crate::apps::sysimg_files(app).with_context(|| format!("compilando apps/{app}"))?,
@@ -105,9 +108,12 @@ pub fn build_images() -> Result<Images> {
     extra.extend(crate::apps::conformance_a2a()?);
     extra.extend(crate::apps::conformance_a2b()?);
     extra.extend(crate::apps::conformance("a2c", &["keys"])?);
+    extra.extend(crate::apps::conformance("a3a", &["storage"])?);
     extra.push(crate::apps::runtime_elf().context("compilando o runtime de ring 3")?);
     let n = crate::sysimg::build(&images.sysimg, extra).context("criando sysimg")?;
     crate::sysimg::scratch(&images.scratch).context("criando disco de rascunho")?;
+    std::fs::write(&images.conf, sora_parts::conformance_image())
+        .context("criando disco de conformance")?;
     if crate::sysimg::data(&images.data, false)? {
         eprintln!(
             "xtask: disco de dados FAT32 criado em {}",
@@ -189,6 +195,12 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool) -> Result<Command> {
         images.data.display()
     ));
     cmd.args(["-device", "virtio-blk-pci,drive=data"]);
+    // Disco de conformance da A3 (GPT, `SORACONF`), somente leitura.
+    cmd.arg("-drive").arg(format!(
+        "if=none,id=conf,format=raw,readonly=on,file={}",
+        images.conf.display()
+    ));
+    cmd.args(["-device", "virtio-blk-pci,drive=conf"]);
     cmd.args([
         "-netdev",
         "user,id=n0",

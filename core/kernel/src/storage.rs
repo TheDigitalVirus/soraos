@@ -1,0 +1,66 @@
+//! `sora:app/storage` (A3a) no Core: leitura **somente** dos discos virtio.
+//!
+//! Nomes pelos marcadores conhecidos no setor 0: `sys` (sysimg), `scratch`
+//! (`SORASCRT`), `data` (FAT32 `SORADATA`), `conf` (disco de conformance,
+//! `SORACONF`); os demais são `vdN`.
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use sora_host_common::storage::{DiskInfo, SECTOR, check_read, no_disk};
+
+use crate::drivers::virtio;
+
+/// Setores por requisição ao dispositivo (limita os bounce buffers).
+const CHUNK: u32 = 64;
+
+fn name(i: usize) -> String {
+    let mut s0 = [0u8; SECTOR as usize];
+    if virtio::read_sectors(i, 0, &mut s0).is_ok() {
+        if &s0[..8] == crate::fs::sysimg::MAGIC {
+            return "sys".into();
+        }
+        if &s0[..8] == b"SORASCRT" {
+            return "scratch".into();
+        }
+        if &s0[..8] == sora_parts::CONFORMANCE_MAGIC {
+            return "conf".into();
+        }
+        // FAT32: rótulo do volume no offset 71.
+        if &s0[71..79] == b"SORADATA" {
+            return "data".into();
+        }
+    }
+    format!("vd{i}")
+}
+
+pub fn disks() -> Vec<DiskInfo> {
+    (0..virtio::disk_count())
+        .filter_map(|i| {
+            Some(DiskInfo {
+                id: i as u32,
+                name: name(i),
+                sectors: virtio::disk_sectors(i)?,
+                read_only: true,
+            })
+        })
+        .collect()
+}
+
+pub fn read(disk: u32, lba: u64, count: u32) -> Result<Vec<u8>, String> {
+    let sectors = virtio::disk_sectors(disk as usize).ok_or_else(|| no_disk(disk))?;
+    check_read(sectors, lba, count)?;
+    let mut buf = vec![0u8; count as usize * SECTOR as usize];
+    let mut done = 0u32;
+    while done < count {
+        let n = (count - done).min(CHUNK);
+        let a = done as usize * SECTOR as usize;
+        let b = a + n as usize * SECTOR as usize;
+        virtio::read_sectors(disk as usize, lba + done as u64, &mut buf[a..b])
+            .map_err(|()| format!("erro de leitura no disco {disk}"))?;
+        done += n;
+    }
+    Ok(buf)
+}

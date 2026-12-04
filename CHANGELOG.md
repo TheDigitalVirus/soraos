@@ -2,6 +2,17 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-04 — A3a (leitura de discos e partições)
+- ABI: interface `storage` (capability `storage`, somente leitura): `disks`,
+  `read(disco, lba, setores)`. ADR-014. `host-common::storage`.
+- Crate `core/parts` (`sora-parts`, `no_std`): MBR, GPT (CRC32), tipos comuns,
+  `build_gpt`, `conformance_image` (disco de conformance igual nas duas edições).
+- `sorad`: `storage_host.rs`, `--disk IMG`. `appvm`: `storage_abi.rs`,
+  `Headless::disks`. Kernel: `storage.rs`, syscalls 25–26.
+- xtask: `conf.img` como 4º disco virtio (somente leitura); sysimg com `disks`.
+- SDK: `storage`. App `apps/disks`.
+- Gates `PARTS gpt`, `CONF a3a`, `DISKS app` (71 no total). A2c verificada (68/68).
+
 ## 2026-12-04 — A2c (teclas cruas, ANSI e editor)
 - ABI: `term.read-key -> option<key>` e subconjunto ANSI em `term.write`. ADR-013.
 - `host-common::keys`: `Key`/`KeyCode`, `parse_script`, `from_hid` (Shift/Ctrl).

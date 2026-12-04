@@ -5,9 +5,9 @@
 ## Fase atual
 | Trilha | Fase | Situação |
 |---|---|---|
-| A — ABI/apps | A0 ✅, A1 ✅, A1c ✅, A2a ✅, A2b ✅, **A2c implementada** (editor) | próximo: verificar A2c → **A3** (`sora:storage` + resgate) |
+| A — ABI/apps | A0 ✅, A1 ✅, A1c ✅, A2 ✅, **A3a implementada** (discos + partições) | próximo: verificar A3a → **A3b** (FAT32/ext4/NTFS RO) |
 | L — Linux Edition | L0 ✅ | próximo: **L1** (compositor Smithay + Vulkan) |
-| C — Core | C0–C6 ✅ (+ tempo/RNG, terminal com ANSI, `/data/home`, shell interativo) | próximo: verificar A2c (68 gates) |
+| C — Core | C0–C6 ✅ (+ tempo/RNG, terminal com ANSI, `/data/home`, shell, leitura de discos) | próximo: verificar A3a (71 gates) |
 
 ## Verificado
 | O quê | Onde | Resultado |
@@ -34,7 +34,9 @@
 | Conformance A2b: `sorad` (2) + `appvm` headless (2); clippy de tudo | nuvem | ✅ |
 | `cargo xtask test` — A2b (65 gates) + shell em `cargo xtask qemu` e `run-app shell` | máquina do usuário | ✅ |
 | Conformance A2c: `sorad` (2) + `appvm` headless (2); grade ANSI testada no host; clippy | nuvem | ✅ |
-| `cargo xtask test` — A2c (68 gates) + `edit` no shell (Core e Linux) | máquina do usuário | ⏳ pendente |
+| `cargo xtask test` — A2c (68 gates) + `edit` no shell (Core e Linux) | máquina do usuário | ✅ (commit `d4791a4`) |
+| Conformance A3a: `sorad` (2) + `appvm` headless (2); `sora-parts` (5); clippy | nuvem | ✅ |
+| `cargo xtask test` — A3a (71 gates) + `disks` no shell | máquina do usuário | ⏳ pendente |
 
 ## Gates do Core (`core/gates.txt`)
 | Gate | Fase | Status |
@@ -58,15 +60,16 @@
 | `TIME clock`, `RNG seed`, `CONF a1c`, `WASM sysinfo` | A1c | ✅ |
 | `TERM keys`, `FS home`, `CONF a2a`, `GUI terminal`, `UTIL coreutils` | A2a | ✅ |
 | `CONF a2b`, `SHELL script` | A2b | ✅ |
-| `TERM ansi`, `CONF a2c`, `EDIT script` | A2c | ⏳ |
+| `TERM ansi`, `CONF a2c`, `EDIT script` | A2c | ✅ |
+| `PARTS gpt`, `CONF a3a`, `DISKS app` | A3a | ⏳ |
 
 ## Próximos passos
 1. Fundação do Core: C5b ✅ → C5c ✅ → C5d-1 ✅ → C5d-2 ✅.
    C5e (heap crescente + SMEP/SMAP) implementada. Ainda na fila da fundação
    (opcional antes da A1): SMP, syscalls com interrupções ligadas.
-2. A1 ✅, A1c ✅, A2a ✅, A2b ✅; A2c (`read-key` + ANSI + editor) implementada.
-3. Depois: **A3** — `sora:storage` (discos crus, somente leitura por padrão) +
-   apps de resgate: GPT/MBR, FAT32/ext4/NTFS somente leitura.
+2. A1 ✅, A1c ✅, A2 ✅; A3a (`storage` somente leitura + MBR/GPT + `disks`) implementada.
+3. Depois: **A3b** — navegar e copiar arquivos de partições FAT32 (reaproveitando
+   `sora-fat32` no app), ext4 e NTFS, somente leitura, para a pasta pessoal.
 
 ## Problemas conhecidos / dívidas
 - virtio: INTx compartilhado (sem MSI-X); bounce buffer em todo I/O (uma cópia extra);

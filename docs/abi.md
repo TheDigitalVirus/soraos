@@ -1,8 +1,8 @@
 # ABI de apps
 
-## Estado: `sora:app@0.2.0` (marcos A0 + A1 + A1c + A2a + A2b + A2c)
+## Estado: `sora:app@0.2.0` (marcos A0 + A1 + A1c + A2a + A2b + A2c + A3a)
 Arquivo: `wit/sora-app/world.wit`. Mundos: `app` (mínimo) e `gui-app` (completo: `app` +
-`surface` + `input` + `term` + `fs` + `proc`). Objetos do host por identificador `u32` (ADR-009).
+`surface` + `input` + `term` + `fs` + `proc` + `storage`). Objetos do host por identificador `u32` (ADR-009).
 
 | Interface | Função | Capability |
 |---|---|---|
@@ -15,6 +15,7 @@ Arquivo: `wit/sora-app/world.wit`. Mundos: `app` (mínimo) e `gui-app` (completo
 | `term` | `write(text)`, `size() -> tuple<u32, u32>`, `read-line() -> option<string>`, `read-key() -> option<key>` | `term` |
 | `fs` | `read`, `write`, `list-dir -> list<dir-entry>`, `mkdir`, `remove` (todos `result<_, string>`) | `fs` |
 | `proc` | `run(name, args: list<string>) -> result<_, string>`, `list-apps() -> list<string>` | `proc` |
+| `storage` | `disks() -> list<disk-info>`, `read(disk, lba, count) -> result<list<u8>, string>` (somente leitura) | `storage` |
 | export | `run() -> result<_, string>` | — |
 
 ### Subconjunto WASI 0.2.12 (A1c, ADR-010) — sem capability
@@ -107,7 +108,9 @@ sora_sdk::export_app!(Hello);
 | A1c | WASI cli/clocks/random (subconjunto plano, ADR-010) ✅ |
 | A2a | `term` + `fs` (ADR-011), utilitários ✅ |
 | A2b | `proc` (um app inicia outro, ADR-012) + shell ✅ |
-| A2c | `read-key` + ANSI (ADR-013) + editor — implementada |
+| A2c | `read-key` + ANSI (ADR-013) + editor ✅ |
+| A3a | `storage` somente leitura (ADR-014) + `sora-parts` + app `disks` — implementada |
+| A3b | FAT32/ext4/NTFS somente leitura em apps |
 | A2c | editor |
 | A2 | shell/editor portados do MOROS |
 | A3 | `sora:storage` (discos brutos, só com capability) + apps de resgate |

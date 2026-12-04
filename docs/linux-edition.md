@@ -6,6 +6,8 @@ Runtime de apps sobre Linux (funciona em qualquer distro, modo desenvolvimento).
 - `bindgen!` sobre `wit/sora-app`, imports `trappable` (capability negada = trap).
 - `Runtime::run_bytes(manifest, wasm)` / `run_path(dir|wasm)`.
 - CLI: `sorad run <dir-do-app | arquivo.wasm> [--fuel N] [--frames DIR] [-- args...]`.
+- storage (A3a, ADR-014): `src/storage_host.rs` — imagens de `--disk`
+  (`Runtime::disks`), abertas só para leitura.
 - read-key/ANSI (A2c, ADR-013): `crossterm` (modo cru só durante `read-key`;
   no Windows liga o VT no início do `sorad`); `Runtime::term_keys` para testes.
 - proc (A2b, ADR-012): `src/proc_host.rs` — o filho roda numa `Store` nova dentro

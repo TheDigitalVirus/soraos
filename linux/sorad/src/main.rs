@@ -5,10 +5,13 @@ use sorad::Runtime;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "uso: sorad run <diretório-do-app | arquivo.wasm> [--fuel N] [--frames DIR] [--home DIR] [-- args...]"
+        "uso: sorad run <diretório-do-app | arquivo.wasm> [--fuel N] [--frames DIR] [--home DIR] [--disk IMG]... [-- args...]"
     );
     eprintln!(
         "  --home DIR    pasta pessoal de sora:app/fs (padrão: $SORA_HOME ou ~/.local/share/soraos/home)"
+    );
+    eprintln!(
+        "  --disk IMG    imagem de disco para sora:app/storage (pode repetir; somente leitura)"
     );
     eprintln!("  --frames DIR  grava o último quadro de cada superfície em DIR/<app>-<n>.ppm");
     eprintln!("  -- args...    argumentos para o app (wasi:cli/environment.get-arguments)");
@@ -57,6 +60,17 @@ fn main() -> ExitCode {
         None => None,
     };
 
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--disk" {
+            match args.get(i + 1) {
+                Some(d) => runtime.disks.push(PathBuf::from(d)),
+                None => return usage(),
+            }
+            i += 1;
+        }
+        i += 1;
+    }
     if let Some(i) = args.iter().position(|a| a == "--home") {
         match args.get(i + 1) {
             Some(d) => runtime.home = PathBuf::from(d),
