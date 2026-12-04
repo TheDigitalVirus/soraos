@@ -2,6 +2,15 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-04 — C11c (hubs USB)
+- `xhci.rs`: hubs USB 2/1.1 em cascata (até 5): slot marcado como hub, portas
+  ligadas e resetadas por requisições de classe, dispositivos atrás deles
+  endereçados com route string e TT. A enumeração virou uma fila (portas raiz,
+  depois o que estiver atrás de hubs). Hubs SuperSpeed recusados com aviso.
+- QEMU: o `usb-kbd` fica atrás de um `usb-hub` (porta raiz 3, porta 1 do hub),
+  então `USB keyboard` e `HW usb keyboard` atravessam o hub.
+- Gate `USB hub` (94 no total). C11a e C11b verificadas (93/93 + 10/10 hw).
+
 ## 2026-12-04 — C11b (teclado USB)
 - `xhci.rs`: teclado HID no boot protocol (interface 3/1/1): endpoint de
   interrupção, `SET_PROTOCOL(boot)`, `SET_IDLE(0)`, 8 TRBs sempre na fila;

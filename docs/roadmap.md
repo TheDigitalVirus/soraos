@@ -56,7 +56,7 @@ Este arquivo é o resumo operacional. Status atual em `STATUS.md`.
 | C10c-1 | USB: controladora xHCI + enumeração; pendrive de teste no QEMU (`XHCI init`, `USB enum`) | ✅ |
 | C10c-2 | USB mass storage: bulk-only + SCSI (`READ(10)`), na camada de blocos (`USB storage`, `USB read`) | ✅ |
 | C11a | Boot em PC de verdade: sysimg no ramdisk, modo hardware sem gates, `/data` na memória, perfil `hw` no QEMU (`FS sysimg ramdisk`, `core/gates-hw.txt`) | implementada |
-| C11b | Teclado USB (HID boot protocol), repetição no `inputd`; tecla de verdade pelo monitor do QEMU (`USB keyboard`, `HW usb keyboard`) | implementada |
-| C11c | Hubs USB (teclados/pendrives atrás de hub) | — |
+| C11b | Teclado USB (HID boot protocol), repetição no `inputd`; tecla de verdade pelo monitor do QEMU (`USB keyboard`, `HW usb keyboard`) | ✅ |
+| C11c | Hubs USB 2/1.1 (teclados/pendrives atrás de hub); teclado do QEMU atrás de um `usb-hub` (`USB hub`) | implementada |
 
 Ordem sugerida: C2 → (A1 + L1) → C3 → C4 (prova da tese: mesmo `hello` no Core).

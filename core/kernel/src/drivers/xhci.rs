@@ -19,6 +19,12 @@
 //!   do teclado são separados dos outros mesmo no meio de uma leitura de disco
 //!   (`handle_async`), então nenhuma tecla se perde. O `inputd` busca os
 //!   relatórios com `poll_keyboard`.
+//! - Hubs (C11c): hubs USB 2/1.1 (descritor 0x29), em qualquer profundidade
+//!   (até 5): o slot vira "hub" (`Configure Endpoint`), as portas são ligadas,
+//!   resetadas e os dispositivos atrás delas endereçados com *route string*
+//!   (e TT do hub high-speed para dispositivos low/full-speed). Hubs USB 3
+//!   (SuperSpeed) ainda não — a metade USB 2 deles, que aparece numa porta USB 2,
+//!   funciona. Só no boot (sem hotplug).
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -217,11 +223,32 @@ impl Ring {
     }
 }
 
+/// Onde um dispositivo está: porta raiz, caminho pelos hubs e velocidade.
+#[derive(Debug, Clone, Copy, Default)]
+struct Target {
+    root_port: u8,
+    /// Route string: uma porta de hub por nibble (o primeiro hub no nibble 0).
+    route: u32,
+    /// Hubs no caminho.
+    depth: u8,
+    speed: u8,
+    /// Transaction translator (hub high-speed) para low/full-speed: slot e porta.
+    tt_slot: u8,
+    tt_port: u8,
+}
+
+/// Profundidade máxima de hubs (o route string tem 5 nibbles).
+const MAX_HUB_DEPTH: u8 = 5;
+
 /// Um dispositivo USB endereçado.
 #[derive(Debug, Clone)]
 pub struct UsbDevice {
     pub slot: u8,
     pub port: u8,
+    /// Route string (0 = ligado direto na porta raiz).
+    pub route: u32,
+    /// Portas, se for um hub configurado (0 = não é hub).
+    pub hub_ports: u8,
     /// 1 full, 2 low, 3 high, 4 super speed.
     pub speed: u8,
     pub vendor: u16,
@@ -504,7 +531,8 @@ impl Hc {
     }
 
     /// Enable Slot + Address Device para o dispositivo na porta raiz `port`.
-    fn address(&mut self, port: u8, speed: u8) -> Result<u8, &'static str> {
+    fn address(&mut self, t: &Target) -> Result<u8, &'static str> {
+        let (port, speed) = (t.root_port, t.speed);
         let e = self.command(Trb {
             control: TRB_ENABLE_SLOT << 10,
             ..Trb::default()
@@ -526,8 +554,9 @@ impl Hc {
         let put =
             |b: &mut [u8], off: usize, v: u32| b[off..off + 4].copy_from_slice(&v.to_le_bytes());
         put(ic, 4, 0b11); // add: slot (A0) + EP0 (A1)
-        put(ic, cs, (speed as u32) << 20 | 1 << 27); // slot: velocidade, 1 contexto
+        put(ic, cs, t.route & 0xF_FFFF | (speed as u32) << 20 | 1 << 27); // rota, velocidade, 1 contexto
         put(ic, cs + 4, (port as u32) << 16); // porta raiz
+        put(ic, cs + 8, t.tt_slot as u32 | (t.tt_port as u32) << 8); // TT (hub HS)
         let ep = 2 * cs;
         put(ic, ep + 4, 3 << 1 | 4 << 3 | mps << 16); // CErr 3, controle, MPS
         put(ic, ep + 8, ep0_ring as u32 | 1); // dequeue + DCS
@@ -548,10 +577,9 @@ impl Hc {
     }
 
     /// Enumera o dispositivo da porta: endereço, descritores, interface.
-    fn enumerate(&mut self, port: u8) -> Result<UsbDevice, &'static str> {
-        let sc = self.op.read(PORTSC + 0x10 * (port as usize - 1));
-        let speed = (sc >> 10 & 0xF) as u8;
-        let slot = self.address(port, speed)?;
+    fn enumerate(&mut self, t: &Target) -> Result<UsbDevice, &'static str> {
+        let (port, speed) = (t.root_port, t.speed);
+        let slot = self.address(t)?;
         let d = self.get_descriptor(slot, 1, 0, 18)?;
         if d.len() < 18 || d[1] != 1 {
             return Err("descritor de dispositivo inválido");
@@ -566,9 +594,13 @@ impl Hc {
         let cfg = self.get_descriptor(slot, 2, 0, total)?;
         let manufacturer = self.string(slot, i_man);
         let product_name = self.string(slot, i_prod);
+        // Hub: classe 9 no dispositivo ou numa interface.
+        let is_hub = class == 9 || has_interface_class(&cfg, 9);
         Ok(UsbDevice {
             slot,
             port,
+            route: t.route,
+            hub_ports: if is_hub { u8::MAX } else { 0 },
             speed,
             vendor,
             product,
@@ -886,6 +918,173 @@ impl Hc {
     }
 }
 
+/// Alguma interface da configuração tem esta classe?
+fn has_interface_class(cfg: &[u8], class: u8) -> bool {
+    let mut i = 0;
+    while i + 2 <= cfg.len() {
+        let len = cfg[i] as usize;
+        if len < 2 || i + len > cfg.len() {
+            break;
+        }
+        if cfg[i + 1] == 4 && len >= 9 && cfg[i + 5] == class {
+            return true;
+        }
+        i += len;
+    }
+    false
+}
+
+// Requisições de hub (USB 2.0, cap. 11).
+const HUB_PORT_POWER: u8 = 8;
+const HUB_PORT_RESET: u8 = 4;
+const HUB_C_PORT_CONNECTION: u8 = 16;
+const HUB_C_PORT_RESET: u8 = 20;
+
+impl Hc {
+    /// Requisição de classe sem dados para a porta `port` do hub.
+    fn hub_feature(
+        &mut self,
+        slot: u8,
+        set: bool,
+        feature: u8,
+        port: u8,
+    ) -> Result<(), &'static str> {
+        let req = if set { 3 } else { 1 }; // SET_FEATURE / CLEAR_FEATURE
+        self.control(slot, [0x23, req, feature, 0, port, 0, 0, 0], 0, false)
+            .map(|_| ())
+    }
+
+    /// `GET_STATUS` da porta: (wPortStatus, wPortChange).
+    fn hub_port_status(&mut self, slot: u8, port: u8) -> Result<(u16, u16), &'static str> {
+        self.buf.bytes()[..4].fill(0);
+        self.control(slot, [0xA3, 0, 0, 0, port, 0, 4, 0], 4, true)?;
+        let b = &self.buf.bytes()[..4];
+        Ok((
+            u16::from_le_bytes([b[0], b[1]]),
+            u16::from_le_bytes([b[2], b[3]]),
+        ))
+    }
+
+    /// Configura um hub USB 2/1.1 e devolve os dispositivos ligados nele
+    /// (já resetados, prontos para `enumerate`).
+    fn setup_hub(
+        &mut self,
+        dev: &UsbDevice,
+        at: &Target,
+    ) -> Result<(u8, Vec<Target>), &'static str> {
+        if at.speed == 4 {
+            return Err("hub USB 3 (SuperSpeed) ainda não suportado");
+        }
+        if at.depth >= MAX_HUB_DEPTH {
+            return Err("hubs demais em cascata");
+        }
+        self.control(
+            dev.slot,
+            [0x00, 9, dev.config_value, 0, 0, 0, 0, 0],
+            0,
+            false,
+        )?;
+        // Descritor do hub (classe, tipo 0x29).
+        self.buf.bytes()[..16].fill(0);
+        self.control(dev.slot, [0xA0, 6, 0, 0x29, 0, 0, 16, 0], 16, true)?;
+        let (ports, power_ms, ttt) = {
+            let d = &self.buf.bytes()[..16];
+            if d[1] != 0x29 || d[2] == 0 {
+                return Err("descritor de hub inválido");
+            }
+            let chars = u16::from_le_bytes([d[3], d[4]]);
+            (d[2].min(15), d[5] as u64 * 2, (chars >> 5 & 3) as u32)
+        };
+        // Avisa o xHCI que o slot é um hub (Hub, número de portas, TTT).
+        self.mark_hub(dev.slot, ports, ttt)?;
+        for p in 1..=ports {
+            self.hub_feature(dev.slot, true, HUB_PORT_POWER, p)?;
+        }
+        crate::sched::sleep_ticks((power_ms / 10).max(10));
+        let mut found = Vec::new();
+        for p in 1..=ports {
+            let (status, _) = self.hub_port_status(dev.slot, p)?;
+            if status & 1 == 0 {
+                continue;
+            }
+            self.hub_feature(dev.slot, true, HUB_PORT_RESET, p)?;
+            let mut done = false;
+            for _ in 0..50 {
+                crate::sched::sleep_ticks(1);
+                let (st, change) = self.hub_port_status(dev.slot, p)?;
+                if change & (1 << 4) != 0 && st & (1 << 4) == 0 {
+                    done = true;
+                    break;
+                }
+            }
+            let _ = self.hub_feature(dev.slot, false, HUB_C_PORT_RESET, p);
+            let _ = self.hub_feature(dev.slot, false, HUB_C_PORT_CONNECTION, p);
+            crate::sched::sleep_ticks(2); // recuperação do reset (10 ms)
+            let (st, _) = self.hub_port_status(dev.slot, p)?;
+            if !done || st & 0b11 != 0b11 {
+                kprintln!(
+                    "[xhci] hub slot {} porta {p}: reset falhou ({st:#x})",
+                    dev.slot
+                );
+                continue;
+            }
+            let speed = if st & (1 << 9) != 0 {
+                2 // low
+            } else if st & (1 << 10) != 0 {
+                3 // high
+            } else {
+                1 // full
+            };
+            // Low/full-speed atrás de um hub high-speed usam o TT dele.
+            let (tt_slot, tt_port) = if at.speed == 3 && speed != 3 {
+                (dev.slot, p)
+            } else {
+                (at.tt_slot, at.tt_port)
+            };
+            found.push(Target {
+                root_port: at.root_port,
+                route: at.route | (p as u32) << (4 * at.depth),
+                depth: at.depth + 1,
+                speed,
+                tt_slot,
+                tt_port,
+            });
+        }
+        Ok((ports, found))
+    }
+
+    /// `Configure Endpoint` só com o contexto de slot: Hub = 1, portas, TTT.
+    fn mark_hub(&mut self, slot_id: u8, ports: u8, ttt: u32) -> Result<(), &'static str> {
+        let cs = self.ctx_size;
+        let slot = self.slot_mut(slot_id).ok_or("slot inexistente")?;
+        let mut current = [0u8; 64];
+        current[..cs].copy_from_slice(&slot.dev_ctx.bytes()[..cs]);
+        let ic = slot.in_ctx.bytes();
+        ic.fill(0);
+        let get =
+            |b: &[u8], off: usize| u32::from_le_bytes(b[off..off + 4].try_into().unwrap_or([0; 4]));
+        let put =
+            |b: &mut [u8], off: usize, v: u32| b[off..off + 4].copy_from_slice(&v.to_le_bytes());
+        put(ic, 4, 1); // add: só o slot
+        ic[cs..2 * cs].copy_from_slice(&current[..cs]);
+        put(ic, cs, get(&current, 0) | 1 << 26); // Hub
+        put(
+            ic,
+            cs + 4,
+            (get(&current, 4) & 0x00FF_FFFF) | (ports as u32) << 24,
+        );
+        put(ic, cs + 8, (get(&current, 8) & !(3 << 16)) | ttt << 16);
+        let input = slot.in_ctx.phys;
+        fence(Ordering::SeqCst);
+        self.command(Trb {
+            param: input,
+            status: 0,
+            control: TRB_CONFIGURE_EP << 10 | (slot_id as u32) << 24,
+        })?;
+        Ok(())
+    }
+}
+
 /// Procura a interface de teclado HID com boot protocol (3/1/1) e o seu
 /// endpoint de interrupção IN.
 pub fn parse_keyboard(cfg: &[u8]) -> Option<KeyboardIf> {
@@ -1127,6 +1326,8 @@ pub struct Summary {
     pub disks: usize,
     /// Teclados USB prontos (no máximo 1).
     pub keyboards: usize,
+    /// Hubs configurados.
+    pub hubs: usize,
     /// O comando Noop voltou (anel de comandos e de eventos funcionando).
     pub noop: bool,
 }
@@ -1157,6 +1358,8 @@ pub fn probe(devices: &[Device]) -> Summary {
     wait_for(20, || {
         (1..=hc.ports).any(|p| op.read(port_reg(p)) & PORT_CCS != 0)
     });
+    // Portas raiz conectadas e resetadas; depois, o que estiver atrás de hubs.
+    let mut todo = alloc::collections::VecDeque::new();
     for port in 1..=hc.ports {
         let sc = op.read(port_reg(port));
         if sc & PORT_CCS == 0 {
@@ -1170,49 +1373,79 @@ pub fn probe(devices: &[Device]) -> Summary {
             kprintln!("[xhci] porta {port}: reset falhou");
             continue;
         }
-        match hc.enumerate(port) {
-            Ok(d) => {
-                kprintln!(
-                    "[xhci] porta {port} slot {}: {:04x}:{:04x} \"{}\" \"{}\", velocidade {}, mass storage {:?}",
-                    d.slot,
-                    d.vendor,
-                    d.product,
-                    d.manufacturer,
-                    d.product_name,
-                    d.speed,
-                    d.storage
-                );
-                if d.storage.is_some() {
-                    match hc.attach_storage(&d) {
-                        Ok(disk) => {
-                            kprintln!(
-                                "[xhci] slot {}: pendrive \"{}\" \"{}\", {} setores ({} MiB)",
-                                d.slot,
-                                disk.vendor,
-                                disk.product,
-                                disk.sectors,
-                                disk.sectors / 2048
-                            );
-                            hc.disks.push(disk);
-                            s.disks += 1;
-                        }
-                        Err(e) => kprintln!("[xhci] slot {}: mass storage: {e}", d.slot),
-                    }
-                }
-                if d.keyboard.is_some() && hc.kbd.is_none() {
-                    match hc.attach_keyboard(&d) {
-                        Ok(()) => {
-                            kprintln!("[xhci] slot {}: teclado USB pronto", d.slot);
-                            s.keyboards += 1;
-                        }
-                        Err(e) => kprintln!("[xhci] slot {}: teclado: {e}", d.slot),
-                    }
-                }
-                hc.devices.push(d);
-                s.devices += 1;
+        let speed = (op.read(port_reg(port)) >> 10 & 0xF) as u8;
+        todo.push_back(Target {
+            root_port: port,
+            speed,
+            ..Target::default()
+        });
+    }
+    while let Some(t) = todo.pop_front() {
+        let mut d = match hc.enumerate(&t) {
+            Ok(d) => d,
+            Err(e) => {
+                kprintln!("[xhci] porta {} rota {:#x}: {e}", t.root_port, t.route);
+                continue;
             }
-            Err(e) => kprintln!("[xhci] porta {port}: {e}"),
+        };
+        kprintln!(
+            "[xhci] porta {} rota {:#x} slot {}: {:04x}:{:04x} \"{}\" \"{}\", velocidade {}",
+            t.root_port,
+            t.route,
+            d.slot,
+            d.vendor,
+            d.product,
+            d.manufacturer,
+            d.product_name,
+            d.speed
+        );
+        if d.hub_ports != 0 {
+            match hc.setup_hub(&d, &t) {
+                Ok((ports, children)) => {
+                    kprintln!(
+                        "[xhci] slot {}: hub de {ports} portas, {} dispositivo(s)",
+                        d.slot,
+                        children.len()
+                    );
+                    d.hub_ports = ports;
+                    s.hubs += 1;
+                    s.connected += children.len();
+                    todo.extend(children);
+                }
+                Err(e) => {
+                    kprintln!("[xhci] slot {}: hub: {e}", d.slot);
+                    d.hub_ports = 0;
+                }
+            }
         }
+        if d.storage.is_some() {
+            match hc.attach_storage(&d) {
+                Ok(disk) => {
+                    kprintln!(
+                        "[xhci] slot {}: pendrive \"{}\" \"{}\", {} setores ({} MiB)",
+                        d.slot,
+                        disk.vendor,
+                        disk.product,
+                        disk.sectors,
+                        disk.sectors / 2048
+                    );
+                    hc.disks.push(disk);
+                    s.disks += 1;
+                }
+                Err(e) => kprintln!("[xhci] slot {}: mass storage: {e}", d.slot),
+            }
+        }
+        if d.keyboard.is_some() && hc.kbd.is_none() {
+            match hc.attach_keyboard(&d) {
+                Ok(()) => {
+                    kprintln!("[xhci] slot {}: teclado USB pronto", d.slot);
+                    s.keyboards += 1;
+                }
+                Err(e) => kprintln!("[xhci] slot {}: teclado: {e}", d.slot),
+            }
+        }
+        hc.devices.push(d);
+        s.devices += 1;
     }
     *lock() = Some(hc);
     s

@@ -18,11 +18,12 @@
 | AHCI/SATA (somente leitura, polling; `IDENTIFY` + `READ DMA EXT`) | `drivers/ahci.rs` | C10a | ✅ |
 | NVMe (somente leitura, polling; `Identify` + `Read`, 1 par de filas) | `drivers/nvme.rs` | C10b | ✅ |
 | xHCI (USB): controladora, anéis, enumeração das portas raiz | `drivers/xhci.rs` | C10c-1 | ✅ |
-| Teclado USB (HID boot protocol, endpoint de interrupção) | `drivers/xhci.rs`, `input.rs` | C11b | implementada |
+| Teclado USB (HID boot protocol, endpoint de interrupção) | `drivers/xhci.rs`, `input.rs` | C11b | ✅ |
+| Hubs USB 2/1.1 (route string, TT) | `drivers/xhci.rs` | C11c | implementada |
 | Memória de DMA sem bounce + espera com prazo | `drivers/dma.rs` | C10b | ✅ |
 | Camada de blocos (virtio + SATA + NVMe numa numeração só) | `drivers/block.rs` | C10a/b | ✅ |
 | USB mass storage (bulk-only + SCSI, somente leitura) | `drivers/xhci.rs` | C10c-2 | ✅ |
-| Hubs USB, UAS, xHCI com interrupções | — | depois | planejado (essencial p/ resgate em hardware real) |
+| Hubs USB 3 (SuperSpeed), UAS, hotplug, xHCI com interrupções, EHCI/UHCI | — | depois | planejado (essencial p/ resgate em hardware real) |
 | virtio-gpu 3D (Venus) | — | C8 | spike |
 
 ### Detalhes
@@ -93,6 +94,14 @@
   comando ou leitura de disco são separados em `handle_async` (nunca
   descartados). O `inputd` chama `poll_keyboard` (que não espera o lock) a cada
   tique, compara relatórios (`keys::hid_boot_diff`) e repete a tecla segurada.
+- **Hubs (C11c):** dispositivo (ou interface) de classe 9 → `SET_CONFIGURATION`,
+  descritor de hub (0x29), `Configure Endpoint` só com o contexto de slot
+  (Hub = 1, número de portas, TTT), `SET_FEATURE(PORT_POWER)` em todas as
+  portas, espera `bPwrOn2PwrGood`, e para cada porta conectada
+  `SET_FEATURE(PORT_RESET)` até `C_PORT_RESET`, limpa as mudanças e lê a
+  velocidade. Os dispositivos atrás entram na mesma fila da enumeração com
+  route string (um nibble por hub, até 5) e, se low/full-speed atrás de um hub
+  high-speed, o TT (slot e porta do hub). Hub SuperSpeed: recusado com aviso.
 
 ### Regras para drivers do Core
 - Nada de espera infinita em hardware.

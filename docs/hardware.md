@@ -1,6 +1,6 @@
 # SORAOS num PC de verdade (C11a)
 
-Estado: **C11b** — boot a partir de um pendrive, `/sys` no ramdisk, `/data` na
+Estado: **C11c** — boot a partir de um pendrive, `/sys` no ramdisk, `/data` na
 memória, discos SATA/NVMe/USB somente leitura, shell no teclado USB ou PS/2.
 
 ## Como funciona
@@ -37,15 +37,17 @@ memória, discos SATA/NVMe/USB somente leitura, shell no teclado USB ou PS/2.
   `core/gates-hw.txt` (`HW boot`, `HW sysimg`, `HW data`, `HW disks`,
   `HW usb keyboard` — o xtask aperta uma tecla pelo monitor do QEMU —, `HW
   shell`). Faz parte do `cargo xtask test`.
-- Nos dois perfis há um teclado USB (`usb-kbd`); no `hw` é ele que recebe o
-  que você digita na janela.
+- Nos dois perfis há um teclado USB (`usb-kbd`) atrás de um hub (`usb-hub`);
+  no `hw` é ele que recebe o que você digita na janela.
 
 ## Limitações conhecidas
-- **Teclado USB (C11b):** funciona ligado direto numa porta USB 3 (xHCI), no
-  *boot protocol* (layout US; repetição feita pelo kernel). Ainda não: teclado
-  atrás de um **hub** USB (inclusive hubs internos de alguns notebooks e
-  receptores de teclado+mouse que se apresentam como hub), controladoras USB
-  antigas (EHCI/UHCI, PCs de antes de ~2012), LEDs de Caps/Num Lock.
+- **Teclado USB (C11b/C11c):** funciona numa porta da controladora xHCI,
+  direto ou atrás de hubs USB 2/1.1 (inclusive os hubs internos de notebooks e
+  a metade USB 2 de hubs USB 3), no *boot protocol* (layout US; repetição feita
+  pelo kernel). Ainda não: hubs USB 3 na parte SuperSpeed (um pendrive USB 3
+  atrás de um hub USB 3 cai para USB 2 e funciona), controladoras USB antigas
+  (EHCI/UHCI, PCs de antes de ~2012), LEDs de Caps/Num Lock, ligar algo depois
+  do boot (sem hotplug).
 - Mouse: só `virtio-tablet` (QEMU); sem mouse PS/2/USB ainda.
 - Sem rede em hardware real (só virtio-net).
 - Uma CPU só; sem ACPI de desligamento (desligue pelo botão).

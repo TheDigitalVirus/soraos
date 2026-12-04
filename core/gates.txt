@@ -134,3 +134,5 @@ USB read
 FS sysimg ramdisk
 # C11b — teclado USB (a tecla de verdade: HW usb keyboard, em core/gates-hw.txt)
 USB keyboard
+# C11c — hub USB (o teclado do QEMU fica atrás dele)
+USB hub

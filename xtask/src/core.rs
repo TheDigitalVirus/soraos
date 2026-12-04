@@ -315,9 +315,11 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool, profile: Profile) -> R
     ));
     cmd.args(["-device", "qemu-xhci,id=xhci"]);
     cmd.args(["-device", "usb-storage,bus=xhci.0,drive=usbstick"]);
-    // Teclado USB (C11b). No perfil hardware é o teclado "do PC" (o QEMU manda
-    // as teclas para o último teclado criado: este, e não o PS/2).
-    cmd.args(["-device", "usb-kbd,bus=xhci.0"]);
+    // Teclado USB (C11b) atrás de um hub (C11c), na porta 1 dele. No perfil
+    // hardware é o teclado "do PC" (o QEMU manda as teclas para o último
+    // teclado criado: este, e não o PS/2).
+    cmd.args(["-device", "usb-hub,bus=xhci.0,port=3"]);
+    cmd.args(["-device", "usb-kbd,bus=xhci.0,port=3.1"]);
     if full {
         cmd.args([
             "-netdev",

@@ -2284,6 +2284,24 @@ fn usb(devices: &[crate::drivers::pci::Device]) {
     } else {
         gate::fail("USB keyboard", "o teclado USB não foi configurado");
     }
+
+    // Hub (C11c): o teclado do QEMU fica atrás de um `usb-hub` (porta 1 dele).
+    let devs = xhci::devices();
+    let hub = devs.iter().find(|d| d.hub_ports > 0);
+    let kbd = devs.iter().find(|d| d.keyboard.is_some());
+    kprintln!(
+        "usb hub: {:?} portas, teclado na rota {:?}",
+        hub.map(|h| h.hub_ports),
+        kbd.map(|k| k.route)
+    );
+    if s.hubs == 1 && hub.is_some() && kbd.is_some_and(|k| k.route == 1) {
+        gate::pass("USB hub");
+    } else {
+        gate::fail(
+            "USB hub",
+            "o hub USB não foi configurado (ou o teclado atrás dele não apareceu)",
+        );
+    }
 }
 
 // --- C10c-2 -------------------------------------------------------------------

@@ -28,6 +28,7 @@ que **toda edição** precisa executar igual.
 | A1 | draw (pixels exatos), draw sem `gfx` (trap), badpresent (`err`), input com evento, input sem evento | ✅ | ✅ headless (`core/appvm/tests`) + ring 3 (`CONF a1`) |
 | A1c | wasi (args/env/relógios/aleatório), exit(ok), exit-with-code(3), pollable (trap), args extras | ✅ | headless (`core/appvm/tests`) + ring 3 (`CONF a1c`, 4 casos) |
 | A2a | term com/sem entrada, fs (operações + 3 mensagens de erro), fs sem capability | ✅ | headless + ring 3 (`CONF a2a`, `/data/home` real) |
+| C11c | (sem ABI nova) | `usb-hub` com o teclado na porta 1: hub configurado e teclado com route string 1 (`USB hub`); `USB keyboard` e `HW usb keyboard` passam a atravessar o hub | gates |
 | C11b | (sem ABI nova) | `keys::hid_boot_diff` (teste do host); `usb-kbd` configurado (`USB keyboard`); no perfil hw o xtask manda `sendkey s` pelo monitor do QEMU ao ver `KEYWAIT usb` e o relatório tem de chegar (`HW usb keyboard`) | gates + host |
 | C11a | (sem ABI nova) | ramdisk idêntico à sysimg do disco (`FS sysimg ramdisk`); boot no perfil hardware (`cargo xtask gates hw`): `HW boot`, `HW sysimg` (do ramdisk), `HW data` (na memória), `HW disks` (SATA+NVMe+USB), `HW shell` (sessão roteirizada) | gates (+ `gates-hw.txt`) |
 | C10c-2 | (sem ABI nova) | pendrive: `INQUIRY` "QEMU" + 16 MiB (`USB storage`); padrão por setor em leitura longa, iguais setor a setor, último setor, fora recusado, `usb` no `storage` (`USB read`) | gates |
