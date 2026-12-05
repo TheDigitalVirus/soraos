@@ -38,13 +38,21 @@ impl Dma {
 }
 
 /// Espera `cond` por até `ticks` tiques (cedendo a CPU).
+///
+/// Dentro de uma syscall as interrupções estão desligadas e, se nenhuma outra
+/// tarefa estiver pronta, os tiques não andam: por isso também há um limite
+/// de voltas (~ 100 mil por tique), para um dispositivo que não responde virar
+/// erro em vez de travar o kernel.
 pub fn wait_for(ticks: u64, mut cond: impl FnMut() -> bool) -> bool {
     let deadline = apic::ticks() + ticks;
+    let max_spins = ticks.max(1).saturating_mul(100_000);
+    let mut spins = 0u64;
     loop {
         if cond() {
             return true;
         }
-        if apic::ticks() >= deadline {
+        spins += 1;
+        if apic::ticks() >= deadline || spins >= max_spins {
             return false;
         }
         sched::yield_now();

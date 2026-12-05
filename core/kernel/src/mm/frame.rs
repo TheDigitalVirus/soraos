@@ -4,8 +4,8 @@
 //! bitmap mora na primeira região utilizável grande o bastante e é acessado
 //! pelo mapeamento de memória física. Inspirado no alocador do MOROS.
 
+use crate::sync::IrqMutex;
 use bootloader_api::info::{MemoryRegionKind, MemoryRegions};
-use spin::Mutex;
 use x86_64::structures::paging::{FrameAllocator, FrameDeallocator, PhysFrame, Size4KiB};
 use x86_64::{PhysAddr, VirtAddr};
 
@@ -106,7 +106,8 @@ impl BitmapFrameAllocator {
     }
 }
 
-pub static FRAMES: Mutex<Option<BitmapFrameAllocator>> = Mutex::new(None);
+/// Usado por tarefas e por syscalls: lock que desliga as interrupções.
+pub static FRAMES: IrqMutex<Option<BitmapFrameAllocator>> = IrqMutex::new(None);
 
 pub fn init(phys_offset: VirtAddr, regions: &'static MemoryRegions) -> Stats {
     let usable = || {

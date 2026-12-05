@@ -7,6 +7,7 @@
 //!
 //! Fluxo: [`load`] (manifesto + `.wasm` do VFS) → [`spawn`] → [`wait`].
 
+use crate::sync::IrqMutex;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -15,7 +16,7 @@ use sora_appvm::wire;
 use sora_appvm::{LoadError, Report};
 use sora_host_common::Manifest;
 use sora_host_common::gfx::{Frame, InputEvent};
-use spin::{Mutex, Once};
+use spin::Once;
 
 use crate::fs::vfs;
 use crate::kprintln;
@@ -66,7 +67,9 @@ pub struct Opts {
     pub depth: usize,
 }
 
-static JOBS: Mutex<Vec<Option<Job>>> = Mutex::new(Vec::new());
+/// Usado por tarefas e por syscalls (`proc.spawn`): lock que desliga as
+/// interrupções.
+static JOBS: IrqMutex<Vec<Option<Job>>> = IrqMutex::new(Vec::new());
 
 /// Tarefa (processo) de um app em execução.
 pub fn task_of(job: JobId) -> Option<TaskId> {

@@ -14,6 +14,13 @@ Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
   fim do processo. SDK: `proc::spawn`/`wait` e o módulo `ipc`.
 - Conformance `a4a` (pai ↔ app `pong`) nas duas edições e gate `CONF a4a`
   (95 no total). C11c verificada.
+- **Correção de travamento (boot BIOS, aleatório):** o heap, `FRAMES`,
+  `MAPPER`, `MMIO`, `PROCS`, `JOBS`, `RNG`, `SYSIMG` e `RAMDISK` usavam
+  spinlocks comuns, travados tanto por tarefas (interrupções ligadas) quanto
+  por syscalls (desligadas): uma tarefa preemptada segurando o lock deixava a
+  syscall girando para sempre. Agora são `sync::IrqMutex` (desliga as
+  interrupções enquanto preso). `dma::wait_for` ganhou limite de voltas.
+  Ficou muito mais provável desde a C11b (o `inputd` aloca a cada tique).
 
 ## 2026-12-04 — C11c (hubs USB)
 - `xhci.rs`: hubs USB 2/1.1 em cascata (até 5): slot marcado como hub, portas

@@ -1,8 +1,8 @@
 //! Tabelas de página (via `OffsetPageTable`) e mapeamento de MMIO.
 
+use crate::sync::IrqMutex;
 use alloc::vec::Vec;
 
-use spin::Mutex;
 use x86_64::registers::control::Cr3;
 use x86_64::structures::paging::mapper::MapToError;
 use x86_64::structures::paging::{
@@ -15,7 +15,7 @@ use super::frame::GlobalFrames;
 
 pub const MMIO_START: u64 = 0x0000_5555_0000_0000;
 
-static MAPPER: Mutex<Option<OffsetPageTable<'static>>> = Mutex::new(None);
+static MAPPER: IrqMutex<Option<OffsetPageTable<'static>>> = IrqMutex::new(None);
 
 struct MmioRange {
     phys: u64,
@@ -29,7 +29,7 @@ struct MmioState {
     ranges: Vec<MmioRange>,
 }
 
-static MMIO: Mutex<MmioState> = Mutex::new(MmioState {
+static MMIO: IrqMutex<MmioState> = IrqMutex::new(MmioState {
     next: MMIO_START,
     ranges: Vec::new(),
 });

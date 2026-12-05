@@ -9,12 +9,12 @@
 //! **Regra de locks:** quem segura `MAPPER` ou `FRAMES` não pode alocar no
 //! heap (o crescimento precisa desses locks). Ver `docs/kernel.md`.
 
+use crate::sync::IrqMutex;
 use core::alloc::{GlobalAlloc, Layout};
 use core::ptr::{NonNull, null_mut};
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use linked_list_allocator::Heap;
-use spin::Mutex;
 use x86_64::VirtAddr;
 use x86_64::structures::paging::PageTableFlags;
 use x86_64::structures::paging::Size4KiB;
@@ -25,10 +25,12 @@ pub const HEAP_INITIAL: u64 = 16 * 1024 * 1024;
 pub const HEAP_MAX: u64 = 1024 * 1024 * 1024;
 const GROW_MIN: u64 = 4 * 1024 * 1024;
 
-struct GrowingHeap(Mutex<Heap>);
+/// Lock que desliga as interrupções: alocar acontece em tarefas (interrupções
+/// ligadas) e em syscalls (desligadas) — ver `crate::sync`.
+struct GrowingHeap(IrqMutex<Heap>);
 
 #[global_allocator]
-static ALLOCATOR: GrowingHeap = GrowingHeap(Mutex::new(Heap::empty()));
+static ALLOCATOR: GrowingHeap = GrowingHeap(IrqMutex::new(Heap::empty()));
 
 /// Bytes mapeados para o heap (inicial + crescimentos).
 static MAPPED: AtomicU64 = AtomicU64::new(0);

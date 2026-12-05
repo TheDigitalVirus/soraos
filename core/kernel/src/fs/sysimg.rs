@@ -20,12 +20,12 @@
 //! bootloader carrega junto com o kernel (a mesma imagem, dentro do pendrive
 //! de boot — é assim que o `/sys` existe num PC de verdade).
 
+use crate::sync::IrqMutex;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use sha2::{Digest, Sha256};
-use spin::Mutex;
 
 use crate::drivers::virtio::{self, SECTOR};
 
@@ -55,7 +55,7 @@ struct Mounted {
     entries: Vec<Entry>,
 }
 
-static RAMDISK: Mutex<Option<&'static [u8]>> = Mutex::new(None);
+static RAMDISK: IrqMutex<Option<&'static [u8]>> = IrqMutex::new(None);
 
 /// Registra o ramdisk do bootloader (endereço virtual já mapeado).
 ///
@@ -76,7 +76,7 @@ pub fn ramdisk() -> Option<&'static [u8]> {
     *RAMDISK.lock()
 }
 
-static SYSIMG: Mutex<Option<Mounted>> = Mutex::new(None);
+static SYSIMG: IrqMutex<Option<Mounted>> = IrqMutex::new(None);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {

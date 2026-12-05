@@ -60,7 +60,7 @@
 | Kernel C11c (hubs USB): clippy | nuvem | ✅ |
 | `cargo xtask test` — C11c (94 gates + 10 no perfil hw) | máquina do usuário | ✅ |
 | Conformance A4a: `sorad` (2) + `appvm` headless (2); `host_common::ipc` (3); host 107; clippy de tudo | nuvem | ✅ |
-| `cargo xtask test` — A4a (95 gates + 10 no perfil hw) | máquina do usuário | ⏳ pendente |
+| `cargo xtask test` — A4a (95 gates + 10 no perfil hw) | máquina do usuário | UEFI ✅; BIOS travou no `RESCUE ext4` → corrigido (locks com interrupções desligadas, ver `kernel.md`); ⏳ de novo |
 | Boot num PC de verdade pelo pendrive (`soraos-uefi.img`) | máquina do usuário | ⏳ quando quiser (ver `docs/hardware.md`) |
 
 ## Gates do Core (`core/gates.txt`)

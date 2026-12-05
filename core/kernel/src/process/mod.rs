@@ -21,6 +21,7 @@ pub mod elf;
 pub mod programs;
 pub mod syscall;
 
+use crate::sync::IrqMutex;
 use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -168,7 +169,9 @@ pub struct Finished {
     pub term_output: String,
 }
 
-static PROCS: Mutex<Vec<Option<Proc>>> = Mutex::new(Vec::new());
+/// Usado por tarefas (apps, compositor) e por syscalls: lock que desliga as
+/// interrupções.
+static PROCS: IrqMutex<Vec<Option<Proc>>> = IrqMutex::new(Vec::new());
 
 /// Canais entre apps (`sora:app/ipc`, A4a). Regras em `host_common::ipc`;
 /// o processo é identificado pelo `TaskId`. Nunca travado junto com `PROCS`.

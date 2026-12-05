@@ -6,10 +6,10 @@
 //! descobrir a chave atual não reconstrói saídas antigas). Sem `RDRAND`, a
 //! semente vem só de TSC/RTC — fraca; o gate mostra a fonte.
 
+use crate::sync::IrqMutex;
 use core::arch::x86_64::__cpuid;
 
 use sha2::{Digest, Sha256};
-use spin::Mutex;
 use x86_64::instructions::interrupts::without_interrupts;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,7 +24,7 @@ struct Rng {
     counter: u64,
 }
 
-static RNG: Mutex<Option<Rng>> = Mutex::new(None);
+static RNG: IrqMutex<Option<Rng>> = IrqMutex::new(None);
 
 fn has_rdrand() -> bool {
     #[allow(unused_unsafe)]

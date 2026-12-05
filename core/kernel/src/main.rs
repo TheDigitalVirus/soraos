@@ -26,6 +26,7 @@ mod sched;
 mod selftest;
 mod serial;
 mod storage;
+mod sync;
 mod time;
 
 use bootloader_api::config::{BootloaderConfig, Mapping};

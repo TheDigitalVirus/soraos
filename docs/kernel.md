@@ -193,6 +193,15 @@ interrompida pode estar com o lock do heap/`MAPPER`/`FRAMES`).
 
 ## Próximas fases
 - **C6 ✅:** syscalls 9–13 (gráficos, entrada, `last_error`), compositor `gui.rs`, `input.rs` + tarefa `inputd`. Detalhes em `gui.md`.
+- **Locks (correção na A4a):** todo lock usado por tarefas do kernel
+  (interrupções ligadas) **e** por syscalls (desligadas) é um `sync::IrqMutex`,
+  que desliga as interrupções enquanto está preso: heap, `FRAMES`, `MAPPER`,
+  `MMIO`, `PROCS`, `JOBS`, `RNG`, `SYSIMG`, `RAMDISK`. Com um spinlock comum,
+  uma tarefa interrompida segurando o lock nunca mais roda enquanto a syscall
+  gira esperando — o kernel trava em silêncio (foi o que travava o boot BIOS
+  em pontos aleatórios). Locks segurados durante uma espera (disco, USB,
+  `/data`) usam `try_lock` + `sched::yield_now`. O `dma::wait_for` tem também
+  um limite de voltas, porque dentro de uma syscall os tiques podem não andar.
 - **A4a (implementada):** hub de canais no kernel (`process::IPC`, regras de `host_common::ipc`), syscalls 28–34 (`proc_spawn`, `proc_wait`, `ipc_*`); as pontas de um processo fecham em `set_exit`.
 - **C11c ✅:** hubs USB 2/1.1 no `xhci.rs`.
 - **C11b ✅:** teclado USB (`xhci.rs` + `inputd`). Detalhes em `drivers.md` e `hardware.md`.
