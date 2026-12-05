@@ -2,6 +2,23 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-04 — C10e-1 (SMP: acordar as CPUs)
+- `smp.rs`: trampolim de modo real (16 → 32 → 64 bits) numa página abaixo de
+  1 MiB, mapeada em identidade só durante o boot das APs; INIT + 2 SIPI por
+  AP da MADT. Cada AP: GDT/TSS própria (`gdt::init_ap`), IDT, SMEP/SMAP,
+  LAPIC (`apic::init_ap`), e fica parada. IPIs pelo ICR (`apic::send_init`,
+  `send_sipi`); `paging::map_identity`. A página baixa do trampolim é separada
+  na inicialização do alocador de frames (`frame::take_low_frame`): o alocador
+  entrega os endereços mais baixos primeiro, e no UEFI nada abaixo de 1 MiB
+  sobrava quando o SMP rodava. Cada AP marca a etapa em que está (diagnóstico).
+  O trampolim usa uma pilha dentro da própria página (depois do SIPI, SS:SP é
+  0:0 e os `push` corrompiam a memória física 0xFFFC; em 32 bits, com a
+  paginação já ligada, gravavam em 0xFFFFFFFC e davam triple fault), empilha o
+  salto para 64 bits antes de ligar a paginação e marca a etapa 3 pelo
+  mapeamento da memória física (a identidade da página é só leitura).
+  Verificada no UEFI: 100/100, `3 AP(s) no ar, APIC ids [0, 1, 2, 3]`.
+- QEMU com `-smp 4`. Gate `SMP boot` (100 no total). C10d verificada (99/99).
+
 ## 2026-12-04 — C10d (W^X)
 - `mm/wx.rs`: `EFER.NXE` + `CR0.WP` no início do `mm::init`; depois do heap,
   NX em toda folha gravável das tabelas do bootloader; auditoria das tabelas.

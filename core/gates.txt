@@ -145,3 +145,5 @@ DESKTOP app
 # C10d — W^X (nenhuma página gravável e executável)
 MM wx
 USER wx
+# C10e-1 — SMP: acordar as outras CPUs
+SMP boot

@@ -253,6 +253,8 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool, profile: Profile) -> R
     start_echo_server();
     let mut cmd = Command::new("qemu-system-x86_64");
     cmd.args(["-m", "512M", "-serial", "stdio", "-no-reboot"]);
+    // SMP (C10e): 4 CPUs; o kernel acorda as outras três (gate `SMP boot`).
+    cmd.args(["-smp", "4"]);
     // SMEP/SMAP para o gate `CPU smep smap` (o modelo padrão qemu64 não tem);
     // RDRAND para semear o gerador aleatório do kernel (`rng.rs`).
     cmd.args(["-cpu", "qemu64,+smep,+smap,+rdrand"]);

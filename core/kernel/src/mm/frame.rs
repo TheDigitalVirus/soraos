@@ -106,6 +106,18 @@ impl BitmapFrameAllocator {
     }
 }
 
+/// Página abaixo de 1 MiB separada no boot para o trampolim das APs (0 = não
+/// havia nenhuma livre).
+static LOW_FRAME: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// Entrega (uma vez) a página baixa separada no boot.
+pub fn take_low_frame() -> Option<PhysFrame> {
+    match LOW_FRAME.swap(0, core::sync::atomic::Ordering::SeqCst) {
+        0 => None,
+        a => Some(PhysFrame::containing_address(PhysAddr::new(a))),
+    }
+}
+
 /// Usado por tarefas e por syscalls: lock que desliga as interrupções.
 pub static FRAMES: IrqMutex<Option<BitmapFrameAllocator>> = IrqMutex::new(None);
 
@@ -152,6 +164,16 @@ pub fn init(phys_offset: VirtAddr, regions: &'static MemoryRegions) -> Stats {
     fa.set_used(0);
     for i in (home / FRAME)..(home + bytes).div_ceil(FRAME) {
         fa.set_used(i as usize);
+    }
+    // Uma página abaixo de 1 MiB guardada para o trampolim das CPUs de
+    // aplicação (C10e): o alocador entrega os endereços mais baixos primeiro,
+    // então depois do boot não sobraria nenhuma. A mais alta livre.
+    if let Some(i) = (1..(0x10_0000 / FRAME) as usize)
+        .rev()
+        .find(|&i| i < fa.frames && !fa.is_used(i))
+    {
+        fa.set_used(i);
+        LOW_FRAME.store(i as u64 * FRAME, core::sync::atomic::Ordering::SeqCst);
     }
 
     let stats = Stats {

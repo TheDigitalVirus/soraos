@@ -67,6 +67,34 @@ pub fn map_new(
     Ok(())
 }
 
+/// Mapeia `page` → `frame` (ex.: o trampolim das APs em identidade, C10e).
+/// O frame continua de quem chamou.
+pub fn map_identity(
+    page: Page<Size4KiB>,
+    frame: PhysFrame<Size4KiB>,
+    flags: PageTableFlags,
+) -> Result<(), MapToError<Size4KiB>> {
+    let mut guard = MAPPER.lock();
+    let mapper = guard.as_mut().expect("paginação não inicializada");
+    // SAFETY: página da metade baixa fora das regiões do kernel e dos
+    // processos; o frame é de quem chamou e continua alocado.
+    unsafe {
+        mapper
+            .map_to(page, frame, flags, &mut GlobalFrames)?
+            .flush()
+    };
+    Ok(())
+}
+
+/// Desfaz `map_identity` (o frame não é liberado).
+pub fn unmap_identity(page: Page<Size4KiB>) {
+    let mut guard = MAPPER.lock();
+    let mapper = guard.as_mut().expect("paginação não inicializada");
+    if let Ok((_, flush)) = mapper.unmap(page) {
+        flush.flush();
+    }
+}
+
 /// Desmapeia `pages` páginas a partir de `start` e devolve os frames ao
 /// alocador. Páginas já desmapeadas são ignoradas.
 pub fn unmap_and_free(start: VirtAddr, pages: u64) {

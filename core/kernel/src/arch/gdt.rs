@@ -77,6 +77,36 @@ pub fn init() {
     }
 }
 
+/// GDT e TSS próprias de uma CPU de aplicação (C10e): mesmo leiaute de
+/// seletores da GDT do BSP (então `selectors()` vale em todas), com uma pilha
+/// de double fault só dela. Vazam de propósito: vivem enquanto a CPU existir.
+pub fn init_ap() {
+    let ist: &'static mut [u8] = alloc::vec![0u8; IST_STACK_SIZE].leak();
+    let ist_top = VirtAddr::from_ptr(ist.as_ptr()) + IST_STACK_SIZE as u64;
+    let tss: &'static mut TaskStateSegment =
+        alloc::boxed::Box::leak(alloc::boxed::Box::new(TaskStateSegment::new()));
+    tss.interrupt_stack_table[DOUBLE_FAULT_IST_INDEX as usize] = ist_top;
+    let tss: &'static TaskStateSegment = tss;
+    let gdt: &'static mut GlobalDescriptorTable =
+        alloc::boxed::Box::leak(alloc::boxed::Box::new(GlobalDescriptorTable::new()));
+    let kernel_code = gdt.append(Descriptor::kernel_code_segment());
+    let kernel_data = gdt.append(Descriptor::kernel_data_segment());
+    gdt.append(Descriptor::user_data_segment());
+    gdt.append(Descriptor::user_code_segment());
+    let tss_sel = gdt.append(Descriptor::tss_segment(tss));
+    let gdt: &'static GlobalDescriptorTable = gdt;
+    gdt.load();
+    // SAFETY: seletores de descritores válidos da GDT recém-carregada (mesmos
+    // índices da GDT do BSP).
+    unsafe {
+        CS::set_reg(kernel_code);
+        SS::set_reg(kernel_data);
+        DS::set_reg(kernel_data);
+        ES::set_reg(kernel_data);
+        load_tss(tss_sel);
+    }
+}
+
 pub fn selectors() -> &'static Selectors {
     &GDT.1
 }

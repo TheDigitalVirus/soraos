@@ -2595,3 +2595,34 @@ pub fn wx() {
         );
     }
 }
+
+// --- C10e-1 -------------------------------------------------------------------
+
+/// Acorda as CPUs de aplicação: todas as da MADT têm de subir, com APIC ids
+/// distintos. (O xtask roda o QEMU com 4 CPUs.)
+pub fn smp() {
+    let r = crate::smp::start_aps();
+    kprintln!(
+        "smp: {} CPU(s) na MADT, {} AP(s) no ar, APIC ids {:?}{}",
+        r.cpus,
+        r.online,
+        r.apic_ids,
+        r.error
+            .map(|e| alloc::format!(" — {e}"))
+            .unwrap_or_default()
+    );
+    let mut ids = r.apic_ids.clone();
+    ids.sort_unstable();
+    ids.dedup();
+    let distinct = ids.len() == r.apic_ids.len();
+    if r.error.is_none()
+        && r.cpus >= 2
+        && r.online + 1 == r.cpus
+        && r.apic_ids.len() == r.cpus
+        && distinct
+    {
+        gate::pass("SMP boot");
+    } else {
+        gate::fail("SMP boot", "nem todas as CPUs da MADT subiram");
+    }
+}

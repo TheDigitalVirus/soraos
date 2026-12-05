@@ -25,6 +25,7 @@ mod rng;
 mod sched;
 mod selftest;
 mod serial;
+mod smp;
 mod storage;
 mod sync;
 mod time;
@@ -174,6 +175,9 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     x86_64::instructions::interrupts::enable();
     selftest::c2();
 
+    // --- Outras CPUs (C10e-1) -----------------------------------------------------
+    selftest::smp();
+
     // --- Tempo e aleatório (fonte de wasi:clocks e wasi:random) ---------------
     let (tsc_hz, rtc) = time::init();
     let rng_source = rng::init(rtc.unwrap_or(0));
@@ -242,7 +246,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     selftest::a4b();
     selftest::desktop();
 
-    kprintln!("SORAOS Core pronto (fase A4b-2).");
+    kprintln!("SORAOS Core pronto (fase C10e-1).");
     if qemu::interactive() {
         shell_session();
     }

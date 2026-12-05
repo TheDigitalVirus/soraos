@@ -140,6 +140,42 @@ fn calibrate_with_pit() -> Result<u32, &'static str> {
     }
 }
 
+const LAPIC_TPR: usize = 0x80;
+const LAPIC_ICR_LOW: usize = 0x300;
+const LAPIC_ICR_HIGH: usize = 0x310;
+const ICR_PENDING: u32 = 1 << 12;
+
+/// Liga o LAPIC de uma CPU de aplicação (C10e): vetor espúrio, prioridade 0,
+/// timer mascarado (ainda não há escalonador nas APs).
+pub fn init_ap() {
+    lapic_write(LAPIC_TPR, 0);
+    lapic_write(LAPIC_SVR, 0x100 | SPURIOUS_VECTOR as u32);
+    lapic_write(LAPIC_LVT_TIMER, LVT_MASKED | TIMER_VECTOR as u32);
+}
+
+/// Envia um IPI pelo ICR e espera a entrega. `false` se não saiu a tempo.
+fn send_ipi(apic_id: u8, low: u32) -> bool {
+    lapic_write(LAPIC_ICR_HIGH, (apic_id as u32) << 24);
+    lapic_write(LAPIC_ICR_LOW, low);
+    for _ in 0..1_000_000 {
+        if lapic_read(LAPIC_ICR_LOW) & ICR_PENDING == 0 {
+            return true;
+        }
+        core::hint::spin_loop();
+    }
+    false
+}
+
+/// INIT (nível assert) para a CPU `apic_id`.
+pub fn send_init(apic_id: u8) -> bool {
+    send_ipi(apic_id, 0x0000_4500)
+}
+
+/// STARTUP: a CPU começa em modo real em `vector * 4096`.
+pub fn send_sipi(apic_id: u8, vector: u8) -> bool {
+    send_ipi(apic_id, 0x0000_4600 | vector as u32)
+}
+
 pub fn local_apic_id() -> u8 {
     (lapic_read(LAPIC_ID) >> 24) as u8
 }

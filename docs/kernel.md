@@ -193,7 +193,15 @@ interrompida pode estar com o lock do heap/`MAPPER`/`FRAMES`).
 
 ## Próximas fases
 - **C6 ✅:** syscalls 9–13 (gráficos, entrada, `last_error`), compositor `gui.rs`, `input.rs` + tarefa `inputd`. Detalhes em `gui.md`.
-- **C10d — W^X (implementada):** `mm/wx.rs` liga `EFER.NXE` e `CR0.WP`
+- **C10e-1 — SMP, acordar as CPUs (implementada):** `smp.rs`. O BSP pega um
+  frame abaixo de 1 MiB, copia o trampolim (`global_asm`, AT&T: modo real →
+  GDT temporária → modo protegido → PAE + CR3 do kernel + EFER.LME/NXE + PG/WP
+  → 64 bits → pilha própria → `ap_entry`), mapeia a página em identidade
+  (somente leitura, executável) e manda INIT + 2 SIPI para cada AP da MADT, uma
+  de cada vez. A AP carrega GDT/TSS próprias (`gdt::init_ap`, mesmos
+  seletores), a IDT do kernel, SMEP/SMAP e o LAPIC (timer mascarado), se
+  anuncia e fica em `cli; hlt`. Gate `SMP boot` (QEMU com `-smp 4`).
+- **C10d — W^X ✅:** `mm/wx.rs` liga `EFER.NXE` e `CR0.WP`
   antes de qualquer mapeamento e, depois do heap, percorre as tabelas do
   bootloader marcando NX em toda folha gravável (o bootloader já mapeia o
   código do kernel sem escrita, respeitando os segmentos ELF). Heap, pilhas e
