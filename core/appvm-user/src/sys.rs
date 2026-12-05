@@ -38,6 +38,10 @@ const SYS_IPC_SEND: u64 = 31;
 const SYS_IPC_RECV: u64 = 32;
 const SYS_IPC_CLOSE: u64 = 33;
 const SYS_IPC_INHERITED: u64 = 34;
+const SYS_WM_WINDOWS: u64 = 35;
+const SYS_WM_FOCUS: u64 = 36;
+const SYS_WM_SCREEN: u64 = 37;
+const SYS_WM_DESKTOP: u64 = 38;
 /// `SYS_IPC_RECV`: nada chegou no prazo.
 const IPC_NONE: i64 = -3;
 
@@ -358,7 +362,11 @@ pub fn proc_spawn(name: &str, args: &[String], ends: &[u32]) -> Result<u32, Stri
         (ends.len() / 4) as u64,
         0,
     );
-    if r >= 0 { Ok(r as u32) } else { Err(last_error()) }
+    if r >= 0 {
+        Ok(r as u32)
+    } else {
+        Err(last_error())
+    }
 }
 
 /// `proc.wait`: 0 = terminou bem, 1 = terminou com erro, 2 = rodando.
@@ -380,7 +388,14 @@ pub fn ipc_channel() -> Result<(u32, u32), String> {
 }
 
 pub fn ipc_send(end: u32, msg: &[u8]) -> Result<(), String> {
-    let r = syscall5(SYS_IPC_SEND, end as u64, msg.as_ptr() as u64, msg.len() as u64, 0, 0);
+    let r = syscall5(
+        SYS_IPC_SEND,
+        end as u64,
+        msg.as_ptr() as u64,
+        msg.len() as u64,
+        0,
+        0,
+    );
     if r == 0 { Ok(()) } else { Err(last_error()) }
 }
 
@@ -402,4 +417,39 @@ pub fn ipc_inherited() -> Vec<u32> {
         .chunks_exact(4)
         .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
         .collect()
+}
+
+/// `wm.windows` (A4b).
+pub fn wm_windows() -> Vec<sora_host_common::wm::WindowInfo> {
+    let n = syscall(SYS_WM_WINDOWS, 0, 0);
+    if n < 0 {
+        return Vec::new();
+    }
+    sora_host_common::wm::decode_windows(&take_reply(n)).unwrap_or_default()
+}
+
+pub fn wm_focus(id: u32) -> Result<(), String> {
+    if syscall(SYS_WM_FOCUS, id as u64, 0) == 0 {
+        Ok(())
+    } else {
+        Err(last_error())
+    }
+}
+
+pub fn wm_screen() -> (u32, u32) {
+    let r = syscall(SYS_WM_SCREEN, 0, 0);
+    if r < 0 {
+        (0, 0)
+    } else {
+        ((r >> 32) as u32, r as u32)
+    }
+}
+
+pub fn wm_desktop() -> Result<u32, String> {
+    let r = syscall(SYS_WM_DESKTOP, 0, 0);
+    if r >= 0 {
+        Ok(r as u32)
+    } else {
+        Err(last_error())
+    }
 }

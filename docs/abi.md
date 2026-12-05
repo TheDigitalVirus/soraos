@@ -1,6 +1,6 @@
 # ABI de apps
 
-## Estado: `sora:app@0.2.0` (marcos A0 + A1 + A1c + A2a + A2b + A2c + A3a + C6b + A4a)
+## Estado: `sora:app@0.2.0` (marcos A0 + A1 + A1c + A2a + A2b + A2c + A3a + C6b + A4a + A4b-1)
 Arquivo: `wit/sora-app/world.wit`. Mundos: `app` (mínimo) e `gui-app` (completo: `app` +
 `surface` + `input` + `term` + `fs` + `proc` + `storage`). Objetos do host por identificador `u32` (ADR-009).
 
@@ -64,6 +64,16 @@ usa as capabilities do próprio manifesto; até 4 níveis. Erros:
   `ponta inválida: N`, `fila cheia (máximo 64 mensagens)`,
   `mensagem grande demais (máximo 65536 bytes)`, `pontas demais (máximo 64)`.
   Regras em `host-common/src/ipc.rs` (o mesmo código nas duas edições).
+
+### Gerência de janelas (A4b, ADR-016)
+`wm` (capability `wm`, só para o desktop shell): `windows()` lista as janelas
+de todos os apps de trás para a frente (`id` global, `app`, `title`,
+`focused` = a da frente); `focus(id)` traz para a frente (erro
+`janela inexistente: N`); `screen-size()`; `desktop()` cria a área de trabalho
+(superfície do tamanho da tela, sem moldura, atrás de tudo, recebe os cliques
+fora das janelas e o teclado quando não há janelas; uma por vez:
+`a área de trabalho já existe`). Regras em `host-common/src/wm.rs`. Linux
+(sem compositor até a L1): registro compartilhado, tela fixa de 1280×800.
 
 Apps continuam compilando para `wasm32-unknown-unknown` (wit-bindgen com
 `generate_all`); o SDK expõe `env`, `time`, `random`, `process::exit`.
@@ -132,7 +142,8 @@ sora_sdk::export_app!(Hello);
 | A3d | `rescue` lê NTFS (`sora-ntfs`) — sem mudança na ABI ✅ |
 | C6b | `input.wait` (aditivo, 0.2.0); ponteiro no Core; conformance `a1/pointer` ✅ |
 | A4a | `ipc` + `proc.spawn`/`proc.wait` (aditivos, 0.2.0; ADR-015); conformance `a4a` — implementada |
-| A4b | desktop shell em WASM (janelas, lançador) — próximo |
+| A4b-1 | `wm` (aditivo, 0.2.0; ADR-016); área de trabalho no compositor do Core; conformance `a4b` — implementada |
+| A4b-2 | app `desktop` (fundo, barra de tarefas, lançador) — próximo |
 | A2c | editor |
 | A2 | shell/editor portados do MOROS |
 | A3 | `sora:storage` (discos brutos, só com capability) + apps de resgate |

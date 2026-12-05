@@ -38,6 +38,10 @@
 //! | 32 | `ipc_recv` | rdi = ponta, rsi = prazo em ms | bytes da mensagem (lida com 21); -3 = nada no prazo (bloqueia) |
 //! | 33 | `ipc_close` | rdi = ponta | 0 |
 //! | 34 | `ipc_inherited` | — | bytes da resposta (u32 LE cada, lida com 21) |
+//! | 35 | `wm_windows` | — | bytes da resposta (`host_common::wm::encode_windows`, lida com 21) (A4b) |
+//! | 36 | `wm_focus` | rdi = id da janela | 0 |
+//! | 37 | `wm_screen` | — | largura << 32 \| altura |
+//! | 38 | `wm_desktop` | — | id da superfície da área de trabalho |
 //!
 //! `fs` ops: 0 read, 1 write, 2 list (listagem codificada por
 //! `host_common::fs::encode_list`), 3 mkdir, 4 remove.
@@ -94,6 +98,10 @@ pub const SYS_IPC_SEND: u64 = 31;
 pub const SYS_IPC_RECV: u64 = 32;
 pub const SYS_IPC_CLOSE: u64 = 33;
 pub const SYS_IPC_INHERITED: u64 = 34;
+pub const SYS_WM_WINDOWS: u64 = 35;
+pub const SYS_WM_FOCUS: u64 = 36;
+pub const SYS_WM_SCREEN: u64 = 37;
+pub const SYS_WM_DESKTOP: u64 = 38;
 /// `ipc_recv`: nada chegou no prazo.
 const IPC_NONE: i64 = -3;
 
@@ -336,6 +344,10 @@ pub fn handle(r: &mut Regs) -> i64 {
         },
         SYS_IPC_CLOSE => fail_or(super::ipc_close(r.rdi as u32), |()| 0),
         SYS_IPC_INHERITED => fail_or(super::ipc_inherited(), |n| n as i64),
+        SYS_WM_WINDOWS => fail_or(super::wm_windows(), |n| n as i64),
+        SYS_WM_FOCUS => fail_or(super::wm_focus(r.rdi as u32), |()| 0),
+        SYS_WM_SCREEN => fail_or(super::wm_screen(), |(w, h)| ((w as i64) << 32) | h as i64),
+        SYS_WM_DESKTOP => fail_or(super::wm_desktop(), |id| id as i64),
         SYS_FS_REPLY => {
             let reply = super::take_reply();
             let n = (r.rsi as usize).min(reply.len());

@@ -2,6 +2,18 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-04 — A4b-1 (gerência de janelas para o desktop shell)
+- ABI (aditiva, 0.2.0): interface `wm` (capability nova `wm`): `windows`,
+  `focus`, `screen-size`, `desktop`. ADR-016.
+- `host_common::wm`: registro de janelas sem tela (ordem, foco, área de
+  trabalho única), mensagens e codificação da lista, com testes.
+- Linux (`sorad`): registro compartilhado pela execução, tela 1280×800.
+  Core: runtime (`appvm`) e syscalls 35–38; o compositor ganhou id global por
+  janela, nome do app e a área de trabalho (atrás de tudo, recebe cliques fora
+  das janelas e o teclado sem janelas). SDK: módulo `wm`.
+- Conformance `a4b` nas duas edições e gate `CONF a4b` (96 no total). A4a
+  verificada (95/95 + 10/10).
+
 ## 2026-12-04 — A4a (canais entre apps + spawn)
 - ABI (aditiva, 0.2.0): interface `ipc` (capability nova `ipc`): `channel`,
   `send`, `recv` com prazo, `close`, `inherited`; e `proc.spawn` (inicia sem

@@ -309,6 +309,32 @@ pub mod proc {
     }
 }
 
+/// Gerência de janelas (A4b): para o desktop shell. Requer
+/// `capabilities = ["wm"]`.
+pub mod wm {
+    use crate::bindings::sora::app::wm as raw;
+    pub use raw::Window;
+
+    /// Janelas abertas, de trás para a frente (a última tem o foco).
+    pub fn windows() -> Vec<Window> {
+        raw::windows()
+    }
+
+    pub fn focus(id: u32) -> Result<(), String> {
+        raw::focus(id)
+    }
+
+    /// (largura, altura) da tela.
+    pub fn screen_size() -> (u32, u32) {
+        raw::screen_size()
+    }
+
+    /// Cria a área de trabalho (superfície do tamanho da tela, atrás de tudo).
+    pub fn desktop() -> Result<u32, String> {
+        raw::desktop()
+    }
+}
+
 /// Canais entre apps (A4a). Requer `capabilities = ["ipc"]`.
 pub mod ipc {
     use crate::bindings::sora::app::ipc as raw;

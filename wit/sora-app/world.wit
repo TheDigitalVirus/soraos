@@ -1,4 +1,4 @@
-/// ABI de apps do SORAOS — versão 0.2.0 (marcos A0 + A1 + A1c + A2a + A2b + A2c + A3a + C6b + A4a).
+/// ABI de apps do SORAOS — versão 0.2.0 (marcos A0 + A1 + A1c + A2a + A2b + A2c + A3a + C6b + A4a + A4b).
 ///
 /// Este é o contrato entre apps (.wasm) e qualquer edição do SORAOS
 /// (Linux Edition ou Core). Um app nunca deve depender de nada fora daqui.
@@ -208,6 +208,40 @@ interface proc {
     wait: func(pid: u32, timeout-ms: u32) -> option<result<_, string>>;
 }
 
+/// Gerência de janelas para o desktop shell (A4b). Requer a capability `wm`
+/// (é do app de desktop do sistema, não de apps comuns).
+///
+/// Cada superfície de app é uma janela com um id global (diferente do id da
+/// superfície). A lista vai de trás para a frente; a última tem o foco.
+interface wm {
+    record window {
+        id: u32,
+        /// Nome do app dono (do manifesto).
+        app: string,
+        title: string,
+        /// É a janela da frente (com o foco do teclado)?
+        focused: bool,
+    }
+
+    /// Janelas abertas de todos os apps, de trás para a frente (sem a área
+    /// de trabalho).
+    windows: func() -> list<window>;
+
+    /// Traz a janela para a frente e dá o foco a ela.
+    /// Erro: "janela inexistente: N".
+    focus: func(id: u32) -> result<_, string>;
+
+    /// Tamanho da tela em pixels: (largura, altura).
+    screen-size: func() -> tuple<u32, u32>;
+
+    /// Cria a área de trabalho: uma superfície do tamanho da tela, sem
+    /// moldura, sempre atrás das janelas. Cliques fora das janelas vão para
+    /// ela, e o teclado também quando não há janela nenhuma. Devolve o id da
+    /// superfície (use `surface.present`/`destroy`). Uma por vez no sistema:
+    /// "a área de trabalho já existe".
+    desktop: func() -> result<u32, string>;
+}
+
 /// Canais entre apps (A4a). Requer a capability `ipc`.
 ///
 /// Um canal tem duas pontas; cada ponta é um número do processo (1, 2, ...).
@@ -282,4 +316,5 @@ world gui-app {
     import proc;
     import storage;
     import ipc;
+    import wm;
 }

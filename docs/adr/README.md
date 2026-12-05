@@ -167,3 +167,20 @@ comuns que recebem pontas. Passar pontas dentro de mensagens, nomes de
 serviço e notificação de várias pontas ao mesmo tempo (`select`) ficam para
 quando um app precisar — sempre aditivos.
 
+## ADR-016 — Gerência de janelas mínima para um desktop shell em WASM (A4b)
+**Contexto.** O desktop shell tem de ser um app comum (ABI, nas duas
+edições), mas precisa ver e mudar as janelas dos outros apps e desenhar o
+fundo da tela.
+**Decisão.** Interface `wm` com capability própria (`wm`), dada só ao app de
+desktop do sistema: `windows()` (id global por janela, app, título, foco),
+`focus(id)`, `screen-size()` e `desktop()` — uma superfície comum (o app usa
+`surface.present` e recebe eventos de ponteiro/teclado por `input`), só que
+do tamanho da tela, sem moldura e sempre atrás. Molduras, arrastar e o botão
+× continuam no compositor (Core) — o desktop shell não desenha as janelas dos
+outros. Uma área de trabalho por vez. A lista e as regras ficam em
+`host_common::wm` (registro sem tela usado pela Linux Edition até a L1 e pelos
+testes do Core; mensagens iguais nas duas).
+**Consequência.** O desktop shell não tem acesso aos pixels nem à entrada dos
+outros apps. Minimizar, mover/redimensionar pela API e notificações de mudança
+ficam para quando forem necessários (aditivos).
+

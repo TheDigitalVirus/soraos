@@ -502,7 +502,7 @@ pub(crate) fn gfx_create(title: &str, w: u32, h: u32) -> Result<u32, String> {
     with_current(|p| {
         require(p, Capability::Gfx)?;
         let id = p.surfaces.create(title.into(), w, h)?;
-        crate::gui::create(owner, id, title, w, h);
+        crate::gui::create(owner, id, &p.label, title, w, h);
         Ok(id)
     })
     .unwrap_or_else(|| Err("sem processo".into()))
@@ -933,4 +933,45 @@ pub(crate) fn ipc_inherited() -> Result<usize, String> {
     let n = reply.len();
     with_current(|p| p.reply = reply);
     Ok(n)
+}
+
+// --- `sora:app/wm` (A4b) ------------------------------------------------------
+
+fn wm_require() -> Result<(), String> {
+    with_current(|p| require(p, Capability::Wm)).unwrap_or_else(|| Err("sem processo".into()))
+}
+
+/// `wm.windows`: a lista codificada vai para a resposta pendente.
+pub(crate) fn wm_windows() -> Result<usize, String> {
+    wm_require()?;
+    let reply = sora_host_common::wm::encode_windows(&crate::gui::wm_list());
+    let n = reply.len();
+    with_current(|p| p.reply = reply);
+    Ok(n)
+}
+
+pub(crate) fn wm_focus(wid: u32) -> Result<(), String> {
+    wm_require()?;
+    crate::gui::wm_focus(wid)
+}
+
+pub(crate) fn wm_screen() -> Result<(u32, u32), String> {
+    wm_require()?;
+    Ok(crate::gui::screen_size())
+}
+
+/// `wm.desktop`: superfície do tamanho da tela que vira a área de trabalho.
+pub(crate) fn wm_desktop() -> Result<u32, String> {
+    wm_require()?;
+    let owner = sched::current();
+    let (w, h) = crate::gui::screen_size();
+    with_current(|p| {
+        let id = p.surfaces.create("desktop".into(), w, h)?;
+        if let Err(e) = crate::gui::wm_desktop(owner, id, &p.label, w, h) {
+            p.surfaces.destroy(id);
+            return Err(e);
+        }
+        Ok(id)
+    })
+    .unwrap_or_else(|| Err("sem processo".into()))
 }

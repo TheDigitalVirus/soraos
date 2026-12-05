@@ -138,3 +138,5 @@ USB keyboard
 USB hub
 # A4a — canais entre apps + proc.spawn/wait
 CONF a4a
+# A4b-1 — gerência de janelas (wm) para o desktop shell
+CONF a4b

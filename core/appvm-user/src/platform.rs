@@ -168,4 +168,20 @@ impl Platform for Syscalls {
     fn ipc_inherited(&mut self) -> Vec<u32> {
         sys::ipc_inherited()
     }
+
+    fn wm_windows(&mut self) -> Vec<sora_host_common::wm::WindowInfo> {
+        sys::wm_windows()
+    }
+
+    fn wm_focus(&mut self, id: u32) -> Result<(), String> {
+        sys::wm_focus(id)
+    }
+
+    fn wm_screen(&mut self) -> (u32, u32) {
+        sys::wm_screen()
+    }
+
+    fn wm_desktop(&mut self) -> Result<u32, String> {
+        sys::wm_desktop()
+    }
 }

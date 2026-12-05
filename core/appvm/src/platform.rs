@@ -10,6 +10,7 @@ use alloc::collections::{BTreeMap, VecDeque};
 use alloc::rc::Rc;
 use core::cell::{Cell, RefCell};
 use sora_host_common::ipc::{Detached, Hub, Pid};
+use sora_host_common::wm::{Registry, WindowInfo};
 
 use alloc::string::String;
 use alloc::vec;
@@ -93,7 +94,27 @@ pub trait Platform: Fs {
     fn ipc_inherited(&mut self) -> Vec<u32> {
         Vec::new()
     }
+
+    /// O runtime vai rodar o app `name` (chamado uma vez, antes de `run`).
+    fn started(&mut self, _name: &str) {}
+
+    /// `sora:app/wm` (A4b; regras de `host_common::wm`).
+    fn wm_windows(&mut self) -> Vec<WindowInfo> {
+        Vec::new()
+    }
+    fn wm_focus(&mut self, id: u32) -> Result<(), String> {
+        Err(sora_host_common::wm::no_window(id))
+    }
+    fn wm_screen(&mut self) -> (u32, u32) {
+        sora_host_common::wm::HEADLESS_SCREEN
+    }
+    fn wm_desktop(&mut self) -> Result<u32, String> {
+        Err(NO_DESKTOP.into())
+    }
 }
+
+/// Erro de `wm.desktop` num host sem tela.
+pub const NO_DESKTOP: &str = "área de trabalho indisponível neste host";
 
 /// Erro de `ipc` num host sem canais.
 pub const NO_IPC: &str = "canais indisponíveis neste host";
@@ -212,6 +233,9 @@ pub struct Headless {
     /// eles rodam inteiros quando o pai espera por algo — `recv` sem mensagem
     /// ou `wait`).
     pending: Vec<Pending>,
+    /// Janelas (A4b), compartilhadas com os filhos; `app` é o nome deste app.
+    pub wm: Rc<RefCell<Registry>>,
+    app: String,
     /// Resultados de filhos que já terminaram.
     finished: BTreeMap<u32, Result<(), String>>,
     next_child: u32,
@@ -248,6 +272,8 @@ impl Default for Headless {
             pid: 1,
             next_pid: Rc::new(Cell::new(2)),
             pending: Vec::new(),
+            wm: Rc::new(RefCell::new(Registry::new())),
+            app: String::new(),
             finished: BTreeMap::new(),
             next_child: 0,
         }
@@ -282,12 +308,14 @@ impl Headless {
                 ipc: self.ipc.clone(),
                 pid,
                 next_pid: self.next_pid.clone(),
+                wm: self.wm.clone(),
                 ..Headless::default()
             };
             let (r, mut child) = crate::run_with(&job.manifest, &job.wasm, self.child_fuel, child);
             // Netos que o filho não esperou rodam agora (o filho acabou).
             child.run_pending();
             self.ipc.borrow_mut().remove_process(pid);
+            self.wm.borrow_mut().remove_owner(pid);
             self.finished
                 .insert(job.id, crate::proc_result(&r, &job.name));
         }
@@ -296,7 +324,9 @@ impl Headless {
 
 impl Platform for Headless {
     fn create(&mut self, title: &str, width: u32, height: u32) -> Result<u32, String> {
-        self.surfaces.create(title.into(), width, height)
+        let id = self.surfaces.create(title.into(), width, height)?;
+        self.wm.borrow_mut().add(self.pid, id, &self.app, title);
+        Ok(id)
     }
     fn present(
         &mut self,
@@ -308,6 +338,25 @@ impl Platform for Headless {
     }
     fn destroy(&mut self, id: u32) {
         self.surfaces.destroy(id);
+        self.wm.borrow_mut().remove(self.pid, id);
+    }
+    fn started(&mut self, name: &str) {
+        self.app = name.into();
+    }
+    fn wm_windows(&mut self) -> Vec<WindowInfo> {
+        self.wm.borrow().list()
+    }
+    fn wm_focus(&mut self, id: u32) -> Result<(), String> {
+        self.wm.borrow_mut().focus(id)
+    }
+    fn wm_desktop(&mut self) -> Result<u32, String> {
+        let (w, h) = sora_host_common::wm::HEADLESS_SCREEN;
+        let id = self.surfaces.create("desktop".into(), w, h)?;
+        let r = self.wm.borrow_mut().claim_desktop(self.pid, id);
+        if r.is_err() {
+            self.surfaces.destroy(id);
+        }
+        r.map(|()| id)
     }
     fn poll(&mut self) -> Option<InputEvent> {
         self.events.pop_front()

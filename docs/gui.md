@@ -65,6 +65,14 @@ por processo) → `gui::present` → framebuffer.
   fica suja se uma célula mudou (o editor redesenha a tela toda a cada tecla).
 - Locks: `PROCS` → `GUI` → framebuffer → `CURSOR`.
 
+## Área de trabalho e `wm` (A4b-1)
+- Cada janela tem um id global (`wid`, nunca reaproveitado) e o nome do app
+  dono; `wm_list`/`wm_focus` servem `sora:app/wm`.
+- A área de trabalho (`Gui::desktop`) é uma superfície do tamanho da tela,
+  desenhada no lugar do fundo liso, sem moldura e fora da lista de janelas.
+  Cliques fora das janelas vão para ela (com captura, como numa janela); sem
+  janelas, ela tem o foco do teclado. Some quando o app dono termina.
+
 ## Mouse no Core (C6b)
 - Dispositivo: `virtio-tablet-pci` (posição absoluta). O `inputd` lê `EV_ABS`
   (`ABS_X`/`ABS_Y`, faixa por `abs_info`, padrão 0..=32767) e escala para a tela

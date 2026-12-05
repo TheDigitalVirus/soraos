@@ -21,6 +21,7 @@ extern crate alloc;
 
 mod component;
 mod ipc_abi;
+mod wm_abi;
 pub mod platform;
 mod proc_abi;
 mod storage_abi;
@@ -377,6 +378,7 @@ fn linker<P: Platform + 'static>(engine: &Engine) -> Result<Linker<State<P>>, wa
     proc_abi::add_to_linker(&mut linker)?;
     storage_abi::add_to_linker(&mut linker)?;
     ipc_abi::add_to_linker(&mut linker)?;
+    wm_abi::add_to_linker(&mut linker)?;
     Ok(linker)
 }
 
@@ -407,9 +409,10 @@ fn execute<P: Platform + 'static>(
     manifest: &Manifest,
     wasm: &[u8],
     fuel: u64,
-    platform: P,
+    mut platform: P,
     slot: &mut Option<Store<State<P>>>,
 ) -> Result<Report, LoadError> {
+    platform.started(&manifest.name);
     let mut config = Config::default();
     config.consume_fuel(true);
     let engine = Engine::new(&config);

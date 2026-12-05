@@ -34,6 +34,8 @@ pub enum Capability {
     Storage,
     /// `sora:app/ipc` (canais entre apps)
     Ipc,
+    /// `sora:app/wm` (gerência de janelas: só o desktop shell)
+    Wm,
 }
 
 impl Capability {
@@ -47,6 +49,7 @@ impl Capability {
             "proc" => Some(Self::Proc),
             "storage" => Some(Self::Storage),
             "ipc" => Some(Self::Ipc),
+            "wm" => Some(Self::Wm),
             _ => None,
         }
     }
@@ -61,6 +64,7 @@ impl Capability {
             Self::Proc => "proc",
             Self::Storage => "storage",
             Self::Ipc => "ipc",
+            Self::Wm => "wm",
         }
     }
 }

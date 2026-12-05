@@ -367,6 +367,10 @@ impl Grid {
 struct Window {
     owner: TaskId,
     id: u32,
+    /// Id global da janela (`sora:app/wm`, A4b); 0 na área de trabalho.
+    wid: u32,
+    /// Nome do app dono.
+    app: String,
     title: String,
     w: usize,
     h: usize,
@@ -394,6 +398,9 @@ struct Gui {
     py: usize,
     drag: Option<(TaskId, u32, isize, isize)>,
     capture: Option<(TaskId, u32)>,
+    /// Área de trabalho (A4b): tela inteira, sem moldura, atrás de tudo.
+    desktop: Option<Window>,
+    next_wid: u32,
 }
 
 static GUI: Mutex<Gui> = Mutex::new(Gui {
@@ -409,6 +416,8 @@ static GUI: Mutex<Gui> = Mutex::new(Gui {
     py: 0,
     drag: None,
     capture: None,
+    desktop: None,
+    next_wid: 0,
 });
 
 fn draw_window(c: &mut Canvas, win: &Window) {
@@ -482,24 +491,44 @@ fn hit(g: &Gui, x: usize, y: usize) -> Option<(usize, Hit)> {
 
 fn repaint_all(g: &Gui) {
     with_screen(|c| {
-        c.fill_rect(0, 0, c.width(), c.height(), DESKTOP);
+        match &g.desktop {
+            Some(d) => c.blit_bgra(0, 0, d.w, d.h, &d.pixels),
+            None => c.fill_rect(0, 0, c.width(), c.height(), DESKTOP),
+        }
         for w in &g.windows {
             draw_window(c, w);
         }
     });
 }
 
-fn open(g: &mut Gui, owner: TaskId, id: u32, title: &str, w: usize, h: usize, grid: Option<Grid>) {
+fn activate(g: &mut Gui) {
     if !g.active {
         g.active = true;
         fb::suspend_console();
         crate::kprintln!("[gui] compositor ativo (console da tela suspenso; log segue na serial)");
         with_screen(|c| c.fill_rect(0, 0, c.width(), c.height(), DESKTOP));
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn open(
+    g: &mut Gui,
+    owner: TaskId,
+    id: u32,
+    app: &str,
+    title: &str,
+    w: usize,
+    h: usize,
+    grid: Option<Grid>,
+) {
+    activate(g);
     let slot = (g.created as usize) % 8;
+    g.next_wid += 1;
     let win = Window {
         owner,
         id,
+        wid: g.next_wid,
+        app: app.into(),
         title: title.into(),
         w,
         h,
@@ -514,12 +543,13 @@ fn open(g: &mut Gui, owner: TaskId, id: u32, title: &str, w: usize, h: usize, gr
 }
 
 /// Nova janela para a superfície `id` do processo `owner`.
-pub fn create(owner: TaskId, id: u32, title: &str, w: u32, h: u32) {
+pub fn create(owner: TaskId, id: u32, app: &str, title: &str, w: u32, h: u32) {
     without_interrupts(|| {
         open(
             &mut GUI.lock(),
             owner,
             id,
+            app,
             title,
             w as usize,
             h as usize,
@@ -539,7 +569,7 @@ pub fn term_write(owner: TaskId, title: &str, text: &str) {
             .any(|w| w.owner == owner && w.id == TERM_ID)
         {
             let (w, h) = (TERM_COLS * CHAR_W, TERM_ROWS * CHAR_H);
-            open(g, owner, TERM_ID, title, w, h, Some(Grid::new()));
+            open(g, owner, TERM_ID, title, title, w, h, Some(Grid::new()));
         }
         let Some(idx) = g
             .windows
@@ -599,6 +629,15 @@ pub fn term_write(owner: TaskId, title: &str, text: &str) {
 pub fn present(owner: TaskId, id: u32, pixels: &[u8]) {
     without_interrupts(|| {
         let mut g = GUI.lock();
+        if let Some(d) = g
+            .desktop
+            .as_mut()
+            .filter(|d| d.owner == owner && d.id == id)
+        {
+            d.pixels.copy_from_slice(pixels);
+            repaint_all(&g);
+            return;
+        }
         let Some(i) = g
             .windows
             .iter()
@@ -641,7 +680,14 @@ pub fn destroy(owner: TaskId, id: u32) {
         let mut g = GUI.lock();
         let before = g.windows.len();
         g.windows.retain(|w| !(w.owner == owner && w.id == id));
-        if g.windows.len() != before {
+        let desk = g
+            .desktop
+            .as_ref()
+            .is_some_and(|d| d.owner == owner && d.id == id);
+        if desk {
+            g.desktop = None;
+        }
+        if g.windows.len() != before || desk {
             repaint_all(&g);
         }
     });
@@ -653,15 +699,26 @@ pub fn forget_owner(owner: TaskId) {
         let mut g = GUI.lock();
         let before = g.windows.len();
         g.windows.retain(|w| w.owner != owner);
-        if g.windows.len() != before {
+        let desk = g.desktop.as_ref().is_some_and(|d| d.owner == owner);
+        if desk {
+            g.desktop = None;
+        }
+        if g.windows.len() != before || desk {
             repaint_all(&g);
         }
     });
 }
 
-/// Processo e superfície com o foco (janela mais recente).
+/// Processo e superfície com o foco (janela da frente; sem janelas, a área
+/// de trabalho).
 pub fn focused() -> Option<(TaskId, u32)> {
-    without_interrupts(|| GUI.lock().windows.last().map(|w| (w.owner, w.id)))
+    without_interrupts(|| {
+        let g = GUI.lock();
+        g.windows
+            .last()
+            .or(g.desktop.as_ref())
+            .map(|w| (w.owner, w.id))
+    })
 }
 
 /// (escritas em terminais, pixels de texto desenhados)
@@ -691,12 +748,31 @@ pub fn window_rect(owner: TaskId, id: u32) -> Option<(usize, usize, usize, usize
     })
 }
 
-/// O que há sob (x, y): dono, superfície e onde.
+/// O que há sob (x, y): dono, superfície e onde (a área de trabalho, se
+/// nenhuma janela estiver ali).
 pub fn hit_test(x: usize, y: usize) -> Option<(TaskId, u32, Hit)> {
     without_interrupts(|| {
         let g = GUI.lock();
-        hit(&g, x, y).map(|(i, h)| (g.windows[i].owner, g.windows[i].id, h))
+        match hit(&g, x, y) {
+            Some((i, h)) => Some((g.windows[i].owner, g.windows[i].id, h)),
+            None => desktop_at(&g, x, y).map(|(o, id, lx, ly)| (o, id, Hit::Content(lx, ly))),
+        }
     })
+}
+
+/// A área de trabalho em (x, y) da tela: (dono, superfície, x, y locais).
+fn desktop_at(g: &Gui, x: usize, y: usize) -> Option<(TaskId, u32, i32, i32)> {
+    let d = g.desktop.as_ref()?;
+    (x < d.w && y < d.h).then_some((d.owner, d.id, x as i32, y as i32))
+}
+
+/// Origem do conteúdo de uma superfície (janela ou área de trabalho).
+fn origin(g: &Gui, owner: TaskId, id: u32) -> Option<(usize, usize)> {
+    g.windows
+        .iter()
+        .chain(g.desktop.as_ref())
+        .find(|w| w.owner == owner && w.id == id)
+        .map(|w| (w.x, w.y))
 }
 
 /// Eventos de ponteiro a entregar (processo, evento).
@@ -740,16 +816,14 @@ pub fn pointer_move(x: usize, y: usize) -> Deliveries {
             return Vec::new();
         }
         let target = match g.capture {
-            Some((owner, id)) => g
-                .windows
-                .iter()
-                .find(|w| w.owner == owner && w.id == id)
-                .map(|w| (owner, id, x as i32 - w.x as i32, y as i32 - w.y as i32)),
+            Some((owner, id)) => origin(g, owner, id)
+                .map(|(wx, wy)| (owner, id, x as i32 - wx as i32, y as i32 - wy as i32)),
             None => match hit(g, x, y) {
                 Some((i, Hit::Content(lx, ly))) => {
                     Some((g.windows[i].owner, g.windows[i].id, lx, ly))
                 }
-                _ => None,
+                Some(_) => None,
+                None => desktop_at(g, x, y),
             },
         };
         match target {
@@ -772,17 +846,25 @@ pub fn pointer_button(button: u32, down: bool) -> Deliveries {
             let Some((owner, id)) = g.capture.take() else {
                 return Vec::new();
             };
-            let Some(w) = g.windows.iter().find(|w| w.owner == owner && w.id == id) else {
+            let Some((wx, wy)) = origin(g, owner, id) else {
                 return Vec::new();
             };
-            let (lx, ly) = (x as i32 - w.x as i32, y as i32 - w.y as i32);
+            let (lx, ly) = (x as i32 - wx as i32, y as i32 - wy as i32);
             return alloc::vec![(
                 owner,
                 pointer_event(EventKind::PointerUp, id, button, lx, ly)
             )];
         }
         let Some((i, h)) = hit(g, x, y) else {
-            return Vec::new();
+            // Fora das janelas: a área de trabalho, se houver.
+            let Some((owner, id, lx, ly)) = desktop_at(g, x, y) else {
+                return Vec::new();
+            };
+            g.capture = Some((owner, id));
+            return alloc::vec![(
+                owner,
+                pointer_event(EventKind::PointerDown, id, button, lx, ly)
+            )];
         };
         // Traz para a frente (e dá o foco do teclado).
         let i = if i + 1 != g.windows.len() {
@@ -851,5 +933,72 @@ pub fn cursor_selftest(x: usize, y: usize) -> bool {
             drawn && restored
         })
         .unwrap_or(false)
+    })
+}
+
+// --- `sora:app/wm` (A4b) ------------------------------------------------------
+
+/// Tamanho da tela (largura, altura).
+pub fn screen_size() -> (u32, u32) {
+    fb::with_canvas(|c| (c.width() as u32, c.height() as u32)).unwrap_or((0, 0))
+}
+
+/// Janelas de trás para a frente (sem a área de trabalho).
+pub fn wm_list() -> Vec<sora_host_common::wm::WindowInfo> {
+    without_interrupts(|| {
+        let g = GUI.lock();
+        let last = g.windows.len().saturating_sub(1);
+        g.windows
+            .iter()
+            .enumerate()
+            .map(|(i, w)| sora_host_common::wm::WindowInfo {
+                id: w.wid,
+                app: w.app.clone(),
+                title: w.title.clone(),
+                focused: i == last,
+            })
+            .collect()
+    })
+}
+
+/// Traz a janela `wid` para a frente.
+pub fn wm_focus(wid: u32) -> Result<(), String> {
+    without_interrupts(|| {
+        let mut g = GUI.lock();
+        let i = g
+            .windows
+            .iter()
+            .position(|w| w.wid == wid)
+            .ok_or_else(|| sora_host_common::wm::no_window(wid))?;
+        let w = g.windows.remove(i);
+        g.windows.push(w);
+        repaint_all(&g);
+        Ok(())
+    })
+}
+
+/// A superfície `id` de `owner` (do tamanho da tela) vira a área de trabalho.
+pub fn wm_desktop(owner: TaskId, id: u32, app: &str, w: u32, h: u32) -> Result<(), String> {
+    without_interrupts(|| {
+        let mut g = GUI.lock();
+        if g.desktop.is_some() {
+            return Err(sora_host_common::wm::DESKTOP_EXISTS.into());
+        }
+        activate(&mut g);
+        g.desktop = Some(Window {
+            owner,
+            id,
+            wid: 0,
+            app: app.into(),
+            title: String::new(),
+            w: w as usize,
+            h: h as usize,
+            x: 0,
+            y: 0,
+            pixels: alloc::vec![0; w as usize * h as usize * 4],
+            grid: None,
+        });
+        repaint_all(&g);
+        Ok(())
     })
 }

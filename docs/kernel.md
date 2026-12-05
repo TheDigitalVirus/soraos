@@ -193,6 +193,7 @@ interrompida pode estar com o lock do heap/`MAPPER`/`FRAMES`).
 
 ## Próximas fases
 - **C6 ✅:** syscalls 9–13 (gráficos, entrada, `last_error`), compositor `gui.rs`, `input.rs` + tarefa `inputd`. Detalhes em `gui.md`.
+- **A4b-1 (implementada):** syscalls 35–38 (`wm_windows`, `wm_focus`, `wm_screen`, `wm_desktop`); o compositor ganhou id global por janela, o nome do app dono e a área de trabalho (ver `gui.md`).
 - **Locks (correção na A4a):** todo lock usado por tarefas do kernel
   (interrupções ligadas) **e** por syscalls (desligadas) é um `sync::IrqMutex`,
   que desliga as interrupções enquanto está preso: heap, `FRAMES`, `MAPPER`,

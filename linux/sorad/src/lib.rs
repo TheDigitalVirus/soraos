@@ -23,6 +23,7 @@ use sora_host_common::gfx;
 pub use sora_host_common::gfx::Frame;
 
 mod ipc_host;
+mod wm_host;
 mod proc_host;
 mod storage_host;
 mod term_fs;
@@ -126,7 +127,12 @@ impl sora::app::surface::Host for AppState {
         height: u32,
     ) -> wasmtime::Result<Result<u32, String>> {
         self.require(Capability::Gfx, "sora:app/surface")?;
-        Ok(self.surfaces.create(title, width, height))
+        let r = self.surfaces.create(title.clone(), width, height);
+        if let Ok(id) = r {
+            let (pid, app) = (self.pid, self.manifest.name.clone());
+            self.wm().add(pid, id, &app, &title);
+        }
+        Ok(r)
     }
 
     fn present(
@@ -146,6 +152,8 @@ impl sora::app::surface::Host for AppState {
     fn destroy(&mut self, surface: u32) -> wasmtime::Result<()> {
         self.require(Capability::Gfx, "sora:app/surface")?;
         self.surfaces.destroy(surface);
+        let pid = self.pid;
+        self.wm().remove(pid, surface);
         Ok(())
     }
 }
@@ -251,6 +259,7 @@ impl Runtime {
             disks: self.disks.clone(),
             ipc: Mutex::new(sora_host_common::ipc::Hub::new()),
             next_pid: AtomicU64::new(1),
+            wm: Mutex::new(sora_host_common::wm::Registry::new()),
         });
         let term_input =
             (self.term_input.is_some() || self.term_keys.is_some()).then(|| TermScript {
@@ -333,6 +342,8 @@ pub(crate) struct Ctx {
     /// Canais entre os apps desta execução (`sora:app/ipc`).
     ipc: Mutex<sora_host_common::ipc::Hub>,
     next_pid: AtomicU64,
+    /// Janelas de todos os apps desta execução (`sora:app/wm`, sem tela).
+    wm: Mutex<sora_host_common::wm::Registry>,
 }
 
 /// Falha que não é "o app devolveu erro": trap, capability negada, carga.
@@ -392,6 +403,11 @@ pub(crate) fn run_inner(
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .remove_process(self.1);
+            self.0
+                .wm
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove_owner(self.1);
         }
     }
     let _unregister = Unregister(ctx, pid);

@@ -2413,3 +2413,53 @@ pub fn a4a() {
         gate::fail("CONF a4a", "a conformance A4a divergiu da Linux Edition");
     }
 }
+
+// --- A4b ----------------------------------------------------------------------
+
+/// `sora:app/wm` em ring 3, contra o compositor de verdade (mesmas
+/// expectativas da Linux Edition).
+pub fn a4b() {
+    use sora_appvm::Status;
+    use sora_host_common::Manifest;
+
+    use crate::apps;
+    use crate::fs::vfs;
+
+    let run = |caps: &str| {
+        let wasm = vfs::read("/sys/conformance/a4b/wm.wasm").ok()?;
+        let m = Manifest::parse(&alloc::format!(
+            "name = \"conf-a4b\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [{caps}]"
+        ))
+        .ok()?;
+        apps::wait(apps::spawn(m, wasm, 20_000_000).ok()?, 3000)?
+            .result
+            .ok()
+    };
+    let full = run("\"log\", \"gfx\", \"wm\"");
+    let full_ok = full.as_ref().is_some_and(|r| {
+        r.status == Status::Ok
+            && r.logs.iter().map(|(_, m)| m.as_str()).collect::<Vec<_>>()
+                == [
+                    "a área de trabalho já existe",
+                    "1 janela: janela",
+                    "foco ok",
+                    "janela inexistente: 9999",
+                    "0 janelas",
+                ]
+    });
+    let denied =
+        run("\"log\", \"gfx\"").is_some_and(|r| r.status == Status::CapabilityDenied("wm"));
+    // Depois que o app terminou, a área de trabalho dele sumiu do compositor.
+    let (w, h) = crate::gui::screen_size();
+    let gone =
+        crate::gui::hit_test(w as usize - 2, h as usize - 2).is_none_or(|(_, id, _)| id != 1);
+    kprintln!(
+        "conf a4b: tela {w}x{h}, sem capability ok {denied}, área de trabalho liberada {gone}"
+    );
+    if full_ok && denied && w > 0 && h > 0 {
+        gate::pass("CONF a4b");
+    } else {
+        kprintln!("conf a4b: {full:?}");
+        gate::fail("CONF a4b", "a conformance A4b divergiu da Linux Edition");
+    }
+}

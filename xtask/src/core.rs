@@ -157,6 +157,7 @@ pub fn build_images() -> Result<Images> {
     extra.extend(crate::apps::conformance_a2a()?);
     extra.extend(crate::apps::conformance_a2b()?);
     extra.extend(crate::apps::conformance_a4a()?);
+    extra.extend(crate::apps::conformance("a4b", &["wm"])?);
     extra.extend(crate::apps::conformance("a2c", &["keys"])?);
     extra.extend(crate::apps::conformance("a3a", &["storage"])?);
     extra.push(crate::apps::runtime_elf().context("compilando o runtime de ring 3")?);

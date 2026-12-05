@@ -236,7 +236,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // --- Canais entre apps + iniciar sem esperar (A4a) -------------------------------
     selftest::a4a();
 
-    kprintln!("SORAOS Core pronto (fase A4a).");
+    // --- Gerência de janelas para o desktop shell (A4b) ------------------------------
+    selftest::a4b();
+
+    kprintln!("SORAOS Core pronto (fase A4b-1).");
     if qemu::interactive() {
         shell_session();
     }
