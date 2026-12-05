@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["host-common", "linux/sorad", "xtask", "core/fat32", "core/appvm", "core/parts", "core/ext4", "core/ntfs"]
+members = ["host-common", "linux/sorad", "xtask", "core/fat32", "core/appvm", "core/parts", "core/ext4", "core/ntfs", "fuzz"]
 # Fora do workspace principal, porque compilam para alvos próprios:
 # - core/kernel  → x86_64-unknown-none
 # - sdk, apps/*  → wasm32-unknown-unknown
@@ -10,6 +10,15 @@ exclude = ["core/kernel", "core/appvm-user", "sdk/sora-sdk", "apps/hello", "apps
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+
+# Perfil do fuzzer (C10f): otimizado, mas com verificação de overflow e
+# debug_assert em todos os crates (acha aritmética que no kernel, em release,
+# daria a volta em silêncio). `cargo run -p sora-fuzz --profile fuzz`.
+[profile.fuzz]
+inherits = "release"
+overflow-checks = true
+debug-assertions = true
+debug = "line-tables-only"
 
 [workspace.dependencies]
 anyhow = "1"

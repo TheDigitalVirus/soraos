@@ -52,11 +52,11 @@ Este arquivo é o resumo operacional. Status atual em `STATUS.md`.
 | C7 | WebGPU sw | — |
 | C8 | spike Venus → serviço de GPU | — |
 | C9 | `sysimg` A/B assinado | — |
-| C10 | SMP, W^X, fuzzing, WASM em Ring 3, NVMe/AHCI/xHCI | parcial: WASM em ring 3 ✅ (C5d-2), AHCI/NVMe/xHCI ✅ somente leitura (C10a–c); **falta SMP, W^X, fuzzing** |
+| C10 | SMP, W^X, fuzzing, WASM em Ring 3, NVMe/AHCI/xHCI | parcial: WASM em ring 3 ✅ (C5d-2), AHCI/NVMe/xHCI ✅ somente leitura (C10a–c); SMP ✅ (C10e), W^X ✅ (C10d), fuzzing (C10f) implementado |
 | C10d | W^X: NXE + WP, NX em tudo o que é gravável (kernel e processos), ELF com `PF_X` respeitado (`MM wx`, `USER wx`) | ✅ |
 | C10e-1 | SMP: acordar as APs (trampolim 16→32→64 bits, GDT/TSS/LAPIC por CPU), paradas em `hlt` (`SMP boot`) | ✅ |
-| C10e-2 | escalonador por CPU: tarefas e apps rodando nas APs (`SMP sched`, `SMP apps`) | implementada |
-| C10f | fuzzing dos parsers (FAT32, ext4, NTFS, partições, manifesto, sysimg, ELF) | — |
+| C10e-2 | escalonador por CPU: tarefas e apps rodando nas APs (`SMP sched`, `SMP apps`) | ✅ |
+| C10f | fuzzing dos parsers (FAT32, ext4, NTFS, partições, manifesto, sysimg, ELF, wire, IPC…) — `fuzz/`, `cargo xtask fuzz` | implementada |
 | C10a | AHCI/SATA somente leitura + camada de blocos; disco de resgate do QEMU passa a ser SATA (`AHCI init`, `AHCI identify`, `AHCI read`) | ✅ |
 | C10b | NVMe somente leitura; disco de conformance do QEMU passa a ser NVMe (`NVME init`, `NVME identify`, `NVME read`) | ✅ |
 | C10c-1 | USB: controladora xHCI + enumeração; pendrive de teste no QEMU (`XHCI init`, `USB enum`) | ✅ |

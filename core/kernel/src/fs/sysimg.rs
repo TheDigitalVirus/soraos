@@ -33,13 +33,7 @@ pub const MAGIC: &[u8; 8] = b"SORAIMG1";
 const VERSION: u32 = 1;
 const MAX_INDEX: u64 = 1024 * 1024;
 
-#[derive(Debug, Clone)]
-pub struct Entry {
-    pub path: String,
-    offset: u64,
-    pub len: u64,
-    hash: [u8; 32],
-}
+pub use super::sysimg_index::Entry;
 
 /// De onde vêm os bytes da imagem.
 #[derive(Clone, Copy)]
@@ -118,43 +112,11 @@ fn read_disk(disk: usize, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
     Ok(buf[start..start + len as usize].to_vec())
 }
 
-fn u16_at(b: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
-}
 fn u32_at(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
 }
 fn u64_at(b: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_le_bytes(b.get(at..at + 8)?.try_into().ok()?))
-}
-
-fn parse_index(raw: &[u8], count: u32) -> Result<Vec<Entry>, Error> {
-    let bad = Error::Corrupt("índice malformado");
-    let mut entries = Vec::with_capacity(count as usize);
-    let mut at = 0;
-    for _ in 0..count {
-        let plen = u16_at(raw, at).ok_or(bad)? as usize;
-        at += 2;
-        let path = core::str::from_utf8(raw.get(at..at + plen).ok_or(bad)?)
-            .map_err(|_| bad)?
-            .into();
-        at += plen;
-        let offset = u64_at(raw, at).ok_or(bad)?;
-        let len = u64_at(raw, at + 8).ok_or(bad)?;
-        let hash = raw
-            .get(at + 16..at + 48)
-            .ok_or(bad)?
-            .try_into()
-            .map_err(|_| bad)?;
-        at += 48;
-        entries.push(Entry {
-            path,
-            offset,
-            len,
-            hash,
-        });
-    }
-    Ok(entries)
 }
 
 /// Abre e verifica (cabeçalho + hash do índice) a imagem de `src`.
@@ -180,7 +142,7 @@ fn open(src: Source) -> Result<Mounted, Error> {
     }
     Ok(Mounted {
         src,
-        entries: parse_index(&index, count)?,
+        entries: super::sysimg_index::parse_index(&index, count).map_err(Error::Corrupt)?,
     })
 }
 

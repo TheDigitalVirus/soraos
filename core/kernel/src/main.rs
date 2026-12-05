@@ -247,7 +247,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     selftest::desktop();
     selftest::smp_apps();
 
-    kprintln!("SORAOS Core pronto (fase C10e-2).");
+    kprintln!("SORAOS Core pronto (fase C10f).");
     if qemu::interactive() {
         shell_session();
     }

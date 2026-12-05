@@ -1365,6 +1365,19 @@ name = "sora-fat32"
 version = "0.1.0"
 
 [[package]]
+name = "sora-fuzz"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "sora-appvm",
+ "sora-ext4",
+ "sora-fat32",
+ "sora-host-common",
+ "sora-ntfs",
+ "sora-parts",
+]
+
+[[package]]
 name = "sora-host-common"
 version = "0.1.0"
 

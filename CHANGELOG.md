@@ -2,6 +2,26 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-05 — C10f (fuzzing dos parsers)
+- Crate `fuzz/` (`sora-fuzz`): fuzzer por mutação determinística (semente +
+  iteração reproduzem), sem libFuzzer. 13 alvos: `fat32`, `ext4`, `ext2`,
+  `ntfs`, `parts`, `sysimg`, `elf`, `manifest`, `wire`, `wasm`, `keys`, `ipc`,
+  `wm`. Guardas: pânico, alocação > 64 MiB, iteração > 20 s. Perfil `fuzz`
+  (release com `overflow-checks`). `cargo xtask fuzz` (usa o `/bin/appvm` real
+  como semente do ELF); `cargo xtask test` roda o fuzz curto.
+- O índice da `sysimg` (`fs/sysimg_index.rs`) e o carregador ELF são o mesmo
+  código no kernel e no fuzzer (`#[path]`).
+- Corrigidos (achados do fuzzer): ELF aceitava imagem de até 128 GiB (agora
+  16 MiB) e quebrava com segmento vazio no fim; NTFS: chave de índice maior
+  que a entrada, atributo residente curto, bloco INDX de até 4 GiB, VCN com
+  overflow; FAT32: tamanho de arquivo maior que a cadeia virava alocação de
+  4 GiB, volume sem clusters (divisão por zero ao alocar); ext2/4:
+  `first_data_block` além do total; `sysimg`: `count` do cabeçalho (fora do
+  hash) virava reserva gigante, e bytes sobrando no índice agora são erro.
+  Leitores de inteiros de FAT32/ext4/NTFS devolvem 0 fora do buffer.
+- C10e-2 verificada: 102/102 no UEFI e no BIOS, 10/10 no perfil hw; as 4 CPUs
+  rodaram tarefas e processos.
+
 ## 2026-12-04 — C10e-2 (escalonador por CPU)
 - As APs entram no escalonador (`sched::ap_main`): o fluxo de boot de cada AP
   vira a ociosa dela e o timer do LAPIC dela liga (`apic::start_timer`).

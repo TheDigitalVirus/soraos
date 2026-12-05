@@ -29,7 +29,12 @@ Apps / Linux Edition:
                          ex.: --frames target/frames)
 
 Geral:
-  test                   testes (host-common, sorad, xtask, fat32, appvm) + gates all + gates hw
+  test                   testes (host-common, sorad, xtask, fat32, ext4, ntfs, parts, appvm,
+                         fuzz curto) + gates all + gates hw
+  fuzz [alvo|all] [n] [semente]
+                         fuzzing dos parsers (C10f): n iterações por alvo (padrão 20000);
+                         alvos: fat32 ext4 ext2 ntfs parts sysimg elf manifest wire wasm
+                         keys ipc wm. Usa o /bin/appvm de verdade como semente do ELF.
 ";
 
 fn main() -> ExitCode {
@@ -92,11 +97,44 @@ fn run(args: &[String]) -> Result<()> {
                 "sora-fat32",
                 "-p",
                 "sora-appvm",
+                "-p",
+                "sora-ext4",
+                "-p",
+                "sora-ntfs",
+                "-p",
+                "sora-parts",
+                "-p",
+                "sora-fuzz",
             ])?;
             core::gates(core::Firmware::Uefi)?;
             core::gates(core::Firmware::Bios)?;
             core::gates_hw(core::Firmware::Uefi)?;
             core::gates_hw(core::Firmware::Bios)
+        }
+        "fuzz" => {
+            // O ELF real do runtime de apps entra como semente do alvo `elf`.
+            let (_, elf) = apps::runtime_elf()?;
+            let seed = root().join("target/fuzz-seeds/appvm");
+            std::fs::create_dir_all(seed.parent().unwrap())?;
+            std::fs::write(&seed, elf)?;
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+            let target = arg1.unwrap_or("all");
+            let iters = args.get(2).map(String::as_str).unwrap_or("20000");
+            let mut cmd = Command::new(cargo);
+            cmd.args([
+                "run",
+                "-p",
+                "sora-fuzz",
+                "--profile",
+                "fuzz",
+                "--",
+                target,
+                iters,
+            ])
+            .args(args.get(3))
+            .env("SORA_FUZZ_ELF", &seed)
+            .current_dir(root());
+            status(&mut cmd)
         }
         "help" | "-h" | "--help" => {
             print!("{HELP}");

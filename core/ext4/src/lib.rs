@@ -81,12 +81,18 @@ pub struct Entry {
     pub inode: u32,
 }
 
+/// Leitura little-endian; fora do buffer devolve 0 (C10f: um campo de disco
+/// corrompido vira valor inválido, recusado adiante, e não pânico no kernel).
 fn u16_at(b: &[u8], i: usize) -> u16 {
-    u16::from_le_bytes([b[i], b[i + 1]])
+    i.checked_add(2)
+        .and_then(|end| b.get(i..end))
+        .map_or(0, |s| u16::from_le_bytes([s[0], s[1]]))
 }
 
 fn u32_at(b: &[u8], i: usize) -> u32 {
-    u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]])
+    i.checked_add(4)
+        .and_then(|end| b.get(i..end))
+        .map_or(0, |s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
 }
 
 /// Inode lido do disco (só o que a leitura precisa).
@@ -168,6 +174,7 @@ impl<D: SectorReader> Ext4<D> {
         let ipg = u32_at(&sb, 40);
         if bpg == 0
             || ipg == 0
+            || first_data >= blocks
             || inode_size < 128
             || !inode_size.is_power_of_two()
             || inode_size > block_size

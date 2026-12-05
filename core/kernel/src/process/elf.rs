@@ -27,7 +27,14 @@ const R_X86_64_NONE: u32 = 0;
 const R_X86_64_RELATIVE: u32 = 8;
 
 /// Maior imagem aceita (do início do primeiro segmento ao fim do último).
-const MAX_SPAN: u64 = USER_HEAP_START - USER_CODE;
+/// A imagem inteira vira um buffer no heap do kernel (16–40 MiB): o limite
+/// do espaço de endereçamento (`USER_HEAP_START - USER_CODE`, 128 GiB) seria
+/// pânico por falta de memória (C10f: achado do fuzzer). O `appvm` tem ~1,5 MiB.
+const MAX_SPAN: u64 = {
+    let room = USER_HEAP_START - USER_CODE;
+    let cap = 16 * 1024 * 1024;
+    if room < cap { room } else { cap }
+};
 
 fn u16_at(b: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
@@ -116,6 +123,11 @@ pub fn load(elf: &[u8], stack_size: u64) -> Result<Image, &'static str> {
     let mut writable = vec![false; pages];
     let mut exec = vec![false; pages];
     for s in &segments {
+        if s.memsz == 0 {
+            // Segmento vazio: não ocupa página nenhuma (C10f: com `vaddr` no
+            // fim da imagem, a conta abaixo passava do último índice).
+            continue;
+        }
         let (dst, src) = (s.vaddr as usize, s.offset as usize);
         bytes[dst..dst + s.filesz as usize].copy_from_slice(&elf[src..src + s.filesz as usize]);
         let first = (s.vaddr / 4096) as usize;

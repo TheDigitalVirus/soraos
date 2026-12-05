@@ -79,16 +79,22 @@ pub struct Entry {
     pub record: u64,
 }
 
+/// Leitura little-endian; fora do buffer devolve 0 (C10f: um campo de disco
+/// corrompido vira valor inválido, recusado adiante, e não pânico no kernel).
 fn u16_at(b: &[u8], i: usize) -> u16 {
-    u16::from_le_bytes([b[i], b[i + 1]])
+    le::<2>(b, i).map_or(0, u16::from_le_bytes)
 }
 
 fn u32_at(b: &[u8], i: usize) -> u32 {
-    u32::from_le_bytes(b[i..i + 4].try_into().unwrap())
+    le::<4>(b, i).map_or(0, u32::from_le_bytes)
 }
 
 fn u64_at(b: &[u8], i: usize) -> u64 {
-    u64::from_le_bytes(b[i..i + 8].try_into().unwrap())
+    le::<8>(b, i).map_or(0, u64::from_le_bytes)
+}
+
+fn le<const N: usize>(b: &[u8], i: usize) -> Option<[u8; N]> {
+    b.get(i..i.checked_add(N)?)?.try_into().ok()
 }
 
 fn utf16(b: &[u8]) -> String {
@@ -355,6 +361,9 @@ impl<D: SectorReader> Ntfs<D> {
             let flags = u16_at(a, 12);
             let id = u16_at(a, 14);
             let attr = if a[8] == 0 {
+                if len < 24 {
+                    return Err(Error::Corrupt("atributo residente"));
+                }
                 let vlen = u32_at(a, 16) as usize;
                 let voff = u16_at(a, 20) as usize;
                 if voff + vlen > len {
@@ -488,8 +497,11 @@ impl<D: SectorReader> Ntfs<D> {
                 let alloc = alloc.ok_or(Error::Corrupt("índice sem $INDEX_ALLOCATION"))?;
                 let mut blk = vec![0u8; index_size];
                 let runs = alloc.runs.clone();
-                self.read_runs(&runs, vcn * block_size, &mut blk)?;
-                if &blk[..4] != b"INDX" {
+                let at = vcn
+                    .checked_mul(block_size)
+                    .ok_or(Error::Corrupt("VCN do índice"))?;
+                self.read_runs(&runs, at, &mut blk)?;
+                if blk.get(..4) != Some(b"INDX") {
                     return Err(Error::Corrupt("bloco INDX"));
                 }
                 self.fixups(&mut blk)?;
@@ -506,6 +518,10 @@ impl<D: SectorReader> Ntfs<D> {
                 break;
             }
             if klen >= 66 {
+                // A chave tem de caber na entrada (C10f: achado do fuzzer).
+                if 16 + klen > elen {
+                    return Err(Error::Corrupt("chave de índice maior que a entrada"));
+                }
                 let key = &node[i + 16..i + 16 + klen];
                 let nlen = key[64] as usize;
                 let ns = key[65];
@@ -534,6 +550,11 @@ impl<D: SectorReader> Ntfs<D> {
             return Err(Error::Corrupt("$INDEX_ROOT"));
         }
         let index_size = u32_at(&root, 8) as usize;
+        // Blocos INDX válidos: potência de 2 de 512 B a 64 KiB (C10f: o
+        // tamanho vem do disco e virava uma alocação de até 4 GiB).
+        if !index_size.is_power_of_two() || !(SECTOR..=64 * 1024).contains(&index_size) {
+            return Err(Error::Corrupt("tamanho de bloco de índice"));
+        }
         let block_size = if index_size as u64 >= self.cluster_size {
             self.cluster_size
         } else {

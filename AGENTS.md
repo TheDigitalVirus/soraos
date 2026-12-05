@@ -45,6 +45,8 @@
 ## Comandos
 ```sh
 cargo test -p sora-host-common -p sorad -p xtask -p sora-fat32 -p sora-appvm   # unit + conformance (2 edições) + sysimg + FAT32
+cargo test -p sora-ext4 -p sora-ntfs -p sora-parts -p sora-fuzz                 # resgate + fuzzing curto (300 iterações por alvo)
+cargo xtask fuzz all 20000                # fuzzing longo dos parsers (C10f); achado = linha de reprodução
 cargo xtask run-app hello                 # app de exemplo no sorad
 cargo xtask run-app sysinfo -- a b        # WASI: args, relógios, aleatório
 cargo xtask run-app put -- nota.txt ola     # utilitários: echo cat ls put rm mkdir hexdump (--home DIR antes do --)

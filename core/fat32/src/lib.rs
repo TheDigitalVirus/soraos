@@ -73,11 +73,17 @@ impl From<IoError> for Error {
 
 pub type Result<T> = core::result::Result<T, Error>;
 
+/// Leitura little-endian; fora do buffer devolve 0 (C10f: um campo de disco
+/// corrompido vira valor inválido, recusado adiante, e não pânico no kernel).
 fn u16_at(b: &[u8], at: usize) -> u16 {
-    u16::from_le_bytes([b[at], b[at + 1]])
+    at.checked_add(2)
+        .and_then(|end| b.get(at..end))
+        .map_or(0, |s| u16::from_le_bytes([s[0], s[1]]))
 }
 fn u32_at(b: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
+    at.checked_add(4)
+        .and_then(|end| b.get(at..end))
+        .map_or(0, |s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
 }
 
 /// Um volume FAT32 montado.
@@ -126,6 +132,9 @@ impl<D: BlockDevice> Fat32<D> {
             return Err(Error::Corrupt("tamanho do volume inválido"));
         }
         let clusters = ((total - data_start) / spc as u64) as u32;
+        if clusters == 0 {
+            return Err(Error::Corrupt("volume sem clusters de dados"));
+        }
         let label = String::from(core::str::from_utf8(&bs[71..82]).unwrap_or("").trim_end());
         Ok(Self {
             dev,
@@ -409,7 +418,9 @@ impl<D: BlockDevice> Fat32<D> {
         let cs = self.cluster_size();
         let mut chain = self.chain(e.first_cluster())?;
         chain.truncate(size.div_ceil(cs));
-        let mut out = Vec::with_capacity(size);
+        // Reserva pelo que a cadeia tem de fato, não pelo tamanho da entrada
+        // (C10f: uma entrada corrompida dizia 4 GiB e virava pânico no kernel).
+        let mut out = Vec::with_capacity(size.min(chain.len().saturating_mul(cs)));
         for (first, n) in self.runs(&chain) {
             let mut buf = vec![0u8; n * cs];
             self.dev.read(self.cluster_lba(first), &mut buf)?;

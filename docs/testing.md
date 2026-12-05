@@ -56,6 +56,42 @@ que **toda edição** precisa executar igual.
 `cargo test -p sora-fat32` (FAT32 com disco em memória: formatar, ler/escrever,
 diretórios, crescimento de diretório, nomes inválidos, disco cheio, remontagem).
 
+## Fuzzing (C10f)
+`fuzz/` (`sora-fuzz`): mutação **determinística** de entradas válidas — a
+semente e o número da iteração reproduzem qualquer achado; sem libFuzzer, roda
+em qualquer máquina.
+
+| Alvo | Entrada | O que roda |
+|------|---------|-----------|
+| `fat32` | disco de resgate (`testimg`) | montar, percorrer, ler; escrever/criar/apagar no volume corrompido |
+| `ext4`, `ext2` | fixtures de `core/ext4` | montar, percorrer, ler arquivos e links |
+| `ntfs` | fixture de `core/ntfs` | montar, percorrer (`list`, `file_names`), ler |
+| `parts` | imagem GPT da conformance | `read_table` (MBR/GPT), tamanho de disco também corrompido |
+| `sysimg` | índice como o `xtask` gera | `parse_index` do kernel (`#[path]`), `count` corrompido |
+| `elf` | ELF PIE sintético (RELA e RELR) + `/bin/appvm` real no `xtask fuzz` | `process::elf::load` do kernel (`#[path]`) |
+| `manifest` | `app.toml` dos apps | `Manifest::parse` + ida e volta |
+| `wire` | entradas e resultados codificados | `decode_input`, `decode_outcome` (+ ida e volta) — é o que ring 3 entrega ao kernel |
+| `wasm` | módulo e componente mínimos | `main_module` |
+| `keys` | relatórios HID aleatórios, roteiros | `hid_boot_diff`, `from_hid`, `parse_script` |
+| `ipc`, `wm` | sequências aleatórias de operações | `ipc::Hub`, `wm::Registry` |
+
+Achados: pânico (overflow incluído: o perfil `fuzz` e os testes têm
+`overflow-checks`), alocação acima de 64 MiB (no kernel seria pânico por falta
+de memória) e iteração acima de 20 s (travamento).
+
+- `cargo test -p sora-fuzz`: 300 iterações por alvo (regressão).
+- `cargo xtask fuzz [alvo|all] [n] [semente]`: campanha longa (padrão 20 000
+  por alvo). `SORA_FUZZ_TRACE=1` imprime o backtrace de cada pânico.
+
+Achados corrigidos na C10f: ELF com imagem de até 128 GiB (agora 16 MiB) e
+segmento vazio no fim da imagem; NTFS com chave de índice maior que a entrada,
+atributo residente curto e bloco INDX de até 4 GiB; FAT32 com tamanho de
+arquivo maior que a cadeia (alocação de 4 GiB) e volume sem clusters; ext2/4
+com `first_data_block` além do total de blocos; índice da `sysimg` com
+`count` do cabeçalho (não coberto pelo hash) virando reserva gigante. Os
+leitores de inteiros de FAT32, ext4 e NTFS devolvem 0 fora do buffer em vez de
+entrar em pânico.
+
 ## CI
 `.github/workflows/ci.yml`: fmt, clippy (`-D warnings`), testes, `run-app hello`,
 `gates all`.
