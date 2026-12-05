@@ -77,6 +77,12 @@ pub fn runtime_elf() -> Result<(String, Vec<u8>)> {
             .arg(&manifest)
             .arg("--target-dir")
             .arg(&target_dir)
+            // W^X (C10d): código e dados em páginas separadas (o kernel
+            // recusa um ELF com página gravável e executável).
+            .env(
+                "CARGO_TARGET_X86_64_UNKNOWN_NONE_RUSTFLAGS",
+                "-C link-arg=-zseparate-code",
+            )
             .current_dir(root()),
     )?;
     let elf = target_dir.join("x86_64-unknown-none/release/appvm");

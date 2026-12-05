@@ -40,7 +40,7 @@ fn map(start: u64, bytes: u64) -> Result<(), MapToError<Size4KiB>> {
     super::paging::map_new(
         VirtAddr::new(start),
         bytes / 4096,
-        PageTableFlags::PRESENT | PageTableFlags::WRITABLE,
+        PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE,
     )
 }
 

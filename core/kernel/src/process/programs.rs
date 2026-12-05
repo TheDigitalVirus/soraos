@@ -50,6 +50,19 @@ pub fn input_poll_denied() -> Vec<u8> {
     ]
 }
 
+/// Põe um `ret` na pilha e chama a pilha (W^X, C10d): com NX na pilha, #PF
+/// na busca da instrução; sem NX, voltaria e sairia com código 0.
+pub fn exec_stack() -> Vec<u8> {
+    vec![
+        0x6A, 0xC3, //       push -61 (o byte em [rsp] é 0xC3 = ret)
+        0xFF, 0xD4, //       call rsp
+        0x31, 0xFF, //       xor edi, edi
+        0x31, 0xC0, //       xor eax, eax (exit 0)
+        0xCD, 0x80, //       int 0x80
+        0x0F, 0x0B, //       ud2
+    ]
+}
+
 /// Laço infinito sem syscalls: só sai por preempção.
 pub fn spin() -> Vec<u8> {
     vec![0xEB, 0xFE] // jmp $

@@ -2,6 +2,16 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-04 — C10d (W^X)
+- `mm/wx.rs`: `EFER.NXE` + `CR0.WP` no início do `mm::init`; depois do heap,
+  NX em toda folha gravável das tabelas do bootloader; auditoria das tabelas.
+- Heap, pilhas do kernel e MMIO com NX. Processos: NX em toda página que não
+  vem de um segmento `PF_X` (pilha, heap, dados); ELF com página gravável e
+  executável recusado; `appvm` ligado com `-z separate-code`.
+- Gates `MM wx` e `USER wx` (este com um programa de ring 3 que executa a
+  própria pilha → #PF). 99 no total. A4b-2 verificada (97/97 + 10/10; Terminal
+  e Paint alternando pela barra de tarefas).
+
 ## 2026-12-04 — A4b-2 (desktop shell)
 - App `apps/desktop` (WASM, capabilities `gfx`, `input`, `proc`, `wm`): área
   de trabalho, barra de tarefas (Apps, janelas abertas com foco destacado,

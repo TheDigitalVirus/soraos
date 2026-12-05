@@ -49,7 +49,7 @@ pub fn map(slot: usize, size: u64) -> Result<(), &'static str> {
     paging::map_new(
         VirtAddr::new(bottom(slot, size)),
         size / 4096,
-        PageTableFlags::PRESENT | PageTableFlags::WRITABLE,
+        PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE,
     )
     .map_err(|_| "sem memória para a pilha da tarefa")
 }

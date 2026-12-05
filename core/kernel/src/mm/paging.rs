@@ -118,6 +118,7 @@ pub fn map_mmio(phys: u64, size: u64) -> Result<VirtAddr, MapToError<Size4KiB>> 
     let base = mmio.next;
     let flags = PageTableFlags::PRESENT
         | PageTableFlags::WRITABLE
+        | PageTableFlags::NO_EXECUTE
         | PageTableFlags::NO_CACHE
         | PageTableFlags::WRITE_THROUGH;
 

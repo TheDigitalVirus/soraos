@@ -28,6 +28,7 @@ que **toda edição** precisa executar igual.
 | A1 | draw (pixels exatos), draw sem `gfx` (trap), badpresent (`err`), input com evento, input sem evento | ✅ | ✅ headless (`core/appvm/tests`) + ring 3 (`CONF a1`) |
 | A1c | wasi (args/env/relógios/aleatório), exit(ok), exit-with-code(3), pollable (trap), args extras | ✅ | headless (`core/appvm/tests`) + ring 3 (`CONF a1c`, 4 casos) |
 | A2a | term com/sem entrada, fs (operações + 3 mensagens de erro), fs sem capability | ✅ | headless + ring 3 (`CONF a2a`, `/data/home` real) |
+| C10d | (sem ABI nova) | `MM wx`: NXE/WP, 0 folhas W+X no kernel, código executável e não gravável, dados e heap NX; `USER wx`: 0 W+X num espaço de processo (só o código executável) e executar a pilha em ring 3 dá #PF | gates |
 | A4b-2 | (sem ABI nova) | `DESKTOP app`: o app abre a área de trabalho, a tecla 3 no lançador abre o Paint, a janela aparece no `wm`, some ao fechar, e o desktop segue vivo | gates |
 | A4b-1 | `wm`: `conformance/a4b/wm.wat` (área de trabalho única, lista com título/app/foco, `focus` válido/inválido, janela some no `destroy`, sem capability) nas duas edições; `host_common::wm` (registro + codificação) | `CONF a4b` contra o compositor | host + gates |
 | A4a | `ipc` + `spawn`/`wait`: `conformance/a4a` (pai ↔ `pong` por canal, canal fechado, ponta transferida, app inexistente, sem capability) nas duas edições; `host_common::ipc` (3 testes) | `CONF a4a` em ring 3 | host + gates |

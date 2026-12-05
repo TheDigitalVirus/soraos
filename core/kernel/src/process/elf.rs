@@ -12,6 +12,7 @@ use super::{Image, USER_CODE, USER_HEAP_START};
 
 const PT_LOAD: u32 = 1;
 const PT_DYNAMIC: u32 = 2;
+const PF_X: u32 = 1;
 const PF_W: u32 = 2;
 const ET_DYN: u16 = 3;
 const EM_X86_64: u16 = 62;
@@ -44,6 +45,7 @@ struct Segment {
     filesz: u64,
     memsz: u64,
     writable: bool,
+    exec: bool,
 }
 
 /// Monta a imagem de um ELF PIE estático, pronta para `spawn_image`.
@@ -78,6 +80,7 @@ pub fn load(elf: &[u8], stack_size: u64) -> Result<Image, &'static str> {
             filesz: u64_at(elf, ph + 32).ok_or(bad)?,
             memsz: u64_at(elf, ph + 40).ok_or(bad)?,
             writable: flags & PF_W != 0,
+            exec: flags & PF_X != 0,
         };
         match kind {
             PT_LOAD => {
@@ -111,6 +114,7 @@ pub fn load(elf: &[u8], stack_size: u64) -> Result<Image, &'static str> {
     let pages = span.div_ceil(4096) as usize;
     let mut bytes = vec![0u8; pages * 4096];
     let mut writable = vec![false; pages];
+    let mut exec = vec![false; pages];
     for s in &segments {
         let (dst, src) = (s.vaddr as usize, s.offset as usize);
         bytes[dst..dst + s.filesz as usize].copy_from_slice(&elf[src..src + s.filesz as usize]);
@@ -119,6 +123,13 @@ pub fn load(elf: &[u8], stack_size: u64) -> Result<Image, &'static str> {
         for w in &mut writable[first..=last] {
             *w |= s.writable;
         }
+        for x in &mut exec[first..=last] {
+            *x |= s.exec;
+        }
+    }
+    // W^X (C10d): uma página não pode ser gravável e executável.
+    if writable.iter().zip(&exec).any(|(&w, &x)| w && x) {
+        return Err("ELF viola W^X (página gravável e executável)");
     }
 
     if let Some(d) = dynamic {
@@ -128,6 +139,7 @@ pub fn load(elf: &[u8], stack_size: u64) -> Result<Image, &'static str> {
     Ok(Image {
         bytes,
         writable,
+        exec,
         entry: USER_CODE + entry,
         stack_size,
     })

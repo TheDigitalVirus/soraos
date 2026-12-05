@@ -142,3 +142,6 @@ CONF a4a
 CONF a4b
 # A4b-2 — app desktop (área de trabalho, lançador, barra de tarefas)
 DESKTOP app
+# C10d — W^X (nenhuma página gravável e executável)
+MM wx
+USER wx

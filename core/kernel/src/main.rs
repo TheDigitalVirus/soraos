@@ -107,6 +107,8 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         Err(e) => gate::fail("MM frames", e),
     }
     selftest::heap();
+    // --- W^X (C10d) ----------------------------------------------------------------
+    selftest::wx();
 
     // --- Ramdisk do bootloader (a sysimg dentro do pendrive de boot, C11a) -----
     if let Some(addr) = boot_info.ramdisk_addr.into_option() {

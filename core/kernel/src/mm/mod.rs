@@ -12,12 +12,16 @@
 pub mod frame;
 pub mod heap;
 pub mod paging;
+pub mod wx;
 
 use bootloader_api::info::MemoryRegions;
 use spin::Once;
 use x86_64::VirtAddr;
 
 static PHYS_OFFSET: Once<VirtAddr> = Once::new();
+
+/// Folhas que o `wx::enforce` do boot corrigiu (para o gate `MM wx`).
+pub static WX_FIXED: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 /// Endereço virtual de um endereço físico de RAM (pelo mapeamento do bootloader).
 pub fn phys_to_virt(phys: u64) -> VirtAddr {
@@ -32,8 +36,13 @@ pub struct Stats {
 /// Inicializa frames, paginação e heap. Pânico se a memória for insuficiente.
 pub fn init(phys_offset: VirtAddr, regions: &'static MemoryRegions) -> Stats {
     PHYS_OFFSET.call_once(|| phys_offset);
+    // W^X (C10d): NXE e WP antes de qualquer mapeamento novo.
+    wx::enable_cpu();
     let stats = frame::init(phys_offset, regions);
     paging::init(phys_offset);
     heap::init().expect("falha ao mapear o heap do kernel");
+    // NX em tudo o que o bootloader mapeou gravável.
+    let a = wx::enforce();
+    WX_FIXED.store(a.fixed, core::sync::atomic::Ordering::Relaxed);
     stats
 }

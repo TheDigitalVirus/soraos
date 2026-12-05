@@ -713,6 +713,23 @@ pub fn c5d() {
         gate::fail("USER fault", "falha em ring 3 não foi contida corretamente");
     }
 
+    // 2b. W^X nos processos (C10d): só o código é executável; executar a
+    //     pilha é #PF.
+    let audit = process::wx_audit_user();
+    let nx = process::spawn("ring3-nx", &programs::exec_stack())
+        .ok()
+        .and_then(|id| process::wait(id, 500));
+    let nx_ok = matches!(&nx, Some(process::Finished { exit: Exit::Faulted(r), .. }) if r.starts_with("#PF"));
+    kprintln!("user wx: {audit:?}; ring3-nx: {:?}", nx.map(|f| f.exit));
+    if audit.is_ok_and(|a| a.wx == 0 && a.exec == 1) && nx_ok {
+        gate::pass("USER wx");
+    } else {
+        gate::fail(
+            "USER wx",
+            "página de processo gravável e executável, ou a pilha executou",
+        );
+    }
+
     // 3. Um processo em laço infinito (sem syscalls) é preemptado: a kmain
     //    volta a rodar. Depois é morto e liberado.
     match process::spawn("ring3-spin", &programs::spin()) {
@@ -2536,6 +2553,45 @@ pub fn desktop() {
         gate::fail(
             "DESKTOP app",
             "o desktop não abriu/fechou o Paint pelo lançador",
+        );
+    }
+}
+
+// --- C10d ---------------------------------------------------------------------
+
+/// W^X no kernel: NXE e WP ligados, nenhuma folha gravável e executável,
+/// código executável e não gravável, dados e heap com NX.
+pub fn wx() {
+    use core::sync::atomic::{AtomicU64, Ordering};
+
+    use x86_64::structures::paging::PageTableFlags as F;
+
+    use crate::mm::{self, wx};
+
+    static DATA: AtomicU64 = AtomicU64::new(1);
+    let heap = alloc::boxed::Box::new(0u64);
+    let a = wx::audit(None);
+    let code = wx::flags_of(wx as *const () as usize as u64);
+    let data = wx::flags_of(&DATA as *const _ as u64);
+    let heap_f = wx::flags_of(&*heap as *const u64 as u64);
+    DATA.fetch_add(1, Ordering::Relaxed);
+    let code_ok = code.is_some_and(|f| !f.contains(F::WRITABLE) && !f.contains(F::NO_EXECUTE));
+    let data_ok = data.is_some_and(|f| f.contains(F::WRITABLE) && f.contains(F::NO_EXECUTE));
+    let heap_ok = heap_f.is_some_and(|f| f.contains(F::WRITABLE) && f.contains(F::NO_EXECUTE));
+    kprintln!(
+        "wx: cpu {}, {} folhas ({} executáveis), {} W+X, {} corrigidas no boot; código {code_ok}, dados {data_ok}, heap {heap_ok}",
+        wx::cpu_ok(),
+        a.leaves,
+        a.exec,
+        a.wx,
+        mm::WX_FIXED.load(Ordering::Relaxed)
+    );
+    if wx::cpu_ok() && a.wx == 0 && a.leaves > 0 && code_ok && data_ok && heap_ok {
+        gate::pass("MM wx");
+    } else {
+        gate::fail(
+            "MM wx",
+            "página do kernel gravável e executável (ou NXE/WP desligados)",
         );
     }
 }

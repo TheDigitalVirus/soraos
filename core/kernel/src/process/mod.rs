@@ -62,6 +62,8 @@ pub const MAX_OUTPUT: u64 = 4 * 1024 * 1024;
 pub struct Image {
     pub bytes: Vec<u8>,
     pub writable: Vec<bool>,
+    /// Páginas executáveis (segmentos `PF_X`); as outras têm NX (C10d).
+    pub exec: Vec<bool>,
     pub entry: u64,
     pub stack_size: u64,
 }
@@ -72,6 +74,7 @@ impl Image {
         Self {
             bytes: code.to_vec(),
             writable: alloc::vec![false; code.len().div_ceil(4096).max(1)],
+            exec: alloc::vec![true; code.len().div_ceil(4096).max(1)],
             entry: USER_CODE,
             stack_size: FLAT_STACK,
         }
@@ -254,12 +257,15 @@ fn new_address_space(img: &Image) -> Result<u64, &'static str> {
             if img.writable.get(i).copied().unwrap_or(false) {
                 flags |= PageTableFlags::WRITABLE;
             }
+            if !img.exec.get(i).copied().unwrap_or(false) {
+                flags |= PageTableFlags::NO_EXECUTE;
+            }
             map(USER_CODE + i as u64 * 4096, flags, chunk)?;
         }
         for i in 0..img.stack_size.div_ceil(4096) {
             map(
                 USER_STACK_TOP - (i + 1) * 4096,
-                PageTableFlags::PRESENT | PageTableFlags::WRITABLE,
+                PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::NO_EXECUTE,
                 &[],
             )?;
         }
@@ -272,6 +278,23 @@ fn new_address_space(img: &Image) -> Result<u64, &'static str> {
             Err(e)
         }
     }
+}
+
+/// W^X dos processos (gate `USER wx`): monta um espaço de endereçamento com
+/// uma página de código e uma de dados (como um ELF com `PF_X` só no código),
+/// confere a metade de usuário e libera.
+pub fn wx_audit_user() -> Result<crate::mm::wx::Audit, &'static str> {
+    let img = Image {
+        bytes: alloc::vec![0u8; 8192],
+        writable: alloc::vec![false, true],
+        exec: alloc::vec![true, false],
+        entry: USER_CODE,
+        stack_size: 8192,
+    };
+    let p4 = new_address_space(&img)?;
+    let a = crate::mm::wx::audit(Some(p4));
+    free_address_space(p4);
+    Ok(a)
 }
 
 /// Alocador de tabelas intermediárias que contabiliza em `LIVE_FRAMES`.
@@ -790,13 +813,14 @@ pub(crate) fn grow_heap(bytes: u64) -> Result<u64, &'static str> {
     let mut mapper = unsafe { OffsetPageTable::new(&mut *p4, mm::phys_to_virt(0)) };
     let flags =
         PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::USER_ACCESSIBLE;
+    let leaf = flags | PageTableFlags::NO_EXECUTE;
     for i in 0..pages {
         let frame = alloc_frame()?;
         let page = Page::<Size4KiB>::containing_address(VirtAddr::new(start + i * 4096));
         // SAFETY: página nova na região de heap do processo; frame exclusivo.
         unsafe {
             mapper
-                .map_to_with_table_flags(page, frame, flags, flags, &mut CountingFrames)
+                .map_to_with_table_flags(page, frame, leaf, flags, &mut CountingFrames)
                 .map_err(|_| "falha ao mapear heap")?
                 .flush();
         }
