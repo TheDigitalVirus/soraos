@@ -1,12 +1,31 @@
-//! Escalonador de tarefas de kernel (fase C2).
+//! Escalonador de tarefas de kernel (fase C2; por CPU desde a C10e-2).
 //!
 //! - Round-robin preemptivo: a cada tick do timer (10 ms) a tarefa atual cede
-//!   a CPU para a próxima pronta.
-//! - Tabela fixa de `MAX_TASKS`, sem alocação no caminho do timer (o handler
-//!   não pode tocar no heap: a tarefa interrompida pode estar com o lock dele).
-//! - O lock `SCHED` só é tomado com interrupções desligadas.
-//! - Tarefa 0 = `kmain` (o fluxo de boot, na pilha do bootloader).
-//!   Tarefa `idle` sempre pronta: libera pilhas de tarefas mortas e faz `hlt`.
+//!   a CPU para a próxima pronta. Cada CPU tem o próprio timer do LAPIC; só o
+//!   tick do BSP avança o relógio e acorda quem está dormindo.
+//! - Tabela global fixa de `MAX_TASKS`, sem alocação no caminho do timer (o
+//!   handler não pode tocar no heap: a tarefa interrompida pode estar com o
+//!   lock dele). O lock `SCHED` só é tomado com interrupções desligadas, então
+//!   numa mesma CPU ele nunca é disputado por um handler; entre CPUs é um
+//!   spinlock comum.
+//! - Uma tarefa atual **por CPU** (`CURRENT`). Cada CPU escolhe a próxima
+//!   tarefa pronta que não esteja em outra CPU (`ON_CPU`) e que possa rodar
+//!   nela (afinidade: as tarefas ociosas são fixas). Sem nenhuma, roda a
+//!   tarefa ociosa dela.
+//! - Troca entre CPUs: `ON_CPU[próxima]` é marcado sob o lock; o da anterior só
+//!   é limpo **depois** do `switch_context` (`finish_switch`, já na pilha da
+//!   próxima). Até lá nenhuma outra CPU pega a anterior, cujo `rsp` ainda não
+//!   foi salvo.
+//! - `wake` numa tarefa que ainda não dormiu deixa um aviso (`woken`): o
+//!   próximo `block_if`/`sleep_if` volta na hora. Sem isso, um `wake` vindo de
+//!   outra CPU entre o teste e o bloqueio se perderia.
+//! - TLB: todo desmapeamento de memória do kernel incrementa
+//!   `paging::tlb_gen`; cada CPU recarrega o CR3 ao escalonar quando a
+//!   geração mudou (pilhas de tarefas mortas são reaproveitadas por outras).
+//! - Tarefa 0 = `kmain` (o fluxo de boot, na pilha do bootloader). Cada CPU
+//!   tem uma tarefa ociosa sempre pronta: libera tarefas mortas e faz `hlt`.
+//!   A do BSP é criada aqui; a de cada AP é o próprio fluxo de boot dela
+//!   ([`ap_main`]).
 //!
 //! Ver `docs/kernel.md` (seção Escalonador).
 
@@ -14,7 +33,7 @@ mod context;
 pub mod stack;
 pub mod workqueue;
 
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use spin::Mutex;
 use x86_64::PhysAddr;
@@ -23,8 +42,10 @@ use x86_64::registers::control::{Cr3, Cr3Flags};
 use x86_64::structures::paging::PhysFrame;
 
 use crate::kprintln;
+use crate::smp::{MAX_CPUS, cpu_index};
 
 pub const MAX_TASKS: usize = 64;
+const NONE: usize = usize::MAX;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -35,7 +56,7 @@ pub enum State {
     },
     Blocked,
     Dead,
-    /// Morta, com a pilha sendo liberada pela `idle`.
+    /// Morta, com a pilha sendo liberada por uma tarefa ociosa.
     Reaping,
 }
 
@@ -43,31 +64,62 @@ pub enum State {
 struct Task {
     name: &'static str,
     state: State,
-    rsp: u64,
     /// Tamanho da pilha própria (slot em `stack`); 0 = sem pilha própria
-    /// (a tarefa 0 usa a do bootloader).
+    /// (a `kmain` e as ociosas das APs usam a pilha do boot).
     stack_size: u64,
     /// CR3 do processo (0 = espaço do kernel).
     cr3: u64,
+    /// Só roda nesta CPU (`None` = em qualquer uma).
+    cpu: Option<u8>,
+    /// Tarefa ociosa (só escolhida quando não há mais nada).
+    idle: bool,
+    /// Recebeu um `wake` enquanto não dormia.
+    woken: bool,
 }
 
 struct Scheduler {
     tasks: [Option<Task>; MAX_TASKS],
-    current: usize,
 }
 
 static SCHED: Mutex<Scheduler> = Mutex::new(Scheduler {
     tasks: [None; MAX_TASKS],
-    current: 0,
 });
+
+/// `rsp` salvo de cada tarefa (fora do lock: o `switch_context` grava nele
+/// depois de soltar o `SCHED`).
+static RSP: [AtomicU64; MAX_TASKS] = [const { AtomicU64::new(0) }; MAX_TASKS];
+/// A tarefa está numa CPU (rodando, ou saindo dela e com o `rsp` por salvar).
+static ON_CPU: [AtomicBool; MAX_TASKS] = [const { AtomicBool::new(false) }; MAX_TASKS];
+/// Tarefa atual de cada CPU.
+static CURRENT: [AtomicUsize; MAX_CPUS] = [const { AtomicUsize::new(0) }; MAX_CPUS];
+/// Tarefa que a CPU acabou de deixar (o `finish_switch` limpa o `ON_CPU`).
+static PREV: [AtomicUsize; MAX_CPUS] = [const { AtomicUsize::new(NONE) }; MAX_CPUS];
+/// Última geração do TLB que cada CPU aplicou.
+static TLB_SEEN: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS];
 
 static SWITCHES: AtomicU64 = AtomicU64::new(0);
 /// CR3 do kernel (o da tarefa `kmain`), usado por todas as tarefas de kernel.
 static KERNEL_CR3: AtomicU64 = AtomicU64::new(0);
 static REAPED: AtomicU64 = AtomicU64::new(0);
+/// CPUs (bits) que já rodaram uma tarefa que não é ociosa.
+static CPUS_USED: AtomicU64 = AtomicU64::new(0);
+/// CPUs (bits) que já rodaram um processo de usuário.
+static USER_CPUS: AtomicU64 = AtomicU64::new(0);
 
 /// Identificador de tarefa (índice na tabela).
 pub type TaskId = usize;
+
+/// Como criar uma tarefa.
+struct New {
+    stack_size: u64,
+    entry: fn(u64),
+    arg: u64,
+    cr3: u64,
+    cpu: Option<u8>,
+    idle: bool,
+    /// Pronta já (`false` = fica bloqueada até um [`start`]).
+    start: bool,
+}
 
 pub fn init() {
     KERNEL_CR3.store(Cr3::read().0.start_address().as_u64(), Ordering::SeqCst);
@@ -76,14 +128,64 @@ pub fn init() {
         s.tasks[0] = Some(Task {
             name: "kmain",
             state: State::Running,
-            rsp: 0,
             stack_size: 0,
             cr3: 0,
+            cpu: None,
+            idle: false,
+            woken: false,
         });
-        s.current = 0;
+        ON_CPU[0].store(true, Ordering::SeqCst);
+        CURRENT[0].store(0, Ordering::SeqCst);
     });
-    spawn("idle", idle).expect("não foi possível criar a tarefa idle");
+    spawn_inner(
+        "idle",
+        New {
+            stack_size: stack::KERNEL_STACK,
+            entry: call_unit,
+            arg: idle as *const () as u64,
+            cr3: 0,
+            cpu: Some(0),
+            idle: true,
+            start: true,
+        },
+    )
+    .expect("não foi possível criar a tarefa idle");
     workqueue::init();
+}
+
+/// Entrada de uma CPU de aplicação no escalonador (C10e-2): o fluxo de boot
+/// da AP vira a tarefa ociosa dela (fixa nela), o timer do LAPIC dela liga e
+/// a partir daí ela roda o que estiver pronto.
+pub fn ap_main(cpu: usize) -> ! {
+    let registered = cpu < MAX_CPUS
+        && without_interrupts(|| {
+            let mut s = SCHED.lock();
+            let Some(id) = s.tasks.iter().position(Option::is_none) else {
+                return false;
+            };
+            s.tasks[id] = Some(Task {
+                name: "idle-ap",
+                state: State::Running,
+                stack_size: 0,
+                cr3: 0,
+                cpu: Some(cpu as u8),
+                idle: true,
+                woken: false,
+            });
+            ON_CPU[id].store(true, Ordering::SeqCst);
+            CURRENT[cpu].store(id, Ordering::SeqCst);
+            TLB_SEEN[cpu].store(crate::mm::paging::tlb_gen(), Ordering::SeqCst);
+            true
+        });
+    if !registered {
+        // Sem vaga na tabela: a CPU fica parada (as outras seguem).
+        loop {
+            interrupts::disable();
+            x86_64::instructions::hlt();
+        }
+    }
+    crate::arch::apic::start_timer();
+    idle()
 }
 
 /// Cria uma tarefa de kernel (pilha de 64 KiB) que executa `entry`.
@@ -99,7 +201,7 @@ pub fn spawn(name: &'static str, entry: fn()) -> Result<TaskId, &'static str> {
 
 /// Adapta `fn()` para a entrada `fn(u64)`.
 fn call_unit(f: u64) {
-    // SAFETY: `f` veio de um `fn()` em `spawn`.
+    // SAFETY: `f` veio de um `fn()` em `spawn`/`init`.
     let f: fn() = unsafe { core::mem::transmute::<usize, fn()>(f as usize) };
     f();
 }
@@ -111,11 +213,25 @@ pub fn spawn_with(
     entry: fn(u64),
     arg: u64,
 ) -> Result<TaskId, &'static str> {
-    spawn_inner(name, stack_size, entry, arg, 0)
+    spawn_inner(
+        name,
+        New {
+            stack_size,
+            entry,
+            arg,
+            cr3: 0,
+            cpu: None,
+            idle: false,
+            start: true,
+        },
+    )
 }
 
 /// Cria a tarefa de um processo de usuário: roda com o CR3 `cr3`. O espaço
 /// de endereçamento é liberado (`process::free_address_space`) no `reap`.
+///
+/// A tarefa nasce **parada**: só roda depois de [`start`], quando o processo
+/// já está todo montado (com várias CPUs, outra poderia pegá-la na hora).
 pub fn spawn_user(
     name: &'static str,
     stack_size: u64,
@@ -123,20 +239,30 @@ pub fn spawn_user(
     arg: u64,
     cr3: u64,
 ) -> Result<TaskId, &'static str> {
-    spawn_inner(name, stack_size, entry, arg, cr3)
+    spawn_inner(
+        name,
+        New {
+            stack_size,
+            entry,
+            arg,
+            cr3,
+            cpu: None,
+            idle: false,
+            start: false,
+        },
+    )
+}
+
+/// Libera uma tarefa criada parada ([`spawn_user`]).
+pub fn start(id: TaskId) {
+    wake(id);
 }
 
 pub fn kernel_cr3() -> u64 {
     KERNEL_CR3.load(Ordering::SeqCst)
 }
 
-fn spawn_inner(
-    name: &'static str,
-    stack_size: u64,
-    entry: fn(u64),
-    arg: u64,
-    cr3: u64,
-) -> Result<TaskId, &'static str> {
+fn spawn_inner(name: &'static str, new: New) -> Result<TaskId, &'static str> {
     // Reserva o slot (com IRQs desligadas), mapeia a pilha fora do lock
     // (mapear aloca frames e tabelas: não pode rodar com SCHED travado).
     let id = without_interrupts(|| {
@@ -145,32 +271,37 @@ fn spawn_inner(
         s.tasks[id] = Some(Task {
             name,
             state: State::Blocked, // ainda não executável
-            rsp: 0,
-            stack_size,
-            cr3,
+            stack_size: new.stack_size,
+            cr3: new.cr3,
+            cpu: new.cpu,
+            idle: new.idle,
+            woken: false,
         });
         Some(id)
     })
     .ok_or("tabela de tarefas cheia")?;
 
-    if let Err(e) = stack::map(id, stack_size) {
+    if let Err(e) = stack::map(id, new.stack_size) {
         without_interrupts(|| SCHED.lock().tasks[id] = None);
         return Err(e);
     }
     // SAFETY: a pilha do slot `id` acabou de ser mapeada; o topo é alinhado.
-    let rsp = unsafe { context::init_stack(stack::top(id), entry, arg) };
+    let rsp = unsafe { context::init_stack(stack::top(id), new.entry, new.arg) };
+    RSP[id].store(rsp, Ordering::SeqCst);
 
-    without_interrupts(|| {
-        let mut s = SCHED.lock();
-        let t = s.tasks[id].as_mut().expect("slot reservado");
-        t.rsp = rsp;
-        t.state = State::Ready;
-    });
+    if new.start {
+        without_interrupts(|| {
+            let mut s = SCHED.lock();
+            s.tasks[id].as_mut().expect("slot reservado").state = State::Ready;
+        });
+    }
     Ok(id)
 }
 
 /// Ponto de entrada comum (chamado pelo trampolim).
 extern "sysv64" fn task_entry(entry: usize, arg: u64) -> ! {
+    // Primeira execução: termina a troca que trouxe esta tarefa.
+    finish_switch();
     // SAFETY: `entry` foi gravado por `init_stack` a partir de um `fn(u64)`.
     let entry: fn(u64) = unsafe { core::mem::transmute::<usize, fn(u64)>(entry) };
     interrupts::enable();
@@ -178,11 +309,11 @@ extern "sysv64" fn task_entry(entry: usize, arg: u64) -> ! {
     exit();
 }
 
-/// Termina a tarefa atual. A pilha é liberada depois, pela `idle`.
+/// Termina a tarefa atual. A pilha é liberada depois, por uma tarefa ociosa.
 pub fn exit() -> ! {
     without_interrupts(|| {
         let mut s = SCHED.lock();
-        let cur = s.current;
+        let cur = CURRENT[cpu_index()].load(Ordering::Relaxed);
         if let Some(t) = s.tasks[cur].as_mut() {
             t.state = State::Dead;
         }
@@ -197,63 +328,77 @@ pub fn yield_now() {
     without_interrupts(schedule);
 }
 
+/// Põe a tarefa atual em `state` (se ainda estiver rodando: uma tarefa morta
+/// por `kill` enquanto rodava em outra CPU continua morta) e escalona.
+/// `consume_wake`: um `wake` pendente cancela a espera.
+/// Interrupções desligadas.
+fn wait_in(state: State, consume_wake: bool) {
+    let mut s = SCHED.lock();
+    let cur = CURRENT[cpu_index()].load(Ordering::Relaxed);
+    if let Some(t) = s.tasks[cur].as_mut() {
+        if consume_wake && t.woken {
+            t.woken = false;
+            return;
+        }
+        if t.state == State::Running {
+            t.state = state;
+        }
+    }
+    drop(s);
+    schedule();
+}
+
+/// Esquece um `wake` pendente da tarefa atual. Interrupções desligadas.
+fn clear_woken() {
+    let mut s = SCHED.lock();
+    let cur = CURRENT[cpu_index()].load(Ordering::Relaxed);
+    if let Some(t) = s.tasks[cur].as_mut() {
+        t.woken = false;
+    }
+}
+
 /// Dorme por pelo menos `ticks` ticks do timer.
 pub fn sleep_ticks(ticks: u64) {
     let until = crate::arch::apic::ticks() + ticks;
-    without_interrupts(|| {
-        let mut s = SCHED.lock();
-        let cur = s.current;
-        if let Some(t) = s.tasks[cur].as_mut() {
-            t.state = State::Sleeping { until };
-        }
-        drop(s);
-        schedule();
-    });
+    without_interrupts(|| wait_in(State::Sleeping { until }, false));
 }
 
-/// Bloqueia a tarefa atual se `cond()` for verdadeira, de forma atômica em
-/// relação a interrupções (evita perder um `wake` entre o teste e o bloqueio).
+/// Bloqueia a tarefa atual se `cond()` for verdadeira. Um `wake` que chegue
+/// depois do início (mesmo de outra CPU, entre o teste e o bloqueio) não se
+/// perde: o bloqueio volta na hora.
 pub fn block_if(cond: impl FnOnce() -> bool) {
     without_interrupts(|| {
+        clear_woken();
         if cond() {
-            let mut s = SCHED.lock();
-            let cur = s.current;
-            if let Some(t) = s.tasks[cur].as_mut() {
-                t.state = State::Blocked;
-            }
-            drop(s);
-            schedule();
+            wait_in(State::Blocked, true);
         }
     });
 }
 
 /// Dorme até `ticks` ticks **ou** até um `wake`, se `cond()` for verdadeira
-/// (teste e sono atômicos em relação a interrupções).
+/// (com a mesma garantia de [`block_if`]).
 pub fn sleep_if(ticks: u64, cond: impl FnOnce() -> bool) {
     let until = crate::arch::apic::ticks() + ticks;
     without_interrupts(|| {
+        clear_woken();
         if cond() {
-            let mut s = SCHED.lock();
-            let cur = s.current;
-            if let Some(t) = s.tasks[cur].as_mut() {
-                t.state = State::Sleeping { until };
-            }
-            drop(s);
-            schedule();
+            wait_in(State::Sleeping { until }, true);
         }
     });
 }
 
-/// Mata uma tarefa que não seja a atual. A limpeza (pilha, espaço de
-/// endereçamento) acontece no `reap`. Retorna se a tarefa existia.
+/// Mata uma tarefa que não seja a atual (nem a `kmain` nem uma ociosa). Se
+/// ela estiver rodando em outra CPU, sai de lá no próximo tick. A limpeza
+/// (pilha, espaço de endereçamento) acontece no `reap`, quando ela já saiu da
+/// CPU. Retorna se a tarefa existia.
 pub fn kill(id: TaskId) -> bool {
     without_interrupts(|| {
         let mut s = SCHED.lock();
-        if id == s.current || id == 0 {
+        if id == CURRENT[cpu_index()].load(Ordering::Relaxed) || id == 0 {
             return false;
         }
         match s.tasks.get_mut(id).and_then(Option::as_mut) {
-            Some(t) if !matches!(t.state, State::Dead | State::Reaping) => {
+            Some(t) if !t.idle && !matches!(t.state, State::Dead | State::Reaping) => {
                 t.state = State::Dead;
                 true
             }
@@ -262,29 +407,31 @@ pub fn kill(id: TaskId) -> bool {
     })
 }
 
-/// Acorda uma tarefa bloqueada ou dormindo. Seguro em contexto de interrupção.
+/// Acorda uma tarefa bloqueada ou dormindo; numa que ainda está rodando (ou
+/// pronta), deixa o aviso para a próxima espera. Seguro em interrupção.
 pub fn wake(id: TaskId) {
     without_interrupts(|| {
         let mut s = SCHED.lock();
-        if let Some(t) = s.tasks.get_mut(id).and_then(Option::as_mut)
-            && matches!(t.state, State::Blocked | State::Sleeping { .. })
-        {
-            t.state = State::Ready;
+        if let Some(t) = s.tasks.get_mut(id).and_then(Option::as_mut) {
+            match t.state {
+                State::Blocked | State::Sleeping { .. } => t.state = State::Ready,
+                State::Running | State::Ready => t.woken = true,
+                State::Dead | State::Reaping => {}
+            }
         }
     });
 }
 
-/// Identificador da tarefa atual.
+/// Identificador da tarefa atual (desta CPU).
 pub fn current() -> TaskId {
-    without_interrupts(|| SCHED.lock().current)
+    without_interrupts(|| CURRENT[cpu_index()].load(Ordering::Relaxed))
 }
 
 /// Chamado pelo handler do timer, depois do EOI, com interrupções desligadas.
-pub fn on_tick(now: u64) {
-    {
-        let Some(mut s) = SCHED.try_lock() else {
-            return; // alguém com o lock foi interrompido? (não deveria) — pula
-        };
+/// Só o tick do BSP acorda quem dorme; todas as CPUs escalonam.
+pub fn on_tick(now: u64, bsp: bool) {
+    if bsp {
+        let mut s = SCHED.lock();
         for t in s.tasks.iter_mut().flatten() {
             if let State::Sleeping { until } = t.state
                 && now >= until
@@ -296,75 +443,115 @@ pub fn on_tick(now: u64) {
     schedule();
 }
 
-/// Escolhe a próxima tarefa pronta e troca para ela. Interrupções desligadas.
+/// A tarefa `i` pode ser escolhida pela CPU `cpu`? (`idle`: procura a ociosa)
+fn eligible(s: &Scheduler, i: usize, cpu: usize, idle: bool) -> bool {
+    match s.tasks[i] {
+        Some(t) => {
+            t.state == State::Ready
+                && t.idle == idle
+                && t.cpu.is_none_or(|c| c as usize == cpu)
+                && !ON_CPU[i].load(Ordering::Acquire)
+        }
+        None => false,
+    }
+}
+
+/// Escolhe a próxima tarefa pronta para esta CPU e troca para ela.
+/// Interrupções desligadas.
 fn schedule() {
+    let cpu = cpu_index();
     let (old_rsp, new_rsp) = {
         let mut s = SCHED.lock();
-        let cur = s.current;
-        let next = (1..=MAX_TASKS).map(|i| (cur + i) % MAX_TASKS).find(|&i| {
-            matches!(
-                s.tasks[i],
-                Some(Task {
-                    state: State::Ready,
-                    ..
-                })
-            )
-        });
-
-        let Some(next) = next else {
-            // Ninguém mais pronto: se a atual pode continuar, continua.
-            return;
+        let cur = CURRENT[cpu].load(Ordering::Relaxed);
+        // `Ready` aqui = acordada por outra CPU entre `wait_in` e este lock
+        // (ainda está nesta CPU): pode simplesmente continuar.
+        let cur_running =
+            s.tasks[cur].is_some_and(|t| matches!(t.state, State::Running | State::Ready));
+        let pick = (1..=MAX_TASKS)
+            .map(|i| (cur + i) % MAX_TASKS)
+            .find(|&i| eligible(&s, i, cpu, false));
+        let next = match pick {
+            Some(n) => n,
+            // Ninguém mais pronto: se a atual pode continuar, continua; senão
+            // vai para a ociosa desta CPU.
+            None if cur_running => {
+                s.tasks[cur].as_mut().expect("tarefa atual existe").state = State::Running;
+                return;
+            }
+            None => match (0..MAX_TASKS).find(|&i| eligible(&s, i, cpu, true)) {
+                Some(n) => n,
+                None => return,
+            },
         };
         if next == cur {
             return;
         }
-        if let Some(t) = s.tasks[cur].as_mut()
-            && t.state == State::Running
-        {
-            t.state = State::Ready;
+        if cur_running {
+            s.tasks[cur].as_mut().expect("tarefa atual existe").state = State::Ready;
         }
-        s.tasks[next]
-            .as_mut()
-            .expect("tarefa escolhida existe")
-            .state = State::Running;
-        s.current = next;
+        let t = s.tasks[next].as_mut().expect("tarefa escolhida existe");
+        t.state = State::Running;
+        let t = *t;
+        ON_CPU[next].store(true, Ordering::Release);
+        CURRENT[cpu].store(next, Ordering::Relaxed);
+        PREV[cpu].store(cur, Ordering::Relaxed);
+        if !t.idle {
+            CPUS_USED.fetch_or(1 << (cpu % 64), Ordering::Relaxed);
+        }
+        if t.cr3 != 0 {
+            USER_CPUS.fetch_or(1 << (cpu % 64), Ordering::Relaxed);
+        }
 
-        let old: *mut u64 = &mut s.tasks[cur].as_mut().expect("tarefa atual existe").rsp;
-        let t = s.tasks[next].as_ref().expect("existe");
-        let new = t.rsp;
         // Pilha de kernel para interrupções vindas de ring 3 e espaço de
         // endereçamento da próxima tarefa.
         if t.stack_size > 0 {
-            crate::arch::gdt::set_kernel_stack(stack::top(next));
+            crate::arch::gdt::set_kernel_stack(cpu, stack::top(next));
         }
         let cr3 = if t.cr3 != 0 {
             t.cr3
         } else {
             KERNEL_CR3.load(Ordering::Relaxed)
         };
-        if Cr3::read().0.start_address().as_u64() != cr3 {
+        // Geração do TLB: lida sob o lock, depois de quem desmapeou ter
+        // incrementado (o slot só volta a ser usado depois disso).
+        let generation = crate::mm::paging::tlb_gen();
+        let stale = TLB_SEEN[cpu].swap(generation, Ordering::Relaxed) != generation;
+        if stale || Cr3::read().0.start_address().as_u64() != cr3 {
             let frame = PhysFrame::containing_address(PhysAddr::new(cr3));
             // SAFETY: `cr3` é a P4 do kernel ou de um processo, que contém
-            // todos os mapeamentos do kernel (inclusive esta pilha e este código).
+            // todos os mapeamentos do kernel (inclusive esta pilha e este
+            // código). Recarregar descarta o TLB (as páginas não são globais).
             unsafe { Cr3::write(frame, Cr3Flags::empty()) };
         }
-        (old, new)
+        (RSP[cur].as_ptr(), RSP[next].load(Ordering::Acquire))
         // o lock é liberado aqui, antes da troca
     };
     SWITCHES.fetch_add(1, Ordering::Relaxed);
-    // SAFETY: `old_rsp` aponta para um campo da tabela estática (endereço
-    // estável); `new_rsp` foi salvo por `switch_context` ou `init_stack`.
-    // Interrupções estão desligadas.
+    // SAFETY: `old_rsp` aponta para um `AtomicU64` estático (endereço
+    // estável, mesmo leiaute de `u64`); `new_rsp` foi salvo por
+    // `switch_context` ou `init_stack`, e ninguém mais usa a próxima tarefa
+    // (`ON_CPU`). Interrupções estão desligadas.
     unsafe { context::switch_context(old_rsp, new_rsp) };
+    finish_switch();
 }
 
-/// Tarefa ociosa: libera pilhas de tarefas mortas e espera interrupções.
+/// Depois de uma troca, já na pilha da tarefa nova: a anterior saiu de vez
+/// desta CPU (o `rsp` dela está salvo) e pode ser escolhida por outra.
+fn finish_switch() {
+    let cpu = cpu_index();
+    let prev = PREV[cpu].swap(NONE, Ordering::Relaxed);
+    if prev != NONE {
+        ON_CPU[prev].store(false, Ordering::Release);
+    }
+}
+
+/// Tarefa ociosa (uma por CPU): libera pilhas de tarefas mortas e espera
+/// interrupções.
 ///
 /// Se uma interrupção (ex.: fim de leitura do disco) acordou alguém, cede a vez
 /// **na hora**, em vez de esperar o próximo tique do timer (até 10 ms por
 /// operação de E/S). A checagem e o `hlt` são atômicos (`sti; hlt`).
-fn idle() {
-    use x86_64::instructions::interrupts;
+fn idle() -> ! {
     loop {
         reap();
         interrupts::disable();
@@ -377,37 +564,27 @@ fn idle() {
     }
 }
 
-/// Alguma tarefa além da atual está pronta? (interrupções desligadas)
+/// Há tarefa (não ociosa) pronta para esta CPU? (interrupções desligadas)
 fn anyone_ready() -> bool {
+    let cpu = cpu_index();
     let s = SCHED.lock();
-    let cur = s.current;
-    s.tasks.iter().enumerate().any(|(i, t)| {
-        i != cur
-            && matches!(
-                t,
-                Some(Task {
-                    state: State::Ready,
-                    ..
-                })
-            )
-    })
+    (0..MAX_TASKS).any(|i| eligible(&s, i, cpu, false))
 }
 
-/// Libera os slots de tarefas mortas (contexto de tarefa, nunca de IRQ).
+/// Libera os slots de tarefas mortas que já saíram da CPU (contexto de
+/// tarefa, nunca de IRQ).
 fn reap() {
     loop {
         let dead = without_interrupts(|| {
             let mut s = SCHED.lock();
-            let cur = s.current;
-            let id = s.tasks.iter().enumerate().position(|(i, t)| {
-                i != cur
-                    && matches!(
-                        t,
-                        Some(Task {
-                            state: State::Dead,
-                            ..
-                        })
-                    )
+            let id = (0..MAX_TASKS).find(|&i| {
+                matches!(
+                    s.tasks[i],
+                    Some(Task {
+                        state: State::Dead,
+                        ..
+                    })
+                ) && !ON_CPU[i].load(Ordering::Acquire)
             })?;
             let (size, cr3) = s.tasks[id]
                 .as_ref()
@@ -439,6 +616,16 @@ pub fn reaped() -> u64 {
     REAPED.load(Ordering::Relaxed)
 }
 
+/// CPUs (bits) que já rodaram tarefas que não são ociosas.
+pub fn cpus_used() -> u64 {
+    CPUS_USED.load(Ordering::Relaxed)
+}
+
+/// CPUs (bits) que já rodaram processos de usuário.
+pub fn user_cpus() -> u64 {
+    USER_CPUS.load(Ordering::Relaxed)
+}
+
 pub fn exists(id: TaskId) -> bool {
     without_interrupts(|| SCHED.lock().tasks.get(id).is_some_and(Option::is_some))
 }
@@ -458,7 +645,13 @@ pub fn dump() {
         let s = SCHED.lock();
         for (i, t) in s.tasks.iter().enumerate() {
             if let Some(t) = t {
-                kprintln!("  tarefa {i:2} {:10} {:?}", t.name, t.state);
+                kprintln!(
+                    "  tarefa {i:2} {:10} {:?} cpu {:?} na cpu {}",
+                    t.name,
+                    t.state,
+                    t.cpu,
+                    ON_CPU[i].load(Ordering::Relaxed)
+                );
             }
         }
     });

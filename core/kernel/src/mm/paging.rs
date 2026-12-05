@@ -2,6 +2,7 @@
 
 use crate::sync::IrqMutex;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use x86_64::registers::control::Cr3;
 use x86_64::structures::paging::mapper::MapToError;
@@ -16,6 +17,17 @@ use super::frame::GlobalFrames;
 pub const MMIO_START: u64 = 0x0000_5555_0000_0000;
 
 static MAPPER: IrqMutex<Option<OffsetPageTable<'static>>> = IrqMutex::new(None);
+
+/// Geração do TLB (C10e-2): cada desmapeamento de memória do kernel a
+/// incrementa. O `invlpg` só vale para a CPU que desmapeou; as outras
+/// recarregam o CR3 no próximo escalonamento quando veem uma geração nova
+/// (antes de rodar qualquer tarefa que possa usar o endereço reaproveitado).
+static TLB_GEN: AtomicU64 = AtomicU64::new(0);
+
+/// Geração atual do TLB (ver [`TLB_GEN`]).
+pub fn tlb_gen() -> u64 {
+    TLB_GEN.load(Ordering::SeqCst)
+}
 
 struct MmioRange {
     phys: u64,
@@ -93,6 +105,7 @@ pub fn unmap_identity(page: Page<Size4KiB>) {
     if let Ok((_, flush)) = mapper.unmap(page) {
         flush.flush();
     }
+    TLB_GEN.fetch_add(1, Ordering::SeqCst);
 }
 
 /// Desmapeia `pages` páginas a partir de `start` e devolve os frames ao
@@ -108,6 +121,7 @@ pub fn unmap_and_free(start: VirtAddr, pages: u64) {
             unsafe { GlobalFrames.deallocate_frame(frame) };
         }
     }
+    TLB_GEN.fetch_add(1, Ordering::SeqCst);
 }
 
 /// Como [`is_mapped`], mas sem travar (`None` se o `MAPPER` estiver ocupado).

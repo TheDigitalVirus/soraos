@@ -147,3 +147,6 @@ MM wx
 USER wx
 # C10e-1 — SMP: acordar as outras CPUs
 SMP boot
+# C10e-2 — escalonador por CPU (tarefas e processos nas APs)
+SMP sched
+SMP apps

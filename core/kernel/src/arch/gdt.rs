@@ -5,6 +5,10 @@
 //!   - IST 0: pilha dedicada ao double fault (estouro de pilha vira #DF tratável);
 //!   - RSP0: pilha de kernel usada quando uma interrupção chega em ring 3.
 //!     O escalonador atualiza RSP0 a cada troca de tarefa (`set_kernel_stack`).
+//! - Cada CPU de aplicação tem GDT e TSS próprias (`init_ap`); [`TSS_OF`]
+//!   guarda a TSS de cada CPU para o `set_kernel_stack` (C10e-2).
+
+use core::sync::atomic::{AtomicPtr, Ordering};
 
 use spin::Lazy;
 use x86_64::instructions::segmentation::{CS, DS, ES, SS, Segment};
@@ -22,8 +26,12 @@ struct Stack([u8; IST_STACK_SIZE]);
 
 static mut DOUBLE_FAULT_STACK: Stack = Stack([0; IST_STACK_SIZE]);
 
-/// TSS única (um só processador). Mutável: RSP0 muda a cada troca de tarefa.
+/// TSS do BSP. Mutável: RSP0 muda a cada troca de tarefa.
 static mut TSS: TaskStateSegment = TaskStateSegment::new();
+
+/// TSS de cada CPU (índice de `smp::cpu_index`); nulo = CPU sem TSS ainda.
+static TSS_OF: [AtomicPtr<TaskStateSegment>; crate::smp::MAX_CPUS] =
+    [const { AtomicPtr::new(core::ptr::null_mut()) }; crate::smp::MAX_CPUS];
 
 pub struct Selectors {
     pub kernel_code: SegmentSelector,
@@ -75,25 +83,28 @@ pub fn init() {
         ES::set_reg(sel.kernel_data);
         load_tss(sel.tss);
     }
+    TSS_OF[0].store(&raw mut TSS, Ordering::SeqCst);
 }
 
 /// GDT e TSS próprias de uma CPU de aplicação (C10e): mesmo leiaute de
 /// seletores da GDT do BSP (então `selectors()` vale em todas), com uma pilha
 /// de double fault só dela. Vazam de propósito: vivem enquanto a CPU existir.
-pub fn init_ap() {
+pub fn init_ap(cpu: usize) {
     let ist: &'static mut [u8] = alloc::vec![0u8; IST_STACK_SIZE].leak();
     let ist_top = VirtAddr::from_ptr(ist.as_ptr()) + IST_STACK_SIZE as u64;
-    let tss: &'static mut TaskStateSegment =
-        alloc::boxed::Box::leak(alloc::boxed::Box::new(TaskStateSegment::new()));
-    tss.interrupt_stack_table[DOUBLE_FAULT_IST_INDEX as usize] = ist_top;
-    let tss: &'static TaskStateSegment = tss;
+    let tss: *mut TaskStateSegment =
+        alloc::boxed::Box::into_raw(alloc::boxed::Box::new(TaskStateSegment::new()));
+    // SAFETY: recém-alocada, exclusiva até ser publicada em `TSS_OF`.
+    unsafe { (*tss).interrupt_stack_table[DOUBLE_FAULT_IST_INDEX as usize] = ist_top };
     let gdt: &'static mut GlobalDescriptorTable =
         alloc::boxed::Box::leak(alloc::boxed::Box::new(GlobalDescriptorTable::new()));
     let kernel_code = gdt.append(Descriptor::kernel_code_segment());
     let kernel_data = gdt.append(Descriptor::kernel_data_segment());
     gdt.append(Descriptor::user_data_segment());
     gdt.append(Descriptor::user_code_segment());
-    let tss_sel = gdt.append(Descriptor::tss_segment(tss));
+    // SAFETY: a TSS vaza (vive para sempre); RSP0 só muda pela própria CPU,
+    // com interrupções desligadas (`set_kernel_stack`).
+    let tss_sel = gdt.append(unsafe { Descriptor::tss_segment_unchecked(tss) });
     let gdt: &'static GlobalDescriptorTable = gdt;
     gdt.load();
     // SAFETY: seletores de descritores válidos da GDT recém-carregada (mesmos
@@ -105,22 +116,27 @@ pub fn init_ap() {
         ES::set_reg(kernel_data);
         load_tss(tss_sel);
     }
+    if let Some(slot) = TSS_OF.get(cpu) {
+        slot.store(tss, Ordering::SeqCst);
+    }
 }
 
 pub fn selectors() -> &'static Selectors {
     &GDT.1
 }
 
-/// Define a pilha de kernel usada quando uma interrupção chega em ring 3.
-/// Chamar com interrupções desligadas (o escalonador faz isso na troca).
-pub fn set_kernel_stack(top: u64) {
-    // SAFETY: um só processador e interrupções desligadas: ninguém lê RSP0
-    // enquanto escrevemos (a CPU só lê ao entrar numa interrupção vinda de ring 3).
-    unsafe {
-        // `&mut TSS` direto seria uma referência a `static mut` (proibida na
-        // edição 2024); o ponteiro bruto deixa o acesso explícito.
-        #[allow(clippy::deref_addrof)]
-        let tss = &mut *(&raw mut TSS);
-        tss.privilege_stack_table[0] = VirtAddr::new(top);
+/// Define a pilha de kernel usada quando uma interrupção chega em ring 3 na
+/// CPU `cpu` (a que está chamando). Chamar com interrupções desligadas (o
+/// escalonador faz isso na troca).
+pub fn set_kernel_stack(cpu: usize, top: u64) {
+    let tss = TSS_OF
+        .get(cpu)
+        .map_or(core::ptr::null_mut(), |t| t.load(Ordering::Relaxed));
+    if tss.is_null() {
+        return;
     }
+    // SAFETY: a TSS desta CPU só é escrita por ela mesma, com interrupções
+    // desligadas: ninguém lê RSP0 enquanto escrevemos (a CPU só lê ao entrar
+    // numa interrupção vinda de ring 3).
+    unsafe { (*tss).privilege_stack_table[0] = VirtAddr::new(top) };
 }

@@ -6,7 +6,10 @@
 //! modo protegido, liga PAE, carrega o CR3 do kernel, liga long mode + NXE e
 //! paginação (com WP), salta para 64 bits, pega a pilha e chama [`ap_entry`].
 //! Lá a AP carrega a GDT/TSS dela, a IDT do kernel, liga SMEP/SMAP e o LAPIC,
-//! se anuncia e fica parada (`cli; hlt`) — o escalonador nas APs é a C10e-2.
+//! se anuncia e entra no escalonador ([`sched::ap_main`], C10e-2): vira a
+//! tarefa ociosa daquela CPU e passa a rodar tarefas e processos.
+//!
+//! [`cpu_index`] dá o índice da CPU atual (0 = BSP) pelo APIC id.
 //!
 //! Dados do trampolim (preenchidos pelo BSP antes de cada AP), a partir de
 //! `0xF00` na página: CR3 (u64), topo da pilha (u64), endereço de
@@ -129,6 +132,17 @@ static STAGE: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new
 static ONLINE: AtomicUsize = AtomicUsize::new(0);
 /// APIC id de cada CPU (índice 0 = BSP); `0xFF` = vaga.
 static APIC_IDS: [AtomicU8; MAX_CPUS] = [const { AtomicU8::new(0xFF) }; MAX_CPUS];
+/// Índice de CPU de cada APIC id (0 = BSP, e também o de ids desconhecidos).
+static CPU_OF_APIC: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
+
+/// Índice da CPU que está executando (0 = BSP). Para usar o resultado sem
+/// trocar de CPU no meio, chame com interrupções desligadas.
+pub fn cpu_index() -> usize {
+    if !apic::ready() {
+        return 0;
+    }
+    CPU_OF_APIC[apic::local_apic_id() as usize].load(Ordering::Relaxed) as usize
+}
 
 /// Onde a AP chega em 64 bits, já com o CR3 do kernel e a própria pilha.
 extern "C" fn ap_entry(cpu_index: u64) -> ! {
@@ -140,7 +154,7 @@ extern "C" fn ap_entry(cpu_index: u64) -> ! {
         }
     };
     stage(4);
-    gdt::init_ap();
+    gdt::init_ap(cpu_index as usize);
     stage(5);
     idt::init();
     stage(6);
@@ -152,10 +166,7 @@ extern "C" fn ap_entry(cpu_index: u64) -> ! {
         slot.store(apic::local_apic_id(), Ordering::SeqCst);
     }
     ONLINE.fetch_add(1, Ordering::SeqCst);
-    loop {
-        x86_64::instructions::interrupts::disable();
-        x86_64::instructions::hlt();
-    }
+    sched::ap_main(cpu_index as usize)
 }
 
 /// Resultado do boot das APs.
@@ -171,7 +182,6 @@ pub struct Report {
 }
 
 /// Total de CPUs funcionando (BSP + APs).
-#[allow(dead_code)] // usado pelo escalonador por CPU (C10e-2)
 pub fn cpu_count() -> usize {
     1 + ONLINE.load(Ordering::SeqCst)
 }
@@ -236,7 +246,11 @@ fn boot(aps: &[u8]) -> Result<(), &'static str> {
         |page: &mut [u8], at: usize, v: u64| page[at..at + 8].copy_from_slice(&v.to_le_bytes());
     put(page, D_CR3, cr3);
     put(page, D_ENTRY, ap_entry as *const () as u64);
-    put(page, D_STAGEPTR, mm::phys_to_virt(t + D_STAGE as u64).as_u64());
+    put(
+        page,
+        D_STAGEPTR,
+        mm::phys_to_virt(t + D_STAGE as u64).as_u64(),
+    );
     // GDT temporária: nulo, código 64 (0x08), dados (0x10), código 32 (0x18).
     for (i, d) in [
         0u64,
@@ -272,6 +286,7 @@ fn boot(aps: &[u8]) -> Result<(), &'static str> {
         let top = (stack.as_ptr() as u64 + AP_STACK as u64) & !0xF;
         put(page, D_STACK, top);
         put(page, D_CPU, (i + 1) as u64);
+        CPU_OF_APIC[apic_id as usize].store((i + 1) as u8, Ordering::SeqCst);
         page[D_STAGE] = 0;
         let before = ONLINE.load(Ordering::SeqCst);
         if !apic::send_init(apic_id) {

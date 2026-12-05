@@ -2625,4 +2625,66 @@ pub fn smp() {
     } else {
         gate::fail("SMP boot", "nem todas as CPUs da MADT subiram");
     }
+    smp_sched();
+}
+
+static SMP_MASK: AtomicU64 = AtomicU64::new(0);
+static SMP_DONE: AtomicU64 = AtomicU64::new(0);
+const SMP_TASKS: u64 = 4;
+
+/// Gira por 30 ticks anotando em que CPUs rodou.
+fn smp_spin() {
+    let end = apic::ticks() + 30;
+    let mut mask = 0u64;
+    while apic::ticks() < end {
+        mask |= 1 << (crate::smp::cpu_index() % 64);
+        core::hint::spin_loop();
+    }
+    SMP_MASK.fetch_or(mask, Ordering::SeqCst);
+    SMP_DONE.fetch_add(1, Ordering::SeqCst);
+}
+
+/// C10e-2: tarefas de kernel rodam nas APs (escalonador por CPU).
+fn smp_sched() {
+    let cpus = crate::smp::cpu_count();
+    let mut spawned = 0;
+    for _ in 0..SMP_TASKS {
+        if sched::spawn("smp-spin", smp_spin).is_ok() {
+            spawned += 1;
+        }
+    }
+    for _ in 0..300 {
+        if SMP_DONE.load(Ordering::SeqCst) >= spawned {
+            break;
+        }
+        sched::sleep_ticks(1);
+    }
+    let done = SMP_DONE.load(Ordering::SeqCst);
+    let mask = SMP_MASK.load(Ordering::SeqCst);
+    let used = mask.count_ones() as usize;
+    kprintln!(
+        "smp sched: {done}/{SMP_TASKS} tarefas, rodaram nas CPUs {mask:#b} ({used} de {cpus}); CPUs com tarefas até agora {:#b}",
+        sched::cpus_used()
+    );
+    if spawned == SMP_TASKS && done == SMP_TASKS && cpus >= 2 && used >= 2 {
+        gate::pass("SMP sched");
+    } else {
+        gate::fail("SMP sched", "as tarefas não rodaram em mais de uma CPU");
+    }
+}
+
+/// C10e-2: processos de usuário (apps) também rodaram nas APs.
+pub fn smp_apps() {
+    let mask = sched::user_cpus();
+    kprintln!(
+        "smp apps: processos rodaram nas CPUs {mask:#b} ({} de {}), {} trocas de contexto",
+        mask.count_ones(),
+        crate::smp::cpu_count(),
+        sched::switches()
+    );
+    if mask.count_ones() >= 2 {
+        gate::pass("SMP apps");
+    } else {
+        gate::fail("SMP apps", "processos só rodaram numa CPU");
+    }
 }

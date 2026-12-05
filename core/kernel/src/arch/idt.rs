@@ -126,11 +126,11 @@ extern "x86-interrupt" fn double_fault(frame: InterruptStackFrame, _code: u64) -
 // --- IRQs -------------------------------------------------------------------
 
 extern "x86-interrupt" fn timer(_frame: InterruptStackFrame) {
-    let now = super::apic::on_timer_tick();
+    let (now, bsp) = super::apic::on_timer_tick();
     // EOI antes de trocar de tarefa: senão o LAPIC segura novos ticks até a
     // tarefa interrompida voltar a rodar.
     super::apic::eoi();
-    crate::sched::on_tick(now);
+    crate::sched::on_tick(now, bsp);
 }
 
 extern "x86-interrupt" fn keyboard(_frame: InterruptStackFrame) {

@@ -17,6 +17,10 @@ const CONFIG_DATA: u16 = 0xCFC;
 /// Acesso à configuração PCI por portas de E/S.
 pub struct PortCam;
 
+/// O par endereço/dado é global: com várias CPUs (C10e-2), cada acesso
+/// precisa ser atômico (lock próprio, com interrupções desligadas).
+static CFG: crate::sync::IrqMutex<()> = crate::sync::IrqMutex::new(());
+
 fn address(df: DeviceFunction, offset: u8) -> u32 {
     0x8000_0000
         | (df.bus as u32) << 16
@@ -26,8 +30,8 @@ fn address(df: DeviceFunction, offset: u8) -> u32 {
 }
 
 fn out32(port: u16, value: u32) {
-    // SAFETY: CONFIG_ADDRESS/CONFIG_DATA são as portas padrão do PCI; o acesso
-    // é serializado pelo lock `PCI` (ou feito no boot, com uma só tarefa).
+    // SAFETY: CONFIG_ADDRESS/CONFIG_DATA são as portas padrão do PCI; cada
+    // par endereço/dado roda sob o lock `CFG`.
     unsafe { x86_64::instructions::port::Port::new(port).write(value) }
 }
 
@@ -38,11 +42,13 @@ fn in32(port: u16) -> u32 {
 
 impl ConfigurationAccess for PortCam {
     fn read_word(&self, df: DeviceFunction, offset: u8) -> u32 {
+        let _cfg = CFG.lock();
         out32(CONFIG_ADDRESS, address(df, offset));
         in32(CONFIG_DATA)
     }
 
     fn write_word(&mut self, df: DeviceFunction, offset: u8, data: u32) {
+        let _cfg = CFG.lock();
         out32(CONFIG_ADDRESS, address(df, offset));
         out32(CONFIG_DATA, data);
     }

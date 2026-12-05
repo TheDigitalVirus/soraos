@@ -155,6 +155,9 @@ pub struct Spawn {
     /// Usar o terminal deste processo (filho de `proc.run`).
     pub term_owner: Option<TaskId>,
     pub depth: usize,
+    /// Não começa a rodar até [`start`] (ex.: `proc.spawn`, que ainda passa
+    /// pontas de canal ao filho).
+    pub paused: bool,
 }
 
 /// Mais eventos pendentes por processo (o excesso é descartado).
@@ -379,8 +382,10 @@ pub fn spawn(name: &'static str, code: &[u8]) -> Result<TaskId, &'static str> {
 pub fn spawn_image(name: &'static str, img: &Image, opts: Spawn) -> Result<TaskId, &'static str> {
     let cr3 = new_address_space(img)?;
     let entry = img.entry;
-    // Sem interrupções, o processo não roda antes de estar na tabela.
-    without_interrupts(|| {
+    let paused = opts.paused;
+    // A tarefa nasce parada (`sched::spawn_user`) e só é liberada com o
+    // processo já na tabela: com várias CPUs, outra a pegaria na hora.
+    let id = without_interrupts(|| {
         let id = match sched::spawn_user(name, stack::KERNEL_STACK, user_entry, entry, cr3) {
             Ok(id) => id,
             Err(e) => {
@@ -419,7 +424,16 @@ pub fn spawn_image(name: &'static str, img: &Image, opts: Spawn) -> Result<TaskI
             children: Vec::new(),
         });
         Ok(id)
-    })
+    })?;
+    if !paused {
+        sched::start(id);
+    }
+    Ok(id)
+}
+
+/// Libera um processo criado com `Spawn::paused`.
+pub fn start(id: TaskId) {
+    sched::start(id);
 }
 
 fn set_exit(id: TaskId, exit: Exit) {
@@ -467,9 +481,12 @@ pub(crate) fn log_current(msg: String) {
 /// Espera o processo terminar **e** ser liberado.
 pub fn wait(id: TaskId, timeout_ticks: u64) -> Option<Finished> {
     for _ in 0..timeout_ticks {
-        let done = matches!(PROCS.lock().get(id), Some(Some(p)) if p.exit != Exit::Running);
+        // Teste e retirada sob o mesmo lock: o slot pode ser reaproveitado
+        // por outro processo (em outra CPU) assim que a tarefa sai da tabela.
+        let mut procs = PROCS.lock();
+        let done = matches!(procs.get(id), Some(Some(p)) if p.exit != Exit::Running);
         if done && !sched::exists(id) {
-            return PROCS.lock().get_mut(id)?.take().map(|p| Finished {
+            return procs.get_mut(id)?.take().map(|p| Finished {
                 exit: p.exit,
                 logs: p.logs,
                 output: p.output,
@@ -477,6 +494,7 @@ pub fn wait(id: TaskId, timeout_ticks: u64) -> Option<Finished> {
                 term_output: p.term_output,
             });
         }
+        drop(procs);
         sched::sleep_ticks(1);
     }
     None
@@ -847,8 +865,8 @@ fn ms_to_ticks(ms: u32) -> u64 {
 }
 
 /// `proc.spawn`: inicia `/sys/apps/<name>` sem esperar, com as pontas `ends`
-/// passadas ao filho. Roda com interrupções desligadas (syscall): o filho só
-/// começa depois que as pontas já são dele.
+/// passadas ao filho. O filho nasce parado e só começa depois que as pontas
+/// já são dele (com várias CPUs, a syscall não é atômica).
 pub(crate) fn proc_spawn(name: &str, args: Vec<String>, ends: &[u32]) -> Result<u32, String> {
     use sora_host_common::proc::{MAX_ARGS, not_found, valid_name};
     let id = sched::current();
@@ -877,6 +895,7 @@ pub(crate) fn proc_spawn(name: &str, args: Vec<String>, ends: &[u32]) -> Result<
     let opts = crate::apps::Opts {
         args,
         depth,
+        paused: true,
         ..crate::apps::Opts::default()
     };
     let job = match crate::apps::spawn_opts(manifest, wasm, sora_appvm::DEFAULT_FUEL, opts) {
@@ -888,6 +907,7 @@ pub(crate) fn proc_spawn(name: &str, args: Vec<String>, ends: &[u32]) -> Result<
     };
     if let Some(task) = crate::apps::task_of(job) {
         without_interrupts(|| IPC.lock().add_process(task as u64, moved));
+        start(task);
     }
     with_current(|p| p.children.push(job));
     Ok(job as u32)

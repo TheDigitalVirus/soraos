@@ -2,6 +2,24 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-04 — C10e-2 (escalonador por CPU)
+- As APs entram no escalonador (`sched::ap_main`): o fluxo de boot de cada AP
+  vira a ociosa dela e o timer do LAPIC dela liga (`apic::start_timer`).
+  Tarefas e processos rodam em qualquer CPU.
+- `sched`: tarefa atual por CPU (`CURRENT`), `ON_CPU` + `finish_switch` (a
+  tarefa que sai só fica disponível depois de salvar o `rsp`), `rsp` em
+  atômicos fora do lock, afinidade (ociosas fixas), aviso de `wake` (`woken`)
+  para não perder wakes entre CPUs, `kill` de tarefa rodando em outra CPU,
+  geração do TLB (`paging::tlb_gen`) aplicada no escalonamento.
+- Só o tick do BSP avança o relógio; IRQs roteadas sempre para o BSP.
+- TSS por CPU (`gdt::set_kernel_stack(cpu, …)`); `smp::cpu_index`.
+- Processos nascem parados e começam depois de montados (`sched::start`;
+  `proc.spawn` só libera o filho depois de passar as pontas de canal).
+  `process::wait` testa e retira sob o mesmo lock.
+- PCI: cada acesso endereço/dado é atômico (lock `CFG`).
+- Gates `SMP sched` e `SMP apps` (102 no total).
+- C10e-1 verificada: 100/100 no UEFI e no BIOS, 10/10 no perfil hw.
+
 ## 2026-12-04 — C10e-1 (SMP: acordar as CPUs)
 - `smp.rs`: trampolim de modo real (16 → 32 → 64 bits) numa página abaixo de
   1 MiB, mapeada em identidade só durante o boot das APs; INIT + 2 SIPI por

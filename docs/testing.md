@@ -29,6 +29,7 @@ que **toda edição** precisa executar igual.
 | A1c | wasi (args/env/relógios/aleatório), exit(ok), exit-with-code(3), pollable (trap), args extras | ✅ | headless (`core/appvm/tests`) + ring 3 (`CONF a1c`, 4 casos) |
 | A2a | term com/sem entrada, fs (operações + 3 mensagens de erro), fs sem capability | ✅ | headless + ring 3 (`CONF a2a`, `/data/home` real) |
 | C10e-1 | (sem ABI nova) | `SMP boot`: todas as CPUs da MADT sobem (QEMU `-smp 4`), APIC ids distintos | gates |
+| C10e-2 | (sem ABI nova) | `SMP sched`: 4 tarefas de kernel rodam em mais de uma CPU; `SMP apps`: processos rodaram em mais de uma CPU; os outros 100 gates passam com tarefas migrando entre CPUs | gates |
 | C10d | (sem ABI nova) | `MM wx`: NXE/WP, 0 folhas W+X no kernel, código executável e não gravável, dados e heap NX; `USER wx`: 0 W+X num espaço de processo (só o código executável) e executar a pilha em ring 3 dá #PF | gates |
 | A4b-2 | (sem ABI nova) | `DESKTOP app`: o app abre a área de trabalho, a tecla 3 no lançador abre o Paint, a janela aparece no `wm`, some ao fechar, e o desktop segue vivo | gates |
 | A4b-1 | `wm`: `conformance/a4b/wm.wat` (área de trabalho única, lista com título/app/foco, `focus` válido/inválido, janela some no `destroy`, sem capability) nas duas edições; `host_common::wm` (registro + codificação) | `CONF a4b` contra o compositor | host + gates |

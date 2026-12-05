@@ -3,7 +3,7 @@
 //! O timer do LAPIC é calibrado contra o canal 2 do PIT (8254) e programado
 //! em modo periódico a `HZ` interrupções por segundo.
 
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
 use spin::Once;
 use x86_64::VirtAddr;
@@ -32,6 +32,8 @@ pub const TICK_MS: u64 = 1000 / HZ;
 
 static LAPIC: Once<VirtAddr> = Once::new();
 static TICKS: AtomicU64 = AtomicU64::new(0);
+/// APIC id do BSP: só ele conta os ticks do sistema e recebe as IRQs.
+static BSP_ID: AtomicU8 = AtomicU8::new(0);
 /// Contagens do timer do LAPIC (divisor 16) por tick, medidas na calibração.
 static COUNTS_PER_TICK: Once<u32> = Once::new();
 
@@ -78,6 +80,7 @@ pub fn init(madt: &Madt) -> Result<(), &'static str> {
     let base = mm::paging::map_mmio(madt.local_apic_addr, 4096)
         .map_err(|_| "não foi possível mapear o LAPIC")?;
     LAPIC.call_once(|| base);
+    BSP_ID.store(local_apic_id(), Ordering::SeqCst);
 
     // Habilita o LAPIC com o vetor espúrio.
     lapic_write(LAPIC_SVR, 0x100 | SPURIOUS_VECTOR as u32);
@@ -146,11 +149,33 @@ const LAPIC_ICR_HIGH: usize = 0x310;
 const ICR_PENDING: u32 = 1 << 12;
 
 /// Liga o LAPIC de uma CPU de aplicação (C10e): vetor espúrio, prioridade 0,
-/// timer mascarado (ainda não há escalonador nas APs).
+/// timer mascarado até o escalonador da CPU começar ([`start_timer`]).
 pub fn init_ap() {
     lapic_write(LAPIC_TPR, 0);
     lapic_write(LAPIC_SVR, 0x100 | SPURIOUS_VECTOR as u32);
     lapic_write(LAPIC_LVT_TIMER, LVT_MASKED | TIMER_VECTOR as u32);
+}
+
+/// Timer periódico desta CPU a `HZ`, com a calibração do BSP (C10e-2: o
+/// barramento do LAPIC é o mesmo em todas as CPUs).
+pub fn start_timer() {
+    let per_tick = counts_per_tick();
+    if per_tick == 0 {
+        return;
+    }
+    lapic_write(LAPIC_TIMER_DIVIDE, 0x3);
+    lapic_write(LAPIC_LVT_TIMER, TIMER_VECTOR as u32 | TIMER_PERIODIC);
+    lapic_write(LAPIC_TIMER_INITIAL, per_tick);
+}
+
+/// O LAPIC já foi mapeado (`init`)?
+pub fn ready() -> bool {
+    LAPIC.get().is_some()
+}
+
+/// Esta CPU é o BSP?
+pub fn is_bsp() -> bool {
+    !ready() || local_apic_id() == BSP_ID.load(Ordering::Relaxed)
 }
 
 /// Envia um IPI pelo ICR e espera a entrega. `false` se não saiu a tempo.
@@ -184,9 +209,14 @@ pub fn eoi() {
     lapic_write(LAPIC_EOI, 0);
 }
 
-/// Chamado pelo handler do timer (com interrupções desligadas).
-pub fn on_timer_tick() -> u64 {
-    TICKS.fetch_add(1, Ordering::Relaxed) + 1
+/// Chamado pelo handler do timer (com interrupções desligadas). Só o tick do
+/// BSP avança o relógio do sistema; retorna `(ticks, é o BSP)`.
+pub fn on_timer_tick() -> (u64, bool) {
+    if is_bsp() {
+        (TICKS.fetch_add(1, Ordering::Relaxed) + 1, true)
+    } else {
+        (TICKS.load(Ordering::Relaxed), false)
+    }
 }
 
 pub fn ticks() -> u64 {
@@ -219,7 +249,7 @@ fn ioapic_write(base: VirtAddr, reg: u32, value: u32) {
     }
 }
 
-/// Roteia uma IRQ ISA (0–15) para `vector` no LAPIC deste processador,
+/// Roteia uma IRQ ISA (0–15) para `vector` no LAPIC do BSP,
 /// com polaridade/disparo do override da MADT (padrão ISA: borda, ativo alto).
 pub fn route_isa_irq(madt: &Madt, irq: u8, vector: u8) {
     let (gsi, flags) = madt.isa_irq(irq);
@@ -250,7 +280,8 @@ pub fn route_gsi(madt: &Madt, gsi: u32, flags: u16, vector: u8) {
     if (flags >> 2) & 0b11 == 0b11 {
         low |= 1 << 15; // nível
     }
-    let high = (local_apic_id() as u32) << 24;
+    // Sempre para o BSP (o código que roteia pode estar em qualquer CPU).
+    let high = (BSP_ID.load(Ordering::Relaxed) as u32) << 24;
 
     let index = gsi - ioapic.gsi_base;
     ioapic_write(base, 0x10 + index * 2 + 1, high);

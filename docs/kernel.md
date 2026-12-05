@@ -191,16 +191,47 @@ interrompida pode estar com o lock do heap/`MAPPER`/`FRAMES`).
 - Estouro de pilha → #DF (IST) → mensagem com a tarefa culpada via CR2.
 - Work queue: `workqueue::push(fn(u64), arg)` (seguro em IRQ) → `kworker`.
 
+### Por CPU (C10e-2)
+- Tabela global sob o lock `SCHED` (sempre com IF=0); **uma tarefa atual por
+  CPU** (`CURRENT[cpu]`, índice de `smp::cpu_index`, pelo APIC id).
+- Cada CPU escolhe, em round-robin, uma tarefa `Ready` que não esteja em
+  outra CPU (`ON_CPU`) e que possa rodar nela (afinidade); sem nenhuma, roda a
+  ociosa dela. Ociosas: a `idle` do BSP e, em cada AP, o próprio fluxo de boot
+  (`sched::ap_main`, que liga o timer do LAPIC da AP com a calibração do BSP).
+- `ON_CPU[anterior]` só é limpo depois do `switch_context` (`finish_switch`,
+  também no início de `task_entry`): até o `rsp` dela estar salvo, nenhuma
+  outra CPU a pega. O `reap` só libera tarefas mortas fora de CPU.
+- Só o tick do BSP avança `apic::ticks` e acorda quem dorme; IRQs vão sempre
+  para o BSP (`route_gsi`).
+- `wake` numa tarefa que ainda roda deixa um aviso (`woken`): o próximo
+  `block_if`/`sleep_if` volta na hora (senão um `wake` de outra CPU entre o
+  teste e o bloqueio se perderia). `sleep_ticks` não consome o aviso.
+- `kill` pode atingir uma tarefa rodando em outra CPU: ela fica `Dead` (as
+  esperas não a ressuscitam) e sai no próximo tick.
+- RSP0 por CPU: `gdt::set_kernel_stack(cpu, topo)` (uma TSS por CPU).
+- TLB: desmapear memória do kernel incrementa `paging::tlb_gen`; cada CPU
+  recarrega o CR3 ao escalonar quando vê uma geração nova (o slot de pilha de
+  uma tarefa morta é reaproveitado por outra). Espaços de processos não
+  precisam disso: só são liberados com a tarefa fora de CPU, e a troca já
+  carregou outro CR3.
+- Processos nascem parados (`sched::spawn_user`) e só começam com
+  `sched::start` depois de estarem em `PROCS` (e, no `proc.spawn`, depois de
+  receberem as pontas de canal).
+- Acesso à configuração PCI (par 0xCF8/0xCFC) é atômico (lock `CFG`).
+
 ## Próximas fases
 - **C6 ✅:** syscalls 9–13 (gráficos, entrada, `last_error`), compositor `gui.rs`, `input.rs` + tarefa `inputd`. Detalhes em `gui.md`.
-- **C10e-1 — SMP, acordar as CPUs (implementada):** `smp.rs`. O BSP pega um
+- **C10e-2 — escalonador por CPU (implementada):** ver "Por CPU" acima.
+  Gates `SMP sched` (4 tarefas de kernel rodam em mais de uma CPU) e
+  `SMP apps` (processos de usuário rodaram em mais de uma CPU no boot).
+- **C10e-1 — SMP, acordar as CPUs ✅:** `smp.rs`. O BSP pega um
   frame abaixo de 1 MiB, copia o trampolim (`global_asm`, AT&T: modo real →
   GDT temporária → modo protegido → PAE + CR3 do kernel + EFER.LME/NXE + PG/WP
   → 64 bits → pilha própria → `ap_entry`), mapeia a página em identidade
   (somente leitura, executável) e manda INIT + 2 SIPI para cada AP da MADT, uma
   de cada vez. A AP carrega GDT/TSS próprias (`gdt::init_ap`, mesmos
-  seletores), a IDT do kernel, SMEP/SMAP e o LAPIC (timer mascarado), se
-  anuncia e fica em `cli; hlt`. Gate `SMP boot` (QEMU com `-smp 4`).
+  seletores), a IDT do kernel, SMEP/SMAP e o LAPIC, se anuncia e entra no
+  escalonador (C10e-2). Gate `SMP boot` (QEMU com `-smp 4`).
 - **C10d — W^X ✅:** `mm/wx.rs` liga `EFER.NXE` e `CR0.WP`
   antes de qualquer mapeamento e, depois do heap, percorre as tabelas do
   bootloader marcando NX em toda folha gravável (o bootloader já mapeia o

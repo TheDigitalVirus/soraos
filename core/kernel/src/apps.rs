@@ -65,6 +65,8 @@ pub struct Opts {
     pub term_owner: Option<crate::sched::TaskId>,
     /// Nível na cadeia de `proc.run`.
     pub depth: usize,
+    /// O processo fica parado até `process::start` (ver `process::Spawn`).
+    pub paused: bool,
 }
 
 /// Usado por tarefas e por syscalls (`proc.spawn`): lock que desliga as
@@ -145,6 +147,7 @@ pub fn spawn_opts(
         term_keys: opts.term_keys,
         term_owner: opts.term_owner,
         depth: opts.depth,
+        paused: opts.paused,
     };
     let task = process::spawn_image("app", &image, opts)?;
     jobs[id] = Some(Job {

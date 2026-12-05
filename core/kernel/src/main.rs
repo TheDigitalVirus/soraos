@@ -245,8 +245,9 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // --- Gerência de janelas para o desktop shell (A4b) ------------------------------
     selftest::a4b();
     selftest::desktop();
+    selftest::smp_apps();
 
-    kprintln!("SORAOS Core pronto (fase C10e-1).");
+    kprintln!("SORAOS Core pronto (fase C10e-2).");
     if qemu::interactive() {
         shell_session();
     }
