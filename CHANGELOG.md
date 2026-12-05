@@ -2,6 +2,16 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-04 — A4b-2 (desktop shell)
+- App `apps/desktop` (WASM, capabilities `gfx`, `input`, `proc`, `wm`): área
+  de trabalho, barra de tarefas (Apps, janelas abertas com foco destacado,
+  relógio UTC) e lançador (Terminal, Editor, Paint, Gradiente) com mouse e
+  teclado; abre apps com `proc.spawn` e colhe os que terminam. Mesma fonte do
+  terminal do Core (`noto-sans-mono-bitmap`).
+- SDK: `wm::desktop()` devolve uma `Surface`; `Surface::id()`.
+- Core: o boot interativo e o modo hardware abrem o desktop (o shell se ele
+  não abrir). Gate `DESKTOP app` (97 no total). A4b-1 verificada (96/96).
+
 ## 2026-12-04 — A4b-1 (gerência de janelas para o desktop shell)
 - ABI (aditiva, 0.2.0): interface `wm` (capability nova `wm`): `windows`,
   `focus`, `screen-size`, `desktop`. ADR-016.

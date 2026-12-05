@@ -140,3 +140,5 @@ USB hub
 CONF a4a
 # A4b-1 — gerência de janelas (wm) para o desktop shell
 CONF a4b
+# A4b-2 — app desktop (área de trabalho, lançador, barra de tarefas)
+DESKTOP app

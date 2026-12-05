@@ -65,6 +65,18 @@ por processo) → `gui::present` → framebuffer.
   fica suja se uma célula mudou (o editor redesenha a tela toda a cada tecla).
 - Locks: `PROCS` → `GUI` → framebuffer → `CURSOR`.
 
+## Desktop shell (A4b-2)
+`apps/desktop` (capabilities `gfx`, `input`, `proc`, `wm`) é um app WASM comum:
+área de trabalho com título e dicas, barra de tarefas embaixo (botão **Apps**,
+um botão por janela — clique traz para a frente, a da frente destacada — e
+relógio UTC) e lançador (Terminal, Editor, Paint, Gradiente; só os
+instalados). O lançador começa aberto e, sem janelas, responde ao teclado
+(setas, Enter, 1–9, Esc, Espaço). Abre apps com `proc.spawn` e colhe os que
+terminam. O Core abre o desktop no fim do boot interativo (`cargo xtask qemu`)
+e no modo hardware; se ele não abrir, abre o shell.
+Limitação: com janelas abertas, voltar para a área de trabalho pede o mouse
+(ou fechar as janelas) — ainda não há atalho global de teclado nem mouse USB.
+
 ## Área de trabalho e `wm` (A4b-1)
 - Cada janela tem um id global (`wid`, nunca reaproveitado) e o nome do app
   dono; `wm_list`/`wm_focus` servem `sora:app/wm`.

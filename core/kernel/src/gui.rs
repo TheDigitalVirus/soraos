@@ -938,6 +938,22 @@ pub fn cursor_selftest(x: usize, y: usize) -> bool {
 
 // --- `sora:app/wm` (A4b) ------------------------------------------------------
 
+/// Dono da área de trabalho, se houver uma.
+pub fn desktop_owner() -> Option<TaskId> {
+    without_interrupts(|| GUI.lock().desktop.as_ref().map(|d| d.owner))
+}
+
+/// Dono e superfície da janela `wid`.
+pub fn window_owner(wid: u32) -> Option<(TaskId, u32)> {
+    without_interrupts(|| {
+        GUI.lock()
+            .windows
+            .iter()
+            .find(|w| w.wid == wid)
+            .map(|w| (w.owner, w.id))
+    })
+}
+
 /// Tamanho da tela (largura, altura).
 pub fn screen_size() -> (u32, u32) {
     fb::with_canvas(|c| (c.width() as u32, c.height() as u32)).unwrap_or((0, 0))

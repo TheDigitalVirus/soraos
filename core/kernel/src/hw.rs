@@ -155,10 +155,28 @@ pub fn run(check: bool) -> ! {
         gate::done();
     }
 
-    kprintln!("SORAOS pronto. Digite `ajuda` no shell.");
+    kprintln!("SORAOS pronto: abrindo o desktop.");
     loop {
-        shell(None);
-        kprintln!("[shell] terminou; abrindo de novo (desligue pelo botão do PC)");
+        // O desktop (A4b-2); se ele não abrir ou terminar, o shell.
+        if !desktop() {
+            shell(None);
+        }
+        kprintln!("[desktop] terminou; abrindo de novo (desligue pelo botão do PC)");
+    }
+}
+
+/// Roda o desktop até ele terminar; `false` se nem abriu.
+fn desktop() -> bool {
+    match apps::load("/sys/apps/desktop").and_then(|(m, w)| apps::spawn(m, w, u64::MAX / 4)) {
+        Ok(job) => {
+            let done = apps::wait(job, 1 << 40);
+            kprintln!("[desktop] {:?}", done.map(|f| f.result.map(|r| r.status)));
+            true
+        }
+        Err(e) => {
+            kprintln!("[desktop] não abriu: {e}");
+            false
+        }
     }
 }
 

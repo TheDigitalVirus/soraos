@@ -18,8 +18,8 @@ Este arquivo é o resumo operacional. Status atual em `STATUS.md`.
 | A3c | ext2/3/4 somente leitura (`sora-ext4`) no `rescue` (`EXT4 read`, `RESCUE ext4`) | ✅ |
 | A3d | NTFS somente leitura (`sora-ntfs`) no `rescue` (`NTFS read`, `RESCUE ntfs`) | ✅ |
 | A4a | `sora:ipc` (canais por handle) + `proc.spawn`/`proc.wait` (`CONF a4a`, ADR-015) | ✅ |
-| A4b-1 | `sora:app/wm` (janelas, foco, área de trabalho) no Core e no Linux (`CONF a4b`, ADR-016) | implementada |
-| A4b-2 | app `desktop`: fundo, barra de tarefas, lançador; abre no boot interativo e no modo hardware | — |
+| A4b-1 | `sora:app/wm` (janelas, foco, área de trabalho) no Core e no Linux (`CONF a4b`, ADR-016) | ✅ |
+| A4b-2 | app `desktop`: fundo, barra de tarefas, lançador; abre no boot interativo e no modo hardware (`DESKTOP app`) | implementada |
 | A5 | `wasi:webgpu` (subset) + demo 3D | — |
 
 ## Trilha L — Linux Edition

@@ -142,8 +142,8 @@ sora_sdk::export_app!(Hello);
 | A3d | `rescue` lê NTFS (`sora-ntfs`) — sem mudança na ABI ✅ |
 | C6b | `input.wait` (aditivo, 0.2.0); ponteiro no Core; conformance `a1/pointer` ✅ |
 | A4a | `ipc` + `proc.spawn`/`proc.wait` (aditivos, 0.2.0; ADR-015); conformance `a4a` — implementada |
-| A4b-1 | `wm` (aditivo, 0.2.0; ADR-016); área de trabalho no compositor do Core; conformance `a4b` — implementada |
-| A4b-2 | app `desktop` (fundo, barra de tarefas, lançador) — próximo |
+| A4b-1 | `wm` (aditivo, 0.2.0; ADR-016); área de trabalho no compositor do Core; conformance `a4b` ✅ |
+| A4b-2 | app `desktop` (fundo, barra de tarefas, lançador) — sem mudança na ABI; SDK: `wm::desktop()` devolve `Surface` — implementada |
 | A2c | editor |
 | A2 | shell/editor portados do MOROS |
 | A3 | `sora:storage` (discos brutos, só com capability) + apps de resgate |

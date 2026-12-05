@@ -2463,3 +2463,79 @@ pub fn a4b() {
         gate::fail("CONF a4b", "a conformance A4b divergiu da Linux Edition");
     }
 }
+
+// --- A4b-2 --------------------------------------------------------------------
+
+/// O app `desktop` de verdade: abre a área de trabalho, abre o Paint pelo
+/// teclado (tecla 3 no lançador), o Paint aparece na lista de janelas e some
+/// quando fechado, e o desktop continua rodando.
+pub fn desktop() {
+    use sora_host_common::gfx::{EventKind, InputEvent};
+
+    use crate::{apps, gui, input, process, sched};
+
+    let wait_until = |ticks: u64, cond: &mut dyn FnMut() -> bool| {
+        for _ in 0..ticks {
+            if cond() {
+                return true;
+            }
+            sched::sleep_ticks(1);
+        }
+        cond()
+    };
+    let leftovers = gui::wm_list().len();
+    let Some(job) = apps::load("/sys/apps/desktop")
+        .ok()
+        .and_then(|(m, w)| apps::spawn(m, w, u64::MAX / 4).ok())
+    else {
+        gate::fail("DESKTOP app", "o app desktop não abriu");
+        return;
+    };
+    let task = apps::task_of(job);
+    let up = wait_until(1000, &mut || task.is_some() && gui::desktop_owner() == task);
+    // Lançador aberto desde o início; sem janelas, o teclado vai ao desktop.
+    // Ordem: 1 Terminal, 2 Editor, 3 Paint, 4 Gradiente.
+    input::route_key(EventKind::KeyDown, 0x20);
+    input::route_key(EventKind::KeyUp, 0x20);
+    let mut paint = None;
+    let opened = up
+        && wait_until(1000, &mut || {
+            paint = gui::wm_list().into_iter().find(|w| w.app == "paint");
+            paint.is_some()
+        });
+    // Fecha o Paint (botão ×) e espera a janela sumir.
+    let closed = paint
+        .as_ref()
+        .and_then(|w| gui::window_owner(w.id))
+        .is_some_and(|(owner, id)| {
+            process::push_event(
+                owner,
+                InputEvent {
+                    kind: EventKind::Close,
+                    surface: id,
+                    code: 0,
+                    x: 0,
+                    y: 0,
+                },
+            )
+        })
+        && wait_until(1000, &mut || {
+            gui::wm_list().iter().all(|w| w.app != "paint")
+        });
+    let alive = apps::wait(job, 1).is_none();
+    kprintln!(
+        "desktop: janelas antes {leftovers}, área de trabalho {up}, paint aberto {opened}, fechado {closed}, desktop vivo {alive}"
+    );
+    if let Some(t) = task {
+        process::kill(t);
+    }
+    let _ = apps::wait(job, 300);
+    if up && opened && closed && alive {
+        gate::pass("DESKTOP app");
+    } else {
+        gate::fail(
+            "DESKTOP app",
+            "o desktop não abriu/fechou o Paint pelo lançador",
+        );
+    }
+}

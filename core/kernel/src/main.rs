@@ -238,8 +238,9 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
 
     // --- Gerência de janelas para o desktop shell (A4b) ------------------------------
     selftest::a4b();
+    selftest::desktop();
 
-    kprintln!("SORAOS Core pronto (fase A4b-1).");
+    kprintln!("SORAOS Core pronto (fase A4b-2).");
     if qemu::interactive() {
         shell_session();
     }
@@ -250,29 +251,32 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
 /// Quando ele termina (`sair`), o QEMU desliga.
 fn shell_session() -> ! {
     kprintln!(
-        "GATES DONE{} — abrindo o shell (modo interativo)",
+        "GATES DONE{} — abrindo o desktop (modo interativo)",
         if gate::any_failed() {
             " (com falhas)"
         } else {
             ""
         }
     );
-    let started = apps::load("/sys/apps/shell").and_then(|(m, w)| {
-        let opts = apps::Opts {
-            term_input: None, // teclado
-            ..apps::Opts::default()
-        };
-        apps::spawn_opts(m, w, u64::MAX / 4, opts)
-    });
-    match started {
-        Ok(job) => {
-            let done = apps::wait(job, 1 << 40);
-            kprintln!(
-                "[shell] terminou: {:?}",
-                done.map(|f| f.result.map(|r| r.status))
-            );
+    // O desktop (A4b-2); se ele não abrir ou terminar, o shell.
+    for app in ["desktop", "shell"] {
+        let started = apps::load(&alloc::format!("/sys/apps/{app}")).and_then(|(m, w)| {
+            let opts = apps::Opts {
+                term_input: None, // teclado
+                ..apps::Opts::default()
+            };
+            apps::spawn_opts(m, w, u64::MAX / 4, opts)
+        });
+        match started {
+            Ok(job) => {
+                let done = apps::wait(job, 1 << 40);
+                kprintln!(
+                    "[{app}] terminou: {:?}",
+                    done.map(|f| f.result.map(|r| r.status))
+                );
+            }
+            Err(e) => kprintln!("[{app}] não abriu: {e}"),
         }
-        Err(e) => kprintln!("[shell] não abriu: {e}"),
     }
     qemu::exit(qemu::ExitCode::Success);
 }

@@ -71,8 +71,18 @@ pub mod gfx {
             Ok(Self { id, width, height })
         }
 
+        /// Superfície já criada pelo host (ex.: a área de trabalho do `wm`).
+        pub(crate) fn from_raw(id: u32, width: u32, height: u32) -> Self {
+            Self { id, width, height }
+        }
+
         pub fn width(&self) -> u32 {
             self.width
+        }
+
+        /// Identificador (o `surface` dos eventos de entrada).
+        pub fn id(&self) -> u32 {
+            self.id
         }
 
         pub fn height(&self) -> u32 {
@@ -330,8 +340,11 @@ pub mod wm {
     }
 
     /// Cria a área de trabalho (superfície do tamanho da tela, atrás de tudo).
-    pub fn desktop() -> Result<u32, String> {
-        raw::desktop()
+    /// Os eventos dela chegam por `input` com `surface` = `Surface::id()`.
+    pub fn desktop() -> Result<crate::gfx::Surface, String> {
+        let (w, h) = raw::screen_size();
+        let id = raw::desktop()?;
+        Ok(crate::gfx::Surface::from_raw(id, w, h))
     }
 }
 

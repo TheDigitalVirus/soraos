@@ -13,7 +13,7 @@ memória, discos SATA/NVMe/USB somente leitura, shell no teclado USB ou PS/2.
   roda os gates; inicializa PCI, virtio (se houver), AHCI, NVMe e xHCI, monta
   o `/sys` (ramdisk), o `/data` (disco FAT32 `SORADATA` se existir; senão um
   FAT32 de 40 MiB **na memória**, que some ao desligar), liga o teclado e abre
-  o shell (que reabre se terminar).
+  o **desktop** (A4b-2; o shell se o desktop não abrir), que reabre se terminar.
 - Sem COM1 (quase todo notebook), a serial fica desligada e tudo sai na tela.
 - Os discos do PC aparecem para os apps (`disks`, `rescue`) **somente
   leitura**: os drivers SATA, NVMe e USB não têm comando de escrita.
