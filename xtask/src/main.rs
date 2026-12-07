@@ -6,6 +6,7 @@ mod apps;
 mod core;
 mod sysimg;
 mod update;
+mod venus;
 
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
@@ -35,6 +36,9 @@ Geral:
   update-test [uefi|bios]
                          C9: boots encadeados sobre um disco A/B — instala, recusa
                          (chave, hash, versão) e volta sozinho (rollback); gate UPD rollback
+  venus-probe [uefi|bios]
+                         C8: boot com virtio-gpu-gl-pci,venus=true (abre janela; tenta várias
+                         telas GL, ou só SORA_VENUS_DISPLAY) — diz se este QEMU dá Venus
   sysimg-key <semente>   grava core/keys/release-sysimg.pub (o kernel passa a aceitar só ela)
   fuzz [alvo|all] [n] [semente]
                          fuzzing dos parsers (C10f): n iterações por alvo (padrão 20000);
@@ -122,6 +126,7 @@ fn run(args: &[String]) -> Result<()> {
             update::run(core::Firmware::Uefi)
         }
         "update-test" => update::run(core::Firmware::parse(arg1.unwrap_or("uefi"))?),
+        "venus-probe" => venus::run(core::Firmware::parse(arg1.unwrap_or("uefi"))?),
         "sysimg-key" => {
             // Chave pública de release a partir de uma semente (fora do repo).
             let Some(path) = arg1 else {

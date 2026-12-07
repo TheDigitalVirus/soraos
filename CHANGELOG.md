@@ -2,6 +2,16 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-06 — C8a (sonda do Venus)
+- Kernel: `drivers/virtio/gpu3d.rs`, virtio-gpu 3D mínimo direto na fila de
+  controle (o `virtio-drivers` não fala 3D): negocia VIRGL, RESOURCE_BLOB e
+  CONTEXT_INIT, lista capsets, lê o capset Venus e cria/destrói um contexto
+  Venus. Modo de boot `venus` (`venus.rs`).
+- xtask: `cargo xtask venus-probe [uefi|bios]` sobe o QEMU com
+  `virtio-gpu-gl-pci,blob=true,hostmem=256M,venus=true` (janela
+  `sdl,gl=on`, ou `SORA_VENUS_DISPLAY`) e diz se o Venus funciona nesta
+  máquina. Fora do `cargo xtask test` (precisa de tela com OpenGL).
+
 ## 2026-12-06 — C9 (sysimg assinada e boot A/B com rollback)
 - `core/sysimg` (`sora-sysimg`, `no_std`): formato v2 (cabeçalho assinado com
   ed25519, geração, tamanho, id da chave), verificação completa, bloco de
@@ -26,7 +36,7 @@ Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
   corrompida) roda no `cargo xtask test`.
 - Gates `UPD signature`, `UPD slots`, `UPD install` (108) + `UPD rollback`
   no update-test. Fuzz: `sysimg` cobre a imagem v2 e o bloco de controle.
-- C7 + A5 e C10f verificadas no PC.
+- C7 + A5 e C10f verificadas no PC; C9 verificada no PC (108 gates + `UPD rollback`).
 
 ## 2026-12-06 — C7 + A5 (GPU por software, `sora:app/webgpu`, demo 3D)
 - `core/gpu` (`sora-gpu`, `no_std`): subconjunto do WebGPU. WGSL compilado e

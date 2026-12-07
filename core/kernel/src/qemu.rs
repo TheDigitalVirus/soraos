@@ -86,6 +86,8 @@ pub enum Boot {
     HardwareCheck,
     /// `cargo xtask update-test`: um boot curto de atualização A/B (C9).
     Update,
+    /// `cargo xtask venus-probe`: sonda do Venus na virtio-gpu (C8).
+    Venus,
 }
 
 pub fn boot() -> Boot {
@@ -99,6 +101,7 @@ pub fn boot() -> Boot {
         Some(v) if v.starts_with(b"hwcheck") => Boot::HardwareCheck,
         Some(v) if v.starts_with(b"hardware") => Boot::Hardware,
         Some(v) if v.starts_with(b"upd") => Boot::Update,
+        Some(v) if v.starts_with(b"venus") => Boot::Venus,
         _ => Boot::Gates,
     }
 }

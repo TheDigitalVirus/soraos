@@ -7,7 +7,7 @@
 |---|---|---|
 | A — ABI/apps | A0 ✅, A1 ✅, A1c ✅, A2 ✅, A3 ✅, `input.wait` (C6b) ✅, A4a ✅ (canais + spawn), A4b-1 ✅ (`wm`), A4b-2 ✅ (app `desktop`) — A4 completa; A5 ✅ (`webgpu` + demo `cube`) — trilha A completa | — |
 | L — Linux Edition | L0 ✅ | próximo: **L1** (compositor Smithay + Vulkan) |
-| C — Core | C10d ✅ (W^X), C10 ✅ (SMP, W^X, fuzzing), C7 ✅ (GPU por software), **C9 implementada** (sysimg assinada + A/B); C0–C6 ✅ (+ tempo/RNG, terminal com ANSI, `/data/home`, shell, leitura de discos), C6b ✅ (mouse), C10a ✅ (AHCI/SATA), C10b ✅ (NVMe), C10c-1 ✅ (xHCI), C10c-2 ✅ (pendrive USB), C11a ✅ (boot em PC de verdade), C11b ✅ (teclado USB), C11c ✅ (hubs USB) | depois da A4: C10 (SMP, W^X), C7 + A5 |
+| C — Core | C10d ✅ (W^X), C10 ✅ (SMP, W^X, fuzzing), C7 ✅ (GPU por software), C9 ✅ (sysimg assinada + A/B); C0–C6 ✅ (+ tempo/RNG, terminal com ANSI, `/data/home`, shell, leitura de discos), C6b ✅ (mouse), C10a ✅ (AHCI/SATA), C10b ✅ (NVMe), C10c-1 ✅ (xHCI), C10c-2 ✅ (pendrive USB), C11a ✅ (boot em PC de verdade), C11b ✅ (teclado USB), C11c ✅ (hubs USB) | depois da A4: C10 (SMP, W^X), C7 + A5 |
 
 ## Verificado
 | O quê | Onde | Resultado |
@@ -76,7 +76,7 @@
 | C7 + A5: `sora-gpu` 10 testes, conformance A5 nas duas edições (4), fuzz `gpu`; host 143; kernel e apps: clippy | nuvem | ✅ |
 | `cargo xtask test` — C7 + A5 (105 gates + 10 no perfil hw), C10f | máquina do usuário | ✅ |
 | C9: `sora-sysimg` 4 testes, `xtask` (imagem + disco A/B verificam), fuzz `sysimg` v2; host 147; kernel e xtask (com bootloader fictício): clippy | nuvem | ✅ |
-| `cargo xtask test` — C9 (108 gates + 10 hw + `update-test`) | máquina do usuário | ⏳ pendente |
+| `cargo xtask test` — C9 (108 gates + 10 hw + `update-test`) | máquina do usuário | ✅ |
 | Boot num PC de verdade pelo pendrive (`soraos-uefi.img`) | máquina do usuário | ⏳ quando quiser (ver `docs/hardware.md`) |
 
 ## Gates do Core (`core/gates.txt`)
@@ -121,7 +121,7 @@
 | `SMP boot` | C10e-1 | ✅ |
 | `SMP sched`, `SMP apps` | C10e-2 | ✅ |
 | `GPU sw-triangle`, `CONF a5`, `GPU demo` | C7 + A5 | ✅ |
-| `UPD signature`, `UPD slots`, `UPD install`, `UPD rollback` (update-test) | C9 | ⏳ |
+| `UPD signature`, `UPD slots`, `UPD install`, `UPD rollback` (update-test) | C9 | ✅ |
 
 ## Próximos passos
 1. Fundação do Core: C5b ✅ → C5c ✅ → C5d-1 ✅ → C5d-2 ✅.
@@ -159,7 +159,6 @@
 - Terminal do Core: só teclado US; sem cores/escapes ANSI; sem histórico; shell interativo só no
   `cargo xtask qemu` (depois dos gates).
 - proc: só síncrono (sem jobs em segundo plano, pipes ou redirecionamento).
-- `sysimg` ainda sem assinatura (C9).
 - FAT32: só nomes 8.3, sem cache, API de arquivo inteiro; `DATA` serializa todo acesso a `/data`.
 - `appvm`: só mundos planos (ADR-008). Apps rodam em ring 3 (C5d-2); a
   conformance A0 da C4 continua em ring 0 por teste (a A1 roda em ring 3).

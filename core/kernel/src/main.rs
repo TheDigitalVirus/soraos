@@ -30,6 +30,7 @@ mod storage;
 mod sync;
 mod time;
 mod update;
+mod venus;
 
 use bootloader_api::config::{BootloaderConfig, Mapping};
 use bootloader_api::{BootInfo, entry_point};
@@ -189,6 +190,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         qemu::Boot::Hardware => hw::run(false),
         qemu::Boot::HardwareCheck => hw::run(true),
         qemu::Boot::Update => update::run(),
+        qemu::Boot::Venus => venus::run(),
     }
 
     // --- Dispositivos e armazenamento -------------------------------------

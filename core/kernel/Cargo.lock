@@ -311,6 +311,7 @@ dependencies = [
 name = "soraos-kernel"
 version = "0.1.0"
 dependencies = [
+ "bitflags 2.13.2",
  "bootloader_api",
  "linked_list_allocator",
  "noto-sans-mono-bitmap",

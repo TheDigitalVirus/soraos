@@ -4,6 +4,7 @@
 //! Desde a C5b, blk e net esperam por **interrupção** (INTx, ver `irq`),
 //! com polling como reserva se a IRQ não chegar.
 
+pub mod gpu3d;
 mod hal;
 pub mod irq;
 
