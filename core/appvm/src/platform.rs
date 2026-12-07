@@ -71,6 +71,18 @@ pub trait Platform: Fs {
     fn storage_disks(&mut self) -> Vec<DiskInfo>;
     fn storage_read(&mut self, disk: u32, lba: u64, count: u32) -> Result<Vec<u8>, String>;
 
+    /// `sora:app/update` (C9b): estado do boot A/B. Só o Core implementa.
+    fn update_status(&mut self) -> Result<sora_host_common::update::BootStatus, String> {
+        Err(sora_host_common::update::not_available())
+    }
+    /// `update.install` (C9b): baixa e instala no slot inativo.
+    fn update_install(
+        &mut self,
+        _url: &str,
+    ) -> Result<sora_host_common::update::Installed, String> {
+        Err(sora_host_common::update::not_available())
+    }
+
     /// `proc.spawn` (A4a): inicia sem esperar, passando as pontas `ends`.
     fn proc_spawn(&mut self, name: &str, _args: &[String], _ends: &[u32]) -> Result<u32, String> {
         Err(sora_host_common::proc::not_found(name))

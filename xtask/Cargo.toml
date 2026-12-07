@@ -16,3 +16,6 @@ flate2 = "1"
 wit-component.workspace = true
 wat.workspace = true
 wit-parser = "0.264"
+
+[dev-dependencies]
+sora-host-common = { path = "../host-common" }

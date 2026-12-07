@@ -16,6 +16,10 @@ const KERNEL_TARGET: &str = "x86_64-unknown-none";
 /// em 10.0.2.2:ECHO_PORT, que o QEMU (rede `user`) traduz para 127.0.0.1 do host.
 /// Mantenha igual a `selftest::ECHO_PORT` no kernel.
 const ECHO_PORT: u16 = 47123;
+/// Porta do servidor HTTP de atualizações (C9b, gates `UPD net`/`UPD app`): o
+/// kernel baixa de `http://10.0.2.2:UPDATE_PORT/`. Mantenha igual a
+/// `selftest::UPDATE_PORT` no kernel.
+const UPDATE_PORT: u16 = 47124;
 /// Sem nenhuma linha nova na serial por este tempo = travou.
 const GATE_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 /// Teto do boot de verificação inteiro.
@@ -46,6 +50,9 @@ pub struct Images {
     pub sys_ab: PathBuf,
     /// Atualização (a mesma sysimg, uma geração acima) num disco à parte.
     pub update: PathBuf,
+    /// Pasta servida por HTTP nos gates (C9b): `gen3.img`, `gen4.img` e
+    /// `alterada.img` (um byte trocado num arquivo).
+    pub updsrv: PathBuf,
     pub scratch: PathBuf,
     pub data: PathBuf,
     /// Disco de conformance da A3 (GPT, somente leitura no QEMU).
@@ -140,6 +147,7 @@ pub fn build_images() -> Result<Images> {
         sysimg: out.join("sysimg.img"),
         sys_ab: out.join("sys-ab.img"),
         update: out.join("update.img"),
+        updsrv: out.join("updsrv"),
         scratch: out.join("scratch.img"),
         data: out.join("data.img"),
         conf: out.join("conf.img"),
@@ -157,6 +165,16 @@ pub fn build_images() -> Result<Images> {
         crate::sysimg::image(&files, GENERATION + 1, &seed),
     )
     .context("criando a atualização")?;
+    std::fs::create_dir_all(&images.updsrv)?;
+    for (name, generation) in [("gen3.img", GENERATION + 2), ("gen4.img", GENERATION + 3)] {
+        std::fs::write(
+            images.updsrv.join(name),
+            crate::sysimg::image(&files, generation, &seed),
+        )?;
+    }
+    let mut altered = crate::sysimg::image(&files, GENERATION + 4, &seed);
+    crate::update::tamper(&mut altered, &sora_sysimg::public_key(&seed))?;
+    std::fs::write(images.updsrv.join("alterada.img"), altered)?;
     // Imagens de boot com a sysimg como ramdisk (C11a): é dela que o `/sys`
     // vem num PC de verdade (gravando `soraos-uefi.img` num pendrive).
     bootloader::UefiBoot::new(&kernel)
@@ -197,7 +215,7 @@ pub fn sysimg_files() -> Result<Vec<(String, Vec<u8>)>> {
     // Apps de usuário na sysimg (`/sys/apps/<nome>`), usados pelos gates.
     for app in [
         "sysinfo", "echo", "cat", "ls", "put", "rm", "mkdir", "hexdump", "shell", "edit", "disks",
-        "rescue", "paint", "desktop", "cube",
+        "rescue", "paint", "desktop", "cube", "update",
     ] {
         extra.extend(
             crate::apps::sysimg_files(app).with_context(|| format!("compilando apps/{app}"))?,
@@ -246,6 +264,113 @@ fn start_echo_server() {
     });
 }
 
+/// Sobe (uma vez por processo) o servidor HTTP de atualizações em
+/// 127.0.0.1:UPDATE_PORT, servindo os arquivos de `dir` (só nomes simples).
+fn start_update_server(dir: PathBuf) {
+    use std::net::TcpListener;
+    use std::sync::Once;
+
+    static STARTED: Once = Once::new();
+    STARTED.call_once(|| match TcpListener::bind(("127.0.0.1", UPDATE_PORT)) {
+        Ok(listener) => {
+            std::thread::spawn(move || serve_dir(listener, dir));
+        }
+        Err(e) => eprintln!(
+            "xtask: aviso: servidor de atualizações em 127.0.0.1:{UPDATE_PORT} indisponível ({e}); \
+             os gates UPD net e UPD app vão falhar"
+        ),
+    });
+}
+
+/// Atende `GET /<nome>` com os arquivos de `dir` (HTTP/1.0); o resto é 404.
+fn serve_dir(listener: std::net::TcpListener, dir: PathBuf) {
+    use std::io::{Read, Write};
+
+    for mut conn in listener.incoming().flatten() {
+        let dir = dir.clone();
+        std::thread::spawn(move || {
+            let _ = conn.set_read_timeout(Some(Duration::from_secs(10)));
+            let mut req = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !req.windows(4).any(|w| w == b"\r\n\r\n") && req.len() < 16 * 1024 {
+                match conn.read(&mut buf) {
+                    Ok(0) | Err(_) => return,
+                    Ok(n) => req.extend_from_slice(&buf[..n]),
+                }
+            }
+            let text = String::from_utf8_lossy(&req);
+            let path = text
+                .lines()
+                .next()
+                .and_then(|l| l.strip_prefix("GET "))
+                .and_then(|l| l.split(' ').next())
+                .unwrap_or("");
+            let name = path.trim_start_matches('/');
+            let safe = !name.is_empty()
+                && !name.starts_with('.')
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
+            let body = if safe {
+                std::fs::read(dir.join(name)).ok()
+            } else {
+                None
+            };
+            let _ = match body {
+                Some(b) => conn
+                    .write_all(
+                        format!(
+                            "HTTP/1.0 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            b.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .and_then(|()| conn.write_all(&b)),
+                None => conn.write_all(
+                    b"HTTP/1.0 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                ),
+            };
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+
+    use sora_host_common::http;
+
+    /// O servidor dos gates responde como o kernel espera (C9b).
+    #[test]
+    fn update_server() {
+        let dir = std::env::temp_dir().join(format!("sora-updsrv-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("gen3.img"), vec![7u8; 100_000]).unwrap();
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let d = dir.clone();
+        std::thread::spawn(move || super::serve_dir(listener, d));
+        let get = |path: &str| {
+            let u = http::parse_url(&format!("http://127.0.0.1:{port}{path}")).unwrap();
+            let mut c = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            c.write_all(&http::request(&u)).unwrap();
+            let mut resp = Vec::new();
+            c.read_to_end(&mut resp).unwrap();
+            let h = http::parse_head(&resp).unwrap().unwrap();
+            (h, resp[h.len..].to_vec())
+        };
+        let (h, body) = get("/gen3.img");
+        assert!(http::check_head(&h, 1 << 20).is_ok());
+        assert_eq!(http::body_done(&h, body.len() as u64, true), Ok(true));
+        assert_eq!(body, vec![7u8; 100_000]);
+        for bad in ["/nada.img", "/../Cargo.toml", "/.oculto", "/"] {
+            let (h, _) = get(bad);
+            assert_eq!(h.status, 404, "{bad}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// Porta do monitor do QEMU nos gates do perfil hardware.
 const MONITOR_PORT: u16 = 4446;
 
@@ -278,6 +403,7 @@ pub enum Profile {
 fn qemu_command(fw: Firmware, images: &Images, gui: bool, profile: Profile) -> Result<Command> {
     let full = profile == Profile::Full;
     start_echo_server();
+    start_update_server(images.updsrv.clone());
     let mut cmd = Command::new("qemu-system-x86_64");
     cmd.args(["-m", "512M", "-serial", "stdio", "-no-reboot"]);
     // SMP (C10e): 4 CPUs; o kernel acorda as outras três (gate `SMP boot`).

@@ -158,3 +158,5 @@ GPU demo
 UPD signature
 UPD slots
 UPD install
+UPD net
+UPD app

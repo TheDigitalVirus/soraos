@@ -232,3 +232,21 @@ ele — é o próximo passo natural (Secure Boot/UKI ou A/B do kernel pelo
 bootloader). A origem da atualização hoje é um disco à parte; instalar pela
 rede ou por um app pede uma interface com capability própria, mais tarde.
 
+## ADR-019 — Atualização pela rede por `http://`, confiança na assinatura (C9b)
+**Contexto.** A C9 instalava atualizações só de um disco à parte. Para um
+sistema de resgate e utilitários, o caminho normal é baixar a imagem nova
+pela rede, a partir de um app.
+**Decisão.** Interface `sora:app/update` (`status`, `install(url)`) com
+capability própria `update`, que só o app `update` declara. O download é do
+kernel (cliente HTTP/1.0 mínimo sobre o smoltcp; parsers puros em
+`host-common::http`, testados e no fuzzer), e a imagem passa pelo mesmo
+`sysimg::install` da C9: assinatura ed25519, hashes, geração maior que a em
+uso e que a de uma atualização pendente, gravação no slot inativo e
+releitura. **Sem TLS**: o transporte não é confiável por projeto (como o apt
+sobre http), quem garante a imagem é a assinatura; uma rede hostil consegue
+só negar a atualização. Limite de 64 MiB por imagem, prazo de 2 min, uma
+instalação por vez. A Linux Edition responde que a atualização é do Core.
+**Consequência.** Atualizar é `update http://servidor/sysimg.img` e
+reiniciar. Sem TLS, quem observa a rede vê qual versão foi baixada. HTTPS,
+um índice de versões no servidor, atualização em segundo plano e A/B do
+kernel ficam para depois.

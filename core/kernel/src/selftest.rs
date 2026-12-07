@@ -2922,3 +2922,113 @@ pub fn c9() {
         );
     }
 }
+
+// --- C9b ----------------------------------------------------------------------
+
+/// Porta do servidor HTTP de atualizações que o `xtask` sobe no host (igual a
+/// `UPDATE_PORT` em `xtask/src/core.rs`). Serve `gen3.img`, `gen4.img` (as
+/// gerações seguintes à do `update.img`) e `alterada.img` (um byte trocado).
+pub const UPDATE_PORT: u16 = 47124;
+
+/// Atualização pela rede: download no kernel (`UPD net`) e o app `update` em
+/// ring 3 pela interface `sora:app/update` (`UPD app`).
+pub fn c9b() {
+    use alloc::string::String;
+
+    use sora_appvm::Status;
+    use sora_host_common::Capability;
+
+    use crate::update;
+
+    let url = |name: &str| alloc::format!("http://{HOST}:{UPDATE_PORT}/{name}");
+    let base = update::status().map(|s| s.generation).unwrap_or(0);
+
+    // 1. Kernel: 404, imagem alterada, https, e a geração seguinte.
+    let missing = update::install_url(&url("nada.img"));
+    let before = crate::fs::sysimg::control();
+    let altered = update::install_url(&url("alterada.img"));
+    let altered_ok = altered.is_err() && crate::fs::sysimg::control() == before;
+    let https = update::install_url("https://exemplo.org/x.img");
+    let gen3 = update::install_url(&url("gen3.img"));
+    let st = update::status();
+    kprintln!(
+        "upd net: 404 {missing:?}; alterada {altered:?}; https {:?}; gen3 {gen3:?}; estado {st:?}",
+        https.as_ref().err()
+    );
+    let net_ok = missing.as_ref().is_err_and(|e| e.contains("404"))
+        && altered_ok
+        && https.is_err()
+        && gen3.is_ok_and(|i| i.generation == base + 2 && i.slot == 1)
+        && st.as_ref().is_ok_and(|s| s.staged == base + 2);
+    if net_ok {
+        gate::pass("UPD net");
+    } else {
+        gate::fail(
+            "UPD net",
+            "o download/instalação pela rede não fez o esperado",
+        );
+    }
+
+    // 2. O app `update` (ring 3, capability `update`).
+    let run = |args: &[&str], drop_cap: bool| {
+        let (mut m, w) = crate::apps::load("/sys/apps/update").ok()?;
+        if drop_cap {
+            m.capabilities.retain(|c| *c != Capability::Update);
+        }
+        let opts = crate::apps::Opts {
+            args: args.iter().map(|s| String::from(*s)).collect(),
+            term_input: Some(alloc::vec::Vec::new()),
+            ..crate::apps::Opts::default()
+        };
+        let f = crate::apps::wait(
+            crate::apps::spawn_opts(m, w, 200_000_000, opts).ok()?,
+            12_000,
+        )?;
+        Some((f.result.ok()?.status, f.term_output))
+    };
+    let show = run(&[], false);
+    let gen4_url = url("gen4.img");
+    let install = run(&[&gen4_url], false);
+    let bad = run(&[&url("alterada.img")], false);
+    let denied = run(&[], true);
+    let st = update::status();
+    for (name, r) in [("estado", &show), ("instala", &install), ("alterada", &bad)] {
+        if let Some((s, out)) = r {
+            kprintln!("upd app {name}: {s:?}");
+            for l in out.lines() {
+                kprintln!("  | {l}");
+            }
+        } else {
+            kprintln!("upd app {name}: não rodou");
+        }
+    }
+    kprintln!(
+        "upd app: sem capability {:?}, estado depois {st:?}",
+        denied.as_ref().map(|d| &d.0)
+    );
+    let ok_out = |r: &Option<(Status, String)>| {
+        r.as_ref()
+            .filter(|(s, _)| *s == Status::Ok)
+            .map(|(_, o)| o.clone())
+    };
+    let app_ok = ok_out(&show).is_some_and(|o| {
+        o.contains(&alloc::format!("geração {base}"))
+            && o.contains(&alloc::format!(
+                "à espera do próximo boot: geração {}",
+                base + 2
+            ))
+    }) && ok_out(&install)
+        .is_some_and(|o| o.contains(&alloc::format!("geração {}", base + 3)))
+        && bad
+            .as_ref()
+            .is_some_and(|(s, o)| *s != Status::Ok && o.contains("update:"))
+        && denied
+            .as_ref()
+            .is_some_and(|(s, _)| *s == Status::CapabilityDenied("update"))
+        && st.is_ok_and(|s| s.staged == base + 3);
+    if app_ok {
+        gate::pass("UPD app");
+    } else {
+        gate::fail("UPD app", "o app update não fez o esperado");
+    }
+}

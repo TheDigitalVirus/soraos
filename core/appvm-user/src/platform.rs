@@ -141,6 +141,14 @@ impl Platform for Syscalls {
         sys::storage_read(disk, lba, count)
     }
 
+    fn update_status(&mut self) -> Result<sora_host_common::update::BootStatus, String> {
+        sys::update_status()
+    }
+
+    fn update_install(&mut self, url: &str) -> Result<sora_host_common::update::Installed, String> {
+        sys::update_install(url)
+    }
+
     fn proc_spawn(&mut self, name: &str, args: &[String], ends: &[u32]) -> Result<u32, String> {
         sys::proc_spawn(name, args, ends)
     }

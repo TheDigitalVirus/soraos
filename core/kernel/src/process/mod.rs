@@ -767,6 +767,26 @@ pub(crate) fn storage_read(disk: u32, lba: u64, count: u32) -> Result<usize, Str
     Ok(n)
 }
 
+/// `update.status` (C9b): estado do boot na resposta pendente.
+pub(crate) fn update_status() -> Result<usize, String> {
+    with_current(|p| require(p, Capability::Update))
+        .unwrap_or_else(|| Err("sem processo".into()))?;
+    let reply = sora_host_common::update::encode_status(&crate::update::status()?);
+    let n = reply.len();
+    with_current(|p| p.reply = reply);
+    Ok(n)
+}
+
+/// `update.install` (roda sem `PROCS`: o download e o disco dormem).
+pub(crate) fn update_install(url: &str) -> Result<usize, String> {
+    with_current(|p| require(p, Capability::Update))
+        .unwrap_or_else(|| Err("sem processo".into()))?;
+    let reply = sora_host_common::update::encode_installed(&crate::update::install_url(url)?);
+    let n = reply.len();
+    with_current(|p| p.reply = reply);
+    Ok(n)
+}
+
 /// Operações de `sora:app/fs` (números da syscall `fs`).
 pub mod fs_op {
     pub const READ: u64 = 0;

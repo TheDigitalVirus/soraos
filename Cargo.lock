@@ -2407,6 +2407,7 @@ dependencies = [
  "flate2",
  "ovmf-prebuilt",
  "sora-fat32",
+ "sora-host-common",
  "sora-parts",
  "sora-sysimg",
  "wat",

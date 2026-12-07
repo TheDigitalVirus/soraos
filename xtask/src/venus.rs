@@ -20,7 +20,15 @@ use crate::core::{self, Firmware};
 
 /// Telas tentadas, em ordem: perfil core, GLES (ANGLE no Windows), GTK e o
 /// contexto de compatibilidade.
+#[cfg(not(target_os = "linux"))]
 const DISPLAYS: &[&str] = &["sdl,gl=core", "sdl,gl=es", "gtk,gl=on", "sdl,gl=on"];
+/// No Linux (inclusive WSL) o OpenGL vai por software (`LIBGL_ALWAYS_SOFTWARE`,
+/// llvmpipe), como o Vulkan (lavapipe). No WSL só `gtk,gl=on` funcionou
+/// (o `egl-headless` não acha render node e a SDL não dá OpenGL ≥ 3.0).
+#[cfg(target_os = "linux")]
+const DISPLAYS: &[&str] = &["gtk,gl=on", "egl-headless", "sdl,gl=core", "sdl,gl=on"];
+/// Prazo de uma tentativa.
+const ATTEMPT_SECS: u64 = 90;
 
 /// Uma tentativa: o resultado da sonda (`None` se o kernel não respondeu),
 /// o status do QEMU e o stderr dele.
@@ -68,6 +76,9 @@ fn attempt(fw: Firmware, kernel: &std::path::Path, display: &str) -> Result<Atte
     cmd.args(["-device", "ide-hd,drive=boot,bus=ide.0,bootindex=0"]);
     cmd.args(["-fw_cfg", "name=opt/soraos/mode,string=venus"]);
     core::add_firmware(&mut cmd, fw)?;
+    if cfg!(target_os = "linux") && std::env::var_os("LIBGL_ALWAYS_SOFTWARE").is_none() {
+        cmd.env("LIBGL_ALWAYS_SOFTWARE", "1");
+    }
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     eprintln!("venus-probe: QEMU com virtio-gpu-gl-pci,venus=true (tela {display})");
     let mut child = cmd
@@ -75,7 +86,10 @@ fn attempt(fw: Firmware, kernel: &std::path::Path, display: &str) -> Result<Atte
         .context("iniciando qemu-system-x86_64 (está instalado?)")?;
     let (tx, rx) = mpsc::channel::<(bool, String)>();
     for (is_err, pipe) in [
-        (false, Box::new(child.stdout.take().expect("stdout")) as Box<dyn std::io::Read + Send>),
+        (
+            false,
+            Box::new(child.stdout.take().expect("stdout")) as Box<dyn std::io::Read + Send>,
+        ),
         (true, Box::new(child.stderr.take().expect("stderr"))),
     ] {
         let tx = tx.clone();
@@ -93,7 +107,14 @@ fn attempt(fw: Firmware, kernel: &std::path::Path, display: &str) -> Result<Atte
         while let Ok((is_err, l)) = rx.try_recv() {
             if is_err {
                 eprintln!("    qemu: {l}");
+                let fatal = l.contains("could not be initialized");
                 qemu_err.push(l);
+                if fatal && result.is_none() {
+                    // Depois disso o QEMU às vezes fica parado: não espera.
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Ok((None, None, qemu_err));
+                }
             } else if let Some(r) = l.strip_prefix("VENUS ") {
                 eprintln!("    | {l}");
                 if let Some(v) = r.strip_prefix("resultado ") {
@@ -113,9 +134,12 @@ fn attempt(fw: Firmware, kernel: &std::path::Path, display: &str) -> Result<Atte
             }
             return Ok((result, st.code(), qemu_err));
         }
-        if start.elapsed() > Duration::from_secs(120) {
+        if start.elapsed() > Duration::from_secs(ATTEMPT_SECS) {
             let _ = child.kill();
-            bail!("a sonda passou de 120 s (o QEMU travou ao subir o Venus?)");
+            let _ = child.wait();
+            eprintln!("venus-probe: sem resposta em {ATTEMPT_SECS} s com {display}");
+            qemu_err.push(format!("tempo esgotado com {display}"));
+            return Ok((result, None, qemu_err));
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -124,7 +148,9 @@ fn attempt(fw: Firmware, kernel: &std::path::Path, display: &str) -> Result<Atte
 fn report(result: Option<&str>, code: Option<i32>, qemu_err: &[String]) -> Result<()> {
     let msg = match result {
         Some("ok") => {
-            eprintln!("\n== Venus: OK — o host criou um contexto Venus; a C8 pode rodar nesta máquina");
+            eprintln!(
+                "\n== Venus: OK — o host criou um contexto Venus; a C8 pode rodar nesta máquina"
+            );
             return Ok(());
         }
         Some("sem-contexto") => {

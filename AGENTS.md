@@ -53,6 +53,9 @@ cargo test -p sora-ext4 -p sora-ntfs -p sora-parts -p sora-fuzz -p sora-gpu     
 cargo xtask run-app cube -- 5 --frames target/frames   # demo 3D (WebGPU/WGSL) na Linux Edition, quadros em PPM
 cargo xtask fuzz all 20000                # fuzzing longo dos parsers (C10f); achado = linha de reprodução
 cargo xtask update-test                   # C9: 11 boots sobre um disco A/B (atualização, recusas, rollback)
+cargo xtask venus-probe                   # C8a: o QEMU desta máquina dá Venus? (no WSL2; abre janela)
+# C9b: nos gates, o xtask serve target/soraos/updsrv em 127.0.0.1:47124 (UPD net/UPD app);
+# no Core: `update` (estado) e `update http://servidor/sysimg.img` (instala no slot inativo)
 cargo xtask run-app hello                 # app de exemplo no sorad
 cargo xtask run-app sysinfo -- a b        # WASI: args, relógios, aleatório
 cargo xtask run-app put -- nota.txt ola     # utilitários: echo cat ls put rm mkdir hexdump (--home DIR antes do --)

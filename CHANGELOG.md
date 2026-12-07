@@ -2,6 +2,20 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-07 — C9b (atualização pela rede)
+- `host-common`: `http` (URL `http://`, pedido GET, cabeçalho da resposta,
+  fim do corpo; sem chunked) e `update` (formato no fio); capability
+  `update`.
+- Kernel: `net::http_get` (TCP com buffer de 64 KiB, limite de tamanho,
+  prazo total e de inatividade); `update::status`/`install_url` (download →
+  `sysimg::install`, uma instalação por vez); syscalls 39/40; gates
+  `UPD net` e `UPD app` (110).
+- ABI: interface `sora:app/update` (aditiva, 0.2.0; ADR-019) no `appvm`
+  (ABI canônica à mão, carga alinhada a 8), no runtime de ring 3 e no
+  `sorad` (responde que é só do Core); SDK `sora_sdk::update`; app `update`.
+- xtask: `updsrv/` com `gen3.img`, `gen4.img`, `alterada.img`; servidor HTTP
+  em `127.0.0.1:47124` (`serve_dir`, com teste); fuzz `http`.
+
 ## 2026-12-06 — C8a (sonda do Venus)
 - Kernel: `drivers/virtio/gpu3d.rs`, virtio-gpu 3D mínimo direto na fila de
   controle (o `virtio-drivers` não fala 3D): negocia VIRGL, RESOURCE_BLOB e
@@ -10,7 +24,11 @@ Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 - xtask: `cargo xtask venus-probe [uefi|bios]` sobe o QEMU com
   `virtio-gpu-gl-pci,blob=true,hostmem=256M,venus=true` (janela
   `sdl,gl=on`, ou `SORA_VENUS_DISPLAY`) e diz se o Venus funciona nesta
-  máquina. Fora do `cargo xtask test` (precisa de tela com OpenGL).
+  máquina. Fora do `cargo xtask test` (precisa de tela com OpenGL). Tenta
+  várias telas GL; no Linux usa OpenGL por software (`LIBGL_ALWAYS_SOFTWARE`).
+- Verificada: no WSL2 (QEMU 10.2, lavapipe, `gtk,gl=on`) o contexto Venus
+  sobe (protocolo venus 3, Vulkan 1.4.307). No Windows nativo não: o
+  virglrenderer do QEMU vem sem o servidor do Venus.
 
 ## 2026-12-06 — C9 (sysimg assinada e boot A/B com rollback)
 - `core/sysimg` (`sora-sysimg`, `no_std`): formato v2 (cabeçalho assinado com

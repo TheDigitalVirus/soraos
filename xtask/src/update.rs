@@ -101,7 +101,7 @@ fn boot(
 }
 
 /// Inverte um byte dentro do maior arquivo da imagem.
-fn tamper(img: &mut [u8], key: &[u8; 32]) -> Result<()> {
+pub(crate) fn tamper(img: &mut [u8], key: &[u8; 32]) -> Result<()> {
     let (_, entries) =
         sora_sysimg::verify_image(img, &[*key]).map_err(|e| anyhow::anyhow!(e.message()))?;
     let e = entries

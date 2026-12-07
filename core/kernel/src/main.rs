@@ -232,6 +232,9 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // --- Leitura de discos e partições (A3a) ---------------------------------------
     selftest::a3a();
 
+    // --- Atualização pela rede: kernel e app `update` (C9b) --------------------------
+    selftest::c9b();
+
     // --- Resgate: arquivos de partições FAT32 (A3b) ---------------------------------
     selftest::a3b();
 

@@ -101,7 +101,9 @@ dados : cada arquivo alinhado a 512 B
 - Atualização (`sysimg::install`): imagem conferida inteira (assinatura,
   índice, todos os arquivos) e com `generation` maior que a atual e que a de qualquer slot ainda utilizável (uma atualização pendente conta); gravada no
   slot inativo (que fica inutilizável durante a escrita), relida e conferida
-  de novo; o slot vira o próximo boot com 3 tentativas. O kernel só grava no
+  de novo; o slot vira o próximo boot com 3 tentativas. A imagem pode vir de
+  um disco à parte (C9) ou da rede (C9b: `update::install_url`, app
+  `update`, interface `sora:app/update`; ADR-019). O kernel só grava no
   disco com `SORABOOT`, no setor 0 e no slot inativo.
 - Origem da atualização, por enquanto: um disco virtio com uma sysimg solta
   (`update.img`, nome `upd` no `storage`). Uma ABI para apps instalarem

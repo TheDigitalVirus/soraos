@@ -282,3 +282,136 @@ pub fn resolve(name: &str, timeout_ticks: u64) -> Result<Ipv4Addr, Error> {
     }
     result
 }
+
+/// Erro de [`http_get`] (mensagem para o usuário).
+fn http_err(e: Error) -> alloc::string::String {
+    match e {
+        Error::NoDevice => "sem placa de rede".into(),
+        Error::NotConfigured => "a rede ainda não tem endereço (DHCP)".into(),
+        Error::Timeout => "o servidor não respondeu a tempo".into(),
+        Error::ConnectionRefused => "conexão recusada ou interrompida".into(),
+        Error::Dns => "o nome não foi encontrado (DNS)".into(),
+    }
+}
+
+/// Baixa `url` (`http://`, C9b) inteiro, até `max` bytes de corpo.
+///
+/// Espera no máximo `timeout_ticks` no total e 10 s sem receber nada.
+pub fn http_get(url: &str, max: u64, timeout_ticks: u64) -> Result<Vec<u8>, alloc::string::String> {
+    use sora_host_common::http;
+
+    let u = http::parse_url(url)?;
+    let addr = match u.host.parse::<Ipv4Addr>() {
+        Ok(a) => a,
+        Err(_) => resolve(&u.host, 500).map_err(http_err)?,
+    };
+    let req = http::request(&u);
+    let handle = {
+        let mut guard = STACK.lock();
+        let s = guard.as_mut().ok_or_else(|| http_err(Error::NoDevice))?;
+        if s.config.is_none() {
+            return Err(http_err(Error::NotConfigured));
+        }
+        let socket = tcp::Socket::new(
+            tcp::SocketBuffer::new(vec![0; 64 * 1024]),
+            tcp::SocketBuffer::new(vec![0; 4096]),
+        );
+        let handle = s.sockets.add(socket);
+        let cx = s.iface.context();
+        s.sockets
+            .get_mut::<tcp::Socket>(handle)
+            .connect(cx, (IpAddress::Ipv4(addr), u.port), ephemeral_port())
+            .map_err(|_| http_err(Error::ConnectionRefused))?;
+        handle
+    };
+
+    const IDLE_TICKS: u64 = 1000;
+    let mut sent = 0usize;
+    let mut established = false;
+    let mut buf: Vec<u8> = Vec::new();
+    let mut head: Option<http::Head> = None;
+    let mut idle = 0u64;
+    let mut tmp = vec![0u8; 16 * 1024];
+    let mut result = Err(http_err(Error::Timeout));
+    for _ in 0..timeout_ticks {
+        poll();
+        let step: Option<Result<(), alloc::string::String>> = (|| {
+            let mut guard = STACK.lock();
+            let s = guard.as_mut()?;
+            let sock = s.sockets.get_mut::<tcp::Socket>(handle);
+            established |= sock.may_send();
+            if sent < req.len() && sock.may_send() {
+                match sock.send_slice(&req[sent..]) {
+                    Ok(n) => sent += n,
+                    Err(_) => return Some(Err(http_err(Error::ConnectionRefused))),
+                }
+            }
+            // No máximo 64 KiB por passo (o buffer de recepção): o limite de
+            // tamanho é conferido logo abaixo.
+            let mut got = false;
+            while sock.can_recv() {
+                match sock.recv_slice(&mut tmp) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        buf.extend_from_slice(&tmp[..n]);
+                        got = true;
+                    }
+                }
+            }
+            // O servidor terminou de mandar (FIN) e não há mais nada na fila.
+            let closed = established && !sock.may_recv() && !sock.can_recv();
+            if !sock.is_active() && !closed {
+                return Some(Err(http_err(Error::ConnectionRefused)));
+            }
+            idle = if got { 0 } else { idle + 1 };
+            if head.is_none() {
+                match http::parse_head(&buf) {
+                    Ok(Some(h)) => {
+                        if let Err(e) = http::check_head(&h, max) {
+                            return Some(Err(e));
+                        }
+                        head = Some(h);
+                    }
+                    Ok(None) if closed => {
+                        return Some(Err("a conexão fechou antes da resposta".into()));
+                    }
+                    Ok(None) => {}
+                    Err(e) => return Some(Err(e)),
+                }
+            }
+            if let Some(h) = head {
+                let body = (buf.len() - h.len) as u64;
+                if body > max {
+                    return Some(Err(alloc::format!(
+                        "arquivo grande demais (limite {} MiB)",
+                        max / (1024 * 1024)
+                    )));
+                }
+                match http::body_done(&h, body, closed) {
+                    Ok(true) => return Some(Ok(())),
+                    Ok(false) => {}
+                    Err(e) => return Some(Err(e)),
+                }
+            }
+            if idle > IDLE_TICKS {
+                return Some(Err(http_err(Error::Timeout)));
+            }
+            None
+        })();
+        match step {
+            Some(r) => {
+                result = r;
+                break;
+            }
+            None => sched::sleep_ticks(1),
+        }
+    }
+
+    if let Some(s) = STACK.lock().as_mut() {
+        s.sockets.get_mut::<tcp::Socket>(handle).abort();
+        s.sockets.remove(handle);
+    }
+    result?;
+    let h = head.expect("cabeçalho lido");
+    Ok(buf.split_off(h.len))
+}

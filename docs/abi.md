@@ -94,6 +94,16 @@ rasterizador), no runtime de ring 3 do Core e no `sorad`. Limites: textura
 passos por invocação de shader. SDK: `sora_sdk::gpu` (com `RenderPass`).
 Demo: `apps/cube`.
 
+### Atualização do sistema (C9b, ADR-019)
+`update` (capability `update`, só o app `update`; só no Core):
+`status() -> result<boot-status>` (`slot` "A"/"B"/"ramdisk", `generation`,
+`fell-back`, `staged` = geração à espera do próximo boot, 0 = nenhuma);
+`install(url) -> result<installed>` baixa por `http://` (sem TLS: a imagem é
+conferida pela assinatura), confere tudo e grava no slot inativo; bloqueia
+até terminar. Erros com o motivo (`download: ...`, `hash não confere`,
+`a atualização não é mais nova que o sistema atual`, ...). Na Linux Edition:
+`atualização do sistema só existe no SORAOS Core`. SDK: `sora_sdk::update`.
+
 Apps continuam compilando para `wasm32-unknown-unknown` (wit-bindgen com
 `generate_all`); o SDK expõe `env`, `time`, `random`, `process::exit`.
 Regras de `surface` (iguais nas duas edições): dimensões 1..=8192, até 16
@@ -163,6 +173,7 @@ sora_sdk::export_app!(Hello);
 | C6b | `input.wait` (aditivo, 0.2.0); ponteiro no Core; conformance `a1/pointer` ✅ |
 | A4a | `ipc` + `proc.spawn`/`proc.wait` (aditivos, 0.2.0; ADR-015); conformance `a4a` — implementada |
 | A4b-1 | `wm` (aditivo, 0.2.0; ADR-016); área de trabalho no compositor do Core; conformance `a4b` ✅ |
+| C9b | `update` (aditivo, 0.2.0; ADR-019) + app `update` — implementada |
 | A4b-2 | app `desktop` (fundo, barra de tarefas, lançador) — sem mudança na ABI; SDK: `wm::desktop()` devolve `Surface` — implementada |
 | A2c | editor |
 | A2 | shell/editor portados do MOROS |

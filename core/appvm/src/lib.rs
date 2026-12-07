@@ -25,6 +25,7 @@ pub mod platform;
 mod proc_abi;
 mod storage_abi;
 mod term_fs;
+mod update_abi;
 mod wasi;
 #[cfg(feature = "gpu")]
 mod webgpu_abi;
@@ -384,6 +385,7 @@ fn linker<P: Platform + 'static>(engine: &Engine) -> Result<Linker<State<P>>, wa
     storage_abi::add_to_linker(&mut linker)?;
     ipc_abi::add_to_linker(&mut linker)?;
     wm_abi::add_to_linker(&mut linker)?;
+    update_abi::add_to_linker(&mut linker)?;
     #[cfg(feature = "gpu")]
     webgpu_abi::add_to_linker(&mut linker)?;
     Ok(linker)

@@ -12,11 +12,13 @@ extern crate std;
 
 pub mod fs;
 pub mod gfx;
+pub mod http;
 pub mod ipc;
 pub mod keys;
 pub mod manifest;
 pub mod proc;
 pub mod storage;
+pub mod update;
 pub mod wasi;
 pub mod wm;
 

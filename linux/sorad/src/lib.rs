@@ -26,6 +26,7 @@ mod ipc_host;
 mod proc_host;
 mod storage_host;
 mod term_fs;
+mod update_host;
 mod wasi_host;
 mod webgpu_host;
 mod wm_host;

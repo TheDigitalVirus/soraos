@@ -42,6 +42,8 @@
 //! | 36 | `wm_focus` | rdi = id da janela | 0 |
 //! | 37 | `wm_screen` | — | largura << 32 \| altura |
 //! | 38 | `wm_desktop` | — | id da superfície da área de trabalho |
+//! | 39 | `update_status` | — | bytes da resposta (`host_common::update::encode_status`, lida com 21) (C9b) |
+//! | 40 | `update_install` | rdi = URL, rsi = len (≤ 2 KiB) | bytes da resposta (`encode_installed`, lida com 21; bloqueia no download) |
 //!
 //! `fs` ops: 0 read, 1 write, 2 list (listagem codificada por
 //! `host_common::fs::encode_list`), 3 mkdir, 4 remove.
@@ -102,6 +104,8 @@ pub const SYS_WM_WINDOWS: u64 = 35;
 pub const SYS_WM_FOCUS: u64 = 36;
 pub const SYS_WM_SCREEN: u64 = 37;
 pub const SYS_WM_DESKTOP: u64 = 38;
+pub const SYS_UPDATE_STATUS: u64 = 39;
+pub const SYS_UPDATE_INSTALL: u64 = 40;
 /// `ipc_recv`: nada chegou no prazo.
 const IPC_NONE: i64 = -3;
 
@@ -348,6 +352,15 @@ pub fn handle(r: &mut Regs) -> i64 {
         SYS_WM_FOCUS => fail_or(super::wm_focus(r.rdi as u32), |()| 0),
         SYS_WM_SCREEN => fail_or(super::wm_screen(), |(w, h)| ((w as i64) << 32) | h as i64),
         SYS_WM_DESKTOP => fail_or(super::wm_desktop(), |id| id as i64),
+        SYS_UPDATE_STATUS => fail_or(super::update_status(), |n| n as i64),
+        SYS_UPDATE_INSTALL => {
+            let res =
+                match copy_from_user(r.rdi, r.rsi, 2048).and_then(|b| String::from_utf8(b).ok()) {
+                    Some(url) => super::update_install(&url),
+                    None => Err("URL inválida".into()),
+                };
+            fail_or(res, |n| n as i64)
+        }
         SYS_FS_REPLY => {
             let reply = super::take_reply();
             let n = (r.rsi as usize).min(reply.len());

@@ -449,10 +449,11 @@ pub enum Target {
     Ipc,
     Wm,
     Gpu,
+    Http,
 }
 
 impl Target {
-    pub const ALL: [Target; 14] = [
+    pub const ALL: [Target; 15] = [
         Target::Fat32,
         Target::Ext4,
         Target::Ext2,
@@ -467,6 +468,7 @@ impl Target {
         Target::Ipc,
         Target::Wm,
         Target::Gpu,
+        Target::Http,
     ];
 
     pub fn name(self) -> &'static str {
@@ -485,6 +487,7 @@ impl Target {
             Target::Ipc => "ipc",
             Target::Wm => "wm",
             Target::Gpu => "gpu",
+            Target::Http => "http",
         }
     }
 
@@ -1191,6 +1194,48 @@ fn run_wm(rng: &mut Rng, _s: &Seeds) {
     accepted();
 }
 
+/// Respostas e URLs-semente do alvo `http` (C9b: o kernel lê isso da rede).
+const HTTP_SEEDS: [&[u8]; 4] = [
+    b"HTTP/1.0 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 5\r\nConnection: close\r\n\r\nabcde",
+    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n",
+    b"HTTP/1.1 200 OK\r\nServer: x\r\nTransfer-Encoding: identity\r\n\r\ndados",
+    b"HTTP/1.0 301 Moved\r\nLocation: http://x/y\r\n\r\n",
+];
+const URL_SEEDS: [&str; 4] = [
+    "http://10.0.2.2:47124/gen3.img",
+    "http://atualizacoes.exemplo.org/sora/sysimg.img",
+    "http://h:80",
+    "https://x/y",
+];
+
+fn run_http(rng: &mut Rng) {
+    use sora_host_common::http;
+
+    let seed = HTTP_SEEDS[rng.below(HTTP_SEEDS.len())];
+    let buf = small(rng, seed);
+    if let Ok(Some(h)) = http::parse_head(&buf) {
+        accepted();
+        assert!(h.len <= buf.len(), "cabeçalho além do buffer");
+        let body = (buf.len() - h.len) as u64;
+        if http::check_head(&h, 1 << 20).is_ok() {
+            let _ = http::body_done(&h, body, rng.chance(50));
+        }
+    }
+    let u = URL_SEEDS[rng.below(URL_SEEDS.len())];
+    let bytes = small(rng, u.as_bytes());
+    if let Ok(u) = http::parse_url(&String::from_utf8_lossy(&bytes)) {
+        accepted();
+        let req = http::request(&u);
+        // Nada do que vem da URL pode quebrar a linha do pedido.
+        let first = req.split(|&b| b == b'\n').next().unwrap_or(&[]);
+        assert!(
+            first.starts_with(b"GET /") && first.ends_with(b" HTTP/1.0\r"),
+            "linha de pedido quebrada: {:?}",
+            String::from_utf8_lossy(first)
+        );
+    }
+}
+
 /// Shaders-semente do alvo `gpu` (sem vertex buffer: posições pelo índice).
 const WGSL_SEEDS: [&str; 2] = [
     r#"
@@ -1336,6 +1381,7 @@ pub fn one(target: Target, seeds: &Seeds, seed: u64, iter: u64) {
         Target::Ipc => run_ipc(&mut rng, seeds),
         Target::Wm => run_wm(&mut rng, seeds),
         Target::Gpu => run_gpu(&mut rng, seeds),
+        Target::Http => run_http(&mut rng),
     }
 }
 

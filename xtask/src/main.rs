@@ -42,7 +42,7 @@ Geral:
   sysimg-key <semente>   grava core/keys/release-sysimg.pub (o kernel passa a aceitar só ela)
   fuzz [alvo|all] [n] [semente]
                          fuzzing dos parsers (C10f): n iterações por alvo (padrão 20000);
-                         alvos: fat32 ext4 ext2 ntfs parts sysimg elf manifest wire wasm
+                         alvos: fat32 ext4 ext2 ntfs parts sysimg elf manifest wire wasm http
                          keys ipc wm. Usa o /bin/appvm de verdade como semente do ELF.
 ";
 

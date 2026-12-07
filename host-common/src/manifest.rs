@@ -38,6 +38,8 @@ pub enum Capability {
     Wm,
     /// `sora:app/webgpu` (GPU: subconjunto do WebGPU com WGSL)
     Gpu,
+    /// `sora:app/update` (atualizar o sistema: só o app `update`)
+    Update,
 }
 
 impl Capability {
@@ -53,6 +55,7 @@ impl Capability {
             "ipc" => Some(Self::Ipc),
             "wm" => Some(Self::Wm),
             "gpu" => Some(Self::Gpu),
+            "update" => Some(Self::Update),
             _ => None,
         }
     }
@@ -69,6 +72,7 @@ impl Capability {
             Self::Ipc => "ipc",
             Self::Wm => "wm",
             Self::Gpu => "gpu",
+            Self::Update => "update",
         }
     }
 }

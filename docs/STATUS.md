@@ -7,7 +7,7 @@
 |---|---|---|
 | A — ABI/apps | A0 ✅, A1 ✅, A1c ✅, A2 ✅, A3 ✅, `input.wait` (C6b) ✅, A4a ✅ (canais + spawn), A4b-1 ✅ (`wm`), A4b-2 ✅ (app `desktop`) — A4 completa; A5 ✅ (`webgpu` + demo `cube`) — trilha A completa | — |
 | L — Linux Edition | L0 ✅ | próximo: **L1** (compositor Smithay + Vulkan) |
-| C — Core | C10d ✅ (W^X), C10 ✅ (SMP, W^X, fuzzing), C7 ✅ (GPU por software), C9 ✅ (sysimg assinada + A/B); C0–C6 ✅ (+ tempo/RNG, terminal com ANSI, `/data/home`, shell, leitura de discos), C6b ✅ (mouse), C10a ✅ (AHCI/SATA), C10b ✅ (NVMe), C10c-1 ✅ (xHCI), C10c-2 ✅ (pendrive USB), C11a ✅ (boot em PC de verdade), C11b ✅ (teclado USB), C11c ✅ (hubs USB) | depois da A4: C10 (SMP, W^X), C7 + A5 |
+| C — Core | C10d ✅ (W^X), C10 ✅ (SMP, W^X, fuzzing), C7 ✅ (GPU por software), C9 ✅ (sysimg assinada + A/B), **C9b implementada** (atualização pela rede, app `update`), C8a ✅ (sonda Venus: funciona no WSL2); C0–C6 ✅ (+ tempo/RNG, terminal com ANSI, `/data/home`, shell, leitura de discos), C6b ✅ (mouse), C10a ✅ (AHCI/SATA), C10b ✅ (NVMe), C10c-1 ✅ (xHCI), C10c-2 ✅ (pendrive USB), C11a ✅ (boot em PC de verdade), C11b ✅ (teclado USB), C11c ✅ (hubs USB) | depois da A4: C10 (SMP, W^X), C7 + A5 |
 
 ## Verificado
 | O quê | Onde | Resultado |

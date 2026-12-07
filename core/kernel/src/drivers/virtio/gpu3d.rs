@@ -182,7 +182,8 @@ impl Gpu3d {
         // SAFETY: `req` e `resp` vivem até o `pop_used` abaixo; se o
         // dispositivo não responder, os bounce buffers ficam vazados (ver
         // `virtio::read_sectors`) e a sonda termina.
-        let token = unsafe { self.control.add(&inputs, &mut outputs) }.map_err(|_| CmdError::Queue)?;
+        let token =
+            unsafe { self.control.add(&inputs, &mut outputs) }.map_err(|_| CmdError::Queue)?;
         if self.control.should_notify() {
             self.transport.notify(QUEUE_CONTROL);
         }

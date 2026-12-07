@@ -466,6 +466,36 @@ interface storage {
     read: func(disk: u32, lba: u64, count: u32) -> result<list<u8>, string>;
 }
 
+/// Atualização do sistema (C9b). Só no SORAOS Core; requer a capability
+/// `update` (na prática, só o app `update`). A imagem baixada passa pela mesma
+/// verificação de sempre (assinatura ed25519, hashes, geração maior): o
+/// transporte (`http://`) não precisa ser confiável.
+interface update {
+    record boot-status {
+        /// Slot em uso: "A", "B" ou "ramdisk".
+        slot: string,
+        /// Geração da imagem em uso.
+        generation: u64,
+        /// O slot preferido falhou e o sistema subiu pelo reserva.
+        fell-back: bool,
+        /// Geração gravada à espera do próximo boot (0 = nenhuma).
+        staged: u64,
+    }
+
+    record installed {
+        /// Slot onde a atualização foi gravada.
+        slot: string,
+        generation: u64,
+        files: u32,
+    }
+
+    status: func() -> result<boot-status, string>;
+
+    /// Baixa a imagem (`http://...`), confere e grava no slot inativo; vale
+    /// no próximo boot. Bloqueia até terminar.
+    install: func(url: string) -> result<installed, string>;
+}
+
 world app {
     import log;
     import host;
@@ -495,4 +525,5 @@ world gui-app {
     import ipc;
     import wm;
     import webgpu;
+    import update;
 }

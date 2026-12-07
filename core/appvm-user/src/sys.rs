@@ -42,6 +42,8 @@ const SYS_WM_WINDOWS: u64 = 35;
 const SYS_WM_FOCUS: u64 = 36;
 const SYS_WM_SCREEN: u64 = 37;
 const SYS_WM_DESKTOP: u64 = 38;
+const SYS_UPDATE_STATUS: u64 = 39;
+const SYS_UPDATE_INSTALL: u64 = 40;
 /// `SYS_IPC_RECV`: nada chegou no prazo.
 const IPC_NONE: i64 = -3;
 
@@ -241,6 +243,24 @@ pub fn storage_read(disk: u32, lba: u64, count: u32) -> Result<Vec<u8>, String> 
     } else {
         Ok(take_reply(n))
     }
+}
+
+pub fn update_status() -> Result<sora_host_common::update::BootStatus, String> {
+    let n = syscall(SYS_UPDATE_STATUS, 0, 0);
+    if n < 0 {
+        return Err(last_error());
+    }
+    sora_host_common::update::decode_status(&take_reply(n))
+        .ok_or_else(|| "resposta inválida do kernel".into())
+}
+
+pub fn update_install(url: &str) -> Result<sora_host_common::update::Installed, String> {
+    let n = syscall(SYS_UPDATE_INSTALL, url.as_ptr() as u64, url.len() as u64);
+    if n < 0 {
+        return Err(last_error());
+    }
+    sora_host_common::update::decode_installed(&take_reply(n))
+        .ok_or_else(|| "resposta inválida do kernel".into())
 }
 
 /// Apps instalados.

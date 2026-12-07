@@ -394,6 +394,28 @@ pub mod storage {
     }
 }
 
+/// Atualização do sistema (C9b, só no SORAOS Core). Requer
+/// `capabilities = ["update"]`.
+///
+/// ```ignore
+/// use sora_sdk::update;
+/// let st = update::status()?;          // slot, geração, à espera
+/// let i = update::install("http://servidor/sysimg.img")?;  // próximo boot
+/// ```
+pub mod update {
+    use crate::bindings::sora::app::update as raw;
+    pub use raw::{BootStatus, Installed};
+
+    pub fn status() -> Result<BootStatus, String> {
+        raw::status()
+    }
+
+    /// Baixa, confere (assinatura, hashes, geração) e grava no slot inativo.
+    pub fn install(url: &str) -> Result<Installed, String> {
+        raw::install(url)
+    }
+}
+
 /// GPU (A5): subconjunto do WebGPU com shaders WGSL. Requer
 /// `capabilities = ["gpu"]` (e `gfx` para mostrar numa superfície).
 ///
