@@ -2688,3 +2688,237 @@ pub fn smp_apps() {
         gate::fail("SMP apps", "processos só rodaram numa CPU");
     }
 }
+
+// --- C7 + A5 ------------------------------------------------------------------
+
+/// Conformance A5 (`sora:app/webgpu`) e o triângulo desenhado pela GPU de
+/// software do runtime de apps (ring 3). O mesmo `.wasm` e os mesmos logs da
+/// Linux Edition.
+pub fn a5() {
+    use sora_appvm::Status;
+    use sora_host_common::Manifest;
+
+    use crate::apps;
+    use crate::fs::vfs;
+
+    let run = |caps: &str| {
+        let wasm = vfs::read("/sys/conformance/a5/triangle.wasm").ok()?;
+        let m = Manifest::parse(&alloc::format!(
+            "name = \"conf-a5\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [{caps}]"
+        ))
+        .ok()?;
+        apps::wait(apps::spawn(m, wasm, 50_000_000).ok()?, 6000)
+    };
+    let started = crate::arch::apic::ticks();
+    let full = run("\"log\", \"gfx\", \"gpu\"");
+    let ms = (crate::arch::apic::ticks() - started) * 10;
+    let logs: Vec<alloc::string::String> = full
+        .as_ref()
+        .and_then(|f| f.result.as_ref().ok())
+        .map(|r| r.logs.iter().map(|(_, m)| m.clone()).collect())
+        .unwrap_or_default();
+    let status = full
+        .as_ref()
+        .and_then(|f| f.result.as_ref().ok())
+        .map(|r| r.status.clone());
+    // O quadro que o `present` entregou ao compositor (32x32, BGRA8).
+    let frame_ok = full.as_ref().is_some_and(|f| {
+        f.frames.iter().any(|fr| {
+            fr.width == 32
+                && fr.height == 32
+                && fr.pixels.get(..4) == Some(&[0, 0, 0, 255][..])
+                && fr.pixels.get((18 * 32 + 16) * 4..(18 * 32 + 16) * 4 + 4)
+                    != Some(&[0, 0, 0, 255][..])
+        })
+    });
+    kprintln!(
+        "gpu: triângulo 32x32 pela GPU de software em {ms} ms, quadro conferido {frame_ok}, logs {logs:?}"
+    );
+    if logs.iter().any(|l| l == "triângulo ok") && frame_ok {
+        gate::pass("GPU sw-triangle");
+    } else {
+        gate::fail("GPU sw-triangle", "o triângulo não saiu como esperado");
+    }
+    let expected = [
+        "sem device: chame request-device",
+        "erro de WGSL",
+        "triângulo ok",
+        "present ok",
+        "draw sem set-pipeline",
+        "textura destruída",
+    ];
+    let denied = run("\"log\", \"gfx\"")
+        .and_then(|f| f.result.ok())
+        .is_some_and(|r| r.status == Status::CapabilityDenied("gpu"));
+    kprintln!("conf a5: status {status:?}, sem capability ok {denied}");
+    if status == Some(Status::Ok) && logs == expected && denied {
+        gate::pass("CONF a5");
+    } else {
+        gate::fail("CONF a5", "a conformance A5 divergiu da Linux Edition");
+    }
+}
+
+/// O app `cube` (demo 3D da A5): desenha alguns quadros pela GPU de software
+/// e os mostra numa janela.
+pub fn gpu_demo() {
+    use sora_appvm::Status;
+
+    use crate::apps;
+
+    const FRAMES: u32 = 3;
+    let job = apps::load("/sys/apps/cube").and_then(|(m, w)| {
+        apps::spawn_opts(
+            m,
+            w,
+            2_000_000_000,
+            apps::Opts {
+                args: alloc::vec![alloc::format!("{FRAMES}")],
+                ..apps::Opts::default()
+            },
+        )
+    });
+    let done = job.ok().and_then(|j| apps::wait(j, 60_000));
+    let report = done.as_ref().and_then(|f| f.result.as_ref().ok());
+    let logs: Vec<&str> = report
+        .map(|r| r.logs.iter().map(|(_, m)| m.as_str()).collect())
+        .unwrap_or_default();
+    let frame = done.as_ref().and_then(|f| {
+        f.frames
+            .iter()
+            .find(|fr| fr.width == 256 && fr.height == 192)
+    });
+    // O cubo está no meio da imagem: o centro não é a cor de fundo.
+    let drawn = frame.is_some_and(|fr| {
+        let center = (96 * 256 + 128) * 4;
+        fr.presents >= FRAMES && fr.pixels.get(center..center + 4) != fr.pixels.get(..4)
+    });
+    kprintln!(
+        "cube: {:?}, {}, logs {logs:?}",
+        report.map(|r| r.status.clone()),
+        if drawn {
+            "cubo no centro da janela"
+        } else {
+            "sem cubo"
+        }
+    );
+    if report.is_some_and(|r| r.status == Status::Ok) && drawn {
+        gate::pass("GPU demo");
+    } else {
+        gate::fail("GPU demo", "o app cube não desenhou");
+    }
+}
+
+// --- C9: sysimg assinada e boot A/B ------------------------------------------------
+
+/// Assinatura da imagem, escolha de slot e instalação de uma atualização no
+/// slot inativo (o disco do sistema roda com `snapshot=on` nos gates: o que
+/// for gravado some ao desligar).
+pub fn c9() {
+    use crate::fs::sysimg;
+    use sora_sysimg::boot::{self, Control, MAX_TRIES};
+
+    // --- UPD signature -------------------------------------------------------
+    let state = sysimg::boot_state();
+    let header = sysimg::header();
+    kprintln!(
+        "upd: boot {:?}, geração {:?}, chave de {}",
+        state,
+        header.map(|h| h.generation),
+        sysimg::SYSIMG_KEY_NAME
+    );
+    let sector = header.map(|h| h.encode());
+    let checks = sector.map(|good| {
+        let keys = sysimg::SYSIMG_KEYS;
+        let ok = sora_sysimg::verify_header(&good, keys).is_ok();
+        let mut tampered = good;
+        tampered[64] ^= 1; // geração
+        let tamper =
+            sora_sysimg::verify_header(&tampered, keys) == Err(sora_sysimg::Error::BadSignature);
+        // Assinada com uma chave descartável: o kernel não a conhece.
+        let mut foreign = sora_sysimg::Header::parse(&good).expect("cabeçalho válido");
+        sora_sysimg::sign_header(&mut foreign, &[0x5A; 32]);
+        let unknown = sora_sysimg::verify_header(&foreign.encode(), keys)
+            == Err(sora_sysimg::Error::UnknownKey);
+        let mut v1 = good;
+        v1[..8].copy_from_slice(sora_sysimg::MAGIC_V1);
+        let unsigned = sora_sysimg::verify_header(&v1, keys) == Err(sora_sysimg::Error::Unsigned);
+        (ok, tamper, unknown, unsigned)
+    });
+    kprintln!("upd: assinatura (ok, alterada, chave estranha, v1) = {checks:?}");
+    if checks == Some((true, true, true, true)) {
+        gate::pass("UPD signature");
+    } else {
+        gate::fail(
+            "UPD signature",
+            "a verificação da assinatura não se comportou",
+        );
+    }
+
+    // --- UPD slots -------------------------------------------------------------
+    let mut c = Control::new(4096, 1);
+    let mut logic = c.choose() == Some(0);
+    c.stage(1, 2);
+    logic &= c.candidates().eq([1, 0]);
+    for _ in 0..MAX_TRIES {
+        logic &= c.choose() == Some(1);
+        c.begin_attempt(1);
+    }
+    logic &= c.choose() == Some(0); // rollback
+    let mut bad = c.encode();
+    bad[20] ^= 1;
+    logic &= Control::parse(&bad).is_err();
+    let real = sysimg::control();
+    let disk_ok = match (state, real) {
+        (Some(sysimg::Boot::Slot { slot, .. }), Some(rc)) => rc.choose() == Some(slot),
+        _ => false,
+    };
+    kprintln!("upd: lógica A/B {logic}, disco {real:?}");
+    if logic && disk_ok {
+        gate::pass("UPD slots");
+    } else {
+        gate::fail("UPD slots", "escolha de slot errada");
+    }
+
+    // --- UPD install -------------------------------------------------------------
+    let Some(img) = sysimg::staged_update() else {
+        gate::fail("UPD install", "nenhuma atualização no disco upd");
+        return;
+    };
+    let current = header.map_or(0, |h| h.generation);
+    let installed = sysimg::install(&img);
+    let after = sysimg::control();
+    let staged = match (&installed, after) {
+        (Ok(i), Some(rc)) => {
+            let s = rc.slots[i.slot];
+            i.generation > current
+                && rc.choose() == Some(i.slot)
+                && s.tries == MAX_TRIES
+                && !s.successful
+                && s.generation == i.generation
+        }
+        _ => false,
+    };
+    // A mesma geração de novo: recusada (anti-rollback). Um byte trocado
+    // num arquivo: recusada (hash), e nada muda no bloco de controle.
+    let again = sysimg::install(&img).is_err();
+    let mut tampered = img.clone();
+    if let Ok((_, entries)) = sora_sysimg::verify_image(&img, crate::fs::sysimg::SYSIMG_KEYS)
+        && let Some(e) = entries.iter().max_by_key(|e| e.len)
+    {
+        tampered[(e.offset + e.len / 2) as usize] ^= 0xFF;
+    }
+    let corrupt = sysimg::install(&tampered).is_err() && sysimg::control() == after;
+    kprintln!(
+        "upd: instalação {:?} (slot {}), depois {after:?}; mesma geração recusada {again}, alterada recusada {corrupt}",
+        installed.map(|i| (i.generation, i.files)),
+        installed.map_or('?', |i| boot::name(i.slot))
+    );
+    if staged && again && corrupt {
+        gate::pass("UPD install");
+    } else {
+        gate::fail(
+            "UPD install",
+            "a atualização não foi instalada como esperado",
+        );
+    }
+}

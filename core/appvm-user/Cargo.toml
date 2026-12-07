@@ -25,3 +25,11 @@ panic = "abort"
 opt-level = "s"
 lto = true
 codegen-units = 1
+
+# A GPU de software (A5) interpreta shaders por pixel: otimizada para
+# velocidade, mesmo com o resto do runtime otimizado para tamanho.
+[profile.release.package.sora-gpu]
+opt-level = 3
+
+[profile.release.package.naga]
+opt-level = 3

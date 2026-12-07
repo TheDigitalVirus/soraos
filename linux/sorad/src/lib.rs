@@ -23,11 +23,12 @@ use sora_host_common::gfx;
 pub use sora_host_common::gfx::Frame;
 
 mod ipc_host;
-mod wm_host;
 mod proc_host;
 mod storage_host;
 mod term_fs;
 mod wasi_host;
+mod webgpu_host;
+mod wm_host;
 
 pub use term_fs::{DiskFs, default_home};
 
@@ -82,6 +83,8 @@ pub struct AppState {
         ),
     >,
     next_child: u32,
+    /// `sora:app/webgpu`: a GPU de software do app (depois do `request-device`).
+    gpu: Option<sora_gpu::Device>,
 }
 
 impl AppState {
@@ -444,6 +447,7 @@ pub(crate) fn run_inner(
             pid,
             children: std::collections::BTreeMap::new(),
             next_child: 0,
+            gpu: None,
         },
     );
     if let Err(e) = store.set_fuel(ctx.fuel) {

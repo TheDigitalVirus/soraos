@@ -2,6 +2,55 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-06 — C9 (sysimg assinada e boot A/B com rollback)
+- `core/sysimg` (`sora-sysimg`, `no_std`): formato v2 (cabeçalho assinado com
+  ed25519, geração, tamanho, id da chave), verificação completa, bloco de
+  controle A/B `SORABOOT` (prioridade, tentativas, confirmado, inutilizável,
+  geração; checksum) e as regras de escolha, tentativa, confirmação,
+  atualização e rollback. O índice saiu do kernel para cá.
+- Chaves em `core/keys`: a de teste (pública de propósito) e o caminho para
+  uma de release (`SORA_SYSIMG_SEED`, `cargo xtask sysimg-key`; com
+  `release-sysimg.pub` o kernel aceita só ela). `build.rs` do kernel embute a
+  chave.
+- Kernel: `fs/sysimg.rs` monta do disco A/B (escolhe o slot, gasta tentativa,
+  marca inutilizável e cai para o outro) ou do ramdisk; `mark_successful` no
+  fim do boot; `install` (confere tudo, anti-rollback, grava no slot inativo,
+  relê). Modo `upd` (`update.rs`) para os boots do `update-test`. Discos
+  `sys` (A/B) e `upd` no `storage`. Anti-rollback compara também com a
+  geração de um slot ainda utilizável (`Control::newest_usable`): reinstalar
+  uma atualização já pendente é recusado (achado no primeiro `cargo xtask
+  test` no PC, gate `UPD install`).
+- xtask: imagens v2 assinadas, `sys-ab.img` (A/B, `snapshot=on` nos gates) e
+  `update.img` (geração seguinte); `cargo xtask update-test` (11 boots:
+  instala, recusa chave/hash/versão, rollback por tentativas e por imagem
+  corrompida) roda no `cargo xtask test`.
+- Gates `UPD signature`, `UPD slots`, `UPD install` (108) + `UPD rollback`
+  no update-test. Fuzz: `sysimg` cobre a imagem v2 e o bloco de controle.
+- C7 + A5 e C10f verificadas no PC.
+
+## 2026-12-06 — C7 + A5 (GPU por software, `sora:app/webgpu`, demo 3D)
+- `core/gpu` (`sora-gpu`, `no_std`): subconjunto do WebGPU. WGSL compilado e
+  validado pelo naga 31 e interpretado (funções, laços, switch, structs,
+  arrays, matrizes, `discard`, ~50 funções embutidas; orçamento de passos por
+  invocação). Rasterizador: vértices de buffers (f32/u32/i32/unorm8x4),
+  índices u16/u32, lista/faixa de triângulos, recorte no volume de visão,
+  culling, regra top-left com subpixel de 8 bits, varyings com correção de
+  perspectiva (`linear`/`flat`), profundidade `depth32float`, mistura alfa;
+  uniform/storage só leitura com layout automático. Limites para código não
+  confiável (memória, tamanhos, vértices por draw).
+- ABI: interface `webgpu` em `sora:app@0.2.0` (aditiva), capability `gpu`,
+  ADR-017. No Core, roda dentro do runtime de apps em ring 3
+  (`core/appvm/src/webgpu_abi.rs`, ABI canônica à mão; o kernel desliga a
+  feature `gpu` do `sora-appvm`); na Linux Edition, `sorad/src/webgpu_host.rs`
+  com a mesma GPU.
+- SDK: `sora_sdk::gpu` (`RenderPass`, `buffer_with`, `f32_bytes`, `present`).
+- `apps/cube`: cubo iluminado girando (256x192, profundidade, culling); no
+  lançador do desktop como "Cubo 3D". Espaço pausa, setas mudam a rotação.
+- Conformance A5 (`conformance/a5/triangle.wat`) nas duas edições; gates
+  `GPU sw-triangle`, `CONF a5`, `GPU demo` (105 no total).
+- Fuzz: alvo `gpu` (WGSL mutado → compilar, pipeline, desenhar).
+- `appvm-user`: `sora-gpu` e naga com `opt-level = 3`.
+
 ## 2026-12-05 — C10f (fuzzing dos parsers)
 - Crate `fuzz/` (`sora-fuzz`): fuzzer por mutação determinística (semente +
   iteração reproduzem), sem libFuzzer. 13 alvos: `fat32`, `ext4`, `ext2`,

@@ -42,7 +42,11 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
     linker.func_wrap(m, "focus", |mut c: Cx<'_, P>, id: i32, ret: i32| {
         require(&mut c, Capability::Wm)?;
         let r = c.data_mut().platform.wm_focus(id as u32);
-        write_result(&mut c, ret, r.as_ref().map(|()| &[][..]).map_err(|e| e.as_str()))
+        write_result(
+            &mut c,
+            ret,
+            r.as_ref().map(|()| &[][..]).map_err(|e| e.as_str()),
+        )
     })?;
     linker.func_wrap(m, "screen-size", |mut c: Cx<'_, P>, ret: i32| {
         require(&mut c, Capability::Wm)?;
@@ -56,7 +60,11 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
         require(&mut c, Capability::Wm)?;
         let r: Result<u32, String> = c.data_mut().platform.wm_desktop();
         let ok = r.as_ref().map(|id| id.to_le_bytes());
-        write_result(&mut c, ret, ok.as_ref().map(|b| &b[..]).map_err(|e| e.as_str()))
+        write_result(
+            &mut c,
+            ret,
+            ok.as_ref().map(|b| &b[..]).map_err(|e| e.as_str()),
+        )
     })?;
     Ok(())
 }

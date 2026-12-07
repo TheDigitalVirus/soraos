@@ -68,6 +68,10 @@ fn fuzz_ipc() {
 fn fuzz_wm() {
     check(Target::Wm);
 }
+#[test]
+fn fuzz_gpu() {
+    check(Target::Gpu);
+}
 
 /// As sementes são válidas: sem mutação, cada parser aceita a sua.
 #[test]
@@ -120,6 +124,20 @@ fn seeds_are_valid() {
     }
     for w in &s.wasm {
         assert!(sora_appvm::main_module(w).is_ok());
+    }
+    for src in WGSL_SEEDS {
+        let mut d = sora_gpu::Device::new();
+        let sh = d.create_shader(src).expect("WGSL semente");
+        let state = sora_gpu::PipelineState {
+            format: sora_gpu::Format::Rgba8Unorm,
+            topology: sora_gpu::Topology::TriangleList,
+            cull: sora_gpu::Cull::None,
+            front_ccw: true,
+            depth: None,
+            blend: false,
+        };
+        d.create_pipeline(sh, "vs", "fs", &[], &[], state)
+            .expect("pipeline semente");
     }
 }
 

@@ -63,30 +63,56 @@
   arquivo esparso de 1 MiB, acentos, e 30 hard links de nome longo que forçam um
   `$ATTRIBUTE_LIST`.
 
-## sysimg v1
-Gerada por `cargo xtask image` a partir de `core/rootfs/` → `target/soraos/sysimg.img`.
-Montada pelo kernel do primeiro disco virtio com a magic `SORAIMG1`; sem esse
-disco (PC de verdade, C11a), do **ramdisk** que o bootloader carrega do pendrive
-de boot (as imagens UEFI/BIOS levam a sysimg como ramdisk). O gate `FS sysimg
-ramdisk` confere que o ramdisk é idêntico ao disco. Sem disco `SORADATA`, o
-`/data` é um FAT32 de 40 MiB na memória (`vfs::mount_ram_data`).
+## sysimg v2: assinada, com boot A/B (C9, ADR-018)
+Formato e regras em `core/sysimg` (crate `sora-sysimg`, `no_std`, o mesmo no
+kernel, no xtask e no fuzzer). Gerada pelo xtask a partir de `core/rootfs/` +
+apps + conformance + runtime de ring 3 → `target/soraos/sysimg.img`, assinada
+com a chave de `core/keys` (ver `core/keys/README.md`) e com
+`/etc/generation`.
 
 ```
-setor 0 (512 B)
-  0   magic      "SORAIMG1"
-  8   version    u32 = 1
-  12  count      u32
-  16  index_off  u64 (bytes)
-  24  index_len  u64
-  32  index_hash [u8; 32]   SHA-256 do índice
-índice: count × { path_len u16, path utf-8 ("/etc/motd"), offset u64, len u64, sha256 [32] }
+setor 0 (512 B; os bytes 0..128 são assinados)
+  0   magic       "SORAIMG2"
+  8   version     u32 = 2
+  12  count       u32
+  16  index_off   u64 (bytes)
+  24  index_len   u64
+  32  index_hash  [u8; 32]   SHA-256 do índice
+  64  generation  u64        versão do sistema (só cresce)
+  72  image_len   u64
+  80  key_id      [u8; 8]    SHA-256(chave pública)[..8]
+  128 signature   [u8; 64]   ed25519
+índice: count × { path_len u16, path utf-8, offset u64, len u64, sha256 [32] }
 dados : cada arquivo alinhado a 512 B
 ```
-- Índice verificado na montagem; cada arquivo verificado a cada leitura
-  (`fs::sysimg::read`). Hash errado → `Error::HashMismatch`.
-- Ainda não há assinatura: ela entra no A/B da fase C9 (ed25519 sobre o
-  `index_hash`).
-- Teste do gerador: `cargo test -p xtask` (relê com as regras do kernel).
+- Cadeia de confiança: chave embutida no kernel (`build.rs`: a de release se
+  `core/keys/release-sysimg.pub` existir, senão a de teste) → assinatura do
+  cabeçalho → hash do índice → hash de cada arquivo (a cada leitura).
+  `SORAIMG1` (sem assinatura) é recusada.
+- **Disco do sistema A/B** (`target/soraos/sys-ab.img`): setor 0 = bloco de
+  controle `SORABOOT` (prioridade, tentativas, confirmado, inutilizável e
+  geração de cada slot, com SHA-256); slot A a partir de 1 MiB; slot B logo
+  depois (cada um ≥ 16 MiB e ≥ 2× a imagem).
+- Boot: escolhe o slot usável de maior prioridade; slot não confirmado gasta
+  uma tentativa **antes** de montar; imagem que não verifica marca o slot
+  inutilizável e o kernel tenta o outro; o boot completo confirma o slot
+  (`sysimg::mark_successful`, no fim dos gates). Três boots sem confirmar e o
+  slot sai da escolha (rollback automático).
+- Atualização (`sysimg::install`): imagem conferida inteira (assinatura,
+  índice, todos os arquivos) e com `generation` maior que a atual e que a de qualquer slot ainda utilizável (uma atualização pendente conta); gravada no
+  slot inativo (que fica inutilizável durante a escrita), relida e conferida
+  de novo; o slot vira o próximo boot com 3 tentativas. O kernel só grava no
+  disco com `SORABOOT`, no setor 0 e no slot inativo.
+- Origem da atualização, por enquanto: um disco virtio com uma sysimg solta
+  (`update.img`, nome `upd` no `storage`). Uma ABI para apps instalarem
+  atualizações (e baixá-las pela rede) fica para depois.
+- Sem disco A/B (PC de verdade, C11a): o **ramdisk** do pendrive de boot,
+  verificado do mesmo jeito (sem A/B). O gate `FS sysimg ramdisk` confere que
+  ele é idêntico ao slot montado. Sem disco `SORADATA`, o `/data` é um FAT32
+  de 40 MiB na memória (`vfs::mount_ram_data`).
+- Testes: `cargo test -p sora-sysimg` (assinatura, adulterações, A/B e
+  rollback), `cargo test -p xtask` (imagem e disco gerados verificam), gates
+  `UPD *` e `cargo xtask update-test` (11 boots, `UPD rollback`).
 
 ## FAT32 (`core/fat32`, crate `sora-fat32`)
 - `no_std` + `alloc`, `#![forbid(unsafe_code)]`, testado no host (`cargo test -p sora-fat32`).
@@ -110,7 +136,8 @@ Caminho fora das montagens → `NoMount`. API de arquivo inteiro: `read`, `write
 | Disco | Dispositivo | Uso |
 |---|---|---|
 | boot (UEFI/BIOS) | `ide-hd`, `bootindex=0` | bootloader + kernel |
-| `sysimg.img` | `virtio-blk-pci`, readonly | `/sys` |
+| `sys-ab.img` (disco A/B: controle + 2 slots) | `virtio-blk-pci`, `snapshot=on` (o kernel grava o controle e o slot B; some ao desligar) | `/sys`, gates `UPD *` |
+| `update.img` (sysimg da geração seguinte) | `virtio-blk-pci`, readonly | gate `UPD install` (nome `upd` no `storage`) |
 | `scratch.img` (1 MiB, recriado a cada boot) | `virtio-blk-pci` | gate `BLK rw` |
 | `data.img` (64 MiB FAT32 `SORADATA`, **persistente**) | `virtio-blk-pci` | `/data` |
 | `conf.img` (4 MiB GPT, `SORACONF`) | **NVMe** (`nvme,serial=SORANVME`), `snapshot=on` | gates A3a, `NVME *` (C10b) |

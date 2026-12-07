@@ -1,6 +1,6 @@
 # ABI de apps
 
-## Estado: `sora:app@0.2.0` (marcos A0 + A1 + A1c + A2a + A2b + A2c + A3a + C6b + A4a + A4b-1)
+## Estado: `sora:app@0.2.0` (marcos A0 + A1 + A1c + A2a + A2b + A2c + A3a + C6b + A4a + A4b-1 + A5)
 Arquivo: `wit/sora-app/world.wit`. Mundos: `app` (mínimo) e `gui-app` (completo: `app` +
 `surface` + `input` + `term` + `fs` + `proc` + `storage`). Objetos do host por identificador `u32` (ADR-009).
 
@@ -75,6 +75,25 @@ fora das janelas e o teclado quando não há janelas; uma por vez:
 `a área de trabalho já existe`). Regras em `host-common/src/wm.rs`. Linux
 (sem compositor até a L1): registro compartilhado, tela fixa de 1280×800.
 
+### GPU (A5, ADR-017)
+`webgpu` (capability `gpu`; `present` também pede `gfx`): subconjunto do
+WebGPU com shaders **WGSL**. `request-device()` liga a GPU do app (as outras
+funções antes dele: `sem device: chame request-device`);
+`create-shader-module(wgsl)` (erro com a mensagem do compilador e a linha),
+`create-buffer(size, usage)` (bits do WebGPU: copy-dst 8, index 16, vertex 32,
+uniform 64, storage 128), `write-buffer`, `create-texture(w, h, format)`
+(`rgba8unorm`, `bgra8unorm`, `depth32float`), `create-render-pipeline(shader,
+vs, fs, buffers, state)`, `create-bind-group(pipeline, group, entries)`
+(layout automático), `create-command-encoder`, `begin-render-pass` /
+`set-pipeline` / `set-bind-group` / `set-vertex-buffer` / `set-index-buffer` /
+`draw` / `draw-indexed` / `end-render-pass`, `submit` (erros de gravação
+voltam aqui, como no WebGPU), `read-texture`, `present(texture, surface)` e
+`destroy`. Implementação única em `core/gpu` (naga + interpretador +
+rasterizador), no runtime de ring 3 do Core e no `sorad`. Limites: textura
+≤ 4096², buffer ≤ 16 MiB, 96 MiB por app, 2^20 vértices por draw, 200 mil
+passos por invocação de shader. SDK: `sora_sdk::gpu` (com `RenderPass`).
+Demo: `apps/cube`.
+
 Apps continuam compilando para `wasm32-unknown-unknown` (wit-bindgen com
 `generate_all`); o SDK expõe `env`, `time`, `random`, `process::exit`.
 Regras de `surface` (iguais nas duas edições): dimensões 1..=8192, até 16
@@ -133,6 +152,7 @@ sora_sdk::export_app!(Hello);
 | A1a | `surface` + `input` (ABI 0.2.0), SDK, `apps/gradient`, conformance A1 no Linux ✅ |
 | A1b | `surface`/`input` no Core (`appvm` + compositor C6), `CONF a1` — implementada |
 | A1c | WASI cli/clocks/random (subconjunto plano, ADR-010) ✅ |
+| A5 | `webgpu`: subconjunto do WebGPU com WGSL, GPU de software nas duas edições (ADR-017), demo `cube` — implementada |
 | A2a | `term` + `fs` (ADR-011), utilitários ✅ |
 | A2b | `proc` (um app inicia outro, ADR-012) + shell ✅ |
 | A2c | `read-key` + ANSI (ADR-013) + editor ✅ |

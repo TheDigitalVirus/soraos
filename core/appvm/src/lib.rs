@@ -21,13 +21,15 @@ extern crate alloc;
 
 mod component;
 mod ipc_abi;
-mod wm_abi;
 pub mod platform;
 mod proc_abi;
 mod storage_abi;
 mod term_fs;
 mod wasi;
+#[cfg(feature = "gpu")]
+mod webgpu_abi;
 pub mod wire;
+mod wm_abi;
 
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -133,6 +135,9 @@ struct State<P> {
     platform: P,
     /// Código de `wasi:cli/exit` (o app encerra por trap).
     exit_code: Option<u8>,
+    /// `sora:app/webgpu`: a GPU de software do app (depois do `request-device`).
+    #[cfg(feature = "gpu")]
+    gpu: Option<sora_gpu::Device>,
 }
 
 type Cx<'a, P> = Caller<'a, State<P>>;
@@ -379,6 +384,8 @@ fn linker<P: Platform + 'static>(engine: &Engine) -> Result<Linker<State<P>>, wa
     storage_abi::add_to_linker(&mut linker)?;
     ipc_abi::add_to_linker(&mut linker)?;
     wm_abi::add_to_linker(&mut linker)?;
+    #[cfg(feature = "gpu")]
+    webgpu_abi::add_to_linker(&mut linker)?;
     Ok(linker)
 }
 
@@ -424,6 +431,8 @@ fn execute<P: Platform + 'static>(
         limits: StoreLimitsBuilder::new().memory_size(MEMORY_LIMIT).build(),
         platform,
         exit_code: None,
+        #[cfg(feature = "gpu")]
+        gpu: None,
     };
     let store = slot.insert(Store::new(&engine, state));
     store.limiter(|s| &mut s.limits);

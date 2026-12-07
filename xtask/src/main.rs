@@ -5,6 +5,7 @@
 mod apps;
 mod core;
 mod sysimg;
+mod update;
 
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
@@ -30,7 +31,11 @@ Apps / Linux Edition:
 
 Geral:
   test                   testes (host-common, sorad, xtask, fat32, ext4, ntfs, parts, appvm,
-                         fuzz curto) + gates all + gates hw
+                         gpu, fuzz curto) + gates all + gates hw
+  update-test [uefi|bios]
+                         C9: boots encadeados sobre um disco A/B — instala, recusa
+                         (chave, hash, versão) e volta sozinho (rollback); gate UPD rollback
+  sysimg-key <semente>   grava core/keys/release-sysimg.pub (o kernel passa a aceitar só ela)
   fuzz [alvo|all] [n] [semente]
                          fuzzing dos parsers (C10f): n iterações por alvo (padrão 20000);
                          alvos: fat32 ext4 ext2 ntfs parts sysimg elf manifest wire wasm
@@ -105,11 +110,31 @@ fn run(args: &[String]) -> Result<()> {
                 "sora-parts",
                 "-p",
                 "sora-fuzz",
+                "-p",
+                "sora-gpu",
+                "-p",
+                "sora-sysimg",
             ])?;
             core::gates(core::Firmware::Uefi)?;
             core::gates(core::Firmware::Bios)?;
             core::gates_hw(core::Firmware::Uefi)?;
-            core::gates_hw(core::Firmware::Bios)
+            core::gates_hw(core::Firmware::Bios)?;
+            update::run(core::Firmware::Uefi)
+        }
+        "update-test" => update::run(core::Firmware::parse(arg1.unwrap_or("uefi"))?),
+        "sysimg-key" => {
+            // Chave pública de release a partir de uma semente (fora do repo).
+            let Some(path) = arg1 else {
+                bail!("uso: cargo xtask sysimg-key <arquivo-da-semente>");
+            };
+            let seed = sysimg::seed_from(std::path::Path::new(path))?;
+            let out = root().join("core/keys/release-sysimg.pub");
+            std::fs::write(&out, sora_sysimg::public_key(&seed))?;
+            eprintln!(
+                "xtask: chave pública de release em {} — o kernel passa a aceitar só ela; assine com SORA_SYSIMG_SEED={path}",
+                out.display()
+            );
+            Ok(())
         }
         "fuzz" => {
             // O ELF real do runtime de apps entra como semente do alvo `elf`.

@@ -20,7 +20,7 @@ Este arquivo é o resumo operacional. Status atual em `STATUS.md`.
 | A4a | `sora:ipc` (canais por handle) + `proc.spawn`/`proc.wait` (`CONF a4a`, ADR-015) | ✅ |
 | A4b-1 | `sora:app/wm` (janelas, foco, área de trabalho) no Core e no Linux (`CONF a4b`, ADR-016) | ✅ |
 | A4b-2 | app `desktop`: fundo, barra de tarefas, lançador; abre no boot interativo e no modo hardware (`DESKTOP app`) | ✅ |
-| A5 | `wasi:webgpu` (subset) + demo 3D | — |
+| A5 | `sora:app/webgpu` (subconjunto do WebGPU, WGSL; ADR-017) + demo 3D `cube` (`CONF a5`, `GPU demo`) | ✅ |
 
 ## Trilha L — Linux Edition
 | Fase | Entrega | Status |
@@ -49,14 +49,14 @@ Este arquivo é o resumo operacional. Status atual em `STATUS.md`.
 | C5e | heap do kernel crescente + SMEP/SMAP | ✅ |
 | C6 | compositor sw (`CONF a1`) | ✅ |
 | C6b | mouse: `virtio-tablet`, cursor, foco/arrasto/fechar por clique, `input.wait`, app `paint` (`INPUT pointer`, `GUI cursor`, `CONF pointer`, `GUI pointer route`) | ✅ |
-| C7 | WebGPU sw | — |
+| C7 | GPU por software `core/gpu`: naga (WGSL) + interpretador + rasterizador, no runtime de ring 3 (`GPU sw-triangle`) | ✅ |
 | C8 | spike Venus → serviço de GPU | — |
-| C9 | `sysimg` A/B assinado | — |
+| C9 | `sysimg` v2 assinada (ed25519) + disco A/B com rollback (`UPD signature/slots/install`, `cargo xtask update-test` → `UPD rollback`; ADR-018) | implementada |
 | C10 | SMP, W^X, fuzzing, WASM em Ring 3, NVMe/AHCI/xHCI | parcial: WASM em ring 3 ✅ (C5d-2), AHCI/NVMe/xHCI ✅ somente leitura (C10a–c); SMP ✅ (C10e), W^X ✅ (C10d), fuzzing (C10f) implementado |
 | C10d | W^X: NXE + WP, NX em tudo o que é gravável (kernel e processos), ELF com `PF_X` respeitado (`MM wx`, `USER wx`) | ✅ |
 | C10e-1 | SMP: acordar as APs (trampolim 16→32→64 bits, GDT/TSS/LAPIC por CPU), paradas em `hlt` (`SMP boot`) | ✅ |
 | C10e-2 | escalonador por CPU: tarefas e apps rodando nas APs (`SMP sched`, `SMP apps`) | ✅ |
-| C10f | fuzzing dos parsers (FAT32, ext4, NTFS, partições, manifesto, sysimg, ELF, wire, IPC…) — `fuzz/`, `cargo xtask fuzz` | implementada |
+| C10f | fuzzing dos parsers (FAT32, ext4, NTFS, partições, manifesto, sysimg, ELF, wire, IPC…) — `fuzz/`, `cargo xtask fuzz` | ✅ |
 | C10a | AHCI/SATA somente leitura + camada de blocos; disco de resgate do QEMU passa a ser SATA (`AHCI init`, `AHCI identify`, `AHCI read`) | ✅ |
 | C10b | NVMe somente leitura; disco de conformance do QEMU passa a ser NVMe (`NVME init`, `NVME identify`, `NVME read`) | ✅ |
 | C10c-1 | USB: controladora xHCI + enumeração; pendrive de teste no QEMU (`XHCI init`, `USB enum`) | ✅ |

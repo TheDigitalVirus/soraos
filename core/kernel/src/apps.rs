@@ -27,8 +27,9 @@ pub type JobId = usize;
 const MAX_JOBS: usize = 16;
 /// Caminho do runtime de apps (ring 3) na sysimg.
 pub const RUNTIME_PATH: &str = "/sys/bin/appvm";
-/// Pilha do processo do runtime (o wasmi precisa de ~32–64 KiB).
-const RUNTIME_STACK: u64 = 256 * 1024;
+/// Pilha do processo do runtime (o wasmi precisa de ~32–64 KiB; o compilador
+/// de WGSL e o interpretador da GPU de software, A5, são recursivos).
+const RUNTIME_STACK: u64 = 1024 * 1024;
 
 struct Job {
     name: String,

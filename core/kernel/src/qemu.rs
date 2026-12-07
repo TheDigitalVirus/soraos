@@ -84,6 +84,8 @@ pub enum Boot {
     Hardware,
     /// `cargo xtask gates hw`: modo hardware verificado pelos gates `HW *`.
     HardwareCheck,
+    /// `cargo xtask update-test`: um boot curto de atualização A/B (C9).
+    Update,
 }
 
 pub fn boot() -> Boot {
@@ -96,6 +98,7 @@ pub fn boot() -> Boot {
     match fw_cfg_file("opt/soraos/mode") {
         Some(v) if v.starts_with(b"hwcheck") => Boot::HardwareCheck,
         Some(v) if v.starts_with(b"hardware") => Boot::Hardware,
+        Some(v) if v.starts_with(b"upd") => Boot::Update,
         _ => Boot::Gates,
     }
 }

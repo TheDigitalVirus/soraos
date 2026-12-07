@@ -22,8 +22,12 @@ const CHUNK: u32 = 64;
 fn name(i: usize) -> String {
     let mut s0 = [0u8; SECTOR as usize];
     if block::read(i, 0, &mut s0).is_ok() {
-        if &s0[..8] == crate::fs::sysimg::MAGIC {
+        // Disco do sistema A/B (C9) e uma atualização à espera (sysimg solta).
+        if &s0[..8] == sora_sysimg::boot::MAGIC {
             return "sys".into();
+        }
+        if &s0[..8] == crate::fs::sysimg::MAGIC {
+            return "upd".into();
         }
         if &s0[..8] == b"SORASCRT" {
             return "scratch".into();

@@ -29,6 +29,7 @@ mod smp;
 mod storage;
 mod sync;
 mod time;
+mod update;
 
 use bootloader_api::config::{BootloaderConfig, Mapping};
 use bootloader_api::{BootInfo, entry_point};
@@ -187,11 +188,13 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         qemu::Boot::Gates => {}
         qemu::Boot::Hardware => hw::run(false),
         qemu::Boot::HardwareCheck => hw::run(true),
+        qemu::Boot::Update => update::run(),
     }
 
     // --- Dispositivos e armazenamento -------------------------------------
     selftest::c3();
     selftest::c3b();
+    selftest::c9();
 
     // --- Apps WASM ------------------------------------------------------------
     // Rodam na pilha da kmain (256 KiB): o wasmi precisa de ~64 KiB.
@@ -245,9 +248,15 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // --- Gerência de janelas para o desktop shell (A4b) ------------------------------
     selftest::a4b();
     selftest::desktop();
+    selftest::a5();
+    selftest::gpu_demo();
     selftest::smp_apps();
 
-    kprintln!("SORAOS Core pronto (fase C10f).");
+    // O sistema subiu inteiro: confirma o slot A/B (C9).
+    if let Err(e) = fs::sysimg::mark_successful() {
+        kprintln!("sysimg: não foi possível confirmar o boot: {}", e.message());
+    }
+    kprintln!("SORAOS Core pronto (fase C9).");
     if qemu::interactive() {
         shell_session();
     }

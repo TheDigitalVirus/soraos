@@ -73,7 +73,8 @@ impl Registry {
 
     /// A superfície foi destruída (janela ou área de trabalho).
     pub fn remove(&mut self, owner: u64, surface: u32) {
-        self.wins.retain(|e| !(e.owner == owner && e.surface == surface));
+        self.wins
+            .retain(|e| !(e.owner == owner && e.surface == surface));
         if self.desktop == Some((owner, surface)) {
             self.desktop = None;
         }
@@ -104,7 +105,11 @@ impl Registry {
 
     /// `wm.focus(id)`: traz para a frente.
     pub fn focus(&mut self, id: u32) -> Result<(), String> {
-        let i = self.wins.iter().position(|e| e.id == id).ok_or_else(|| no_window(id))?;
+        let i = self
+            .wins
+            .iter()
+            .position(|e| e.id == id)
+            .ok_or_else(|| no_window(id))?;
         let e = self.wins.remove(i);
         self.wins.push(e);
         Ok(())

@@ -184,3 +184,51 @@ testes do Core; mensagens iguais nas duas).
 outros apps. Minimizar, mover/redimensionar pela API e notificações de mudança
 ficam para quando forem necessários (aditivos).
 
+## ADR-017 — GPU para apps: subconjunto do WebGPU com WGSL, por software nas duas edições (A5, C7)
+**Contexto.** O plano (ADR-003) dá aos apps WebGPU, nunca Vulkan. O
+`wasi:webgpu` da proposta wasi-gfx usa `resource`s e descritores aninhados
+que o runtime do Core (wasmi, sem component model, ABI canônica à mão) não
+implementa, e a Linux Edition ainda não tem compositor (L1) nem wgpu (L4).
+**Decisão.** Interface `sora:app/webgpu` (capability `gpu`) com o **modelo**
+do WebGPU — shader module em WGSL, buffer, textura, render pipeline, bind
+group com layout automático, command encoder, render pass, submit, leitura e
+`present` numa superfície — com objetos por número `u32` (ADR-009) e
+descritores achatados (`pipeline-state` + `flags`; layouts de vértice com a
+lista de atributos). Erros de validação voltam como `err` com a mensagem, na
+criação ou no `submit`. A implementação é uma só, `core/gpu` (`sora-gpu`,
+`no_std`): o WGSL é compilado e validado pelo **naga** (o front-end do wgpu) e
+a IR é **interpretada**; um rasterizador de triângulos (recorte, top-left,
+perspectiva, profundidade, mistura) desenha. No Core ela roda **dentro do
+runtime de apps em ring 3** (o kernel não muda nem vê shaders); na Linux
+Edition, no `sorad`. Primeiro corte: vértice + fragmento, uniform/storage só
+leitura; sem texturas em shaders, samplers e compute.
+**Consequência.** O mesmo app desenha pixel a pixel igual nas duas edições,
+e a conformance A5 confere a imagem. É lento (interpretado, ponto flutuante
+por software no Core): bom para demos e UI simples, não para jogos. A GPU de
+verdade entra por trás da mesma interface — wgpu na L4, Venus/virtio-gpu no
+Core (C8) — e o `wasi:webgpu` oficial pode virar uma segunda interface quando
+o component model chegar ao Core; as duas convivem.
+
+## ADR-018 — sysimg assinada com ed25519 e boot A/B com rollback no Core (C9)
+**Contexto.** A `sysimg` v1 tinha hashes do índice e dos arquivos, mas o
+cabeçalho (com o hash do índice) não era protegido: quem trocasse o disco
+trocava tudo. Atualizar o sistema exigia regravar o disco inteiro, sem volta.
+**Decisão.** Formato v2 com **assinatura ed25519** sobre o cabeçalho (que
+inclui o hash do índice, a geração e o tamanho); a chave pública vem embutida
+no kernel na compilação. Uma chave de **teste** fica no repositório (como as
+test-keys do Android) para desenvolvimento e gates; um build de release usa
+outra (`SORA_SYSIMG_SEED` + `cargo xtask sysimg-key`) e o kernel aceita só
+ela. Disco do sistema com **dois slots** e um bloco de controle (prioridade,
+tentativas, confirmado, inutilizável): atualização vai para o slot inativo,
+conferida antes e depois de gravada, com anti-rollback por `generation`;
+cada boot não confirmado gasta uma tentativa; três falhas ou uma imagem que
+não verifica voltam ao outro slot sozinhas. O kernel continua sem escrever
+fora dos discos que reconhece (agora: `SORASCRT`, `SORADATA` e o de
+`SORABOOT`, só no controle e no slot inativo). Formato e regras num crate
+`no_std` compartilhado (`core/sysimg`), testado no host e no fuzzer.
+**Consequência.** O que está em `/sys` é exatamente o que a chave assinou. O
+kernel em si (no pendrive/ESP) ainda não está no A/B nem é verificado por
+ele — é o próximo passo natural (Secure Boot/UKI ou A/B do kernel pelo
+bootloader). A origem da atualização hoje é um disco à parte; instalar pela
+rede ou por um app pede uma interface com capability própria, mais tarde.
+

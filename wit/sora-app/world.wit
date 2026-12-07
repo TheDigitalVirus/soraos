@@ -1,4 +1,4 @@
-/// ABI de apps do SORAOS — versão 0.2.0 (marcos A0 + A1 + A1c + A2a + A2b + A2c + A3a + C6b + A4a + A4b).
+/// ABI de apps do SORAOS — versão 0.2.0 (marcos A0 + A1 + A1c + A2a + A2b + A2c + A3a + C6b + A4a + A4b + A5).
 ///
 /// Este é o contrato entre apps (.wasm) e qualquer edição do SORAOS
 /// (Linux Edition ou Core). Um app nunca deve depender de nada fora daqui.
@@ -99,6 +99,183 @@ interface input {
     /// `none` = nada chegou no prazo. Com 0, é igual a `poll`. Na Linux
     /// Edition headless, a fila é fixa: não há espera real.
     wait: func(timeout-ms: u32) -> option<event>;
+}
+
+/// GPU (A5): subconjunto do WebGPU, com shaders em WGSL. Requer a capability
+/// `gpu`.
+///
+/// O modelo é o do WebGPU (shader module, buffer, textura, render pipeline,
+/// bind group, command encoder, render pass, submit), com objetos
+/// identificados por números `u32` (ADR-009) e descritores achatados. Não é
+/// o `wasi:webgpu` da proposta wasi-gfx (ADR-017): o mesmo app roda igual nas
+/// duas edições, com a GPU de software `sora-gpu` (WGSL interpretado). Na
+/// Linux Edition a GPU de verdade (wgpu sobre Vulkan) vem na fase L4.
+///
+/// Suportado: render pipelines com vértice + fragmento; atributos f32/u32/i32/
+/// unorm8x4; índices u16/u32; triângulos (lista e faixa); profundidade
+/// `depth32float`; buffers `uniform` e `storage` só leitura (layout
+/// automático); mistura alfa. Ainda não: texturas em shaders, samplers,
+/// compute, storage gravável. Erros de validação voltam como `err` com a
+/// mensagem (na criação ou no `submit`).
+///
+/// Limites: textura até 4096×4096, buffer até 16 MiB, 96 MiB no total por
+/// app, 2^20 vértices por draw, 200 mil passos por invocação de shader.
+interface webgpu {
+    enum texture-format {
+        rgba8unorm,
+        bgra8unorm,
+        depth32float,
+    }
+
+    enum vertex-format {
+        float32,
+        float32x2,
+        float32x3,
+        float32x4,
+        uint32,
+        sint32,
+        unorm8x4,
+    }
+
+    enum primitive-topology {
+        triangle-list,
+        triangle-strip,
+    }
+
+    enum cull-mode {
+        none,
+        front,
+        back,
+    }
+
+    enum compare-function {
+        never,
+        less,
+        equal,
+        less-equal,
+        greater,
+        not-equal,
+        greater-equal,
+        always,
+    }
+
+    enum index-format {
+        uint16,
+        uint32,
+    }
+
+    record vertex-attribute {
+        format: vertex-format,
+        offset: u32,
+        shader-location: u32,
+    }
+
+    record vertex-buffer-layout {
+        array-stride: u32,
+        /// Avança por instância (e não por vértice).
+        step-instance: bool,
+        attributes: list<vertex-attribute>,
+    }
+
+    flags pipeline-flags {
+        /// Frente = anti-horário (o padrão do WebGPU); sem isso, horário.
+        front-face-ccw,
+        /// Teste de profundidade com `depth-compare` (a passada precisa de
+        /// textura `depth32float`).
+        depth-test,
+        depth-write,
+        /// Mistura alfa (src-alpha, one-minus-src-alpha).
+        blend,
+    }
+
+    record pipeline-state {
+        target-format: texture-format,
+        topology: primitive-topology,
+        cull-mode: cull-mode,
+        depth-compare: compare-function,
+        %flags: pipeline-flags,
+    }
+
+    record color {
+        r: f32,
+        g: f32,
+        b: f32,
+        a: f32,
+    }
+
+    record bind-entry {
+        binding: u32,
+        buffer: u32,
+    }
+
+    /// Liga a GPU do app. Devolve o nome do adaptador. As outras funções dão
+    /// erro antes disso.
+    request-device: func() -> result<string, string>;
+
+    /// Compila WGSL. O erro traz a mensagem do compilador e a linha.
+    create-shader-module: func(code: string) -> result<u32, string>;
+
+    /// `usage`: bits copy-dst (8), index (16), vertex (32), uniform (64),
+    /// storage (128).
+    create-buffer: func(size: u64, usage: u32) -> result<u32, string>;
+
+    /// Escreve no buffer (precisa de copy-dst), como `queue.writeBuffer`.
+    write-buffer: func(buffer: u32, offset: u64, data: list<u8>) -> result<_, string>;
+
+    create-texture: func(width: u32, height: u32, format: texture-format) -> result<u32, string>;
+
+    create-render-pipeline: func(
+        shader: u32,
+        vertex-entry: string,
+        fragment-entry: string,
+        buffers: list<vertex-buffer-layout>,
+        state: pipeline-state,
+    ) -> result<u32, string>;
+
+    /// Bind group do `@group(group)` com o layout automático do pipeline.
+    create-bind-group: func(pipeline: u32, group: u32, entries: list<bind-entry>) -> result<u32, string>;
+
+    create-command-encoder: func() -> result<u32, string>;
+
+    /// Abre uma render pass. `clear` = limpar a cor (senão mantém o que
+    /// havia); `depth` = textura `depth32float` do mesmo tamanho.
+    begin-render-pass: func(
+        encoder: u32,
+        color-target: u32,
+        clear: option<color>,
+        depth: option<u32>,
+        clear-depth: option<f32>,
+    ) -> result<_, string>;
+
+    set-pipeline: func(encoder: u32, pipeline: u32) -> result<_, string>;
+    set-bind-group: func(encoder: u32, index: u32, group: u32) -> result<_, string>;
+    set-vertex-buffer: func(encoder: u32, slot: u32, buffer: u32, offset: u64) -> result<_, string>;
+    set-index-buffer: func(encoder: u32, buffer: u32, format: index-format, offset: u64) -> result<_, string>;
+    draw: func(encoder: u32, vertex-count: u32, instance-count: u32, first-vertex: u32, first-instance: u32) -> result<_, string>;
+    draw-indexed: func(
+        encoder: u32,
+        index-count: u32,
+        instance-count: u32,
+        first-index: u32,
+        base-vertex: s32,
+        first-instance: u32,
+    ) -> result<_, string>;
+    end-render-pass: func(encoder: u32) -> result<_, string>;
+
+    /// Executa o que foi gravado no encoder (e o destrói). Erros de
+    /// gravação ou de execução voltam aqui.
+    submit: func(encoder: u32) -> result<_, string>;
+
+    /// Pixels da textura: cor no formato dela (4 bytes por pixel) ou
+    /// profundidade em f32 little-endian.
+    read-texture: func(texture: u32) -> result<list<u8>, string>;
+
+    /// Mostra a textura de cor numa superfície do mesmo tamanho (como o
+    /// canvas do WebGPU). Requer também a capability `gfx`.
+    present: func(texture: u32, surface: u32) -> result<_, string>;
+
+    /// Destrói um objeto (identificadores inválidos são ignorados).
+    destroy: func(id: u32);
 }
 
 /// Mundo mínimo: todo app SORAOS implementa.
@@ -317,4 +494,5 @@ world gui-app {
     import storage;
     import ipc;
     import wm;
+    import webgpu;
 }

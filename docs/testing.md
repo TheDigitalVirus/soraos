@@ -29,6 +29,8 @@ que **toda edição** precisa executar igual.
 | A1c | wasi (args/env/relógios/aleatório), exit(ok), exit-with-code(3), pollable (trap), args extras | ✅ | headless (`core/appvm/tests`) + ring 3 (`CONF a1c`, 4 casos) |
 | A2a | term com/sem entrada, fs (operações + 3 mensagens de erro), fs sem capability | ✅ | headless + ring 3 (`CONF a2a`, `/data/home` real) |
 | C10e-1 | (sem ABI nova) | `SMP boot`: todas as CPUs da MADT sobem (QEMU `-smp 4`), APIC ids distintos | gates |
+| C9 | (sem ABI nova) `sora-sysimg`: 4 testes (imagem assinada, adulterações — cabeçalho, índice, arquivo, outra chave, assinatura, v1, truncada —, controle com checksum, A/B com atualização, falhas e rollback); `xtask`: a imagem e o disco gerados verificam com a chave de teste; fuzz `sysimg` (imagem v2 e bloco de controle) | `UPD signature` (slot montado verificado; cabeçalho alterado, chave estranha e v1 recusados), `UPD slots` (lógica A/B e escolha do disco), `UPD install` (geração seguinte instalada no slot B, relida e escolhida para o próximo boot; mesma geração e arquivo alterado recusados); `cargo xtask update-test`: 11 boots no mesmo disco → `UPD rollback` | host + gates + update-test |
+| C7 + A5 | `webgpu`: `conformance/a5/triangle.wat` (sem device, WGSL inválido, triângulo 32x32 conferido pela leitura, `present`, erro de validação no `submit`, textura destruída, sem capability) nas duas edições; `sora-gpu`: 10 testes (triângulo, BGRA, regra top-left sem buracos nem sobreposição, uniform + profundidade + índices, culling, recorte no plano próximo, laços/switch/funções/discard, mensagens de erro, laço infinito, limite de memória) | `GPU sw-triangle`, `CONF a5`, `GPU demo` (app `cube`, 3 quadros 256x192 com o cubo no centro) | host + gates |
 | C10e-2 | (sem ABI nova) | `SMP sched`: 4 tarefas de kernel rodam em mais de uma CPU; `SMP apps`: processos rodaram em mais de uma CPU; os outros 100 gates passam com tarefas migrando entre CPUs | gates |
 | C10d | (sem ABI nova) | `MM wx`: NXE/WP, 0 folhas W+X no kernel, código executável e não gravável, dados e heap NX; `USER wx`: 0 W+X num espaço de processo (só o código executável) e executar a pilha em ring 3 dá #PF | gates |
 | A4b-2 | (sem ABI nova) | `DESKTOP app`: o app abre a área de trabalho, a tecla 3 no lançador abre o Paint, a janela aparece no `wm`, some ao fechar, e o desktop segue vivo | gates |
@@ -74,6 +76,7 @@ em qualquer máquina.
 | `wasm` | módulo e componente mínimos | `main_module` |
 | `keys` | relatórios HID aleatórios, roteiros | `hid_boot_diff`, `from_hid`, `parse_script` |
 | `ipc`, `wm` | sequências aleatórias de operações | `ipc::Hub`, `wm::Registry` |
+| `gpu` | WGSL com pedaços trocados/inseridos | compilar, criar pipeline e desenhar com estado aleatório (`sora-gpu`) |
 
 Achados: pânico (overflow incluído: o perfil `fuzz` e os testes têm
 `overflow-checks`), alocação acima de 64 MiB (no kernel seria pânico por falta

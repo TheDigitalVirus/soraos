@@ -1,0 +1,17 @@
+[package]
+name = "sora-sysimg"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Formato da sysimg do SORAOS Core (v2, assinada com ed25519) e o controle de boot A/B (C9). no_std; usado pelo kernel e pelo xtask."
+
+[features]
+# Assinar (xtask, testes e o selftest do kernel).
+sign = []
+
+[dependencies]
+sha2 = { version = "0.10", default-features = false }
+ed25519-compact = { version = "2", default-features = false }
+
+[dev-dependencies]
+sora-sysimg = { path = ".", features = ["sign"] }

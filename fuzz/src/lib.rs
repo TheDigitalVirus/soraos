@@ -31,9 +31,9 @@ use std::time::{Duration, Instant};
 
 // --- código do kernel ----------------------------------------------------------
 
-/// Índice da `sysimg` (o mesmo arquivo do kernel).
-#[path = "../../core/kernel/src/fs/sysimg_index.rs"]
-pub mod sysimg_index;
+/// Índice e cabeçalho da `sysimg` e o controle de boot A/B (`sora-sysimg`,
+/// o mesmo crate do kernel).
+pub use sora_sysimg::index as sysimg_index;
 
 /// Carregador ELF dos processos (o mesmo arquivo do kernel). Usa
 /// `super::{Image, USER_CODE, USER_HEAP_START}`, definidos abaixo com os
@@ -448,10 +448,11 @@ pub enum Target {
     Keys,
     Ipc,
     Wm,
+    Gpu,
 }
 
 impl Target {
-    pub const ALL: [Target; 13] = [
+    pub const ALL: [Target; 14] = [
         Target::Fat32,
         Target::Ext4,
         Target::Ext2,
@@ -465,6 +466,7 @@ impl Target {
         Target::Keys,
         Target::Ipc,
         Target::Wm,
+        Target::Gpu,
     ];
 
     pub fn name(self) -> &'static str {
@@ -482,6 +484,7 @@ impl Target {
             Target::Keys => "keys",
             Target::Ipc => "ipc",
             Target::Wm => "wm",
+            Target::Gpu => "gpu",
         }
     }
 
@@ -517,6 +520,9 @@ pub struct Seeds {
     parts: Vec<u8>,
     parts_hot: Vec<usize>,
     sysimg: (Vec<u8>, u32),
+    /// Imagem v2 assinada (chave de teste do fuzzer) e um bloco de controle.
+    sysimg_v2: Vec<u8>,
+    boot_control: [u8; 512],
     elf: Vec<Vec<u8>>,
     manifests: Vec<&'static str>,
     wire_inputs: Vec<Vec<u8>>,
@@ -547,6 +553,16 @@ impl Seeds {
             parts_hot: hot_sectors(&parts),
             parts,
             sysimg: synthetic_index(),
+            sysimg_v2: sora_sysimg::build_image(
+                &[("/etc/a", b"um"), ("/etc/b", b"dois")],
+                3,
+                &FUZZ_SEED,
+            ),
+            boot_control: {
+                let mut c = sora_sysimg::boot::Control::new(4096, 1);
+                c.stage(1, 2);
+                c.encode()
+            },
             elf,
             manifests: vec![
                 include_str!("../../apps/desktop/app.toml"),
@@ -892,7 +908,47 @@ fn run_parts(rng: &mut Rng, s: &Seeds) {
     }
 }
 
+/// Semente da chave com que o fuzzer assina a imagem v2.
+const FUZZ_SEED: [u8; 32] = [0x42; 32];
+
 fn run_sysimg(rng: &mut Rng, s: &Seeds) {
+    if rng.chance(40) {
+        // Imagem v2 inteira: cabeçalho assinado, índice, arquivos.
+        let img = small(rng, &s.sysimg_v2);
+        let key = sora_sysimg::public_key(&FUZZ_SEED);
+        if let Ok((h, entries)) = sora_sysimg::verify_image(&img, &[key]) {
+            accepted();
+            assert!(h.image_len as usize <= img.len());
+            assert!(entries.len() as u32 == h.count);
+        }
+        let _ = sora_sysimg::Header::parse(&img);
+        return;
+    }
+    if rng.chance(30) {
+        // Bloco de controle A/B: o que for aceito tem de reencodificar igual
+        // e escolher um slot que pode dar boot.
+        let mut b = s.boot_control;
+        let mut v = b.to_vec();
+        mutate(rng, &mut v, &[]);
+        b.copy_from_slice(&v);
+        if rng.chance(70) {
+            // Checksum refeito: passa da verificação e testa o resto.
+            let sum = <sha2::Sha256 as sha2::Digest>::digest(&b[..96]);
+            b[96..128].copy_from_slice(&sum);
+        }
+        if let Ok(Some(mut c)) = sora_sysimg::boot::Control::parse(&b) {
+            accepted();
+            if let Some(i) = c.choose() {
+                assert!(c.slots[i].usable());
+                c.begin_attempt(i);
+                c.mark_successful(i);
+                c.stage(1 - i, 9);
+                let again = sora_sysimg::boot::Control::parse(&c.encode());
+                assert!(matches!(again, Ok(Some(_))));
+            }
+        }
+        return;
+    }
     let (index, count) = &s.sysimg;
     let raw = small(rng, index);
     let count = match rng.below(10) {
@@ -1135,6 +1191,130 @@ fn run_wm(rng: &mut Rng, _s: &Seeds) {
     accepted();
 }
 
+/// Shaders-semente do alvo `gpu` (sem vertex buffer: posições pelo índice).
+const WGSL_SEEDS: [&str; 2] = [
+    r#"
+struct O { @builtin(position) p: vec4<f32>, @location(0) c: vec3<f32>, @location(1) @interpolate(flat) k: u32 }
+const S: f32 = 0.5;
+fn tint(x: f32, n: i32) -> f32 {
+    var a = x;
+    for (var i = 0; i < n; i++) { a = a * S + 0.1; }
+    return a;
+}
+@vertex fn vs(@builtin(vertex_index) i: u32) -> O {
+    var pos = array<vec2<f32>, 3>(vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
+    var o: O;
+    o.p = vec4<f32>(pos[i % 3u], 0.5, 1.0);
+    o.c = vec3<f32>(f32(i), 0.5, tint(1.0, 3));
+    o.k = i * 7u;
+    return o;
+}
+@fragment fn fs(i: O, @builtin(front_facing) f: bool) -> @location(0) vec4<f32> {
+    let m = mat3x3<f32>(vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0));
+    var c = m * i.c;
+    switch (i.k % 4u) { case 0u: { c = c.zyx; } default: { c = c * 0.5; } }
+    if (!f) { discard; }
+    return vec4<f32>(clamp(c, vec3(0.0), vec3(1.0)), select(0.5, 1.0, i.p.x > 2.0));
+}
+"#,
+    r#"
+@vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) n: u32) -> @builtin(position) vec4<f32> {
+    let x = f32(i & 1u) * 2.0 - 1.0;
+    let y = f32((i >> 1u) & 1u) * 2.0 - 1.0;
+    return vec4<f32>(x * 0.9, y * 0.9, f32(n) * 0.1, 1.0);
+}
+@fragment fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
+    let d = length(p.xy - vec2(4.0, 4.0));
+    let t = smoothstep(0.0, 4.0, d);
+    return vec4<f32>(t, fract(p.x * 0.37), pow(abs(sin(p.y)), 2.0), 1.0);
+}
+"#,
+];
+
+const WGSL_TOKENS: [&str; 24] = [
+    "+",
+    "-",
+    "*",
+    "/",
+    "%",
+    "(",
+    ")",
+    "[",
+    "]",
+    "{",
+    "}",
+    ";",
+    ",",
+    ".x",
+    ".zyx",
+    "0u",
+    "1.0",
+    "-3",
+    "i",
+    "let q = 1;",
+    "return",
+    "vec4<f32>(0.0)",
+    "loop { break; }",
+    "discard;",
+];
+
+fn run_gpu(rng: &mut Rng, _s: &Seeds) {
+    use sora_gpu::{Compare, Cull, Device, Format, PipelineState, Topology};
+    let mut text = String::from(WGSL_SEEDS[rng.below(WGSL_SEEDS.len())]);
+    for _ in 0..rng.below(4) {
+        let mut at = rng.below(text.len() + 1);
+        while !text.is_char_boundary(at) {
+            at -= 1;
+        }
+        let tok = WGSL_TOKENS[rng.below(WGSL_TOKENS.len())];
+        if rng.chance(50) {
+            let mut end = (at + rng.below(6)).min(text.len());
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            text.replace_range(at..end.max(at), tok);
+        } else {
+            text.insert_str(at, tok);
+        }
+    }
+    let mut d = Device::new();
+    let Ok(sh) = d.create_shader(&text) else {
+        return;
+    };
+    let state = PipelineState {
+        format: if rng.chance(50) {
+            Format::Rgba8Unorm
+        } else {
+            Format::Bgra8Unorm
+        },
+        topology: if rng.chance(50) {
+            Topology::TriangleList
+        } else {
+            Topology::TriangleStrip
+        },
+        cull: [Cull::None, Cull::Front, Cull::Back][rng.below(3)],
+        front_ccw: rng.chance(50),
+        depth: rng.chance(50).then_some((Compare::LessEqual, true)),
+        blend: rng.chance(50),
+    };
+    let Ok(p) = d.create_pipeline(sh, "vs", "fs", &[], &[], state) else {
+        return;
+    };
+    accepted();
+    let size = 1 + rng.below(12) as u32;
+    let Ok(color) = d.create_texture(size, size, state.format) else {
+        return;
+    };
+    let depth = d.create_texture(size, size, Format::Depth32Float).ok();
+    let Ok(e) = d.create_encoder() else { return };
+    let _ = d.begin_render_pass(e, color, Some([0.0, 0.0, 0.0, 1.0]), depth, Some(1.0));
+    let _ = d.set_pipeline(e, p);
+    let _ = d.draw(e, rng.below(10) as u32, 1 + rng.below(3) as u32, 0, 0);
+    let _ = d.end_render_pass(e);
+    let _ = d.submit(e);
+    let _ = d.read_texture(color);
+}
+
 /// Uma iteração de `target` (determinística por `seed` + `iter`).
 pub fn one(target: Target, seeds: &Seeds, seed: u64, iter: u64) {
     let mut rng = Rng::new(
@@ -1155,6 +1335,7 @@ pub fn one(target: Target, seeds: &Seeds, seed: u64, iter: u64) {
         Target::Keys => run_keys(&mut rng, seeds),
         Target::Ipc => run_ipc(&mut rng, seeds),
         Target::Wm => run_wm(&mut rng, seeds),
+        Target::Gpu => run_gpu(&mut rng, seeds),
     }
 }
 

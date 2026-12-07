@@ -17,11 +17,14 @@ spin = "0.9"
 linked_list_allocator = "0.10"
 virtio-drivers = { version = "0.13", default-features = false, features = ["alloc"] }
 sha2 = { version = "0.10", default-features = false }
+# Formato da sysimg v2 e boot A/B (C9); `sign` para o selftest assinar imagens
+# de teste com uma chave descartável.
+sora-sysimg = { path = "../sysimg", features = ["sign"] }
 sora-fat32 = { path = "../fat32" }
 sora-parts = { path = "../parts" }
 sora-ext4 = { path = "../ext4" }
 sora-ntfs = { path = "../ntfs" }
-sora-appvm = { path = "../appvm" }
+sora-appvm = { path = "../appvm", default-features = false }
 sora-host-common = { path = "../../host-common" }
 smoltcp = { version = "0.14", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "proto-dns", "socket-tcp", "socket-udp", "socket-dhcpv4", "socket-dns", "socket-icmp", "auto-icmp-echo-reply"] }
 noto-sans-mono-bitmap = { version = "0.3", default-features = false, features = ["regular", "size_16", "unicode-basic-latin", "unicode-latin-1-supplement", "unicode-specials"] }

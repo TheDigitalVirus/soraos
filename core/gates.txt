@@ -150,3 +150,11 @@ SMP boot
 # C10e-2 — escalonador por CPU (tarefas e processos nas APs)
 SMP sched
 SMP apps
+# C7 + A5 — GPU de software (WebGPU/WGSL) e demo 3D
+GPU sw-triangle
+CONF a5
+GPU demo
+# C9 — sysimg assinada (ed25519) e boot A/B (o UPD rollback roda no cargo xtask update-test)
+UPD signature
+UPD slots
+UPD install

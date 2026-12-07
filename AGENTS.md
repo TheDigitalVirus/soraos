@@ -39,14 +39,20 @@
 | `core/fat32/` | FAT32 `no_std` (kernel + xtask), testado no host | `docs/storage.md` |
 | `core/appvm/` | runtime de apps do Core (wasmi + ABI canônica + `wire`), testado no host | `docs/abi.md` |
 | `core/appvm-user/` | o runtime como processo de ring 3 (ELF PIE, `/sys/bin/appvm`) | `docs/kernel.md` |
+| `core/sysimg/` | formato da sysimg v2 (assinada) e boot A/B (`sora-sysimg`), kernel + xtask | `docs/storage.md` (ADR-018) |
+| `core/keys/` | chave de teste da sysimg (e como usar uma de release) | `core/keys/README.md` |
+| `core/gpu/` | GPU por software (`sora-gpu`): WGSL via naga, interpretador, rasterizador — usada pelo `appvm` e pelo `sorad` | `docs/abi.md` (ADR-017) |
+| `fuzz/` | fuzzing dos parsers (`sora-fuzz`) | `docs/testing.md` |
 | `xtask/` | build, imagens, QEMU, gates, apps | `docs/testing.md` |
 | `docs/` | arquitetura, roadmap, ADRs, status | `docs/architecture.md` |
 
 ## Comandos
 ```sh
 cargo test -p sora-host-common -p sorad -p xtask -p sora-fat32 -p sora-appvm   # unit + conformance (2 edições) + sysimg + FAT32
-cargo test -p sora-ext4 -p sora-ntfs -p sora-parts -p sora-fuzz                 # resgate + fuzzing curto (300 iterações por alvo)
+cargo test -p sora-ext4 -p sora-ntfs -p sora-parts -p sora-fuzz -p sora-gpu     # resgate + fuzzing curto + GPU de software
+cargo xtask run-app cube -- 5 --frames target/frames   # demo 3D (WebGPU/WGSL) na Linux Edition, quadros em PPM
 cargo xtask fuzz all 20000                # fuzzing longo dos parsers (C10f); achado = linha de reprodução
+cargo xtask update-test                   # C9: 11 boots sobre um disco A/B (atualização, recusas, rollback)
 cargo xtask run-app hello                 # app de exemplo no sorad
 cargo xtask run-app sysinfo -- a b        # WASI: args, relógios, aleatório
 cargo xtask run-app put -- nota.txt ola     # utilitários: echo cat ls put rm mkdir hexdump (--home DIR antes do --)

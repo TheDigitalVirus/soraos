@@ -13,4 +13,7 @@ sora-ntfs = { path = "../core/ntfs" }
 sora-parts = { path = "../core/parts" }
 sora-host-common = { path = "../host-common" }
 sora-appvm = { path = "../core/appvm" }
+sora-gpu = { path = "../core/gpu" }
+sora-sysimg = { path = "../core/sysimg", features = ["sign"] }
 flate2 = "1"
+sha2 = "0.10"

@@ -1,55 +1,72 @@
-//! `sysimg`: imagem de sistema **somente leitura**, verificada por hash.
+//! `sysimg`: imagem de sistema **somente leitura**, assinada (ed25519) e
+//! verificada por hash, com boot A/B e rollback (C9).
 //!
-//! Formato v1 (little-endian; gerado por `cargo xtask sysimg`, spec em
-//! `docs/storage.md`):
+//! Formato v2 e bloco de controle: `core/sysimg` (`sora-sysimg`, spec em
+//! `docs/storage.md`). A assinatura do cabeçalho é conferida com a chave
+//! embutida no kernel (`core/keys`, ver `build.rs`); o índice, pelo hash do
+//! cabeçalho; cada arquivo, a cada leitura.
 //!
-//! ```text
-//! setor 0  (cabeçalho, 512 B)
-//!   0  magic      "SORAIMG1"
-//!   8  version    u32 = 1
-//!   12 count      u32
-//!   16 index_off  u64   (bytes)
-//!   24 index_len  u64
-//!   32 index_hash [u8; 32]  SHA-256 do índice
-//! índice: count × { path_len u16, path utf-8, offset u64, len u64, sha256 [u8;32] }
-//! dados:  cada arquivo alinhado a 512 B
-//! ```
-//! O índice é verificado na montagem; cada arquivo, a cada leitura.
+//! Origem, nesta ordem:
+//! 1. o **disco do sistema A/B** (virtio, setor 0 = `SORABOOT`): escolhe o slot
+//!    pelo bloco de controle, gasta uma tentativa se o slot ainda não foi
+//!    confirmado e, se a imagem não verificar, marca o slot e tenta o outro;
+//! 2. o **ramdisk** do bootloader (PC de verdade, C11a): a mesma imagem
+//!    assinada, sem A/B (o pendrive de boot é só leitura).
 //!
-//! Origem (C11a): um disco virtio com a imagem (QEMU) ou o **ramdisk** que o
-//! bootloader carrega junto com o kernel (a mesma imagem, dentro do pendrive
-//! de boot — é assim que o `/sys` existe num PC de verdade).
+//! Atualização ([`install`]): uma imagem nova, conferida inteira (assinatura,
+//! índice, todos os arquivos, `generation` maior que a atual e que a de um slot pendente), é gravada no
+//! slot que não está em uso, relida e conferida de novo, e o bloco de
+//! controle passa a apontar para ela (três tentativas). O kernel só grava no
+//! disco que tem o bloco de controle, e só no slot inativo e no setor 0.
 
-use crate::sync::IrqMutex;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use sha2::{Digest, Sha256};
+use sora_sysimg::boot::{self, Control};
+use sora_sysimg::{Header, SECTOR as SECTOR_LEN};
 
 use crate::drivers::virtio::{self, SECTOR};
+use crate::sync::IrqMutex;
 
-pub const MAGIC: &[u8; 8] = b"SORAIMG1";
-const VERSION: u32 = 1;
-const MAX_INDEX: u64 = 1024 * 1024;
+include!(concat!(env!("OUT_DIR"), "/sysimg_key.rs"));
 
-pub use super::sysimg_index::Entry;
+pub use sora_sysimg::Entry;
+pub use sora_sysimg::MAGIC;
 
 /// De onde vêm os bytes da imagem.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Source {
-    /// Índice do disco em `virtio::BLK`.
-    Disk(usize),
+    /// Disco virtio `disk`, a partir do byte `base` (um slot).
+    Disk { disk: usize, base: u64 },
     /// Ramdisk do bootloader.
     Ram(&'static [u8]),
 }
 
 struct Mounted {
     src: Source,
+    header: Header,
     entries: Vec<Entry>,
 }
 
+/// Como o sistema subiu (para o diagnóstico e para confirmar o boot).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Boot {
+    /// Slot `slot` do disco A/B `disk`.
+    Slot {
+        disk: usize,
+        slot: usize,
+        /// O slot preferido falhou e este é o outro (rollback).
+        fell_back: bool,
+        /// Tentativas que sobraram, se o slot ainda não foi confirmado.
+        tries: Option<u8>,
+    },
+    Ram,
+}
+
 static RAMDISK: IrqMutex<Option<&'static [u8]>> = IrqMutex::new(None);
+static SYSIMG: IrqMutex<Option<Mounted>> = IrqMutex::new(None);
+static BOOT: IrqMutex<Option<Boot>> = IrqMutex::new(None);
 
 /// Registra o ramdisk do bootloader (endereço virtual já mapeado).
 ///
@@ -70,8 +87,6 @@ pub fn ramdisk() -> Option<&'static [u8]> {
     *RAMDISK.lock()
 }
 
-static SYSIMG: IrqMutex<Option<Mounted>> = IrqMutex::new(None);
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     NotMounted,
@@ -79,12 +94,42 @@ pub enum Error {
     Io,
     Corrupt(&'static str),
     HashMismatch,
+    /// Assinatura, chave ou cabeçalho inválidos.
+    Verify(sora_sysimg::Error),
+}
+
+impl Error {
+    pub fn message(self) -> &'static str {
+        match self {
+            Error::NotMounted => "sysimg não montada",
+            Error::NotFound => "sysimg não encontrada",
+            Error::Io => "erro de E/S",
+            Error::Corrupt(m) => m,
+            Error::HashMismatch => "hash não confere",
+            Error::Verify(e) => e.message(),
+        }
+    }
+}
+
+impl From<sora_sysimg::Error> for Error {
+    fn from(e: sora_sysimg::Error) -> Self {
+        match e {
+            sora_sysimg::Error::NotImage => Error::NotFound,
+            sora_sysimg::Error::FileHash | sora_sysimg::Error::IndexHash => Error::HashMismatch,
+            other => Error::Verify(other),
+        }
+    }
 }
 
 /// Lê `len` bytes a partir de `offset` (bytes) da origem.
 fn read_at(src: Source, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
     match src {
-        Source::Disk(disk) => read_disk(disk, offset, len),
+        Source::Disk { disk, base } => read_disk(
+            disk,
+            base.checked_add(offset)
+                .ok_or(Error::Corrupt("deslocamento inválido"))?,
+            len,
+        ),
         Source::Ram(bytes) => {
             let end = offset
                 .checked_add(len)
@@ -101,48 +146,29 @@ fn read_disk(disk: usize, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
     let first = offset / SECTOR as u64;
     let last = (offset + len.max(1) - 1) / SECTOR as u64;
     let sectors = (last - first + 1) as usize;
-    let mut buf = vec![0u8; sectors * SECTOR];
-
     if last >= virtio::disk_sectors(disk).ok_or(Error::Io)? {
         return Err(Error::Corrupt("leitura além do fim do disco"));
     }
-    virtio::read_sectors(disk, first, &mut buf).map_err(|_| Error::Io)?;
-
+    let mut buf = vec![0u8; sectors * SECTOR];
+    // Em pedaços (limita os bounce buffers do virtio).
+    for (i, chunk) in buf.chunks_mut(64 * SECTOR).enumerate() {
+        virtio::read_sectors(disk, first + (i * 64) as u64, chunk).map_err(|_| Error::Io)?;
+    }
     let start = (offset - first * SECTOR as u64) as usize;
     Ok(buf[start..start + len as usize].to_vec())
 }
 
-fn u32_at(b: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
-}
-fn u64_at(b: &[u8], at: usize) -> Option<u64> {
-    Some(u64::from_le_bytes(b.get(at..at + 8)?.try_into().ok()?))
-}
-
-/// Abre e verifica (cabeçalho + hash do índice) a imagem de `src`.
+/// Abre e verifica (assinatura + hash do índice) a imagem de `src`.
 /// `Err(NotFound)` se não houver imagem ali.
 fn open(src: Source) -> Result<Mounted, Error> {
-    let header = read_at(src, 0, SECTOR as u64).map_err(|_| Error::NotFound)?;
-    if &header[..8] != MAGIC {
-        return Err(Error::NotFound);
-    }
-    let bad = Error::Corrupt("cabeçalho malformado");
-    if u32_at(&header, 8).ok_or(bad)? != VERSION {
-        return Err(Error::Corrupt("versão de sysimg não suportada"));
-    }
-    let count = u32_at(&header, 12).ok_or(bad)?;
-    let index_off = u64_at(&header, 16).ok_or(bad)?;
-    let index_len = u64_at(&header, 24).ok_or(bad)?;
-    if index_len > MAX_INDEX {
-        return Err(Error::Corrupt("índice grande demais"));
-    }
-    let index = read_at(src, index_off, index_len)?;
-    if Sha256::digest(&index).as_slice() != &header[32..64] {
-        return Err(Error::HashMismatch);
-    }
+    let sector = read_at(src, 0, SECTOR_LEN as u64).map_err(|_| Error::NotFound)?;
+    let header = sora_sysimg::verify_header(&sector, SYSIMG_KEYS)?;
+    let index = read_at(src, header.index_off, header.index_len)?;
+    let entries = sora_sysimg::verify_index(&header, &index)?;
     Ok(Mounted {
         src,
-        entries: super::sysimg_index::parse_index(&index, count).map_err(Error::Corrupt)?,
+        header,
+        entries,
     })
 }
 
@@ -154,30 +180,211 @@ impl Mounted {
             .find(|e| e.path == path)
             .ok_or(Error::NotFound)?;
         let data = read_at(self.src, e.offset, e.len)?;
-        if Sha256::digest(&data).as_slice() != e.hash {
-            return Err(Error::HashMismatch);
-        }
+        sora_sysimg::verify_file(e, &data)?;
         Ok(data)
+    }
+
+    /// Lê e confere todos os arquivos.
+    fn verify_all(&self) -> Result<usize, Error> {
+        for e in &self.entries {
+            self.read(&e.path)?;
+        }
+        Ok(self.entries.len())
     }
 }
 
-/// Procura a `sysimg` (discos virtio primeiro, depois o ramdisk), verifica o
-/// índice e monta. Retorna o número de arquivos e se veio do ramdisk.
-pub fn mount() -> Result<(usize, bool), Error> {
-    let disks = (0..virtio::disk_count()).map(Source::Disk);
-    for src in disks.chain(ramdisk().map(Source::Ram)) {
-        match open(src) {
+// --- disco A/B ------------------------------------------------------------------
+
+/// Disco virtio com o bloco de controle de boot no setor 0.
+pub fn ab_disk() -> Option<usize> {
+    (0..virtio::disk_count()).find(|&d| {
+        let mut s = [0u8; SECTOR];
+        virtio::read_sectors(d, 0, &mut s).is_ok() && &s[..8] == boot::MAGIC
+    })
+}
+
+fn read_control(disk: usize) -> Result<Control, Error> {
+    let mut s = [0u8; SECTOR];
+    virtio::read_sectors(disk, 0, &mut s).map_err(|_| Error::Io)?;
+    let c = Control::parse(&s)
+        .map_err(Error::Corrupt)?
+        .ok_or(Error::NotFound)?;
+    let total = virtio::disk_sectors(disk).ok_or(Error::Io)?;
+    if c.slots.iter().any(|s| s.offset + s.size > total) {
+        return Err(Error::Corrupt("slot além do fim do disco"));
+    }
+    Ok(c)
+}
+
+/// Grava o bloco de controle (a única escrita fora de um slot).
+fn write_control(disk: usize, c: &Control) -> Result<(), Error> {
+    if ab_disk() != Some(disk) {
+        return Err(Error::Corrupt("disco sem bloco de controle"));
+    }
+    virtio::write_sectors(disk, 0, &c.encode()).map_err(|_| Error::Io)
+}
+
+/// Bloco de controle atual do disco A/B (diagnóstico e gates).
+pub fn control() -> Option<Control> {
+    read_control(ab_disk()?).ok()
+}
+
+fn slot_source(disk: usize, c: &Control, slot: usize) -> Source {
+    Source::Disk {
+        disk,
+        base: c.slots[slot].offset * SECTOR as u64,
+    }
+}
+
+/// Escolhe o slot e monta (ver o topo do arquivo).
+fn mount_ab(disk: usize) -> Result<(Mounted, Boot), Error> {
+    let mut c = read_control(disk)?;
+    let preferred = c.choose();
+    let mut last = Error::Corrupt("nenhum slot pode dar boot");
+    while let Some(slot) = c.choose() {
+        c.begin_attempt(slot);
+        write_control(disk, &c)?;
+        match open(slot_source(disk, &c, slot)) {
             Ok(m) => {
-                let n = m.entries.len();
-                let ram = matches!(src, Source::Ram(_));
-                *SYSIMG.lock() = Some(m);
-                return Ok((n, ram));
+                let s = c.slots[slot];
+                // Rollback: o slot preferido falhou agora, ou o outro tem
+                // prioridade maior e não pôde ser usado (tentativas esgotadas).
+                let skipped = c.slots[1 - slot].priority > s.priority;
+                let boot = Boot::Slot {
+                    disk,
+                    slot,
+                    fell_back: preferred != Some(slot) || skipped,
+                    tries: (!s.successful).then_some(s.tries),
+                };
+                return Ok((m, boot));
             }
-            Err(Error::NotFound) => continue,
-            Err(e) => return Err(e),
+            Err(e) => {
+                crate::kprintln!(
+                    "sysimg: slot {} não verifica ({}): marcado como inutilizável",
+                    boot::name(slot),
+                    e.message()
+                );
+                c.mark_unbootable(slot);
+                write_control(disk, &c)?;
+                last = e;
+            }
         }
     }
-    Err(Error::NotFound)
+    Err(last)
+}
+
+/// Procura a `sysimg` (disco A/B, depois o ramdisk), verifica e monta.
+/// Retorna o número de arquivos e se veio do ramdisk.
+pub fn mount() -> Result<(usize, bool), Error> {
+    let (m, boot) = match ab_disk() {
+        Some(disk) => mount_ab(disk)?,
+        None => (
+            open(Source::Ram(ramdisk().ok_or(Error::NotFound)?))?,
+            Boot::Ram,
+        ),
+    };
+    let n = m.entries.len();
+    *SYSIMG.lock() = Some(m);
+    *BOOT.lock() = Some(boot);
+    Ok((n, boot == Boot::Ram))
+}
+
+/// Como o sistema subiu.
+pub fn boot_state() -> Option<Boot> {
+    *BOOT.lock()
+}
+
+/// Cabeçalho da imagem montada.
+pub fn header() -> Option<Header> {
+    SYSIMG.lock().as_ref().map(|m| m.header)
+}
+
+/// O sistema subiu inteiro: confirma o slot (para de gastar tentativas).
+/// Sem efeito no ramdisk ou se já confirmado.
+pub fn mark_successful() -> Result<(), Error> {
+    let Some(Boot::Slot { disk, slot, .. }) = boot_state() else {
+        return Ok(());
+    };
+    let mut c = read_control(disk)?;
+    if c.slots[slot].successful {
+        return Ok(());
+    }
+    c.mark_successful(slot);
+    write_control(disk, &c)?;
+    if let Some(Boot::Slot { tries, .. }) = BOOT.lock().as_mut() {
+        *tries = None;
+    }
+    Ok(())
+}
+
+/// Resultado de uma instalação.
+#[derive(Debug, Clone, Copy)]
+pub struct Installed {
+    pub slot: usize,
+    pub generation: u64,
+    pub files: usize,
+}
+
+/// Instala `img` no slot que não está em uso (ver o topo do arquivo).
+pub fn install(img: &[u8]) -> Result<Installed, Error> {
+    let Some(Boot::Slot { disk, slot, .. }) = boot_state() else {
+        return Err(Error::Corrupt("o sistema não subiu de um disco A/B"));
+    };
+    let current = header().ok_or(Error::NotMounted)?.generation;
+    let (h, _) = sora_sysimg::verify_image(img, SYSIMG_KEYS)?;
+    if h.generation <= current {
+        return Err(Error::Corrupt(
+            "a atualização não é mais nova que o sistema atual",
+        ));
+    }
+    let mut c = read_control(disk)?;
+    if h.generation <= c.newest_usable() {
+        return Err(Error::Corrupt(
+            "essa geração (ou uma mais nova) já está instalada à espera de boot",
+        ));
+    }
+    let target = 1 - slot;
+    let s = c.slots[target];
+    let len = h.image_len as usize;
+    if (len as u64).div_ceil(SECTOR as u64) > s.size {
+        return Err(Error::Corrupt("a atualização não cabe no slot"));
+    }
+    // O slot alvo deixa de ser escolhível antes de mudar (queda no meio =
+    // continua no slot atual).
+    c.mark_unbootable(target);
+    write_control(disk, &c)?;
+    for (i, chunk) in img[..len].chunks(64 * SECTOR).enumerate() {
+        let mut buf = chunk.to_vec();
+        buf.resize(chunk.len().div_ceil(SECTOR) * SECTOR, 0);
+        virtio::write_sectors(disk, s.offset + (i * 64) as u64, &buf).map_err(|_| Error::Io)?;
+    }
+    // Relê do disco e confere tudo de novo.
+    let written = open(slot_source(disk, &c, target))?;
+    if written.header != h {
+        return Err(Error::Corrupt("o slot gravado não confere"));
+    }
+    let files = written.verify_all()?;
+    c.stage(target, h.generation);
+    write_control(disk, &c)?;
+    Ok(Installed {
+        slot: target,
+        generation: h.generation,
+        files,
+    })
+}
+
+/// Atualização à espera num disco virtio (uma sysimg solta, setor 0 =
+/// `SORAIMG2`, que não é o disco A/B): lida inteira, sem conferir ainda.
+pub fn staged_update() -> Option<Vec<u8>> {
+    let ab = ab_disk();
+    (0..virtio::disk_count())
+        .filter(|&d| Some(d) != ab)
+        .find_map(|d| {
+            let src = Source::Disk { disk: d, base: 0 };
+            let sector = read_at(src, 0, SECTOR_LEN as u64).ok()?;
+            let h = Header::parse(&sector).ok()?;
+            read_at(src, 0, h.image_len).ok()
+        })
 }
 
 /// Confere o ramdisk contra a imagem montada (gate `FS sysimg ramdisk`):
@@ -211,9 +418,7 @@ pub fn read(path: &str) -> Result<Vec<u8>, Error> {
         (m.src, e.clone())
     };
     let data = read_at(src, entry.offset, entry.len)?;
-    if Sha256::digest(&data).as_slice() != entry.hash {
-        return Err(Error::HashMismatch);
-    }
+    sora_sysimg::verify_file(&entry, &data)?;
     Ok(data)
 }
 

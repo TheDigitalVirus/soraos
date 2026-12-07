@@ -27,8 +27,10 @@
 - **Aplicações são sempre WASM; serviços do sistema podem ser Rust nativo**
   (ex.: futuro serviço de GPU do Core).
 - **Raiz imutável + atualizações A/B** nas duas edições (ADR-006).
-- **GPU:** apps → `wasi:webgpu` → backend (Vulkan/Mesa no Linux; software ou
-  Venus no Core). Vulkan nunca é exposto a apps (ADR-003).
+- **GPU:** apps → `sora:app/webgpu` (subconjunto do WebGPU, WGSL; ADR-017) →
+  backend. Hoje: GPU por software `core/gpu` nas duas edições (no Core,
+  dentro do runtime de ring 3). Depois: wgpu/Vulkan no Linux (L4), Venus no
+  Core (C8). Vulkan nunca é exposto a apps (ADR-003).
 
 ## Fluxo de um app
 1. `cargo xtask app <nome>` compila para `wasm32-unknown-unknown` (wit-bindgen)

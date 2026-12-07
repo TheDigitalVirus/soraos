@@ -393,3 +393,112 @@ pub mod storage {
         raw::read(disk, lba, count)
     }
 }
+
+/// GPU (A5): subconjunto do WebGPU com shaders WGSL. Requer
+/// `capabilities = ["gpu"]` (e `gfx` para mostrar numa superfície).
+///
+/// ```ignore
+/// use sora_sdk::gpu;
+/// gpu::request_device()?;
+/// let shader = gpu::create_shader_module(WGSL)?;
+/// let tex = gpu::create_texture(256, 192, gpu::TextureFormat::Bgra8unorm)?;
+/// // ... pipeline, buffers ...
+/// let mut pass = gpu::RenderPass::begin(tex, Some(gpu::Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }), None)?;
+/// pass.set_pipeline(pipeline)?;
+/// pass.draw(3, 1, 0, 0)?;
+/// pass.finish()?;
+/// gpu::present(tex, &surface)?;
+/// ```
+pub mod gpu {
+    use crate::bindings::sora::app::webgpu as raw;
+    pub use raw::{
+        BindEntry, Color, CompareFunction, CullMode, IndexFormat, PipelineFlags, PipelineState,
+        PrimitiveTopology, TextureFormat, VertexAttribute, VertexBufferLayout, VertexFormat,
+        create_bind_group, create_buffer, create_render_pipeline, create_shader_module,
+        create_texture, destroy, read_texture, request_device, write_buffer,
+    };
+
+    /// Bits de uso de buffer (os mesmos do WebGPU).
+    pub mod usage {
+        pub const COPY_DST: u32 = 0x0008;
+        pub const INDEX: u32 = 0x0010;
+        pub const VERTEX: u32 = 0x0020;
+        pub const UNIFORM: u32 = 0x0040;
+        pub const STORAGE: u32 = 0x0080;
+    }
+
+    /// Bytes little-endian de uma lista de `f32` (vértices, uniforms).
+    pub fn f32_bytes(v: &[f32]) -> Vec<u8> {
+        v.iter().flat_map(|x| x.to_le_bytes()).collect()
+    }
+
+    /// Buffer criado já com o conteúdo (`usage` ganha `COPY_DST`).
+    pub fn buffer_with(data: &[u8], usage: u32) -> Result<u32, String> {
+        let id = create_buffer(data.len() as u64, usage | usage::COPY_DST)?;
+        write_buffer(id, 0, data)?;
+        Ok(id)
+    }
+
+    /// Mostra a textura de cor numa superfície do mesmo tamanho.
+    pub fn present(texture: u32, surface: &crate::gfx::Surface) -> Result<(), String> {
+        raw::present(texture, surface.id())
+    }
+
+    /// Uma render pass num encoder novo; [`RenderPass::finish`] fecha e
+    /// executa (`submit`).
+    pub struct RenderPass {
+        encoder: u32,
+    }
+
+    impl RenderPass {
+        /// `depth`: (textura `depth32float`, limpar com) — `None` = sem profundidade.
+        pub fn begin(
+            color: u32,
+            clear: Option<Color>,
+            depth: Option<(u32, Option<f32>)>,
+        ) -> Result<Self, String> {
+            let encoder = raw::create_command_encoder()?;
+            let (dt, cd) = match depth {
+                Some((t, c)) => (Some(t), c),
+                None => (None, None),
+            };
+            raw::begin_render_pass(encoder, color, clear, dt, cd)?;
+            Ok(Self { encoder })
+        }
+        pub fn set_pipeline(&mut self, pipeline: u32) -> Result<(), String> {
+            raw::set_pipeline(self.encoder, pipeline)
+        }
+        pub fn set_bind_group(&mut self, index: u32, group: u32) -> Result<(), String> {
+            raw::set_bind_group(self.encoder, index, group)
+        }
+        pub fn set_vertex_buffer(&mut self, slot: u32, buffer: u32) -> Result<(), String> {
+            raw::set_vertex_buffer(self.encoder, slot, buffer, 0)
+        }
+        pub fn set_index_buffer(&mut self, buffer: u32, format: IndexFormat) -> Result<(), String> {
+            raw::set_index_buffer(self.encoder, buffer, format, 0)
+        }
+        pub fn draw(
+            &mut self,
+            vertices: u32,
+            instances: u32,
+            first: u32,
+            first_instance: u32,
+        ) -> Result<(), String> {
+            raw::draw(self.encoder, vertices, instances, first, first_instance)
+        }
+        pub fn draw_indexed(
+            &mut self,
+            indices: u32,
+            instances: u32,
+            first: u32,
+            base_vertex: i32,
+        ) -> Result<(), String> {
+            raw::draw_indexed(self.encoder, indices, instances, first, base_vertex, 0)
+        }
+        /// Fecha a passada e executa tudo.
+        pub fn finish(self) -> Result<(), String> {
+            raw::end_render_pass(self.encoder)?;
+            raw::submit(self.encoder)
+        }
+    }
+}

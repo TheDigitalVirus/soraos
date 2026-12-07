@@ -36,6 +36,8 @@ pub enum Capability {
     Ipc,
     /// `sora:app/wm` (gerência de janelas: só o desktop shell)
     Wm,
+    /// `sora:app/webgpu` (GPU: subconjunto do WebGPU com WGSL)
+    Gpu,
 }
 
 impl Capability {
@@ -50,6 +52,7 @@ impl Capability {
             "storage" => Some(Self::Storage),
             "ipc" => Some(Self::Ipc),
             "wm" => Some(Self::Wm),
+            "gpu" => Some(Self::Gpu),
             _ => None,
         }
     }
@@ -65,6 +68,7 @@ impl Capability {
             Self::Storage => "storage",
             Self::Ipc => "ipc",
             Self::Wm => "wm",
+            Self::Gpu => "gpu",
         }
     }
 }

@@ -40,7 +40,12 @@ impl Firmware {
 pub struct Images {
     pub uefi: PathBuf,
     pub bios: PathBuf,
+    /// A sysimg assinada (vai no ramdisk das imagens de boot).
     pub sysimg: PathBuf,
+    /// Disco do sistema A/B (C9): bloco de controle + slot A com a `sysimg`.
+    pub sys_ab: PathBuf,
+    /// Atualização (a mesma sysimg, uma geração acima) num disco à parte.
+    pub update: PathBuf,
     pub scratch: PathBuf,
     pub data: PathBuf,
     /// Disco de conformance da A3 (GPT, somente leitura no QEMU).
@@ -133,35 +138,25 @@ pub fn build_images() -> Result<Images> {
         uefi: out.join("soraos-uefi.img"),
         bios: out.join("soraos-bios.img"),
         sysimg: out.join("sysimg.img"),
+        sys_ab: out.join("sys-ab.img"),
+        update: out.join("update.img"),
         scratch: out.join("scratch.img"),
         data: out.join("data.img"),
         conf: out.join("conf.img"),
         resc: out.join("resc.img"),
         usb: out.join("usb.img"),
     };
-    // Conteúdo extra da sysimg: apps compilados + componentes de conformance.
-    let mut extra = crate::apps::sysimg_files("hello").context("compilando apps/hello")?;
-    extra.extend(crate::apps::sysimg_files("gradient").context("compilando apps/gradient")?);
-    // Apps de usuário na sysimg (`/sys/apps/<nome>`), usados pelos gates.
-    for app in [
-        "sysinfo", "echo", "cat", "ls", "put", "rm", "mkdir", "hexdump", "shell", "edit", "disks",
-        "rescue", "paint", "desktop",
-    ] {
-        extra.extend(
-            crate::apps::sysimg_files(app).with_context(|| format!("compilando apps/{app}"))?,
-        );
-    }
-    extra.extend(crate::apps::conformance_a0()?);
-    extra.extend(crate::apps::conformance_a1()?);
-    extra.extend(crate::apps::conformance_a1c()?);
-    extra.extend(crate::apps::conformance_a2a()?);
-    extra.extend(crate::apps::conformance_a2b()?);
-    extra.extend(crate::apps::conformance_a4a()?);
-    extra.extend(crate::apps::conformance("a4b", &["wm"])?);
-    extra.extend(crate::apps::conformance("a2c", &["keys"])?);
-    extra.extend(crate::apps::conformance("a3a", &["storage"])?);
-    extra.push(crate::apps::runtime_elf().context("compilando o runtime de ring 3")?);
-    let n = crate::sysimg::build(&images.sysimg, extra).context("criando sysimg")?;
+    let files = sysimg_files()?;
+    let n = files.len() + 1;
+    let seed = crate::sysimg::seed()?;
+    let main = crate::sysimg::image(&files, GENERATION, &seed);
+    std::fs::write(&images.sysimg, &main).context("criando sysimg")?;
+    crate::sysimg::ab_disk(&images.sys_ab, &main, GENERATION).context("criando o disco A/B")?;
+    std::fs::write(
+        &images.update,
+        crate::sysimg::image(&files, GENERATION + 1, &seed),
+    )
+    .context("criando a atualização")?;
     // Imagens de boot com a sysimg como ramdisk (C11a): é dela que o `/sys`
     // vem num PC de verdade (gravando `soraos-uefi.img` num pendrive).
     bootloader::UefiBoot::new(&kernel)
@@ -184,10 +179,42 @@ pub fn build_images() -> Result<Images> {
         );
     }
     eprintln!(
-        "xtask: imagens em {} (sysimg com {n} arquivos)",
+        "xtask: imagens em {} (sysimg com {n} arquivos, geração {GENERATION}, assinada)",
         out.display()
     );
     Ok(images)
+}
+
+/// Geração da sysimg dos gates (a atualização de teste é a seguinte).
+pub const GENERATION: u64 = 1;
+
+/// Arquivos da sysimg: `core/rootfs` + apps compilados + conformance +
+/// runtime de ring 3.
+pub fn sysimg_files() -> Result<Vec<(String, Vec<u8>)>> {
+    // Conteúdo extra da sysimg: apps compilados + componentes de conformance.
+    let mut extra = crate::apps::sysimg_files("hello").context("compilando apps/hello")?;
+    extra.extend(crate::apps::sysimg_files("gradient").context("compilando apps/gradient")?);
+    // Apps de usuário na sysimg (`/sys/apps/<nome>`), usados pelos gates.
+    for app in [
+        "sysinfo", "echo", "cat", "ls", "put", "rm", "mkdir", "hexdump", "shell", "edit", "disks",
+        "rescue", "paint", "desktop", "cube",
+    ] {
+        extra.extend(
+            crate::apps::sysimg_files(app).with_context(|| format!("compilando apps/{app}"))?,
+        );
+    }
+    extra.extend(crate::apps::conformance_a0()?);
+    extra.extend(crate::apps::conformance_a1()?);
+    extra.extend(crate::apps::conformance_a1c()?);
+    extra.extend(crate::apps::conformance_a2a()?);
+    extra.extend(crate::apps::conformance_a2b()?);
+    extra.extend(crate::apps::conformance_a4a()?);
+    extra.extend(crate::apps::conformance("a4b", &["wm"])?);
+    extra.extend(crate::apps::conformance("a2c", &["keys"])?);
+    extra.extend(crate::apps::conformance("a3a", &["storage"])?);
+    extra.extend(crate::apps::conformance("a5", &["triangle"])?);
+    extra.push(crate::apps::runtime_elf().context("compilando o runtime de ring 3")?);
+    crate::sysimg::files(extra)
 }
 
 /// Sobe (uma vez por processo) um servidor de eco TCP em 127.0.0.1:ECHO_PORT.
@@ -275,11 +302,13 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool, profile: Profile) -> R
     // Barramento IDE explícito: com a controladora AHCI presente, o disco de
     // boot continua no IDE da placa (PIIX).
     cmd.args(["-device", "ide-hd,drive=boot,bus=ide.0,bootindex=0"]);
-    // Dispositivos virtio (C3a): sysimg (somente leitura), rascunho, rede, teclado.
+    // Dispositivos virtio (C3a): disco do sistema A/B (C9; `snapshot=on`: o
+    // que o kernel grava nele — bloco de controle, slot B — some ao desligar),
+    // rascunho, dados, atualização, rede, teclado.
     if full {
         cmd.arg("-drive").arg(format!(
-            "if=none,id=sys,format=raw,readonly=on,file={}",
-            images.sysimg.display()
+            "if=none,id=sys,format=raw,snapshot=on,file={}",
+            images.sys_ab.display()
         ));
         cmd.args(["-device", "virtio-blk-pci,drive=sys"]);
         cmd.arg("-drive").arg(format!(
@@ -293,6 +322,12 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool, profile: Profile) -> R
             images.data.display()
         ));
         cmd.args(["-device", "virtio-blk-pci,drive=data"]);
+        // Atualização à espera (gate `UPD install`).
+        cmd.arg("-drive").arg(format!(
+            "if=none,id=upd,format=raw,readonly=on,file={}",
+            images.update.display()
+        ));
+        cmd.args(["-device", "virtio-blk-pci,drive=upd"]);
     }
     // Disco de conformance da A3 (GPT, `SORACONF`), num disco NVMe (C10b).
     // Como no SATA, `snapshot=on` mantém o arquivo intocado.
@@ -335,6 +370,12 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool, profile: Profile) -> R
         // Ponteiro absoluto (C6b): o cursor do Core segue o mouse da janela do QEMU.
         cmd.args(["-device", "virtio-tablet-pci"]);
     }
+    add_firmware(&mut cmd, fw)?;
+    Ok(cmd)
+}
+
+/// Firmware UEFI (OVMF) no QEMU; BIOS é o padrão dele.
+pub fn add_firmware(cmd: &mut Command, fw: Firmware) -> Result<()> {
     match fw {
         Firmware::Uefi => {
             use ovmf_prebuilt::{Arch, FileType, Prebuilt, Source};
@@ -351,7 +392,7 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool, profile: Profile) -> R
         }
         Firmware::Bios => {}
     }
-    Ok(cmd)
+    Ok(())
 }
 
 /// Executa interativamente.

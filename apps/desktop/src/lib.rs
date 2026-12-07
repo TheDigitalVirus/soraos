@@ -45,6 +45,7 @@ const LAUNCH: &[(&str, &str)] = &[
     ("Editor", "edit"),
     ("Paint", "paint"),
     ("Gradiente", "gradient"),
+    ("Cubo 3D", "cube"),
 ];
 
 // Teclas (códigos HID).
