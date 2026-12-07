@@ -15,6 +15,8 @@ Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
   `sorad` (responde que é só do Core); SDK `sora_sdk::update`; app `update`.
 - xtask: `updsrv/` com `gen3.img`, `gen4.img`, `alterada.img`; servidor HTTP
   em `127.0.0.1:47124` (`serve_dir`, com teste); fuzz `http`.
+- Verificada no PC: 110/110 gates (UEFI e BIOS), 10/10 hw, `update-test`
+  11 boots (`UPD rollback`).
 
 ## 2026-12-06 — C8a (sonda do Venus)
 - Kernel: `drivers/virtio/gpu3d.rs`, virtio-gpu 3D mínimo direto na fila de
