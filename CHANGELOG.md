@@ -2,6 +2,14 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-09 — V0: verificação automática
+- Nightly fixado em `nightly-2026-12-07`. `cargo xtask test` verde na nuvem (110/110 Full e 10/10 Hardware em UEFI e BIOS; update-test 11/11).
+- `xtask`: `SORA_OVMF_CODE` e `SORA_OVMF_VARS` usam um OVMF já instalado (sem baixar), para ambientes com proxy/sem rede.
+
+## 2026-12-09 — W1 (spike, parcial)
+- ADR-022: wasmtime 51 só-runtime compila `no_std`; `.cwasm` rodou ~7,5x mais rápido que o wasmi no host (fib(35)).
+  Falta ligar ao kernel (ganchos de memória/traps, syscall de mapear páginas RX): depende da V0.
+
 ## 2026-12-09 — F1 (parte 1): vibe-fs importado
 - `vendor/vibeos/fs` (vibe-fs do vibeOS, MIT) importado inteiro, com `LICENSE`, `README.md` de origem e os testes dele;
   entrou nos membros do workspace. Única mudança local: `version`/`edition` herdados do workspace.

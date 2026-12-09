@@ -125,11 +125,8 @@
 
 ## Próximos passos
 Plano v3 (`docs/roadmap.md`, seção "Plano v3"; ADR-020): **V0 → W1 → F1 → H1 → V1 → G1**.
-1. **V0 (verificação automática):** o usuário gera uma vez, no WSL, o pacote do toolchain
-   `nightly-2026-12-07` (comandos no `SORAOS_plano.md`, seção 6) em `target/toolchain-nightly.tar.xz`;
-   o Claude instala na nuvem (que já tem QEMU 8.2), fixa a data no `rust-toolchain.toml` e roda
-   `cargo xtask test` até ficar verde, gerando `target/soraos/report.txt`. Depois: CI no GitHub Actions.
-2. **W1:** spike do wasmtime sem `std` carregando `.cwasm` no runtime de ring 3; decisão em ADR.
+1. **V0 (verificação automática): ✅ 2026-12-09.** Nightly `nightly-2026-12-07` fixado no `rust-toolchain.toml`; na nuvem (QEMU 8.2.2, OVMF do sistema via `SORA_OVMF_CODE`/`SORA_OVMF_VARS`) `cargo xtask test` verde: testes do host, gates Full 110/110 e Hardware 10/10 em UEFI e BIOS, `update-test` 11/11 nos dois. Relatório em `target/soraos/report.txt`. Pendente: CI no GitHub Actions (precisa conectar o GitHub).
+2. **W1:** spike parcial feito no host (ADR-022: wasmtime só-runtime compila `no_std`, `.cwasm` ~7,5x mais rápido que o wasmi). Falta, com o nightly (V0): linkar para `x86_64-unknown-none` com os ganchos da plataforma, syscall de mapear páginas RX e tratamento de traps em ring 3.
 3. **F1** (adaptar o `vibe-fs`; parte 1 feita em 2026-12-09: importado em `vendor/vibeos/fs`, testes passam em stable na nuvem; falta integrar e o gate `FS powercut`, que dependem da V0), **H1** (handles no modelo da `vibe-abi`), **V1** (testes ponta a ponta),
    **G1** (compositor fora do kernel com `vibe-wm`/`vibe-gfx`/`vibe-proto`). Bibliotecas do vibeOS: ADR-021.
 

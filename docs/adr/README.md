@@ -291,3 +291,25 @@ snapshot de 2026-12-03) e a lista de mudanças locais; os testes da biblioteca r
 **Consequência.** F1 e G1 encolhem para adaptar e integrar. Outras bibliotecas (`vibe-tls`/`vibe-crypto`
 para HTTPS, `vibe-ui`, `vibe-term`, `vibe-text`, `vibe-flate`, `vibe-archive`) podem entrar depois
 pela mesma regra, cada uma com um ADR curto ou uma linha neste.
+
+## ADR-022 — W1: AOT com wasmtime (`.cwasm`), resultado parcial do spike
+**Contexto.** O wasmi deixa os apps lentos (ADR-020). O spike foi feito na nuvem, em Rust stable 1.97, no host
+Linux; o alvo `x86_64-unknown-none` não está instalado lá, então nada foi ligado ao kernel.
+**Medido.** wasmtime 51.0.1 com `default-features=false, features=["runtime"]` compila como `#![no_std]`.
+Precompilar (`Engine::precompile_module`, Cranelift, `opt_level=Speed`, SSE3/SSSE3/SSE4.1/SSE4.2 = x86-64-v2) e
+desserializar o `.cwasm` com `Module::deserialize` funciona. `fib(35)` recursivo: 69 ms no `.cwasm` contra 523 ms
+no wasmi 2.0.5 (~7,5x; teste pequeno, só recursão e inteiros). O `.cwasm` de teste tem 13,7 KB.
+**O que o wasmtime exige do nosso lado** (`wasmtime-platform`, plataforma `custom`, features
+`custom-virtual-memory`, `custom-native-signals`, `custom-sync-primitives`): `wasmtime_mmap_new/remap/munmap/mprotect`
+e `page_size` (memória com permissões, incluindo RX para o código), `wasmtime_init_traps` (tratador de falhas),
+`wasmtime_tls_get/set` (um processo, uma thread: uma variável estática) e travas (`sync_lock_*`, `rwlock_*`).
+Hoje o processo só tem `mem_grow` (SYS_MEM_GROW): falta uma syscall de mapear/proteger páginas (RW → RX).
+**Ainda não verificado (precisa do nightly, V0):** linkar para `x86_64-unknown-none` com esses ganchos; como as
+traps (divisão por zero, `unreachable`, memória fora do limite) chegam ao runtime em ring 3 (com
+`signals_based_traps(false)` ou com a falha de página repassada pelo kernel); tamanho do runtime; `.cwasm`
+compilado para o alvo sem SO (`Config::target`).
+**Decisão provisória.** Seguir com o wasmtime. A compilação roda no `xtask` na montagem da imagem; o `.cwasm`
+entra na `sysimg` assinada (ed25519), e só código assim assinado é desserializado. Apps instalados fora da imagem
+continuam no wasmi. O `.cwasm` fica preso à versão do wasmtime e às flags: guardar ambos no manifesto da imagem.
+**Plano B** (se o ganho de ring 3 sumir ou as traps não fecharem): wasmi com chamadas nativas para trechos quentes,
+ou WASM→Rust na montagem.

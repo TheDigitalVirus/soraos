@@ -21,6 +21,10 @@ passo) e `CHANGELOG.md`. Se a mudança alterou uma área, atualizar o doc dela.
   O `xtask` não compila em stable (o crate `bootloader` exige nightly);
   para checá-lo, copie o repo e substitua o crate por um stub.
   Crates `no_std` do Core (ex.: `core/fat32`) rodam `cargo test` normalmente.
+- Nuvem com o pacote do nightly (V0): se `target/toolchain-nightly.tar.xz` existir, extraia em `~/.rustup/toolchains` 
+  (`tar -C ~/.rustup/toolchains -xJf ...`); aí `cargo xtask test` roda inteiro. Sem rede para o OVMF, use 
+  `SORA_OVMF_CODE=/usr/share/OVMF/OVMF_CODE_4M.fd SORA_OVMF_VARS=/usr/share/OVMF/OVMF_VARS_4M.fd`. 
+  Marque em `docs/STATUS.md` como verificado na nuvem; a verificação em hardware/WSL continua sendo do usuário.
 - Máquina do usuário: repositório em `Documents\GitHub\rust\soraos`, nightly +
   QEMU. Gates e `run-app` só são verificados lá — marque em `docs/STATUS.md`
   o que foi verificado e por quem.

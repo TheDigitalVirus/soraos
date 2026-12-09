@@ -1,6 +1,6 @@
 [toolchain]
 # Nightly é necessário para o crate `bootloader` montar as imagens do Core.
-# Fixe uma data (ex.: "nightly-2026-12-01") quando o build estabilizar.
-channel = "nightly"
+# Data fixada na V0 (2026-12-09).
+channel = "nightly-2026-12-07"
 components = ["rust-src", "rustfmt", "clippy", "llvm-tools"]
 targets = ["x86_64-unknown-none", "wasm32-unknown-unknown"]
