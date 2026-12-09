@@ -3,6 +3,25 @@
 Plano completo (com justificativas) no Project do claude.ai: `SORAOS_plano.md`.
 Este arquivo é o resumo operacional. Status atual em `STATUS.md`.
 
+## Plano v3 (dez/2026) — fases atuais
+
+Plano completo e justificativas: `SORAOS_plano.md` (Project), seções 3–6; decisões no ADR-020.
+Ordem: **V0 → W1 → F1 → H1 → V1 → G1** (F1 pode andar em paralelo depois da V0).
+Cada fase termina com os gates novos **e** todos os antigos verdes, rodados por quem implementou.
+Bibliotecas puras do vibeOS (MIT) entram inteiras, com os testes delas, em `vendor/vibeos/` (ADR-021).
+
+| Fase | Entrega | Gates | Situação |
+|---|---|---|---|
+| V0 | Verificação automática: nightly fixado por data (`nightly-2026-12-07`), `cargo xtask test` rodado na nuvem por quem implementa, resumo `target/soraos/report.txt`; depois CI no GitHub Actions | `cargo xtask test` verde na nuvem | próxima (depende do pacote do toolchain gerado no WSL) |
+| W1 | Apps WASM compilados para nativo (AOT) na montagem da imagem: wasmtime/Cranelift no `xtask` → `.cwasm` na `sysimg`; wasmtime sem `std` no runtime de ring 3; wasmi só de reserva. Spike primeiro; plano B: wasmi + chamadas ao host, ou WASM→Rust | `AOT load`, `AOT reject`, `AOT perf` (cubo ≥ 10× mais rápido) | — |
+| F1 | Sistema de arquivos à prova de queda de energia no `/data`: **adaptar o `vibe-fs`** do vibeOS (copy-on-write, superblocos alternados com checksum) e o teste de corte de energia dele; flush nos drivers (virtio-blk, AHCI, NVMe); FAT32 fica para resgate | `FS cow mount/rw/persist`, `FS powercut` (`cargo xtask fstest`) | — |
+| H1 | Handles com direitos, **seguindo o modelo de objetos, direitos e sinais da `vibe-abi`**: objetos (`Process`, `Vmo`, `Channel`, `Display`, `InputQueue`, `Disk`, `Socket`, `Resource`), direitos que só diminuem, `object_wait_many` em sinais; capabilities viram handles; interfaces migram uma por vez | `OBJ handles`, `OBJ channel`, `OBJ wait`, `OBJ rights` | — |
+| V1 | Testes ponta a ponta: QMP (captura de tela + mouse/teclado injetados), `cargo xtask e2e` | `E2E desktop`, `E2E terminal`, `E2E paint` | — |
+| G1 | Compositor fora do kernel: processo em ring 3 (app WASM AOT; nativo se a W1 falhar) **com o `vibe-wm` (motor do compositor), o `vibe-gfx` (2D + TrueType) e o `vibe-proto` (protocolo)**; superfícies `Vmo` compartilhadas e damage; kernel só expõe `Display` e `InputQueue` | `GUI damage`, `GUI crash` + todos os `GUI`/`CONF`/`E2E` | — |
+
+Depois da v3 (ordem a decidir): N1 (rede para apps: `Socket` + `wasi:sockets`, app `fetch`), HTTPS,
+C8b (Venus, em pausa), Linux Edition L1–L5.
+
 ## Trilha A — ABI e apps
 | Marco | Entrega | Status |
 |---|---|---|

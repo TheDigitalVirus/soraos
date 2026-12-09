@@ -20,9 +20,20 @@
    Módulo sem uso é apagado, não comentado. Nada de stub "para depois".
 4. Um subsistema por vez, portado à mão e entendido. Nunca copiar em bloco de
    MOROS/KPIO/KnoxOS (ver `docs/references.md`). Manter cabeçalhos de licença.
+   Exceção (ADR-021): **bibliotecas puras do vibeOS** (sem syscalls, sem dependências)
+   podem entrar inteiras, com os testes delas, em `vendor/vibeos/<nome>`, mantendo o
+   `LICENSE` (MIT) e registrando a origem e cada mudança local no `README.md` da pasta.
+   Kernel, drivers e programas do vibeOS: só leitura e porte à mão.
 5. `// SAFETY:` em todo `unsafe`. Laços de espera em hardware sempre com limite.
 6. Sem percentuais de prontidão. Status = gates + conformance verdes.
 7. Decisão grande → ADR em `docs/adr/README.md`.
+8. Nada é entregue sem `cargo xtask test` verde **rodado por quem implementou**, com o resumo
+   (`target/soraos/report.txt`) anexado (plano v3, ADR-020).
+9. Bibliotecas puras (formatos, protocolos, sistema de arquivos, parsers) não fazem syscalls e têm
+   testes no host.
+10. Código novo não espera por tick em laço: espera em sinais ou interrupções (a partir da H1).
+    Autoridade só por handle com direitos (a partir da H1).
+11. Código nativo (`.cwasm`) só de dentro da `sysimg` assinada (a partir da W1).
 
 ## Mapa do repositório
 | Caminho | O quê | Doc |

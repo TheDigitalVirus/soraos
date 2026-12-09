@@ -2,6 +2,15 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-09 — Plano v3
+- Novo plano após a análise do vibeOS (ADR-020): V0 (verificação automática), W1 (apps compilados AOT
+  com wasmtime), F1 (dados à prova de queda de energia, com o `vibe-fs`), H1 (handles com direitos), V1 (testes ponta
+  a ponta), G1 (compositor fora do kernel). `docs/roadmap.md` (seção "Plano v3") e `docs/STATUS.md`
+  atualizados; L1 deixa de ser o próximo passo.
+- ADR-021: bibliotecas puras do vibeOS (MIT) entram inteiras em `vendor/vibeos/`: `vibe-fs` na F1,
+  `vibe-wm`/`vibe-gfx`/`vibe-proto` na G1; a H1 segue o modelo da `vibe-abi`. Regra 4 do `AGENTS.md`
+  ganha essa exceção; `docs/references.md` lista o vibeOS.
+
 ## 2026-12-07 — C9b (atualização pela rede)
 - `host-common`: `http` (URL `http://`, pedido GET, cabeçalho da resposta,
   fim do corpo; sem chunked) e `update` (formato no fio); capability

@@ -250,3 +250,44 @@ instalação por vez. A Linux Edition responde que a atualização é do Core.
 reiniciar. Sem TLS, quem observa a rede vê qual versão foi baixada. HTTPS,
 um índice de versões no servidor, atualização em segundo plano e A/B do
 kernel ficam para depois.
+
+## ADR-020 — Plano v3: verificação automática, AOT, dados à prova de queda de energia, handles e compositor fora do kernel
+**Contexto.** A análise do vibeOS (SO em Rust para arm64, feito por agentes em 4 dias) mostrou o que mais
+pesa: verificação automática sem intermediário, um modelo único de autoridade, compositor em espaço de
+usuário e dados à prova de queda de energia. No SORAOS, cada fase esperava o usuário rodar
+`cargo xtask test`; os apps interpretados pelo wasmi são o gargalo de desempenho (cubo ~140–210 ms por
+quadro); o `/data` em FAT32 pode corromper; a autoridade são syscalls avulsas com checagem de capability;
+o compositor está no kernel.
+**Decisão.**
+1. *Verificação automática (V0):* nada é entregue sem `cargo xtask test` verde rodado por quem
+   implementou, com resumo anexado; toolchain fixado por data; CI depois.
+2. *AOT (W1):* manter WASM e compilar os apps para nativo na montagem da imagem (wasmtime/Cranelift →
+   `.cwasm`), executados por wasmtime sem `std` em ring 3. Código nativo só da `sysimg` assinada; apps
+   fora dela continuam no wasmi. Alvo de CPU conservador (x86-64-v2). Spike antes de adotar.
+3. *Dados à prova de queda de energia (F1, com o `vibe-fs`: ADR-021):* sistema de arquivos copy-on-write com commit atômico no `/data`, testado com cortes de
+   energia no host (todos os pontos de escrita) e no QEMU; FAT32 fica para resgate.
+4. *Handles com direitos (H1):* objetos do kernel acessados por handles cujos direitos só diminuem;
+   espera em sinais em vez de laços por tick; capabilities do manifesto viram handles.
+5. *Compositor fora do kernel (G1):* processo em ring 3 com superfícies em memória compartilhada; a ABI
+   dos apps não muda.
+Não muda: x86_64, dependências externas permitidas, duas edições, WebGPU para os apps.
+**Consequência.** A ordem passa a ser V0 → W1 → F1 → H1 → V1 → G1; N1 (rede para apps), HTTPS, C8b e
+L1–L5 ficam depois. Riscos e planos B no `SORAOS_plano.md` (seção 5).
+
+## ADR-021 — Importar bibliotecas puras do vibeOS (MIT)
+**Contexto.** O vibeOS (arm64, só QEMU, sem dependências externas) tem bibliotecas puras: não fazem
+syscalls, recebem tempo e eventos de quem as chama e têm muitos testes. Rodadas em x86_64 (Rust stable
+1.97), 531 de 532 testes de 10 delas passaram; a falha é de um teste do `vibe-tls` que confere se uma
+chave some da memória liberada. Kernel, drivers (device tree, GIC, PSCI, virtio-mmio) e programas
+nativos são presos ao arm64 e às syscalls do vibeOS.
+**Decisão.** Manter o SORAOS (x86 com hardware real, apps WASM isolados, A/B assinado, duas edições) e
+importar bibliotecas puras do vibeOS inteiras, com os testes, em `vendor/vibeos/<nome>`:
+- F1: `vibe-fs` (sistema de arquivos copy-on-write) + o teste de corte de energia do `xtask` dele;
+- G1: `vibe-wm` (motor do compositor), `vibe-gfx` (2D, TrueType), `vibe-proto` (protocolo de janelas);
+- H1: o modelo de objetos, direitos e sinais da `vibe-abi` como desenho (portado à mão, não importado).
+Regras: manter o `LICENSE` MIT e o crédito; `README.md` em cada pasta com a origem (vibeOS `main`,
+snapshot de 2026-12-03) e a lista de mudanças locais; os testes da biblioteca rodam no CI e no
+`cargo xtask test`. Não entram: kernel, drivers, programas nativos e arm64.
+**Consequência.** F1 e G1 encolhem para adaptar e integrar. Outras bibliotecas (`vibe-tls`/`vibe-crypto`
+para HTTPS, `vibe-ui`, `vibe-term`, `vibe-text`, `vibe-flate`, `vibe-archive`) podem entrar depois
+pela mesma regra, cada uma com um ADR curto ou uma linha neste.

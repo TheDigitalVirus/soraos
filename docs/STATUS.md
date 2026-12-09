@@ -1,12 +1,12 @@
 # STATUS — onde o SORAOS está
 
-*Atualize este arquivo ao fim de toda tarefa.* Última atualização: 2026-12-04.
+*Atualize este arquivo ao fim de toda tarefa.* Última atualização: 2026-12-09.
 
 ## Fase atual
 | Trilha | Fase | Situação |
 |---|---|---|
 | A — ABI/apps | A0 ✅, A1 ✅, A1c ✅, A2 ✅, A3 ✅, `input.wait` (C6b) ✅, A4a ✅ (canais + spawn), A4b-1 ✅ (`wm`), A4b-2 ✅ (app `desktop`) — A4 completa; A5 ✅ (`webgpu` + demo `cube`) — trilha A completa | — |
-| L — Linux Edition | L0 ✅ | próximo: **L1** (compositor Smithay + Vulkan) |
+| L — Linux Edition | L0 ✅ | L1–L5 depois do plano v3 |
 | C — Core | C10d ✅ (W^X), C10 ✅ (SMP, W^X, fuzzing), C7 ✅ (GPU por software), C9 ✅ (sysimg assinada + A/B), C9b ✅ (atualização pela rede, app `update`), C8a ✅ (sonda Venus: funciona no WSL2); C0–C6 ✅ (+ tempo/RNG, terminal com ANSI, `/data/home`, shell, leitura de discos), C6b ✅ (mouse), C10a ✅ (AHCI/SATA), C10b ✅ (NVMe), C10c-1 ✅ (xHCI), C10c-2 ✅ (pendrive USB), C11a ✅ (boot em PC de verdade), C11b ✅ (teclado USB), C11c ✅ (hubs USB) | depois da A4: C10 (SMP, W^X), C7 + A5 |
 
 ## Verificado
@@ -124,17 +124,14 @@
 | `UPD signature`, `UPD slots`, `UPD install`, `UPD rollback` (update-test) | C9 | ✅ |
 
 ## Próximos passos
-1. Fundação do Core: C5b ✅ → C5c ✅ → C5d-1 ✅ → C5d-2 ✅.
-   C5e (heap crescente + SMEP/SMAP) implementada. Ainda na fila da fundação
-   (opcional antes da A1): SMP, syscalls com interrupções ligadas.
-2. A1 ✅, A1c ✅, A2 ✅, A3a–c ✅; A3d ✅ — a trilha de resgate somente leitura
-   está completa (FAT32, ext2/3/4, NTFS). C6b ✅ (mouse + `paint`). C10a ✅ (AHCI/SATA). C10b ✅ (NVMe). C10c-1 ✅ (xHCI). C10c-2 ✅ (pendrive USB).
-   C11a ✅ (boot pelo pendrive), C11b ✅ (teclado USB), C11c ✅ (hubs USB).
-   A4a ✅ (canais + spawn). A4b-1 ✅ (`wm`). A4b-2 ✅ (app `desktop`). C10d ✅ (W^X). C10e-1 ✅ (acordar as CPUs). C10e-2 ✅ (escalonador por CPU). C10f (fuzzing) e C7 + A5 (GPU por software, `webgpu`, demo `cube`) implementadas. Ordem combinada:
-   C10 (SMP, W^X, fuzzing) → C7 + A5 (WebGPU). Teste num PC de verdade quando der.
-3. Depois, outra trilha: L1 (compositor Linux), C7 (WebGPU por software),
-   hardware real (AHCI/NVMe/USB), ou A4 (`sora:ipc` +
-   desktop shell).
+Plano v3 (`docs/roadmap.md`, seção "Plano v3"; ADR-020): **V0 → W1 → F1 → H1 → V1 → G1**.
+1. **V0 (verificação automática):** o usuário gera uma vez, no WSL, o pacote do toolchain
+   `nightly-2026-12-07` (comandos no `SORAOS_plano.md`, seção 6) em `target/toolchain-nightly.tar.xz`;
+   o Claude instala na nuvem (que já tem QEMU 8.2), fixa a data no `rust-toolchain.toml` e roda
+   `cargo xtask test` até ficar verde, gerando `target/soraos/report.txt`. Depois: CI no GitHub Actions.
+2. **W1:** spike do wasmtime sem `std` carregando `.cwasm` no runtime de ring 3; decisão em ADR.
+3. **F1** (adaptar o `vibe-fs`), **H1** (handles no modelo da `vibe-abi`), **V1** (testes ponta a ponta),
+   **G1** (compositor fora do kernel com `vibe-wm`/`vibe-gfx`/`vibe-proto`). Bibliotecas do vibeOS: ADR-021.
 
 ## Problemas conhecidos / dívidas
 - virtio: INTx compartilhado (sem MSI-X); bounce buffer em todo I/O (uma cópia extra);
