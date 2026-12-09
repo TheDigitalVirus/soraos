@@ -130,7 +130,7 @@ Plano v3 (`docs/roadmap.md`, seção "Plano v3"; ADR-020): **V0 → W1 → F1 �
    o Claude instala na nuvem (que já tem QEMU 8.2), fixa a data no `rust-toolchain.toml` e roda
    `cargo xtask test` até ficar verde, gerando `target/soraos/report.txt`. Depois: CI no GitHub Actions.
 2. **W1:** spike do wasmtime sem `std` carregando `.cwasm` no runtime de ring 3; decisão em ADR.
-3. **F1** (adaptar o `vibe-fs`), **H1** (handles no modelo da `vibe-abi`), **V1** (testes ponta a ponta),
+3. **F1** (adaptar o `vibe-fs`; parte 1 feita em 2026-12-09: importado em `vendor/vibeos/fs`, testes passam em stable na nuvem; falta integrar e o gate `FS powercut`, que dependem da V0), **H1** (handles no modelo da `vibe-abi`), **V1** (testes ponta a ponta),
    **G1** (compositor fora do kernel com `vibe-wm`/`vibe-gfx`/`vibe-proto`). Bibliotecas do vibeOS: ADR-021.
 
 ## Problemas conhecidos / dívidas

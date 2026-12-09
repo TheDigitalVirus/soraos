@@ -2,6 +2,13 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-09 — F1 (parte 1): vibe-fs importado
+- `vendor/vibeos/fs` (vibe-fs do vibeOS, MIT) importado inteiro, com `LICENSE`, `README.md` de origem e os testes dele;
+  entrou nos membros do workspace. Única mudança local: `version`/`edition` herdados do workspace.
+- Verificado na nuvem (Rust stable, cópia isolada): 35 testes passam (inclui corte de energia em `tests/crash.rs`);
+  3 testes longos marcados `#[ignore]` pelo vibeOS ainda não foram rodados.
+- Falta: ligar à camada de blocos, `flush` nos drivers, gate `FS powercut` (precisa da V0).
+
 ## 2026-12-09 — Plano v3
 - Novo plano após a análise do vibeOS (ADR-020): V0 (verificação automática), W1 (apps compilados AOT
   com wasmtime), F1 (dados à prova de queda de energia, com o `vibe-fs`), H1 (handles com direitos), V1 (testes ponta
