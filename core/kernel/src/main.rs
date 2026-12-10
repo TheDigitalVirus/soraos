@@ -15,6 +15,7 @@ mod drivers;
 mod fs;
 mod gate;
 mod gui;
+mod handle;
 mod hw;
 mod input;
 mod mm;
@@ -237,6 +238,9 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     selftest::w1();
     selftest::w1b();
     selftest::f1();
+    selftest::h1();
+    selftest::h1b();
+    selftest::conf_h1();
 
     // --- Resgate: arquivos de partições FAT32 (A3b) ---------------------------------
     selftest::a3b();

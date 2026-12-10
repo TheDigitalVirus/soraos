@@ -290,6 +290,54 @@ pub mod fs {
     }
 }
 
+/// Arquivos com handles e direitos (H1). Requer `capabilities = ["fs"]`.
+///
+/// ```ignore
+/// let f = sora_sdk::file::File::open("notas.txt", file::READ | file::WRITE, true)?;
+/// f.write_at(0, b"oi")?;
+/// let ro = f.dup(file::READ)?; // só leitura; `ro.write_at(..)` dá erro
+/// ```
+pub mod file {
+    use crate::bindings::sora::app::handle as raw;
+
+    pub const READ: u32 = 1;
+    pub const WRITE: u32 = 2;
+    pub const DUP: u32 = 4;
+
+    /// Handle de arquivo; fecha ao sair de escopo.
+    pub struct File(u32);
+
+    impl File {
+        /// Abre `path` com `rights` (soma de [`READ`], [`WRITE`], [`DUP`]).
+        pub fn open(path: &str, rights: u32, create: bool) -> Result<File, String> {
+            raw::open(path, rights, create).map(File)
+        }
+
+        pub fn read_at(&self, offset: u64, len: u32) -> Result<Vec<u8>, String> {
+            raw::read(self.0, offset, len)
+        }
+
+        pub fn write_at(&self, offset: u64, data: &[u8]) -> Result<u32, String> {
+            raw::write(self.0, offset, data)
+        }
+
+        pub fn size(&self) -> Result<u32, String> {
+            raw::size(self.0)
+        }
+
+        /// Novo handle com os direitos `rights` que este tem (nunca mais).
+        pub fn dup(&self, rights: u32) -> Result<File, String> {
+            raw::dup(self.0, rights).map(File)
+        }
+    }
+
+    impl Drop for File {
+        fn drop(&mut self) {
+            let _ = raw::close(self.0);
+        }
+    }
+}
+
 /// Executar outros apps. Requer `capabilities = ["proc"]`.
 pub mod proc {
     use crate::bindings::sora::app::proc as raw;

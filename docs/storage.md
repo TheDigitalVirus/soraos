@@ -110,11 +110,20 @@ dados : cada arquivo alinhado a 512 B
   atualizações (e baixá-las pela rede) fica para depois.
 - Sem disco A/B (PC de verdade, C11a): o **ramdisk** do pendrive de boot,
   verificado do mesmo jeito (sem A/B). O gate `FS sysimg ramdisk` confere que
-  ele é idêntico ao slot montado. Sem disco `SORADATA`, o `/data` é um FAT32
+  ele é idêntico ao slot montado. Sem disco de dados, o `/data` é um vibe-fs
   de 40 MiB na memória (`vfs::mount_ram_data`).
 - Testes: `cargo test -p sora-sysimg` (assinatura, adulterações, A/B e
   rollback), `cargo test -p xtask` (imagem e disco gerados verificam), gates
   `UPD *` e `cargo xtask update-test` (11 boots, `UPD rollback`).
+
+## vibe-fs (`vendor/vibeos/fs`, F1; ADR-023)
+Sistema de arquivos do `/data`: copy-on-write com dois superblocos, bitmap e CRC; cada commit é atômico (`sync()`: grava
+os blocos, `flush`, depois o superbloco, `flush`). O kernel chama `sync()` depois de cada `write`/`mkdir`/`remove` do VFS,
+então ao retornar o dado já está durável. Blocos de 4 KiB sobre setores de 512 bytes. `virtio::flush` envia
+`VIRTIO_BLK_T_FLUSH` (bloqueante). NVMe e AHCI do kernel são só de leitura (sem escrita não há o que descarregar), então o
+`flush` desses drivers entra junto com a escrita neles. Montagem: assinatura `VIBEFS` nos setores 0–8 (`vibe_fs::probe`);
+senão FAT32 `SORADATA`. Gate `FS powercut`: 40 cortes de energia sobre 39 gravações, `fsck` limpo e estado em um dos commits;
+mais os testes do próprio vibe-fs no host (`cargo test -p vibe-fs`, corte em cada fronteira de gravação).
 
 ## FAT32 (`core/fat32`, crate `sora-fat32`)
 - `no_std` + `alloc`, `#![forbid(unsafe_code)]`, testado no host (`cargo test -p sora-fat32`).
@@ -130,7 +139,7 @@ dados : cada arquivo alinhado a 512 B
 | Ponto | Sistema | Escrita |
 |---|---|---|
 | `/sys` | sysimg (diretórios implícitos pelos caminhos) | não (`ReadOnly`) |
-| `/data` | FAT32 com rótulo `SORADATA` | sim |
+| `/data` | vibe-fs (F1; ou FAT32 `SORADATA` legado) | sim |
 Caminho fora das montagens → `NoMount`. API de arquivo inteiro: `read`, `write`,
 `list`, `mkdir`, `remove`, `exists`. Ordem de locks: `DATA` → `BLK`.
 
@@ -141,7 +150,7 @@ Caminho fora das montagens → `NoMount`. API de arquivo inteiro: `read`, `write
 | `sys-ab.img` (disco A/B: controle + 2 slots) | `virtio-blk-pci`, `snapshot=on` (o kernel grava o controle e o slot B; some ao desligar) | `/sys`, gates `UPD *` |
 | `update.img` (sysimg da geração seguinte) | `virtio-blk-pci`, readonly | gate `UPD install` (nome `upd` no `storage`) |
 | `scratch.img` (1 MiB, recriado a cada boot) | `virtio-blk-pci` | gate `BLK rw` |
-| `data.img` (64 MiB FAT32 `SORADATA`, **persistente**) | `virtio-blk-pci` | `/data` |
+| `data-vibe.img` (64 MiB vibe-fs, **persistente**; o antigo `data.img` FAT32 ainda monta) | `virtio-blk-pci` | `/data` |
 | `conf.img` (4 MiB GPT, `SORACONF`) | **NVMe** (`nvme,serial=SORANVME`), `snapshot=on` | gates A3a, `NVME *` (C10b) |
 | `usb.img` (16 MiB, `SORAUSB0`; setor *n* começa com *n* e é preenchido com `n as u8`) | **USB** (`qemu-xhci` + `usb-storage`), `snapshot=on` | gates `XHCI init`, `USB enum` (C10c-1), `USB storage`, `USB read` (C10c-2); nome `usb` no `storage` |
 | `resc.img` (64 MiB: FAT32, ext4, NTFS) | **SATA** (`ahci` + `ide-hd`), `snapshot=on` (o `ide-hd` não aceita readonly) | resgate (A3b–d), gates `AHCI *` (C10a) |

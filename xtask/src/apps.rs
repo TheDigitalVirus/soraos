@@ -230,6 +230,11 @@ pub fn conformance_a2a() -> Result<Vec<(String, Vec<u8>)>> {
     conformance("a2a", &["term", "fs"])
 }
 
+/// Componentes da conformance H1 (`sora:app/handle`) para a sysimg.
+pub fn conformance_h1() -> Result<Vec<(String, Vec<u8>)>> {
+    conformance("h1", &["handle"])
+}
+
 /// Componentes da conformance A1c (subconjunto WASI) para a sysimg.
 pub fn conformance_a1c() -> Result<Vec<(String, Vec<u8>)>> {
     conformance("a1c", &["wasi", "exit", "exitcode", "pollable"])

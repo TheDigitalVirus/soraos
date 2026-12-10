@@ -265,3 +265,6 @@ interrompida pode estar com o lock do heap/`MAPPER`/`FRAMES`).
 - **C10b ✅:** `drivers/nvme.rs` (NVMe somente leitura) e `drivers/dma.rs` (DMA sem bounce, `wait_for`). Detalhes em `drivers.md`.
 - **C10a ✅:** `drivers/ahci.rs` (SATA somente leitura) e `drivers/block.rs` (numeração única de discos usada pelo `storage`). Detalhes em `drivers.md`.
 - **C6b ✅:** syscall 27 `input_wait` (mesmo registro de 20 bytes; dorme um tique por volta até o prazo); `inputd` lê o `virtio-tablet`; cursor, foco, arrasto e `×` no compositor. Detalhes em `gui.md`.
+
+## Handles (H1)
+Um handle é um número opaco por processo (`época << 32 | índice + 1`) para um objeto do kernel, com direitos `READ`, `WRITE`, `DUP`, `TRANSFER`. `handle_dup` só reduz direitos e exige `DUP`; fechar invalida o número para sempre. Erros: `-9` handle inválido, `-13` sem o direito, `-1` argumento inválido, `-24` tabela cheia. Syscalls 44–49 na tabela de `process/syscall.rs`. Objetos: `Blob` (teste) e `File` (arquivo da pasta pessoal, aberto por `handle_open` com a capability `fs`; leitura/escrita por deslocamento). IPC vem no passo 3.

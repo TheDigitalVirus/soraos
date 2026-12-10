@@ -126,6 +126,8 @@ struct Proc {
     depth: usize,
     /// Filhos de `proc.spawn` ainda não esperados (A4a).
     children: Vec<crate::apps::JobId>,
+    /// Handles com direitos (H1).
+    handles: crate::handle::HandleTable,
 }
 
 impl Proc {
@@ -428,6 +430,7 @@ pub fn spawn_image(name: &'static str, img: &Image, opts: Spawn) -> Result<TaskI
             term_owner: opts.term_owner.unwrap_or(id),
             depth: opts.depth,
             children: Vec::new(),
+            handles: crate::handle::HandleTable::new(),
         });
         Ok(id)
     })?;
@@ -509,6 +512,23 @@ pub fn wait(id: TaskId, timeout_ticks: u64) -> Option<Finished> {
 fn with_current<T>(f: impl FnOnce(&mut Proc) -> T) -> Option<T> {
     let id = sched::current();
     PROCS.lock().get_mut(id)?.as_mut().map(f)
+}
+
+/// Executa `f` na tabela de handles do processo atual.
+pub(crate) fn with_handles<T>(
+    f: impl FnOnce(&mut crate::handle::HandleTable) -> Result<T, crate::handle::Error>,
+) -> Result<T, crate::handle::Error> {
+    with_current(|p| f(&mut p.handles)).unwrap_or(Err(crate::handle::Error::BadHandle))
+}
+
+/// `handle_open`: abre um arquivo da pasta pessoal como handle (exige a capability `fs`).
+pub(crate) fn handle_open(path: &str, rights: u32, create: bool) -> Result<u64, String> {
+    with_current(|p| require(p, Capability::Fs)).unwrap_or_else(|| Err("sem processo".into()))?;
+    let real =
+        crate::fs::home::open(path, create).map_err(|e| alloc::string::ToString::to_string(&e))?;
+    // (`home::open` fez a E/S antes, fora do lock; aqui só se mexe na tabela.)
+    with_handles(|t| t.insert(crate::handle::Object::file(real), rights))
+        .map_err(|e| alloc::format!("handle: {e:?}"))
 }
 
 pub(crate) fn input_len() -> usize {

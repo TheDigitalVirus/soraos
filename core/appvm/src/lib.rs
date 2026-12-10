@@ -133,6 +133,8 @@ struct State<P> {
     caps: Vec<Capability>,
     logs: Vec<(Level, String)>,
     denied: Option<&'static str>,
+    /// `sora:app/handle`: handles de arquivo (H1).
+    files: sora_host_common::handle::FileHandles,
     limits: StoreLimits,
     platform: P,
     /// Código de `wasi:cli/exit` (o app encerra por trap).
@@ -429,6 +431,7 @@ fn execute<P: Platform + 'static>(
         caps: manifest.capabilities.clone(),
         logs: Vec::new(),
         denied: None,
+        files: sora_host_common::handle::FileHandles::new(),
         limits: StoreLimitsBuilder::new().memory_size(MEMORY_LIMIT).build(),
         platform,
         exit_code: None,

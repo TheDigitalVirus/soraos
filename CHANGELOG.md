@@ -2,6 +2,15 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-10 — H1 (passo 2b): `sora:app/handle` para apps
+- ABI: interface `handle` (open/read/write/size/dup/close, direitos read/write/dup), capability `fs`; `host-common::handle::FileHandles`; hosts `appvm` e `sorad`; SDK `sora_sdk::file`; conformance H1 nas duas edições e gate `CONF h1` (123 gates).
+
+## 2026-12-10 — H1 (passo 2): arquivos como handle
+- Kernel: `Object::File`, `home::open`, syscalls 50–51, programa de teste de ring 3 (`programs::handles`) e gates `HANDLE ring3`, `HANDLE file`, `HANDLE open cap` (122 gates). `AOT perf` mais estável (3 execuções, 1,5x).
+
+## 2026-12-10 — H1 (passo 1): handles com direitos
+- Kernel: `handle.rs` (tabela por processo, direitos, `dup` que só diminui, época anti-reuso) e syscalls 44–49; gates `HANDLE rights`, `HANDLE dup`, `HANDLE close` (119 gates).
+
 ## 2026-12-10 — F1 (parte 2): vibe-fs em /data
 - Kernel: `vfs::DataFs` (vibe-fs ou FAT32 legado), `virtio::flush`, detecção `VIBEFS` em `storage`; gate `FS powercut`.
 - `xtask`: disco de dados `data-vibe.img` formatado com o vibe-fs.

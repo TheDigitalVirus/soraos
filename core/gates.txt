@@ -166,3 +166,10 @@ AOT load
 AOT reject
 AOT perf
 FS powercut
+HANDLE rights
+HANDLE dup
+HANDLE close
+HANDLE ring3
+HANDLE file
+HANDLE open cap
+CONF h1

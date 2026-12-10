@@ -154,5 +154,79 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
             },
         )?;
     }
+
+    // sora:app/handle (H1): handles de arquivo com direitos, sobre a pasta pessoal.
+    let hd = module("handle");
+    linker.func_wrap(
+        &hd,
+        "open",
+        |mut c: Cx<'_, P>, ptr: i32, len: i32, rights: i32, create: i32, ret: i32| {
+            require(&mut c, Capability::Fs)?;
+            let path = read_string(&mut c, ptr, len)?;
+            let st = c.data_mut();
+            let r = st
+                .files
+                .open(&mut st.platform, &path, rights as u32, create != 0);
+            res_u32(&mut c, ret, r)
+        },
+    )?;
+    linker.func_wrap(
+        &hd,
+        "read",
+        |mut c: Cx<'_, P>, h: i32, off: i64, len: i32, ret: i32| {
+            require(&mut c, Capability::Fs)?;
+            let st = c.data_mut();
+            match st.files.read(&mut st.platform, h as u32, off as u64, len as u32) {
+                Ok(data) => {
+                    let (p, l) = write_list(&mut c, &data)?;
+                    write_result(&mut c, ret, Ok(&pair(p, l)))
+                }
+                Err(e) => write_result(&mut c, ret, Err(&e)),
+            }
+        },
+    )?;
+    linker.func_wrap(
+        &hd,
+        "write",
+        |mut c: Cx<'_, P>, h: i32, off: i64, dptr: i32, dlen: i32, ret: i32| {
+            require(&mut c, Capability::Fs)?;
+            let r = match read_bytes(&mut c, dptr, dlen, MAX_FILE) {
+                Ok(data) => {
+                    let st = c.data_mut();
+                    st.files.write(&mut st.platform, h as u32, off as u64, &data)
+                }
+                Err(_) => Err(sora_host_common::fs::FsError::TooLarge.to_string()),
+            };
+            res_u32(&mut c, ret, r)
+        },
+    )?;
+    linker.func_wrap(&hd, "size", |mut c: Cx<'_, P>, h: i32, ret: i32| {
+        require(&mut c, Capability::Fs)?;
+        let st = c.data_mut();
+        let r = st.files.size(&mut st.platform, h as u32);
+        res_u32(&mut c, ret, r)
+    })?;
+    linker.func_wrap(&hd, "dup", |mut c: Cx<'_, P>, h: i32, rights: i32, ret: i32| {
+        require(&mut c, Capability::Fs)?;
+        let r = c.data_mut().files.dup(h as u32, rights as u32);
+        res_u32(&mut c, ret, r)
+    })?;
+    linker.func_wrap(&hd, "close", |mut c: Cx<'_, P>, h: i32, ret: i32| {
+        require(&mut c, Capability::Fs)?;
+        let r = c.data_mut().files.close(h as u32);
+        write_result(&mut c, ret, r.as_ref().map(|()| &[][..]).map_err(|e| e.as_str()))
+    })?;
     Ok(())
+}
+
+/// `result<u32, string>` no layout canônico (disc @0, payload @4).
+fn res_u32<P>(
+    c: &mut Cx<'_, P>,
+    ret: i32,
+    r: Result<u32, alloc::string::String>,
+) -> Result<(), crate::rt::Error> {
+    match r {
+        Ok(v) => write_result(c, ret, Ok(&v.to_le_bytes())),
+        Err(e) => write_result(c, ret, Err(&e)),
+    }
 }

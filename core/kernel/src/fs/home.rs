@@ -81,6 +81,25 @@ fn resolve(path: &str) -> Result<(Vec<&str>, String), FsError> {
     Ok((parts, key))
 }
 
+/// Abre (e com `create`, cria vazio) um arquivo da pasta pessoal e devolve o caminho real no VFS.
+/// Vale as mesmas regras de `sora:app/fs`: nomes 8.3, nada fora da raiz, pastas intermediárias
+/// existentes. Diretórios são recusados.
+pub fn open(path: &str, create: bool) -> Result<String, FsError> {
+    let (parts, key) = resolve(path)?;
+    if parts.is_empty() {
+        return Err(FsError::IsADirectory(key));
+    }
+    match stat(&parts)? {
+        Some(e) if e.is_dir => Err(FsError::IsADirectory(key)),
+        Some(_) => Ok(real(&parts)),
+        None if create => {
+            vfs::write(&real(&parts), &[]).map_err(|e| map(e, &key))?;
+            Ok(real(&parts))
+        }
+        None => Err(FsError::NotFound(key)),
+    }
+}
+
 /// `Fs` da pasta pessoal sobre o VFS.
 pub struct HomeFs;
 

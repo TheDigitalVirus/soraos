@@ -2425,6 +2425,7 @@ dependencies = [
  "sora-host-common",
  "sora-parts",
  "sora-sysimg",
+ "vibe-fs",
  "wasmtime",
  "wat",
  "wit-component 0.264.0",

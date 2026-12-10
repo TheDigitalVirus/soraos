@@ -44,6 +44,14 @@
 //! | 38 | `wm_desktop` | — | id da superfície da área de trabalho |
 //! | 39 | `update_status` | — | bytes da resposta (`host_common::update::encode_status`, lida com 21) (C9b) |
 //! | 40 | `update_install` | rdi = URL, rsi = len (≤ 2 KiB) | bytes da resposta (`encode_installed`, lida com 21; bloqueia no download) |
+//! | 44 | `handle_blob` | rdi = tamanho (1..=1 MiB), rsi = direitos | handle (H1) |
+//! | 45 | `handle_dup` | rdi = handle, rsi = máscara de direitos | handle novo, com `direitos & máscara` (exige DUP) |
+//! | 46 | `handle_close` | rdi = handle | 0 |
+//! | 47 | `handle_info` | rdi = handle | espécie << 32 \| direitos |
+//! | 48 | `handle_read` | rdi = handle, rsi = deslocamento, rdx = ptr, r10 = len (≤ 64 KiB) | bytes lidos (exige READ) |
+//! | 49 | `handle_write` | rdi = handle, rsi = deslocamento, rdx = ptr, r10 = len (≤ 64 KiB) | bytes gravados (exige WRITE) |
+//! | 50 | `handle_open` | rdi = caminho, rsi = len, rdx = direitos \| `OPEN_CREATE` (0x100) | handle de arquivo da pasta pessoal; exige a capability `fs` |
+//! | 51 | `handle_size` | rdi = handle | tamanho em bytes |
 //!
 //! `fs` ops: 0 read, 1 write, 2 list (listagem codificada por
 //! `host_common::fs::encode_list`), 3 mkdir, 4 remove.
@@ -109,6 +117,16 @@ pub const SYS_UPDATE_INSTALL: u64 = 40;
 pub const SYS_MEM_MAP: u64 = 41;
 pub const SYS_MEM_PROTECT: u64 = 42;
 pub const SYS_MEM_UNMAP: u64 = 43;
+pub const SYS_HANDLE_BLOB: u64 = 44;
+pub const SYS_HANDLE_DUP: u64 = 45;
+pub const SYS_HANDLE_CLOSE: u64 = 46;
+pub const SYS_HANDLE_INFO: u64 = 47;
+pub const SYS_HANDLE_READ: u64 = 48;
+pub const SYS_HANDLE_WRITE: u64 = 49;
+pub const SYS_HANDLE_OPEN: u64 = 50;
+pub const SYS_HANDLE_SIZE: u64 = 51;
+/// Bit de `handle_open`: cria o arquivo vazio se não existir.
+pub const OPEN_CREATE: u64 = 0x100;
 /// `ipc_recv`: nada chegou no prazo.
 const IPC_NONE: i64 = -3;
 
@@ -149,6 +167,50 @@ pub fn handle(r: &mut Regs) -> i64 {
         SYS_MEM_GROW => super::grow_heap(r.rdi).map_or(ENOMEM, |a| a as i64),
         SYS_MEM_MAP => super::mem_map(r.rdi, r.rsi).map_or(ENOMEM, |a| a as i64),
         SYS_MEM_PROTECT => super::mem_protect(r.rdi, r.rsi, r.rdx).map_or(EINVAL, |()| 0),
+        SYS_HANDLE_BLOB => handle_result(super::with_handles(|t| {
+            let obj = crate::handle::Object::blob(r.rdi as usize)?;
+            t.insert(obj, r.rsi as u32)
+        })
+        .map(|h| h as i64)),
+        SYS_HANDLE_DUP => handle_result(
+            super::with_handles(|t| t.dup(r.rdi, r.rsi as u32)).map(|h| h as i64),
+        ),
+        SYS_HANDLE_CLOSE => handle_result(super::with_handles(|t| t.close(r.rdi)).map(|()| 0)),
+        SYS_HANDLE_INFO => handle_result(
+            super::with_handles(|t| t.info(r.rdi))
+                .map(|(rights, kind)| ((kind as i64) << 32) | rights as i64),
+        ),
+        SYS_HANDLE_READ if r.r10 > HANDLE_IO_MAX => EINVAL,
+        // A E/S (disco!) roda fora do lock dos processos: só o `Arc` do objeto sai da tabela.
+        SYS_HANDLE_READ => match handle_object(r.rdi, crate::handle::READ)
+            .and_then(|o| o.read(r.rsi, r.r10 as usize))
+        {
+            Ok(data) if copy_to_user(r.rdx, &data) => data.len() as i64,
+            Ok(_) => EINVAL,
+            Err(e) => handle_result::<i64>(Err(e)),
+        },
+        SYS_HANDLE_WRITE => match copy_from_user(r.rdx, r.r10, HANDLE_IO_MAX) {
+            Some(data) => handle_result(
+                handle_object(r.rdi, crate::handle::WRITE)
+                    .and_then(|o| o.write(r.rsi, &data))
+                    .map(|()| data.len() as i64),
+            ),
+            None => EINVAL,
+        },
+        SYS_HANDLE_OPEN => {
+            let res = match copy_from_user(r.rdi, r.rsi, 512).and_then(|b| String::from_utf8(b).ok()) {
+                Some(path) => super::handle_open(
+                    &path,
+                    (r.rdx & !OPEN_CREATE) as u32,
+                    r.rdx & OPEN_CREATE != 0,
+                ),
+                None => Err("caminho inválido".into()),
+            };
+            fail_or(res, |h| h as i64)
+        }
+        SYS_HANDLE_SIZE => {
+            handle_result(handle_object(r.rdi, 0).and_then(|o| o.size()).map(|n| n as i64))
+        }
         SYS_MEM_UNMAP => super::mem_unmap(r.rdi, r.rsi).map_or(EINVAL, |()| 0),
         SYS_INPUT_LEN => super::input_len() as i64,
         SYS_INPUT_READ => match super::input_bytes() {
@@ -381,6 +443,30 @@ pub fn handle(r: &mut Regs) -> i64 {
 }
 
 /// Em erro, guarda a mensagem (lida com `last_error`) e devolve -1.
+/// Máximo por `handle_read`/`handle_write`.
+const HANDLE_IO_MAX: u64 = 64 * 1024;
+
+/// O objeto de `h` (exigindo `need`), tirado da tabela com o lock solto logo em seguida.
+fn handle_object(
+    h: u64,
+    need: u32,
+) -> Result<alloc::sync::Arc<crate::handle::Object>, crate::handle::Error> {
+    super::with_handles(|t| t.get(h, need)).map(|(obj, _)| obj)
+}
+
+/// Erros de handle: `-9` handle inválido, `-13` sem o direito, `-1` argumento inválido, `-24` cheia.
+fn handle_result<T: Into<i64>>(r: Result<T, crate::handle::Error>) -> i64 {
+    use crate::handle::Error;
+    match r {
+        Ok(v) => v.into(),
+        Err(Error::BadHandle) => -9,
+        Err(Error::Denied) => -13,
+        Err(Error::Invalid) => EINVAL,
+        Err(Error::Full) => -24,
+        Err(Error::Io) => -5,
+    }
+}
+
 fn fail_or<T>(r: Result<T, String>, ok: impl FnOnce(T) -> i64) -> i64 {
     match r {
         Ok(v) => ok(v),

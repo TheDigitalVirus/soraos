@@ -320,3 +320,11 @@ para o wasmi) ao wasmtime; gerar `.cwasm` de todos os apps da imagem; combustív
 interrupção por época; apps instalados fora da imagem e os autotestes que rodam o `appvm` dentro do kernel continuam no
 wasmi; gates `AOT load`, `AOT reject`, `AOT perf` do roadmap; `.cwasm` com versão do wasmtime e flags no manifesto.
 **Plano B** (se o port travar): wasmi com chamadas nativas para trechos quentes, ou WASM→Rust na montagem.
+
+## ADR-023 — F1: `/data` em vibe-fs
+**Status:** aceito (2026-12-10). **Contexto:** o FAT32 não sobrevive a queda de energia no meio de uma escrita (FAT e
+diretório ficam inconsistentes). **Decisão:** `/data` usa o vibe-fs importado em ADR-021, escolhido pela assinatura do
+superbloco; o FAT32 `SORADATA` continua montável para discos antigos. Cada operação de escrita do VFS termina em `sync()`
+(commit + `flush`). `/data` sem disco também é vibe-fs (40 MiB na memória). **Consequências:** `xtask` cria
+`data-vibe.img`; o `data.img` antigo não é tocado nem migrado. **Pendente:** `flush` nos drivers NVMe/AHCI quando ganharem
+escrita; migração de dados FAT32 → vibe-fs; `fsck` no boot após corte de energia.

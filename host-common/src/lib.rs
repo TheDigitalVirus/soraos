@@ -12,6 +12,7 @@ extern crate std;
 
 pub mod fs;
 pub mod gfx;
+pub mod handle;
 pub mod http;
 pub mod ipc;
 pub mod keys;

@@ -68,6 +68,8 @@ pub struct AppState {
     echo_term: bool,
     /// `sora:app/fs`: pasta pessoal.
     fs: DiskFs,
+    /// `sora:app/handle`: handles de arquivo (H1).
+    files: sora_host_common::handle::FileHandles,
     /// `sora:app/proc`: configuração para iniciar outros apps e nível atual.
     ctx: Arc<Ctx>,
     depth: usize,
@@ -439,6 +441,7 @@ pub(crate) fn run_inner(
             term_input,
             term_output: String::new(),
             echo_term: ctx.echo_term,
+            files: sora_host_common::handle::FileHandles::new(),
             fs: DiskFs {
                 root: ctx.home.clone(),
             },

@@ -14,6 +14,7 @@ Arquivo: `wit/sora-app/world.wit`. Mundos: `app` (mínimo) e `gui-app` (completo
 | `input` | `poll() -> option<event { kind, surface, code, x, y }>`, `wait(timeout-ms) -> option<event>` (C6b); ponteiro: `code` 1 esquerdo, 2 direito, 3 meio | `input` |
 | `term` | `write(text)`, `size() -> tuple<u32, u32>`, `read-line() -> option<string>`, `read-key() -> option<key>` | `term` |
 | `fs` | `read`, `write`, `list-dir -> list<dir-entry>`, `mkdir`, `remove` (todos `result<_, string>`) | `fs` |
+| `handle` (H1) | `open(path, rights, create) -> u32`, `read(h, offset, len)`, `write(h, offset, data) -> u32`, `size`, `dup(h, rights)`, `close`. Direitos `read`=1, `write`=2, `dup`=4; `dup` só diminui e exige `dup`; handle fechado nunca volta a valer; até 64 abertos. Regras em `host-common/src/handle.rs` (iguais nas duas edições); no Core o arquivo é o da pasta pessoal pelo `fs` do kernel. SDK: `sora_sdk::file::File` | `fs` |
 | `proc` | `run(name, args: list<string>) -> result<_, string>`, `list-apps() -> list<string>` | `proc` |
 | `storage` | `disks() -> list<disk-info>`, `read(disk, lba, count) -> result<list<u8>, string>` (somente leitura) | `storage` |
 | export | `run() -> result<_, string>` | — |

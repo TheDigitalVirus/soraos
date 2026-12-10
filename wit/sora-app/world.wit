@@ -357,6 +357,34 @@ interface fs {
     remove: func(path: string) -> result<_, string>;
 }
 
+/// Handles de arquivo com **direitos**, sobre a pasta pessoal. Requer a capability `fs`. (H1)
+///
+/// `open` valida o caminho como `fs` e devolve um número opaco; cada handle carrega um conjunto
+/// de direitos (`read` = 1, `write` = 2, `dup` = 4). `dup` só pode diminuir os direitos e exige
+/// `dup`; um handle fechado nunca volta a valer. Ler e gravar são por deslocamento (leitura curta
+/// no fim do arquivo; gravar além do fim estende com zeros). No máximo 64 abertos por app.
+/// Erros são `err` com mensagem, nunca trap.
+interface handle {
+    /// Abre `path` com `rights` (soma de 1, 2, 4; não pode ser 0). Com `create`, cria o arquivo
+    /// vazio se não existir.
+    open: func(path: string, rights: u32, create: bool) -> result<u32, string>;
+
+    /// Até `len` bytes a partir de `offset`. Exige o direito `read`.
+    read: func(h: u32, offset: u64, len: u32) -> result<list<u8>, string>;
+
+    /// Grava `data` a partir de `offset`; devolve quantos bytes gravou. Exige `write`.
+    write: func(h: u32, offset: u64, data: list<u8>) -> result<u32, string>;
+
+    /// Tamanho atual do arquivo, em bytes.
+    size: func(h: u32) -> result<u32, string>;
+
+    /// Novo handle para o mesmo arquivo com `rights` ∩ direitos de `h`. Exige `dup` em `h`.
+    dup: func(h: u32, rights: u32) -> result<u32, string>;
+
+    /// Fecha o handle.
+    close: func(h: u32) -> result<_, string>;
+}
+
 /// Executar outros apps instalados. Requer a capability `proc`. (A2b)
 ///
 /// `run` executa o app **até o fim**, compartilhando o terminal (saída e
@@ -520,6 +548,7 @@ world gui-app {
     import input;
     import term;
     import fs;
+    import handle;
     import proc;
     import storage;
     import ipc;

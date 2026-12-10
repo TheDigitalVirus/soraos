@@ -3,13 +3,13 @@
 //! | Ponto | Sistema | Escrita |
 //! |---|---|---|
 //! | `/sys`  | `sysimg` (verificada por hash) | não |
-//! | `/data` | FAT32 com rótulo `SORADATA` | sim |
+//! | `/data` | vibe-fs (ou FAT32 `SORADATA` legado) | sim |
 //!
-//! O FAT32 só é montado se o rótulo for `SORADATA`: o kernel nunca escreve em
+//! O FAT32 legado só é montado se o rótulo for `SORADATA`; o vibe-fs, pela assinatura do superbloco: o kernel nunca escreve em
 //! discos que não foram preparados para o SORAOS (ver `docs/storage.md`).
 //!
 //! Sem disco de dados (um PC de verdade, C11a), `/data` é um FAT32 formatado
-//! na memória (`mount_ram_data`): funciona igual, mas some ao desligar.
+//! na memória, em vibe-fs (`mount_ram_data`): funciona igual, mas some ao desligar.
 
 use alloc::collections::BTreeSet;
 use alloc::string::{String, ToString};
@@ -23,10 +23,9 @@ use crate::drivers::virtio;
 
 pub const DATA_LABEL: &str = "SORADATA";
 
-/// Onde fica o volume de dados: um disco virtio ou a memória.
+/// Onde fica o volume FAT32 legado: um disco virtio.
 pub enum DataDisk {
     Virtio { index: usize, sectors: u64 },
-    Ram(Vec<u8>),
 }
 
 impl BlockDevice for DataDisk {
@@ -35,24 +34,12 @@ impl BlockDevice for DataDisk {
             DataDisk::Virtio { index, .. } => {
                 virtio::read_sectors(*index, lba, buf).map_err(|_| IoError)
             }
-            DataDisk::Ram(m) => {
-                let at = lba as usize * 512;
-                buf.copy_from_slice(m.get(at..at + buf.len()).ok_or(IoError)?);
-                Ok(())
-            }
         }
     }
     fn write(&mut self, lba: u64, buf: &[u8]) -> Result<(), IoError> {
         match self {
             DataDisk::Virtio { index, .. } => {
                 virtio::write_sectors(*index, lba, buf).map_err(|_| IoError)
-            }
-            DataDisk::Ram(m) => {
-                let at = lba as usize * 512;
-                m.get_mut(at..at + buf.len())
-                    .ok_or(IoError)?
-                    .copy_from_slice(buf);
-                Ok(())
             }
         }
     }
@@ -65,7 +52,6 @@ impl DataDisk {
     fn sectors_total(&self) -> u64 {
         match self {
             DataDisk::Virtio { sectors, .. } => *sectors,
-            DataDisk::Ram(m) => (m.len() / 512) as u64,
         }
     }
 }
@@ -76,11 +62,11 @@ pub enum DataFs {
     Vibe(vibe_fs::Fs<VibeDisk>),
 }
 
-/// Um disco virtio visto pelo vibe-fs (blocos de 512 bytes; o vibe-fs só pede múltiplos de 4 KiB).
-/// O `/data` na memória (sem disco) continua FAT32.
-pub struct VibeDisk {
-    index: usize,
-    sectors: u64,
+/// O disco de dados visto pelo vibe-fs: um disco virtio ou a memória (blocos de 512 bytes; o
+/// vibe-fs só pede múltiplos de 4 KiB).
+pub enum VibeDisk {
+    Virtio { index: usize, sectors: u64 },
+    Ram(Mutex<Vec<u8>>),
 }
 
 fn vibe_io<T>(r: Result<T, ()>) -> vibe_fs::Result<T> {
@@ -92,19 +78,42 @@ impl vibe_fs::BlockDevice for VibeDisk {
         512
     }
     fn num_blocks(&self) -> u64 {
-        self.sectors
+        match self {
+            VibeDisk::Virtio { sectors, .. } => *sectors,
+            VibeDisk::Ram(m) => (m.lock().len() / 512) as u64,
+        }
     }
     fn read_only(&self) -> bool {
         false
     }
     fn read_blocks(&self, lba: u64, buf: &mut [u8]) -> vibe_fs::Result<()> {
-        vibe_io(virtio::read_sectors(self.index, lba, buf))
+        match self {
+            VibeDisk::Virtio { index, .. } => vibe_io(virtio::read_sectors(*index, lba, buf)),
+            VibeDisk::Ram(m) => {
+                let at = lba as usize * 512;
+                buf.copy_from_slice(m.lock().get(at..at + buf.len()).ok_or(vibe_fs::Error::Io)?);
+                Ok(())
+            }
+        }
     }
     fn write_blocks(&self, lba: u64, buf: &[u8]) -> vibe_fs::Result<()> {
-        vibe_io(virtio::write_sectors(self.index, lba, buf))
+        match self {
+            VibeDisk::Virtio { index, .. } => vibe_io(virtio::write_sectors(*index, lba, buf)),
+            VibeDisk::Ram(m) => {
+                let at = lba as usize * 512;
+                m.lock()
+                    .get_mut(at..at + buf.len())
+                    .ok_or(vibe_fs::Error::Io)?
+                    .copy_from_slice(buf);
+                Ok(())
+            }
+        }
     }
     fn flush(&self) -> vibe_fs::Result<()> {
-        vibe_io(virtio::flush(self.index))
+        match self {
+            VibeDisk::Virtio { index, .. } => vibe_io(virtio::flush(*index)),
+            VibeDisk::Ram(_) => Ok(()),
+        }
     }
 }
 
@@ -272,7 +281,7 @@ pub fn mount_data() -> Result<(), Error> {
             continue;
         };
         // vibe-fs primeiro (F1); senão o FAT32 `SORADATA` legado.
-        let vdisk = VibeDisk { index, sectors };
+        let vdisk = VibeDisk::Virtio { index, sectors };
         if matches!(vibe_fs::probe(&vdisk), Ok(vibe_fs::Probe::VibeFs)) {
             let opts = vibe_fs::MountOptions {
                 cache_bytes: 1 << 20,
@@ -294,12 +303,23 @@ pub fn mount_data() -> Result<(), Error> {
     Err(Error::NotMounted)
 }
 
-/// Formata um FAT32 `SORADATA` na memória e o monta em `/data` (sem disco de
+/// Formata um vibe-fs na memória e o monta em `/data` (sem disco de
 /// dados). O conteúdo some ao desligar.
 pub fn mount_ram_data() -> Result<(), Error> {
-    let mut disk = DataDisk::Ram(alloc::vec![0u8; RAM_DATA_BYTES]);
-    sora_fat32::format(&mut disk, DATA_LABEL, 0x5241_4D30)?;
-    *DATA.lock() = Some(DataFs::Fat(Fat32::mount(disk)?));
+    let disk = VibeDisk::Ram(Mutex::new(alloc::vec![0u8; RAM_DATA_BYTES]));
+    let opts = vibe_fs::FormatOptions {
+        blocks: None,
+        uuid: 0x5241_4D30,
+        time: 0,
+    };
+    vibe_fs::format(&disk, &opts).map_err(vibe_err)?;
+    let mount = vibe_fs::MountOptions {
+        cache_bytes: 1 << 20,
+        ..vibe_fs::MountOptions::default()
+    };
+    *DATA.lock() = Some(DataFs::Vibe(
+        vibe_fs::Fs::mount(disk, mount).map_err(vibe_err)?,
+    ));
     RAM_DATA.store(true, core::sync::atomic::Ordering::Relaxed);
     Ok(())
 }

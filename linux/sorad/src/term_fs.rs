@@ -14,6 +14,7 @@ use sora_host_common::keys::{Key, KeyCode};
 
 use crate::AppState;
 use crate::sora::app::fs::{self as abi_fs, DirEntry};
+use crate::sora::app::handle as abi_handle;
 use crate::sora::app::term;
 
 fn to_abi_key(k: Key) -> term::Key {
@@ -291,5 +292,37 @@ impl abi_fs::Host for AppState {
     fn remove(&mut self, path: String) -> wasmtime::Result<Result<(), String>> {
         self.require(Capability::Fs, "sora:app/fs")?;
         Ok(self.fs.remove(&path).map_err(|e| e.to_string()))
+    }
+}
+
+impl abi_handle::Host for AppState {
+    fn open(&mut self, path: String, rights: u32, create: bool) -> wasmtime::Result<Result<u32, String>> {
+        self.require(Capability::Fs, "sora:app/handle")?;
+        Ok(self.files.open(&mut self.fs, &path, rights, create))
+    }
+
+    fn read(&mut self, h: u32, offset: u64, len: u32) -> wasmtime::Result<Result<Vec<u8>, String>> {
+        self.require(Capability::Fs, "sora:app/handle")?;
+        Ok(self.files.read(&mut self.fs, h, offset, len))
+    }
+
+    fn write(&mut self, h: u32, offset: u64, data: Vec<u8>) -> wasmtime::Result<Result<u32, String>> {
+        self.require(Capability::Fs, "sora:app/handle")?;
+        Ok(self.files.write(&mut self.fs, h, offset, &data))
+    }
+
+    fn size(&mut self, h: u32) -> wasmtime::Result<Result<u32, String>> {
+        self.require(Capability::Fs, "sora:app/handle")?;
+        Ok(self.files.size(&mut self.fs, h))
+    }
+
+    fn dup(&mut self, h: u32, rights: u32) -> wasmtime::Result<Result<u32, String>> {
+        self.require(Capability::Fs, "sora:app/handle")?;
+        Ok(self.files.dup(h, rights))
+    }
+
+    fn close(&mut self, h: u32) -> wasmtime::Result<Result<(), String>> {
+        self.require(Capability::Fs, "sora:app/handle")?;
+        Ok(self.files.close(h))
     }
 }
