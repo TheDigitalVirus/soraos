@@ -106,6 +106,9 @@ pub const SYS_WM_SCREEN: u64 = 37;
 pub const SYS_WM_DESKTOP: u64 = 38;
 pub const SYS_UPDATE_STATUS: u64 = 39;
 pub const SYS_UPDATE_INSTALL: u64 = 40;
+pub const SYS_MEM_MAP: u64 = 41;
+pub const SYS_MEM_PROTECT: u64 = 42;
+pub const SYS_MEM_UNMAP: u64 = 43;
 /// `ipc_recv`: nada chegou no prazo.
 const IPC_NONE: i64 = -3;
 
@@ -144,6 +147,9 @@ pub fn handle(r: &mut Regs) -> i64 {
         SYS_GETPID => sched::current() as i64,
         SYS_TICKS => crate::arch::apic::ticks() as i64,
         SYS_MEM_GROW => super::grow_heap(r.rdi).map_or(ENOMEM, |a| a as i64),
+        SYS_MEM_MAP => super::mem_map(r.rdi, r.rsi).map_or(ENOMEM, |a| a as i64),
+        SYS_MEM_PROTECT => super::mem_protect(r.rdi, r.rsi, r.rdx).map_or(EINVAL, |()| 0),
+        SYS_MEM_UNMAP => super::mem_unmap(r.rdi, r.rsi).map_or(EINVAL, |()| 0),
         SYS_INPUT_LEN => super::input_len() as i64,
         SYS_INPUT_READ => match super::input_bytes() {
             Some(data) => {

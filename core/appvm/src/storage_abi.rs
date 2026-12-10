@@ -7,7 +7,7 @@
 use alloc::vec::Vec;
 
 use sora_host_common::Capability;
-use wasmi::Linker;
+use crate::rt::Linker;
 
 use crate::wasi::write_pair;
 use crate::{
@@ -16,7 +16,7 @@ use crate::{
 
 pub(crate) fn add_to_linker<P: Platform + 'static>(
     linker: &mut Linker<State<P>>,
-) -> Result<(), wasmi::Error> {
+) -> Result<(), crate::rt::Error> {
     let m = "sora:app/storage@0.2.0";
     linker.func_wrap(m, "disks", |mut c: Cx<'_, P>, ret: i32| {
         require(&mut c, Capability::Storage)?;

@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 
 use sora_host_common::Capability;
 use sora_host_common::proc::MAX_ARGS;
-use wasmi::Linker;
+use crate::rt::Linker;
 
 use crate::wasi::{write_pair, write_string_list};
 use crate::{
@@ -21,9 +21,9 @@ use crate::{
 };
 
 /// Lê `list<string>` (vetor de (ptr, len)).
-fn read_args<P>(c: &Cx<'_, P>, aptr: i32, n: i32) -> Result<Vec<String>, wasmi::Error> {
+fn read_args<P>(c: &mut Cx<'_, P>, aptr: i32, n: i32) -> Result<Vec<String>, crate::rt::Error> {
     if n < 0 || n as usize > MAX_ARGS {
-        return Err(wasmi::Error::new("argumentos demais"));
+        return Err(crate::rt::err("argumentos demais"));
     }
     let raw = read_bytes(c, aptr, n * 8, MAX_ARGS * 8)?;
     let mut args = Vec::with_capacity(n as usize);
@@ -37,15 +37,15 @@ fn read_args<P>(c: &Cx<'_, P>, aptr: i32, n: i32) -> Result<Vec<String>, wasmi::
 
 pub(crate) fn add_to_linker<P: Platform + 'static>(
     linker: &mut Linker<State<P>>,
-) -> Result<(), wasmi::Error> {
+) -> Result<(), crate::rt::Error> {
     let m = "sora:app/proc@0.2.0";
     linker.func_wrap(
         m,
         "run",
         |mut c: Cx<'_, P>, nptr: i32, nlen: i32, aptr: i32, n: i32, ret: i32| {
             require(&mut c, Capability::Proc)?;
-            let name = read_string(&c, nptr, nlen)?;
-            let args = read_args(&c, aptr, n)?;
+            let name = read_string(&mut c, nptr, nlen)?;
+            let args = read_args(&mut c, aptr, n)?;
             let r = c.data_mut().platform.proc_run(&name, &args);
             write_result(
                 &mut c,
@@ -66,16 +66,16 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
          en: i32,
          ret: i32| {
             require(&mut c, Capability::Proc)?;
-            let name = read_string(&c, nptr, nlen)?;
-            let args = read_args(&c, aptr, n)?;
+            let name = read_string(&mut c, nptr, nlen)?;
+            let args = read_args(&mut c, aptr, n)?;
             let max = sora_host_common::ipc::MAX_ENDS;
             if en < 0 || en as usize > max {
-                return Err(wasmi::Error::new("pontas demais"));
+                return Err(crate::rt::err("pontas demais"));
             }
             if en > 0 {
                 require(&mut c, Capability::Ipc)?;
             }
-            let raw = read_bytes(&c, eptr, en * 4, max * 4)?;
+            let raw = read_bytes(&mut c, eptr, en * 4, max * 4)?;
             let ends: Vec<u32> = raw
                 .chunks_exact(4)
                 .map(|b| u32::from_le_bytes(b.try_into().unwrap()))

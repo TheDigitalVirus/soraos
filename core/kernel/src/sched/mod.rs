@@ -30,6 +30,7 @@
 //! Ver `docs/kernel.md` (seção Escalonador).
 
 mod context;
+mod fpu;
 pub mod stack;
 pub mod workqueue;
 
@@ -287,6 +288,7 @@ fn spawn_inner(name: &'static str, new: New) -> Result<TaskId, &'static str> {
     }
     // SAFETY: a pilha do slot `id` acabou de ser mapeada; o topo é alinhado.
     let rsp = unsafe { context::init_stack(stack::top(id), new.entry, new.arg) };
+    fpu::reset(id);
     RSP[id].store(rsp, Ordering::SeqCst);
 
     if new.start {
@@ -527,6 +529,13 @@ fn schedule() {
         // o lock é liberado aqui, antes da troca
     };
     SWITCHES.fetch_add(1, Ordering::Relaxed);
+    // Salva o estado SSE/FPU de quem sai (o `PREV` foi gravado sob o lock); o de quem entra é
+    // restaurado em `finish_switch`.
+    let leaving = PREV[cpu_index()].load(Ordering::Relaxed);
+    if leaving != NONE {
+        // SAFETY: `leaving` roda nesta CPU até o `switch_context`; EM = 0.
+        unsafe { fpu::save(leaving) };
+    }
     // SAFETY: `old_rsp` aponta para um `AtomicU64` estático (endereço
     // estável, mesmo leiaute de `u64`); `new_rsp` foi salvo por
     // `switch_context` ou `init_stack`, e ninguém mais usa a próxima tarefa
@@ -540,6 +549,8 @@ fn schedule() {
 fn finish_switch() {
     let cpu = cpu_index();
     let prev = PREV[cpu].swap(NONE, Ordering::Relaxed);
+    // SAFETY: a tarefa atual é esta; o estado foi salvo por quem a tirou da CPU (ou é o inicial).
+    unsafe { fpu::restore(CURRENT[cpu].load(Ordering::Relaxed)) };
     if prev != NONE {
         ON_CPU[prev].store(false, Ordering::Release);
     }

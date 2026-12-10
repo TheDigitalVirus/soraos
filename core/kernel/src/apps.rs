@@ -27,6 +27,15 @@ pub type JobId = usize;
 const MAX_JOBS: usize = 16;
 /// Caminho do runtime de apps (ring 3) na sysimg.
 pub const RUNTIME_PATH: &str = "/sys/bin/appvm";
+/// Runtime com wasmtime (W1b): roda `.cwasm` (código nativo pré-compilado pelo xtask).
+pub const RUNTIME_AOT_PATH: &str = "/sys/bin/appvm-aot";
+/// Um `.cwasm` é um ELF; um `.wasm` começa com `\0asm`.
+const ELF_MAGIC: &[u8] = b"\x7fELF";
+
+/// O código é nativo pré-compilado (`.cwasm`)?
+pub fn is_native(code: &[u8]) -> bool {
+    code.starts_with(ELF_MAGIC)
+}
 /// Pilha do processo do runtime (o wasmi precisa de ~32–64 KiB; o compilador
 /// de WGSL e o interpretador da GPU de software, A5, são recursivos).
 const RUNTIME_STACK: u64 = 1024 * 1024;
@@ -79,6 +88,16 @@ pub fn task_of(job: JobId) -> Option<TaskId> {
     JOBS.lock().get(job)?.as_ref().map(|j| j.task)
 }
 static RUNTIME: Once<Result<Vec<u8>, &'static str>> = Once::new();
+static RUNTIME_AOT: Once<Result<Vec<u8>, &'static str>> = Once::new();
+
+fn runtime_aot_elf() -> Result<&'static [u8], &'static str> {
+    RUNTIME_AOT
+        .call_once(|| {
+            vfs::read(RUNTIME_AOT_PATH).map_err(|_| "runtime /sys/bin/appvm-aot ausente")
+        })
+        .as_deref()
+        .map_err(|e| *e)
+}
 
 fn runtime_elf() -> Result<&'static [u8], &'static str> {
     RUNTIME
@@ -87,11 +106,24 @@ fn runtime_elf() -> Result<&'static [u8], &'static str> {
         .map_err(|e| *e)
 }
 
-/// Lê `dir/app.toml` e `dir/<nome>.wasm` do VFS.
+/// O `.cwasm` só vale se vier da `sysimg` assinada.
+pub fn native_allowed(dir: &str) -> bool {
+    dir.starts_with("/sys/")
+}
+
+/// Lê `dir/app.toml` e o código do app do VFS: o `.cwasm` (nativo) só é aceito dentro da `sysimg`
+/// assinada (`/sys/`), nunca de disco ou rede (regra 8); sem ele, cai no `.wasm` (interpretado).
 pub fn load(dir: &str) -> Result<(Manifest, Vec<u8>), &'static str> {
     let toml = vfs::read(&format!("{dir}/app.toml")).map_err(|_| "app.toml ausente")?;
     let text = core::str::from_utf8(&toml).map_err(|_| "app.toml não é UTF-8")?;
     let manifest = Manifest::parse(text).map_err(|_| "app.toml inválido")?;
+    if native_allowed(dir) {
+        if let Ok(native) = vfs::read(&format!("{dir}/{}.cwasm", manifest.name)) {
+            if is_native(&native) {
+                return Ok((manifest, native));
+            }
+        }
+    }
     let wasm = vfs::read(&format!("{dir}/{}.wasm", manifest.name))
         .map_err(|_| "binário do app ausente")?;
     Ok((manifest, wasm))
@@ -127,7 +159,12 @@ pub fn spawn_opts(
     fuel: u64,
     opts: Opts,
 ) -> Result<JobId, &'static str> {
-    let image = process::elf::load(runtime_elf()?, RUNTIME_STACK)?;
+    let runtime = if is_native(&wasm) {
+        runtime_aot_elf()?
+    } else {
+        runtime_elf()?
+    };
+    let image = process::elf::load(runtime, RUNTIME_STACK)?;
     let input = wire::encode_input(&manifest.to_toml(), fuel, &opts.args, &wasm);
     drop(wasm);
 

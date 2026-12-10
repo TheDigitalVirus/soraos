@@ -2,6 +2,17 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-10 — W1b: apps da imagem em código nativo
+- `core/appvm`: camada `rt.rs` sobre wasmi/wasmtime (feature `aot`); `appvm-user` ganha a feature `aot` e vira `/bin/appvm-aot` (alvo com SSE2, `-Zbuild-std`).
+- Kernel: `mem_map` só reserva com prot 0 e `mem_protect` aloca sob demanda; `apps::load` lê `<app>.cwasm` só em `/sys/`; `spawn_opts` escolhe o runtime pelo ELF.
+- `xtask`: compila `appvm-aot` e o `.cwasm` de cada app. Gates novos: `AOT load`, `AOT reject`, `AOT perf` (115 gates).
+
+## 2026-12-10 — W1 (plataforma): wasmtime AOT em ring 3
+- Kernel: syscalls 41–43 (`mem_map`, `mem_protect`, `mem_unmap`; W^X preservado) e estado SSE/FPU por tarefa (`sched::fpu`).
+- `core/aot-user` (sonda `aotprobe`, wasmtime sem `std`, alvo próprio com SSE2 + `-Zbuild-std`) e `core/aotcfg` (configuração única do wasmtime).
+- `xtask`: compila a sonda e o `.cwasm` (`conformance/w1/probe.wat`) para a sysimg. Gates novos: `W1 aot`, `W1 traps` (112 gates).
+- ADR-022 com o resultado e o que falta (W1b: portar a camada de chamadas do `appvm`, compilar os apps, combustível).
+
 ## 2026-12-09 — V0: verificação automática
 - Nightly fixado em `nightly-2026-12-07`. `cargo xtask test` verde na nuvem (110/110 Full e 10/10 Hardware em UEFI e BIOS; update-test 11/11).
 - `xtask`: `SORA_OVMF_CODE` e `SORA_OVMF_VARS` usam um OVMF já instalado (sem baixar), para ambientes com proxy/sem rede.

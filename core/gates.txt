@@ -160,3 +160,8 @@ UPD slots
 UPD install
 UPD net
 UPD app
+W1 aot
+W1 traps
+AOT load
+AOT reject
+AOT perf

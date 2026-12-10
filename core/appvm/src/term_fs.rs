@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 
 use sora_host_common::Capability;
 use sora_host_common::fs::MAX_FILE;
-use wasmi::Linker;
+use crate::rt::Linker;
 
 use crate::{
     Cx, Platform, State, alloc, read_bytes, read_string, require, write_bytes, write_list,
@@ -33,11 +33,11 @@ fn pair(a: i32, b: i32) -> [u8; 8] {
 
 pub(crate) fn add_to_linker<P: Platform + 'static>(
     linker: &mut Linker<State<P>>,
-) -> Result<(), wasmi::Error> {
+) -> Result<(), crate::rt::Error> {
     let term = module("term");
     linker.func_wrap(&term, "write", |mut c: Cx<'_, P>, ptr: i32, len: i32| {
         require(&mut c, Capability::Term)?;
-        let text = read_string(&c, ptr, len)?;
+        let text = read_string(&mut c, ptr, len)?;
         c.data_mut().platform.term_write(&text);
         Ok(())
     })?;
@@ -76,7 +76,7 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
         "read",
         |mut c: Cx<'_, P>, ptr: i32, len: i32, ret: i32| {
             require(&mut c, Capability::Fs)?;
-            let path = read_string(&c, ptr, len)?;
+            let path = read_string(&mut c, ptr, len)?;
             match c.data_mut().platform.read(&path) {
                 Ok(data) => {
                     let (p, l) = write_list(&mut c, &data)?;
@@ -91,8 +91,8 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
         "write",
         |mut c: Cx<'_, P>, ptr: i32, len: i32, dptr: i32, dlen: i32, ret: i32| {
             require(&mut c, Capability::Fs)?;
-            let path = read_string(&c, ptr, len)?;
-            let r = match read_bytes(&c, dptr, dlen, MAX_FILE) {
+            let path = read_string(&mut c, ptr, len)?;
+            let r = match read_bytes(&mut c, dptr, dlen, MAX_FILE) {
                 Ok(data) => c
                     .data_mut()
                     .platform
@@ -112,7 +112,7 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
         "list-dir",
         |mut c: Cx<'_, P>, ptr: i32, len: i32, ret: i32| {
             require(&mut c, Capability::Fs)?;
-            let path = read_string(&c, ptr, len)?;
+            let path = read_string(&mut c, ptr, len)?;
             match c.data_mut().platform.list(&path) {
                 Ok(entries) => {
                     let mut rec = Vec::with_capacity(entries.len() * 24);
@@ -138,7 +138,7 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
             name,
             move |mut c: Cx<'_, P>, ptr: i32, len: i32, ret: i32| {
                 require(&mut c, Capability::Fs)?;
-                let path = read_string(&c, ptr, len)?;
+                let path = read_string(&mut c, ptr, len)?;
                 let p = &mut c.data_mut().platform;
                 let r = if op == 0 {
                     p.mkdir(&path)

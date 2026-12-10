@@ -292,24 +292,31 @@ snapshot de 2026-12-03) e a lista de mudanças locais; os testes da biblioteca r
 para HTTPS, `vibe-ui`, `vibe-term`, `vibe-text`, `vibe-flate`, `vibe-archive`) podem entrar depois
 pela mesma regra, cada uma com um ADR curto ou uma linha neste.
 
-## ADR-022 — W1: AOT com wasmtime (`.cwasm`), resultado parcial do spike
-**Contexto.** O wasmi deixa os apps lentos (ADR-020). O spike foi feito na nuvem, em Rust stable 1.97, no host
-Linux; o alvo `x86_64-unknown-none` não está instalado lá, então nada foi ligado ao kernel.
-**Medido.** wasmtime 51.0.1 com `default-features=false, features=["runtime"]` compila como `#![no_std]`.
-Precompilar (`Engine::precompile_module`, Cranelift, `opt_level=Speed`, SSE3/SSSE3/SSE4.1/SSE4.2 = x86-64-v2) e
-desserializar o `.cwasm` com `Module::deserialize` funciona. `fib(35)` recursivo: 69 ms no `.cwasm` contra 523 ms
-no wasmi 2.0.5 (~7,5x; teste pequeno, só recursão e inteiros). O `.cwasm` de teste tem 13,7 KB.
-**O que o wasmtime exige do nosso lado** (`wasmtime-platform`, plataforma `custom`, features
-`custom-virtual-memory`, `custom-native-signals`, `custom-sync-primitives`): `wasmtime_mmap_new/remap/munmap/mprotect`
-e `page_size` (memória com permissões, incluindo RX para o código), `wasmtime_init_traps` (tratador de falhas),
-`wasmtime_tls_get/set` (um processo, uma thread: uma variável estática) e travas (`sync_lock_*`, `rwlock_*`).
-Hoje o processo só tem `mem_grow` (SYS_MEM_GROW): falta uma syscall de mapear/proteger páginas (RW → RX).
-**Ainda não verificado (precisa do nightly, V0):** linkar para `x86_64-unknown-none` com esses ganchos; como as
-traps (divisão por zero, `unreachable`, memória fora do limite) chegam ao runtime em ring 3 (com
-`signals_based_traps(false)` ou com a falha de página repassada pelo kernel); tamanho do runtime; `.cwasm`
-compilado para o alvo sem SO (`Config::target`).
-**Decisão provisória.** Seguir com o wasmtime. A compilação roda no `xtask` na montagem da imagem; o `.cwasm`
-entra na `sysimg` assinada (ed25519), e só código assim assinado é desserializado. Apps instalados fora da imagem
-continuam no wasmi. O `.cwasm` fica preso à versão do wasmtime e às flags: guardar ambos no manifesto da imagem.
-**Plano B** (se o ganho de ring 3 sumir ou as traps não fecharem): wasmi com chamadas nativas para trechos quentes,
-ou WASM→Rust na montagem.
+## ADR-022 — W1: AOT com wasmtime (`.cwasm`) em ring 3
+**Contexto.** O wasmi deixa os apps lentos (ADR-020). A W1 prova, de ponta a ponta, que o wasmtime sem `std` roda em
+ring 3 e carrega código compilado antes (AOT), com o kernel do SORAOS.
+**Decisão e resultado (2026-12-10, gates `W1 aot` e `W1 traps`, UEFI e BIOS, 112/112).**
+- *Compilação (xtask, no host):* `Engine::precompile_module` do wasmtime 51 com a configuração única de `core/aotcfg`
+  (`signals_based_traps(false)`, sem reserva nem guarda de memória, alvo `x86_64-unknown-none`, sem modelo de
+  componentes) gera o `.cwasm` para a sysimg (`/w1/probe.cwasm`). Hoje só a sonda; os apps ainda não.
+- *Runtime (ring 3):* `core/aot-user` (`aotprobe`, 629 KB, contra 3,1 MB do `appvm` com wasmi): wasmtime
+  `default-features=false, features=["runtime","custom-virtual-memory","custom-sync-primitives"]`, com os ganchos de
+  plataforma em `platform.rs` (mmap/mprotect/munmap sobre as syscalls novas, TLS estático, travas de uma thread, sem
+  imagens de memória). Traps: sem sinais, o wasmtime as devolve como `Err(Trap)`; divisão por zero, `unreachable` e
+  memória fora do limite chegam certas e a instância segue utilizável.
+- *Kernel:* syscalls `mem_map`/`mem_protect`/`mem_unmap` (41–43; o código nasce RW e vira RX; W e X juntos são recusados,
+  então o `MM wx` continua valendo) e **estado SSE/FPU por tarefa** (`sched::fpu`: `fxsave64`/`fxrstor64` na troca de
+  contexto; CR0/CR4 ligados em cada CPU). O kernel continua soft-float.
+- *ABI de ponto flutuante:* o alvo `x86_64-unknown-none` é soft-float e o wasmtime recusa carregar código nativo nele.
+  O runtime de ring 3 usa um alvo próprio (`core/aot-user/target-spec/x86_64-unknown-none.json`: SSE2, ABI de hardware) com
+  `-Zbuild-std`; o arquivo mantém o nome do alvo padrão para o wasmtime reconhecer o triplo, e a `aotcfg` declara
+  `x86_float_abi_ok(true)`. Por isso o build de ring 3 exige o nightly com `rust-src`.
+- *CPU:* o `.cwasm` usa só x86-64 base (SSE2). Instruções de x86-64-v2 exigiriam as `target_feature` no binário de ring 3
+  (o wasmtime sem `std` não detecta a CPU) e CPU de teste com SSE4 no QEMU; fica como melhoria.
+- *Medido:* host (stable): `fib(35)` 69 ms no `.cwasm` contra 523 ms no wasmi 2.0.5 (~7,5x). No QEMU/TCG (não é medida de
+  desempenho real): `fib(30)` em ~37 ms no `.cwasm`.
+**Falta (W1b).** Portar a camada de chamadas do `appvm` (`sora:app`, WASI, WebGPU, wm, IPC, update; ~1,5 mil linhas escritas
+para o wasmi) ao wasmtime; gerar `.cwasm` de todos os apps da imagem; combustível (`DEFAULT_FUEL`) com `consume_fuel` ou
+interrupção por época; apps instalados fora da imagem e os autotestes que rodam o `appvm` dentro do kernel continuam no
+wasmi; gates `AOT load`, `AOT reject`, `AOT perf` do roadmap; `.cwasm` com versão do wasmtime e flags no manifesto.
+**Plano B** (se o port travar): wasmi com chamadas nativas para trechos quentes, ou WASM→Rust na montagem.

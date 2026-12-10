@@ -90,6 +90,80 @@ pub fn runtime_elf() -> Result<(String, Vec<u8>)> {
     Ok(("/bin/appvm".to_string(), bytes))
 }
 
+/// Compila um binário de ring 3 com o runtime wasmtime: alvo próprio (SSE2, float em hardware) com
+/// `-Zbuild-std`, porque o wasmtime só carrega código nativo se o runtime usar a mesma ABI de ponto
+/// flutuante do Cranelift. O arquivo do alvo se chama `x86_64-unknown-none.json` para o wasmtime
+/// reconhecer o triplo. Devolve o ELF.
+fn build_aot_ring3(manifest: &str, target_dir: &str, bin: &str, features: &[&str]) -> Result<Vec<u8>> {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let spec = root().join("core/aot-user/target-spec/x86_64-unknown-none.json");
+    let target_dir = root().join(target_dir);
+    let mut cmd = Command::new(cargo);
+    cmd.args(["build", "--release", "-Zjson-target-spec"])
+        .arg("--target")
+        .arg(&spec)
+        .args([
+            "-Zbuild-std=core,alloc,compiler_builtins",
+            "-Zbuild-std-features=compiler-builtins-mem",
+        ])
+        .arg("--manifest-path")
+        .arg(root().join(manifest))
+        .arg("--target-dir")
+        .arg(&target_dir)
+        .env(
+            "CARGO_TARGET_X86_64_UNKNOWN_NONE_RUSTFLAGS",
+            "-C link-arg=-zseparate-code",
+        )
+        .current_dir(root());
+    if !features.is_empty() {
+        cmd.arg("--features").arg(features.join(","));
+    }
+    status(&mut cmd)?;
+    let elf = target_dir.join(format!("x86_64-unknown-none/release/{bin}"));
+    std::fs::read(&elf).with_context(|| format!("lendo {}", elf.display()))
+}
+
+/// Motor que compila `.cwasm`: a configuração de `sora-aotcfg` (a mesma do runtime de ring 3).
+fn aot_engine() -> Result<wasmtime::Engine> {
+    let mut config = sora_aotcfg::config();
+    // O runtime de ring 3 não tem o modelo de componentes (o wasmtime recusa um `.cwasm` que o use).
+    config.wasm_component_model(false);
+    config
+        .target(sora_aotcfg::TARGET)
+        .map_err(|e| anyhow::anyhow!("alvo do .cwasm: {e}"))?;
+    wasmtime::Engine::new(&config).map_err(|e| anyhow::anyhow!("engine: {e}"))
+}
+
+/// Compila (AOT) o módulo core de um componente de app para um `.cwasm`.
+pub fn aot_compile(component: &[u8]) -> Result<Vec<u8>> {
+    let module = sora_appvm::main_module(component)
+        .map_err(|e| anyhow::anyhow!("extraindo o módulo core: {e:?}"))?;
+    aot_engine()?
+        .precompile_module(module)
+        .map_err(|e| anyhow::anyhow!("compilando o .cwasm: {e}"))
+}
+
+/// Runtime de apps de ring 3 com wasmtime (`/bin/appvm-aot`): carrega os `.cwasm` da sysimg.
+pub fn runtime_aot_elf() -> Result<(String, Vec<u8>)> {
+    let bytes = build_aot_ring3("core/appvm-user/Cargo.toml", "target/appvm-aot", "appvm", &["aot"])?;
+    Ok(("/bin/appvm-aot".to_string(), bytes))
+}
+
+/// Compila a sonda da W1 (`core/aot-user`) e o `.cwasm` dela (wasmtime/Cranelift, AOT) para a sysimg:
+/// `/bin/aotprobe` e `/w1/probe.cwasm`.
+pub fn w1_files() -> Result<Vec<(String, Vec<u8>)>> {
+    let bytes = build_aot_ring3("core/aot-user/Cargo.toml", "target/aot-user", "aotprobe", &[])?;
+    let wat = root().join("conformance/w1/probe.wat");
+    let wasm = wat::parse_file(&wat).with_context(|| format!("lendo {}", wat.display()))?;
+    let cwasm = aot_engine()?
+        .precompile_module(&wasm)
+        .map_err(|e| anyhow::anyhow!("compilando o .cwasm: {e}"))?;
+    Ok(vec![
+        ("/bin/aotprobe".to_string(), bytes),
+        ("/w1/probe.cwasm".to_string(), cwasm),
+    ])
+}
+
 /// Componentes da conformance A0 (WAT → componente), para a `sysimg` do Core.
 pub fn conformance_a0() -> Result<Vec<(String, Vec<u8>)>> {
     conformance("a0", &["hello", "error", "spin"])
@@ -186,6 +260,11 @@ pub fn sysimg_files(name: &str) -> Result<Vec<(String, Vec<u8>)>> {
             std::fs::read(dir.join(&file))?,
         ));
     }
+    // W1b: o mesmo app compilado antes para código nativo; o kernel prefere o `.cwasm` (só dentro
+    // da sysimg assinada) e o `.wasm` fica de reserva.
+    let wasm = std::fs::read(dir.join(format!("{name}.wasm")))?;
+    let cwasm = aot_compile(&wasm).with_context(|| format!("compilando o .cwasm de {name}"))?;
+    out.push((format!("/apps/{name}/{name}.cwasm"), cwasm));
     Ok(out)
 }
 

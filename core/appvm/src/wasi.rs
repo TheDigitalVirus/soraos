@@ -17,7 +17,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use sora_host_common::wasi::{MAX_RANDOM, VERSION};
-use wasmi::Linker;
+use crate::rt::Linker;
 
 use crate::{Cx, Platform, State, alloc, write_bytes, write_list, write_string};
 
@@ -25,13 +25,13 @@ fn module(name: &str) -> String {
     format!("{name}@{VERSION}")
 }
 
-fn no_pollables() -> wasmi::Error {
-    wasmi::Error::new("pollables não são suportados pela ABI do SORAOS (ADR-010)")
+fn no_pollables() -> crate::rt::Error {
+    crate::rt::err("pollables não são suportados pela ABI do SORAOS (ADR-010)")
 }
 
-fn exit<P>(caller: &mut Cx<'_, P>, code: u8) -> wasmi::Error {
+fn exit<P>(caller: &mut Cx<'_, P>, code: u8) -> crate::rt::Error {
     caller.data_mut().exit_code = Some(code);
-    wasmi::Error::new(format!("exit({code})"))
+    crate::rt::err(format!("exit({code})"))
 }
 
 /// Grava uma `list<T>` cujos elementos são pares de strings (ou strings
@@ -41,7 +41,7 @@ pub(crate) fn write_string_list<P>(
     caller: &mut Cx<'_, P>,
     items: &[&str],
     per_elem: usize,
-) -> Result<(i32, i32), wasmi::Error> {
+) -> Result<(i32, i32), crate::rt::Error> {
     let mut rec = Vec::with_capacity(items.len() * 8);
     for s in items {
         let (p, l) = write_string(caller, s)?;
@@ -57,7 +57,7 @@ pub(crate) fn write_pair<P>(
     caller: &mut Cx<'_, P>,
     ret: i32,
     (a, b): (i32, i32),
-) -> Result<(), wasmi::Error> {
+) -> Result<(), crate::rt::Error> {
     let mut rec = [0u8; 8];
     rec[..4].copy_from_slice(&a.to_le_bytes());
     rec[4..].copy_from_slice(&b.to_le_bytes());
@@ -69,7 +69,7 @@ fn write_datetime<P>(
     caller: &mut Cx<'_, P>,
     ret: i32,
     (s, n): (u64, u32),
-) -> Result<(), wasmi::Error> {
+) -> Result<(), crate::rt::Error> {
     let mut rec = [0u8; 16];
     rec[..8].copy_from_slice(&s.to_le_bytes());
     rec[8..12].copy_from_slice(&n.to_le_bytes());
@@ -78,7 +78,7 @@ fn write_datetime<P>(
 
 pub(crate) fn add_to_linker<P: Platform + 'static>(
     linker: &mut Linker<State<P>>,
-) -> Result<(), wasmi::Error> {
+) -> Result<(), crate::rt::Error> {
     let env = module("wasi:cli/environment");
     linker.func_wrap(&env, "get-arguments", |mut c: Cx<'_, P>, ret: i32| {
         let mut args = vec![c.data().app_name.clone()];
@@ -105,14 +105,14 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
     linker.func_wrap(
         &ex,
         "exit",
-        |mut c: Cx<'_, P>, status: i32| -> Result<(), wasmi::Error> {
+        |mut c: Cx<'_, P>, status: i32| -> Result<(), crate::rt::Error> {
             Err(exit(&mut c, u8::from(status != 0)))
         },
     )?;
     linker.func_wrap(
         &ex,
         "exit-with-code",
-        |mut c: Cx<'_, P>, code: i32| -> Result<(), wasmi::Error> { Err(exit(&mut c, code as u8)) },
+        |mut c: Cx<'_, P>, code: i32| -> Result<(), crate::rt::Error> { Err(exit(&mut c, code as u8)) },
     )?;
 
     let mono = module("wasi:clocks/monotonic-clock");
@@ -126,7 +126,7 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
         linker.func_wrap(
             &mono,
             f,
-            |_: Cx<'_, P>, _: i64| -> Result<i32, wasmi::Error> { Err(no_pollables()) },
+            |_: Cx<'_, P>, _: i64| -> Result<i32, crate::rt::Error> { Err(no_pollables()) },
         )?;
     }
 
@@ -151,7 +151,7 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
         |mut c: Cx<'_, P>, len: i64, ret: i32| {
             let len = len as u64;
             if len > MAX_RANDOM {
-                return Err(wasmi::Error::new(format!(
+                return Err(crate::rt::err(format!(
                     "get-random-bytes: {len} bytes é demais"
                 )));
             }
@@ -159,7 +159,7 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
             c.data_mut()
                 .platform
                 .random(&mut buf)
-                .map_err(wasmi::Error::new)?;
+                .map_err(crate::rt::err)?;
             let list = write_list(&mut c, &buf)?;
             write_pair(&mut c, ret, list)
         },
@@ -167,12 +167,12 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
     linker.func_wrap(
         &rnd,
         "get-random-u64",
-        |mut c: Cx<'_, P>| -> Result<i64, wasmi::Error> {
+        |mut c: Cx<'_, P>| -> Result<i64, crate::rt::Error> {
             let mut b = [0u8; 8];
             c.data_mut()
                 .platform
                 .random(&mut b)
-                .map_err(wasmi::Error::new)?;
+                .map_err(crate::rt::err)?;
             Ok(i64::from_le_bytes(b))
         },
     )?;
@@ -183,17 +183,17 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
     linker.func_wrap(
         &poll,
         "[method]pollable.ready",
-        |_: Cx<'_, P>, _: i32| -> Result<i32, wasmi::Error> { Err(no_pollables()) },
+        |_: Cx<'_, P>, _: i32| -> Result<i32, crate::rt::Error> { Err(no_pollables()) },
     )?;
     linker.func_wrap(
         &poll,
         "[method]pollable.block",
-        |_: Cx<'_, P>, _: i32| -> Result<(), wasmi::Error> { Err(no_pollables()) },
+        |_: Cx<'_, P>, _: i32| -> Result<(), crate::rt::Error> { Err(no_pollables()) },
     )?;
     linker.func_wrap(
         &poll,
         "poll",
-        |_: Cx<'_, P>, _: i32, _: i32, _: i32| -> Result<(), wasmi::Error> { Err(no_pollables()) },
+        |_: Cx<'_, P>, _: i32, _: i32, _: i32| -> Result<(), crate::rt::Error> { Err(no_pollables()) },
     )?;
     Ok(())
 }

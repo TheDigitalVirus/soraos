@@ -10,11 +10,15 @@ description = "Runtime de apps SORAOS para o Core: wasmi + ABI canônica de sora
 # testes usam; o kernel desliga (os apps rodam no runtime, não no kernel).
 default = ["gpu"]
 gpu = ["dep:sora-gpu"]
+# W1b: wasmtime (código nativo compilado antes, `.cwasm`) no lugar do wasmi. Só o runtime de ring 3 usa.
+aot = ["dep:wasmtime", "dep:sora-aotcfg"]
 
 [dependencies]
 wasmi = { version = "2.0.5", default-features = false, features = ["libm", "validate", "portable-dispatch"] }
 # portable-dispatch: despacho em laço. O padrão sem `auto-dispatch` usa tail
 # calls, que estouram a pilha sem otimização — inaceitável no kernel.
+wasmtime = { version = "51.0.1", default-features = false, optional = true }
+sora-aotcfg = { path = "../aotcfg", optional = true }
 sora-host-common = { path = "../../host-common" }
 sora-gpu = { path = "../gpu", optional = true }
 

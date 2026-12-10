@@ -3032,3 +3032,109 @@ pub fn c9b() {
         gate::fail("UPD app", "o app update não fez o esperado");
     }
 }
+
+/// W1: o wasmtime sem `std`, em ring 3, carrega um `.cwasm` compilado antes (AOT) e o executa
+/// (`W1 aot`); traps de verdade (divisão por zero, `unreachable`, memória fora do limite)
+/// voltam como erro e a instância segue viva (`W1 traps`).
+pub fn w1() {
+    use crate::process::{self, Spawn};
+
+    let run = || -> Result<alloc::string::String, alloc::string::String> {
+        let elf = crate::fs::vfs::read("/sys/bin/aotprobe").map_err(|_| "sonda ausente")?;
+        let cwasm = crate::fs::vfs::read("/sys/w1/probe.cwasm").map_err(|_| ".cwasm ausente")?;
+        let image = process::elf::load(&elf, 1024 * 1024)?;
+        let task = process::spawn_image(
+            "aotprobe",
+            &image,
+            Spawn {
+                input: Some(cwasm),
+                label: "aotprobe".into(),
+                ..Spawn::default()
+            },
+        )?;
+        let done = process::wait(task, 3000).ok_or("a sonda não terminou")?;
+        for l in &done.logs {
+            kprintln!("[aotprobe] {l}");
+        }
+        let out = done
+            .output
+            .ok_or_else(|| alloc::format!("sem resultado ({:?})", done.exit))?;
+        Ok(alloc::string::String::from_utf8_lossy(&out).into_owned())
+    };
+    match run() {
+        Ok(text) => {
+            kprintln!("w1: {text}");
+            let has = |s: &str| text.contains(s);
+            if has("ring=3") && has("fib30=832040") {
+                gate::pass("W1 aot");
+            } else {
+                gate::fail("W1 aot", "o .cwasm não rodou em ring 3 como esperado");
+            }
+            if has("div0=IntegerDivisionByZero")
+                && has("unreachable=UnreachableCodeReached")
+                && has("oob=MemoryOutOfBounds")
+                && has("depois=Some(55)")
+            {
+                gate::pass("W1 traps");
+            } else {
+                gate::fail("W1 traps", "as traps do código AOT não chegaram como esperado");
+            }
+        }
+        Err(e) => {
+            kprintln!("w1: {e}");
+            gate::fail("W1 aot", "a sonda AOT não executou");
+            gate::fail("W1 traps", "a sonda AOT não executou");
+        }
+    }
+}
+
+/// W1b: apps da imagem rodam como código nativo (`.cwasm`) no runtime wasmtime; o nativo só vale da
+/// `sysimg`; e é bem mais rápido que o interpretador.
+pub fn w1b() {
+    use sora_appvm::Status;
+
+    use crate::apps;
+
+    // AOT load: o `gradient` da imagem vem como `.cwasm` e apresenta os mesmos 8 quadros.
+    let run = |code: Vec<u8>, m: sora_host_common::Manifest| {
+        let t0 = crate::arch::apic::ticks();
+        let f = apps::spawn(m, code, 500_000_000)
+            .ok()
+            .and_then(|job| apps::wait(job, 6000));
+        (f, crate::arch::apic::ticks() - t0)
+    };
+    let native = apps::load("/sys/apps/gradient");
+    let is_native = native.as_ref().is_ok_and(|(_, c)| apps::is_native(c));
+    let (m, code) = native.unwrap_or_else(|_| unreachable!());
+    let wasm = crate::fs::vfs::read("/sys/apps/gradient/gradient.wasm").unwrap_or_default();
+    let (nf, nticks) = run(code, m.clone());
+    let n_ok = nf.as_ref().is_some_and(|f| {
+        matches!(f.result.as_ref().map(|r| &r.status), Ok(Status::Ok))
+            && f.frames.first().is_some_and(|fr| fr.presents == 8)
+    });
+    if is_native && n_ok {
+        gate::pass("AOT load");
+    } else {
+        gate::fail("AOT load", "o gradient nativo (.cwasm) não rodou como esperado");
+    }
+
+    // AOT reject: fora da sysimg o `.cwasm` não é aceito.
+    if apps::native_allowed("/sys/apps/x")
+        && !apps::native_allowed("/home/x")
+        && !apps::native_allowed("/data/x")
+        && !apps::native_allowed("/sysx/apps")
+    {
+        gate::pass("AOT reject");
+    } else {
+        gate::fail("AOT reject", "o kernel aceitaria código nativo fora da sysimg");
+    }
+
+    // AOT perf: o mesmo app no interpretador.
+    let (_wf, wticks) = run(wasm, m);
+    kprintln!("aot: gradient nativo {nticks} ticks, interpretado {wticks} ticks");
+    if nticks > 0 && wticks >= nticks * 2 {
+        gate::pass("AOT perf");
+    } else {
+        gate::fail("AOT perf", "o código nativo não é ao menos 2x mais rápido");
+    }
+}

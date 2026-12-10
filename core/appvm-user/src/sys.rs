@@ -44,6 +44,12 @@ const SYS_WM_SCREEN: u64 = 37;
 const SYS_WM_DESKTOP: u64 = 38;
 const SYS_UPDATE_STATUS: u64 = 39;
 const SYS_UPDATE_INSTALL: u64 = 40;
+#[cfg(feature = "aot")]
+const SYS_MEM_MAP: u64 = 41;
+#[cfg(feature = "aot")]
+const SYS_MEM_PROTECT: u64 = 42;
+#[cfg(feature = "aot")]
+const SYS_MEM_UNMAP: u64 = 43;
 /// `SYS_IPC_RECV`: nada chegou no prazo.
 const IPC_NONE: i64 = -3;
 
@@ -472,4 +478,29 @@ pub fn wm_desktop() -> Result<u32, String> {
     } else {
         Err(last_error())
     }
+}
+
+/// Proteções de `mem_map`/`mem_protect` (R = 1, W = 2, X = 4; W e X juntos o kernel recusa).
+#[cfg(feature = "aot")]
+pub const PROT_R: u64 = 1;
+#[cfg(feature = "aot")]
+pub const PROT_W: u64 = 2;
+#[cfg(feature = "aot")]
+pub const PROT_X: u64 = 4;
+
+/// Reserva `bytes` com a proteção `prot` (0 = só reserva endereços; frames vêm em `mem_protect`).
+#[cfg(feature = "aot")]
+pub fn mem_map(bytes: usize, prot: u64) -> Option<*mut u8> {
+    let r = syscall5(SYS_MEM_MAP, bytes as u64, prot, 0, 0, 0);
+    (r > 0).then_some(r as *mut u8)
+}
+
+#[cfg(feature = "aot")]
+pub fn mem_protect(addr: *mut u8, len: usize, prot: u64) -> bool {
+    syscall5(SYS_MEM_PROTECT, addr as u64, len as u64, prot, 0, 0) == 0
+}
+
+#[cfg(feature = "aot")]
+pub fn mem_unmap(addr: *mut u8, len: usize) -> bool {
+    syscall5(SYS_MEM_UNMAP, addr as u64, len as u64, 0, 0, 0) == 0
 }

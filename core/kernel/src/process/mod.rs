@@ -51,6 +51,9 @@ pub const USER_CODE: u64 = USER_START;
 /// Início do heap (cresce com a syscall `mem_grow`).
 pub const USER_HEAP_START: u64 = 0x0000_00A0_0000_0000;
 pub const USER_HEAP_MAX: u64 = 256 * 1024 * 1024;
+/// Região de `mem_map` (W1): memória de usuário com permissões trocáveis (RW → RX para o código AOT).
+pub const USER_MAP_START: u64 = 0x0000_00B0_0000_0000;
+pub const USER_MAP_MAX: u64 = 1024 * 1024 * 1024;
 pub const USER_STACK_TOP: u64 = 0x0000_00F0_0000_0000;
 /// Pilha dos programas de teste escritos à mão.
 const FLAT_STACK: u64 = 16 * 1024;
@@ -96,6 +99,8 @@ struct Proc {
     input: Option<Vec<u8>>,
     output: Option<Vec<u8>>,
     heap_end: u64,
+    /// Fim da região de `mem_map` (os endereços não são reaproveitados).
+    map_end: u64,
     /// Capabilities do app (o kernel também confere, além do runtime).
     caps: Vec<Capability>,
     surfaces: Surfaces,
@@ -404,6 +409,7 @@ pub fn spawn_image(name: &'static str, img: &Image, opts: Spawn) -> Result<TaskI
             input: opts.input,
             output: None,
             heap_end: USER_HEAP_START,
+            map_end: USER_MAP_START,
             caps: opts.caps,
             surfaces: Surfaces::default(),
             events: opts.events.into_iter().collect(),
@@ -865,6 +871,139 @@ pub(crate) fn grow_heap(bytes: u64) -> Result<u64, &'static str> {
         with_current(|p| p.heap_end += 4096);
     }
     Ok(start)
+}
+
+/// Prot de `mem_map`/`mem_protect`: bits de leitura, escrita e execução. W^X: `W` e `X` juntos são recusados.
+pub const PROT_R: u64 = 1;
+pub const PROT_W: u64 = 2;
+pub const PROT_X: u64 = 4;
+
+fn map_flags(prot: u64) -> Result<(PageTableFlags, PageTableFlags), &'static str> {
+    if prot & !(PROT_R | PROT_W | PROT_X) != 0 {
+        return Err("prot inválido");
+    }
+    if prot & PROT_W != 0 && prot & PROT_X != 0 {
+        return Err("W^X: página gravável e executável");
+    }
+    let table = PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::USER_ACCESSIBLE;
+    // Sem leitura nem escrita nem execução (PROT_NONE): fica somente leitura e sem execução
+    // (a página continua mapeada; o que importa é que não dá para escrever nem executar).
+    let mut leaf = PageTableFlags::PRESENT | PageTableFlags::USER_ACCESSIBLE;
+    if prot & PROT_W != 0 {
+        leaf |= PageTableFlags::WRITABLE;
+    }
+    if prot & PROT_X == 0 {
+        leaf |= PageTableFlags::NO_EXECUTE;
+    }
+    Ok((table, leaf))
+}
+
+fn current_mapper() -> OffsetPageTable<'static> {
+    let (cr3, _) = x86_64::registers::control::Cr3::read();
+    let p4 = mm::phys_to_virt(cr3.start_address().as_u64()).as_mut_ptr::<PageTable>();
+    // SAFETY: P4 do processo atual (ativa); só a entrada de usuário, exclusiva dele, é alterada.
+    unsafe { OffsetPageTable::new(&mut *p4, mm::phys_to_virt(0)) }
+}
+
+/// `mem_map`: reserva `bytes` (em páginas) na região de `mem_map` do processo atual e devolve o
+/// início. Com `prot == 0` só reserva endereços (reserva barata: o wasmtime reserva a memória
+/// linear inteira e libera por `mem_protect` à medida que ela cresce); com `prot != 0` já entrega
+/// páginas zeradas com essa proteção.
+pub(crate) fn mem_map(bytes: u64, prot: u64) -> Result<u64, &'static str> {
+    let pages = bytes.div_ceil(4096).max(1);
+    let start = with_current(|p| p.map_end).ok_or("sem processo")?;
+    let end = pages
+        .checked_mul(4096)
+        .and_then(|n| start.checked_add(n))
+        .ok_or("tamanho inválido")?;
+    if end > USER_MAP_START + USER_MAP_MAX {
+        return Err("limite da região mem_map");
+    }
+    let (table, leaf) = map_flags(prot)?;
+    // A reserva vale antes de mapear: se faltar memória no meio, as páginas já mapeadas ficam
+    // dentro da região do processo e são devolvidas com o resto no fim dele.
+    with_current(|p| p.map_end = end);
+    if prot != 0 {
+        let mut mapper = current_mapper();
+        for i in 0..pages {
+            let frame = alloc_frame()?;
+            let page = Page::<Size4KiB>::containing_address(VirtAddr::new(start + i * 4096));
+            // SAFETY: página nova na região de `mem_map` do processo; frame exclusivo.
+            unsafe {
+                mapper
+                    .map_to_with_table_flags(page, frame, leaf, table, &mut CountingFrames)
+                    .map_err(|_| "falha ao mapear")?
+                    .flush();
+            }
+        }
+    }
+    Ok(start)
+}
+
+/// Confere que `addr..addr+len` está alinhado e dentro do que `mem_map` já entregou.
+fn map_range(addr: u64, len: u64) -> Result<(Page<Size4KiB>, u64), &'static str> {
+    if addr % 4096 != 0 || len == 0 {
+        return Err("endereço/tamanho não alinhado");
+    }
+    let pages = len.div_ceil(4096);
+    let end = pages
+        .checked_mul(4096)
+        .and_then(|n| addr.checked_add(n))
+        .ok_or("tamanho inválido")?;
+    let map_end = with_current(|p| p.map_end).ok_or("sem processo")?;
+    if addr < USER_MAP_START || end > map_end {
+        return Err("fora da região mem_map");
+    }
+    Ok((Page::containing_address(VirtAddr::new(addr)), pages))
+}
+
+/// `mem_protect`: troca as permissões de páginas de `mem_map` (nunca W e X juntos). Páginas só
+/// reservadas ganham um frame zerado quando recebem alguma permissão; `prot == 0` numa página
+/// já mapeada a deixa somente leitura e sem execução.
+pub(crate) fn mem_protect(addr: u64, len: u64, prot: u64) -> Result<(), &'static str> {
+    let (table, leaf) = map_flags(prot)?;
+    let (first, pages) = map_range(addr, len)?;
+    let mut mapper = current_mapper();
+    for page in Page::range(first, first + pages) {
+        match mapper.translate_page(page) {
+            Ok(_) => {
+                // SAFETY: só muda as permissões de páginas de usuário que o próprio processo mapeou.
+                unsafe {
+                    mapper
+                        .update_flags(page, leaf)
+                        .map_err(|_| "página não mapeada")?
+                        .flush();
+                }
+            }
+            Err(_) if prot != 0 => {
+                let frame = alloc_frame()?;
+                // SAFETY: página da região de `mem_map` ainda sem frame; frame exclusivo.
+                unsafe {
+                    mapper
+                        .map_to_with_table_flags(page, frame, leaf, table, &mut CountingFrames)
+                        .map_err(|_| "falha ao mapear")?
+                        .flush();
+                }
+            }
+            Err(_) => {}
+        }
+    }
+    mm::paging::bump_tlb_gen();
+    Ok(())
+}
+
+/// `mem_unmap`: desmapeia páginas de `mem_map` e devolve os frames.
+pub(crate) fn mem_unmap(addr: u64, len: u64) -> Result<(), &'static str> {
+    let (first, pages) = map_range(addr, len)?;
+    let mut mapper = current_mapper();
+    for page in Page::range(first, first + pages) {
+        if let Ok((frame, flush)) = mapper.unmap(page) {
+            flush.flush();
+            free_frame(frame.start_address().as_u64());
+        }
+    }
+    mm::paging::bump_tlb_gen();
+    Ok(())
 }
 
 pub fn live_frames() -> usize {

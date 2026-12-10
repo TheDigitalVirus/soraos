@@ -128,6 +128,9 @@ a metade baixa. Novas regiões fixas do kernel vão na metade baixa.
 - Entrada/saída de dados: `spawn_image(nome, imagem, Some(entrada))`; o processo
   lê com `input_len`/`input_read` e devolve com `result`; `wait` entrega a saída.
 - Syscalls (C5d-2): 4 `ticks`, 5 `mem_grow`, 6 `input_len`, 7 `input_read`, 8 `result`.
+- Syscalls de memória (W1): 41 `mem_map(bytes)` → endereço (RW, sem execução, zerada, região `USER_MAP_START` de 1 GiB,
+  endereços não reaproveitados), 42 `mem_protect(addr,len,prot)` (R=1, W=2, X=4; **W e X juntos são recusados**: o código
+  AOT nasce RW e vira RX depois de copiado), 43 `mem_unmap(addr,len)` (devolve os frames).
 - Syscalls (C6): 9 `gfx_create`, 10 `gfx_present` (usa `r10`/`r8`), 11 `gfx_destroy`,
   12 `input_poll` (registro de 20 bytes), 13 `last_error`. Exigem `gfx`/`input` no manifesto
   (conferido pelo kernel); em erro devolvem -1 e a mensagem fica em `last_error`.
@@ -180,7 +183,9 @@ interrompida pode estar com o lock do heap/`MAPPER`/`FRAMES`).
 - Round-robin preemptivo: cada tick (10 ms) chama `sched::on_tick` depois do
   EOI; acorda tarefas `Sleeping` e troca para a próxima `Ready`.
 - Estados: `Ready`, `Running`, `Sleeping{until}`, `Blocked`, `Dead`, `Reaping`.
-- Troca de contexto: só registradores callee-saved (kernel é soft-float, sem SSE).
+- Troca de contexto: registradores callee-saved (`switch_context`) mais o estado SSE/FPU por tarefa (`sched::fpu`,
+  `fxsave64` ao sair, `fxrstor64` em `finish_switch`). O kernel segue soft-float; quem usa XMM é o código de ring 3
+  (AOT do wasmtime, W1). Cada CPU liga CR0.MP/CR4.OSFXSR/OSXMMEXCPT em `cpu::enable_protections`.
   Tarefa nova começa no trampolim, que liga interrupções e chama a entrada.
 - `exit()` marca `Dead`; a `idle` libera a pilha (`reap`) fora de IRQ.
 - Pilhas: `KERNEL_STACK` 64 KiB (`spawn`), `APP_STACK` 256 KiB, máx. 508 KiB

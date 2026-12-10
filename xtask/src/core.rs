@@ -166,13 +166,20 @@ pub fn build_images() -> Result<Images> {
     )
     .context("criando a atualização")?;
     std::fs::create_dir_all(&images.updsrv)?;
+    // As imagens servidas pela rede (testes de download) não levam o código nativo (`.cwasm` e o
+    // runtime AOT): o download no QEMU/TCG é lento e os apps têm o `.wasm` de reserva.
+    let net_files: Vec<_> = files
+        .iter()
+        .filter(|(p, _)| !p.ends_with(".cwasm") && p != "/bin/appvm-aot")
+        .cloned()
+        .collect();
     for (name, generation) in [("gen3.img", GENERATION + 2), ("gen4.img", GENERATION + 3)] {
         std::fs::write(
             images.updsrv.join(name),
-            crate::sysimg::image(&files, generation, &seed),
+            crate::sysimg::image(&net_files, generation, &seed),
         )?;
     }
-    let mut altered = crate::sysimg::image(&files, GENERATION + 4, &seed);
+    let mut altered = crate::sysimg::image(&net_files, GENERATION + 4, &seed);
     crate::update::tamper(&mut altered, &sora_sysimg::public_key(&seed))?;
     std::fs::write(images.updsrv.join("alterada.img"), altered)?;
     // Imagens de boot com a sysimg como ramdisk (C11a): é dela que o `/sys`
@@ -232,6 +239,8 @@ pub fn sysimg_files() -> Result<Vec<(String, Vec<u8>)>> {
     extra.extend(crate::apps::conformance("a3a", &["storage"])?);
     extra.extend(crate::apps::conformance("a5", &["triangle"])?);
     extra.push(crate::apps::runtime_elf().context("compilando o runtime de ring 3")?);
+    extra.push(crate::apps::runtime_aot_elf().context("compilando o runtime AOT de ring 3")?);
+    extra.extend(crate::apps::w1_files().context("compilando a sonda AOT (W1)")?);
     crate::sysimg::files(extra)
 }
 

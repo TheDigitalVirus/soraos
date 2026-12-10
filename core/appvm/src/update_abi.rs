@@ -11,7 +11,7 @@
 
 use sora_host_common::Capability;
 use sora_host_common::update::slot_name;
-use wasmi::Linker;
+use crate::rt::Linker;
 
 use crate::{Cx, Platform, State, read_string, require, write_bytes, write_string};
 
@@ -21,7 +21,7 @@ fn write_result8<P>(
     ret: i32,
     size: usize,
     r: Result<&[u8], &str>,
-) -> Result<(), wasmi::Error> {
+) -> Result<(), crate::rt::Error> {
     let mut rec = alloc::vec![0u8; 8 + size];
     match r {
         Ok(payload) => rec[8..8 + payload.len()].copy_from_slice(payload),
@@ -37,7 +37,7 @@ fn write_result8<P>(
 
 pub(crate) fn add_to_linker<P: Platform + 'static>(
     linker: &mut Linker<State<P>>,
-) -> Result<(), wasmi::Error> {
+) -> Result<(), crate::rt::Error> {
     let m = "sora:app/update@0.2.0";
     linker.func_wrap(m, "status", |mut c: Cx<'_, P>, ret: i32| {
         require(&mut c, Capability::Update)?;
@@ -60,7 +60,7 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
         "install",
         |mut c: Cx<'_, P>, ptr: i32, len: i32, ret: i32| {
             require(&mut c, Capability::Update)?;
-            let url = read_string(&c, ptr, len)?;
+            let url = read_string(&mut c, ptr, len)?;
             match c.data_mut().platform.update_install(&url) {
                 Ok(i) => {
                     let (p, l) = write_string(&mut c, slot_name(i.slot))?;

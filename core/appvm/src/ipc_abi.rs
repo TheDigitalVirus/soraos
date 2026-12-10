@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 
 use sora_host_common::Capability;
 use sora_host_common::ipc::MAX_MSG;
-use wasmi::Linker;
+use crate::rt::Linker;
 
 use crate::wasi::write_pair;
 use crate::{
@@ -23,7 +23,7 @@ use crate::{
 
 pub(crate) fn add_to_linker<P: Platform + 'static>(
     linker: &mut Linker<State<P>>,
-) -> Result<(), wasmi::Error> {
+) -> Result<(), crate::rt::Error> {
     let m = "sora:app/ipc@0.2.0";
     linker.func_wrap(m, "channel", |mut c: Cx<'_, P>, ret: i32| {
         require(&mut c, Capability::Ipc)?;
@@ -51,7 +51,7 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
                     .platform
                     .ipc_send(end as u32, &alloc::vec![0; MAX_MSG + 1])
             } else {
-                let msg = read_bytes(&c, ptr, len, MAX_MSG)?;
+                let msg = read_bytes(&mut c, ptr, len, MAX_MSG)?;
                 c.data_mut().platform.ipc_send(end as u32, &msg)
             };
             write_result(

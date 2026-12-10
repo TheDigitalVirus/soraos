@@ -29,6 +29,12 @@ pub fn tlb_gen() -> u64 {
     TLB_GEN.load(Ordering::SeqCst)
 }
 
+/// Invalida a TLB das outras CPUs no próximo escalonamento (ver [`TLB_GEN`]); usado também ao mudar
+/// permissões de páginas de usuário.
+pub fn bump_tlb_gen() {
+    TLB_GEN.fetch_add(1, Ordering::SeqCst);
+}
+
 struct MmioRange {
     phys: u64,
     pages: u64,

@@ -29,7 +29,7 @@ use sora_gpu::{
     VertexFormat,
 };
 use sora_host_common::Capability;
-use wasmi::Linker;
+use crate::rt::Linker;
 
 use crate::{
     Cx, Platform, State, read_bytes, read_string, require, write_list, write_result, write_string,
@@ -41,7 +41,7 @@ const MAX_DATA: usize = sora_gpu::MAX_BUFFER as usize;
 /// Maior código WGSL.
 const MAX_CODE: usize = sora_gpu::shader::MAX_SOURCE;
 
-fn gpu<'a, P>(c: &'a mut Cx<'_, P>) -> Result<Result<&'a mut Device, String>, wasmi::Error> {
+fn gpu<'a, P>(c: &'a mut Cx<'_, P>) -> Result<Result<&'a mut Device, String>, crate::rt::Error> {
     require(c, Capability::Gpu)?;
     Ok(c.data_mut()
         .gpu
@@ -50,14 +50,14 @@ fn gpu<'a, P>(c: &'a mut Cx<'_, P>) -> Result<Result<&'a mut Device, String>, wa
 }
 
 /// Grava `result<u32, string>` ou `result<_, string>`.
-fn reply_u32<P>(c: &mut Cx<'_, P>, ret: i32, r: Result<u32, String>) -> Result<(), wasmi::Error> {
+fn reply_u32<P>(c: &mut Cx<'_, P>, ret: i32, r: Result<u32, String>) -> Result<(), crate::rt::Error> {
     match r {
         Ok(id) => write_result(c, ret, Ok(&id.to_le_bytes())),
         Err(e) => write_result(c, ret, Err(&e)),
     }
 }
 
-fn reply_unit<P>(c: &mut Cx<'_, P>, ret: i32, r: Result<(), String>) -> Result<(), wasmi::Error> {
+fn reply_unit<P>(c: &mut Cx<'_, P>, ret: i32, r: Result<(), String>) -> Result<(), crate::rt::Error> {
     match r {
         Ok(()) => write_result(c, ret, Ok(&[])),
         Err(e) => write_result(c, ret, Err(&e)),
@@ -68,7 +68,7 @@ fn reply_unit<P>(c: &mut Cx<'_, P>, ret: i32, r: Result<(), String>) -> Result<(
 fn with<P, T>(
     c: &mut Cx<'_, P>,
     f: impl FnOnce(&mut Device) -> Result<T, String>,
-) -> Result<Result<T, String>, wasmi::Error> {
+) -> Result<Result<T, String>, crate::rt::Error> {
     Ok(match gpu(c)? {
         Ok(d) => f(d),
         Err(e) => Err(e),
@@ -84,10 +84,10 @@ type Layouts = (Vec<VertexBuffer>, Vec<VertexAttribute>);
 
 /// Lê a lista de `vertex-buffer-layout` (com as listas de atributos).
 fn read_layouts<P>(
-    c: &Cx<'_, P>,
+    c: &mut Cx<'_, P>,
     ptr: i32,
     len: i32,
-) -> Result<Result<Layouts, String>, wasmi::Error> {
+) -> Result<Result<Layouts, String>, crate::rt::Error> {
     let n = len as u32 as usize;
     if n > 8 {
         return Ok(Err("vertex buffers demais (máximo 8)".into()));
@@ -107,7 +107,7 @@ fn read_layouts<P>(
         let araw = read_bytes(c, u32_at(rec, 8) as i32, (an * 12) as i32, 16 * 12)?;
         for a in araw.chunks_exact(12) {
             let Some(format) = VertexFormat::from_index(a[0] as u32) else {
-                return Err(wasmi::Error::new("vertex-format inválido"));
+                return Err(crate::rt::err("vertex-format inválido"));
             };
             attrs.push(VertexAttribute {
                 buffer: slot as u32,
@@ -126,8 +126,8 @@ fn state(
     cull: i32,
     compare: i32,
     flags: i32,
-) -> Result<PipelineState, wasmi::Error> {
-    let bad = |what: &str| wasmi::Error::new(alloc::format!("{what} inválido"));
+) -> Result<PipelineState, crate::rt::Error> {
+    let bad = |what: &str| crate::rt::err(alloc::format!("{what} inválido"));
     let format = Format::from_index(target as u32).ok_or_else(|| bad("texture-format"))?;
     let topology = match topology {
         0 => Topology::TriangleList,
@@ -156,7 +156,7 @@ fn state(
 
 pub(crate) fn add_to_linker<P: Platform + 'static>(
     linker: &mut Linker<State<P>>,
-) -> Result<(), wasmi::Error> {
+) -> Result<(), crate::rt::Error> {
     linker.func_wrap(M, "request-device", |mut c: Cx<'_, P>, ret: i32| {
         require(&mut c, Capability::Gpu)?;
         c.data_mut().gpu.get_or_insert_with(Device::new);
@@ -171,8 +171,8 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
         "create-shader-module",
         |mut c: Cx<'_, P>, ptr: i32, len: i32, ret: i32| {
             require(&mut c, Capability::Gpu)?;
-            let code = String::from_utf8(read_bytes(&c, ptr, len, MAX_CODE)?)
-                .map_err(|_| wasmi::Error::new("código não é UTF-8"))?;
+            let code = String::from_utf8(read_bytes(&mut c, ptr, len, MAX_CODE)?)
+                .map_err(|_| crate::rt::err("código não é UTF-8"))?;
             let r = with(&mut c, |d| d.create_shader(&code))?;
             reply_u32(&mut c, ret, r)
         },
@@ -190,7 +190,7 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
         "write-buffer",
         |mut c: Cx<'_, P>, buf: i32, off: i64, ptr: i32, len: i32, ret: i32| {
             require(&mut c, Capability::Gpu)?;
-            let data = read_bytes(&c, ptr, len, MAX_DATA)?;
+            let data = read_bytes(&mut c, ptr, len, MAX_DATA)?;
             let r = with(&mut c, |d| d.write_buffer(buf as u32, off as u64, &data))?;
             reply_unit(&mut c, ret, r)
         },
@@ -200,7 +200,7 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
         "create-texture",
         |mut c: Cx<'_, P>, w: i32, h: i32, f: i32, ret: i32| {
             let format = Format::from_index(f as u32)
-                .ok_or_else(|| wasmi::Error::new("texture-format inválido"))?;
+                .ok_or_else(|| crate::rt::err("texture-format inválido"))?;
             let r = with(&mut c, |d| d.create_texture(w as u32, h as u32, format))?;
             reply_u32(&mut c, ret, r)
         },
@@ -223,10 +223,10 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
          flags: i32,
          ret: i32| {
             require(&mut c, Capability::Gpu)?;
-            let vs = read_string(&c, vp, vl)?;
-            let fs = read_string(&c, fp, fl)?;
+            let vs = read_string(&mut c, vp, vl)?;
+            let fs = read_string(&mut c, fp, fl)?;
             let st = state(target, topology, cull, compare, flags)?;
-            let r = match read_layouts(&c, bp, bl)? {
+            let r = match read_layouts(&mut c, bp, bl)? {
                 Ok((bufs, attrs)) => with(&mut c, |d| {
                     d.create_pipeline(shader as u32, &vs, &fs, &bufs, &attrs, st)
                 })?,
@@ -244,7 +244,7 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
             let r = if n > 16 {
                 Err(String::from("entradas demais no bind group"))
             } else {
-                let raw = read_bytes(&c, ptr, (n * 8) as i32, 16 * 8)?;
+                let raw = read_bytes(&mut c, ptr, (n * 8) as i32, 16 * 8)?;
                 let entries: Vec<(u32, u32)> = raw
                     .chunks_exact(8)
                     .map(|e| (u32_at(e, 0), u32_at(e, 4)))

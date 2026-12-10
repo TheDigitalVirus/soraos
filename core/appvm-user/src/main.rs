@@ -13,6 +13,9 @@ extern crate alloc;
 mod heap;
 mod platform;
 mod sys;
+#[cfg(feature = "aot")]
+#[path = "../../aot-user/src/platform.rs"]
+mod wasmtime_platform;
 
 use alloc::vec;
 

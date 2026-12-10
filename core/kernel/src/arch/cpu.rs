@@ -19,8 +19,24 @@ pub struct Protections {
     pub smap: bool,
 }
 
-/// Liga SMEP e SMAP se a CPU suportar. Retorna o que ficou ligado.
+/// Liga FPU/SSE para ring 3 (W1): CR0.EM = 0, CR0.MP = 1, CR4.OSFXSR e OSXMMEXCPT; o kernel segue
+/// soft-float, só o código de usuário usa SSE (o estado é salvo por tarefa em `sched::fpu`).
+fn enable_fpu() {
+    use x86_64::registers::control::{Cr0, Cr0Flags};
+    // SAFETY: SSE2 é requisito do x86_64; só liga o uso de SSE e mascara as exceções de FPU.
+    unsafe {
+        let mut cr0 = Cr0::read();
+        cr0.remove(Cr0Flags::EMULATE_COPROCESSOR | Cr0Flags::TASK_SWITCHED);
+        cr0.insert(Cr0Flags::MONITOR_COPROCESSOR);
+        Cr0::write(cr0);
+        Cr4::update(|f| f.insert(Cr4Flags::OSFXSR | Cr4Flags::OSXMMEXCPT_ENABLE));
+        core::arch::asm!("fninit", options(nomem, nostack));
+    }
+}
+
+/// Liga SMEP e SMAP se a CPU suportar (e FPU/SSE para ring 3). Retorna o que ficou ligado.
 pub fn enable_protections() -> Protections {
+    enable_fpu();
     // CPUID folha 7: em CPUs sem ela, devolve zeros (sem recursos).
     // `__cpuid_count` virou segura em versões recentes do Rust; o bloco fica
     // para compilar também nas antigas.

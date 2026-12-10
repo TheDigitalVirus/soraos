@@ -13,7 +13,9 @@
 //! `no_std` + `alloc`. Testado no host com os mesmos apps de conformance.
 
 #![no_std]
-#![forbid(unsafe_code)]
+// `unsafe` só em `rt::load_module` com a feature `aot` (desserializar o `.cwasm`).
+#![cfg_attr(not(feature = "aot"), forbid(unsafe_code))]
+#![cfg_attr(feature = "aot", deny(unsafe_code))]
 #[cfg(test)]
 extern crate std;
 
@@ -23,6 +25,7 @@ mod component;
 mod ipc_abi;
 pub mod platform;
 mod proc_abi;
+mod rt;
 mod storage_abi;
 mod term_fs;
 mod update_abi;
@@ -40,10 +43,8 @@ use alloc::vec::Vec;
 pub use component::{ExtractError, main_module};
 pub use platform::{Headless, NoPlatform, Platform};
 use sora_host_common::{ABI_VERSION, Capability, Manifest};
-use wasmi::TrapCode;
-use wasmi::{
-    Caller, Config, Engine, Extern, Linker, Memory, Module, Store, StoreLimits, StoreLimitsBuilder,
-    TypedFunc,
+use rt::{
+    Caller, Engine, Extern, Linker, Memory, Store, StoreLimits, StoreLimitsBuilder, TypedFunc,
 };
 
 /// Nível de log (mesma ordem do enum `sora:app/log.level`).
@@ -143,64 +144,64 @@ struct State<P> {
 
 type Cx<'a, P> = Caller<'a, State<P>>;
 
-fn memory<P>(caller: &Cx<'_, P>) -> Result<Memory, wasmi::Error> {
+fn memory<P>(caller: &mut Cx<'_, P>) -> Result<Memory, crate::rt::Error> {
     caller
         .get_export("memory")
         .and_then(Extern::into_memory)
-        .ok_or_else(|| wasmi::Error::new("app não exporta `memory`"))
+        .ok_or_else(|| crate::rt::err("app não exporta `memory`"))
 }
 
 fn read_bytes<P>(
-    caller: &Cx<'_, P>,
+    caller: &mut Cx<'_, P>,
     ptr: i32,
     len: i32,
     max: usize,
-) -> Result<Vec<u8>, wasmi::Error> {
+) -> Result<Vec<u8>, crate::rt::Error> {
     let len = len as u32 as usize;
     if len > max {
-        return Err(wasmi::Error::new("dados grandes demais"));
+        return Err(crate::rt::err("dados grandes demais"));
     }
     let mut buf = vec![0u8; len];
     memory(caller)?
         .read(caller, ptr as u32 as usize, &mut buf)
-        .map_err(|_| wasmi::Error::new("ponteiro fora da memória do app"))?;
+        .map_err(|_| crate::rt::err("ponteiro fora da memória do app"))?;
     Ok(buf)
 }
 
-fn read_string<P>(caller: &Cx<'_, P>, ptr: i32, len: i32) -> Result<String, wasmi::Error> {
+fn read_string<P>(caller: &mut Cx<'_, P>, ptr: i32, len: i32) -> Result<String, crate::rt::Error> {
     String::from_utf8(read_bytes(caller, ptr, len, MAX_STRING)?)
-        .map_err(|_| wasmi::Error::new("string não é UTF-8"))
+        .map_err(|_| crate::rt::err("string não é UTF-8"))
 }
 
 /// Reserva `size` bytes na memória do app via `cabi_realloc`.
-fn alloc<P>(caller: &mut Cx<'_, P>, align: i32, size: i32) -> Result<i32, wasmi::Error> {
+fn alloc<P>(caller: &mut Cx<'_, P>, align: i32, size: i32) -> Result<i32, crate::rt::Error> {
     let realloc: TypedFunc<(i32, i32, i32, i32), i32> = caller
         .get_export("cabi_realloc")
         .and_then(Extern::into_func)
-        .ok_or_else(|| wasmi::Error::new("app não exporta `cabi_realloc`"))?
+        .ok_or_else(|| crate::rt::err("app não exporta `cabi_realloc`"))?
         .typed(&*caller)?;
     realloc.call(&mut *caller, (0, 0, align, size))
 }
 
 /// Copia `bytes` para a memória do app; retorna (ptr, len).
-fn write_list<P>(caller: &mut Cx<'_, P>, bytes: &[u8]) -> Result<(i32, i32), wasmi::Error> {
-    let len = i32::try_from(bytes.len()).map_err(|_| wasmi::Error::new("lista grande demais"))?;
+fn write_list<P>(caller: &mut Cx<'_, P>, bytes: &[u8]) -> Result<(i32, i32), crate::rt::Error> {
+    let len = i32::try_from(bytes.len()).map_err(|_| crate::rt::err("lista grande demais"))?;
     let ptr = alloc(caller, 1, len)?;
     memory(caller)?
         .write(&mut *caller, ptr as u32 as usize, bytes)
-        .map_err(|_| wasmi::Error::new("cabi_realloc devolveu ponteiro inválido"))?;
+        .map_err(|_| crate::rt::err("cabi_realloc devolveu ponteiro inválido"))?;
     Ok((ptr, len))
 }
 
 /// Copia `s` para a memória do app via `cabi_realloc`; retorna (ptr, len).
-fn write_string<P>(caller: &mut Cx<'_, P>, s: &str) -> Result<(i32, i32), wasmi::Error> {
+fn write_string<P>(caller: &mut Cx<'_, P>, s: &str) -> Result<(i32, i32), crate::rt::Error> {
     write_list(caller, s.as_bytes())
 }
 
-fn write_bytes<P>(caller: &mut Cx<'_, P>, at: i32, bytes: &[u8]) -> Result<(), wasmi::Error> {
+fn write_bytes<P>(caller: &mut Cx<'_, P>, at: i32, bytes: &[u8]) -> Result<(), crate::rt::Error> {
     memory(caller)?
         .write(&mut *caller, at as u32 as usize, bytes)
-        .map_err(|_| wasmi::Error::new("ponteiro de retorno fora da memória do app"))
+        .map_err(|_| crate::rt::err("ponteiro de retorno fora da memória do app"))
 }
 
 /// Grava `result<T, string>` em `ret`: ok → disc 0 + `ok_payload` em @4;
@@ -209,7 +210,7 @@ fn write_result<P>(
     caller: &mut Cx<'_, P>,
     ret: i32,
     r: Result<&[u8], &str>,
-) -> Result<(), wasmi::Error> {
+) -> Result<(), crate::rt::Error> {
     let mut rec = [0u8; 12];
     match r {
         Ok(payload) => rec[4..4 + payload.len()].copy_from_slice(payload),
@@ -224,30 +225,30 @@ fn write_result<P>(
 }
 
 /// Verifica a capability; sem ela, registra e devolve o trap.
-fn require<P>(caller: &mut Cx<'_, P>, cap: Capability) -> Result<(), wasmi::Error> {
+fn require<P>(caller: &mut Cx<'_, P>, cap: Capability) -> Result<(), crate::rt::Error> {
     if caller.data().caps.contains(&cap) {
         return Ok(());
     }
     let app = caller.data().app_name.clone();
     caller.data_mut().denied = Some(cap.as_str());
-    Err(wasmi::Error::new(format!(
+    Err(crate::rt::err(format!(
         "app '{app}' chamou uma interface sem a capability '{}'",
         cap.as_str()
     )))
 }
 
-fn linker<P: Platform + 'static>(engine: &Engine) -> Result<Linker<State<P>>, wasmi::Error> {
+fn linker<P: Platform + 'static>(engine: &Engine) -> Result<Linker<State<P>>, crate::rt::Error> {
     let mut linker = Linker::<State<P>>::new(engine);
 
     // log.log(level, message)
     linker.func_wrap(
         "sora:app/log@0.2.0",
         "log",
-        |mut caller: Cx<'_, P>, level: i32, ptr: i32, len: i32| -> Result<(), wasmi::Error> {
+        |mut caller: Cx<'_, P>, level: i32, ptr: i32, len: i32| -> Result<(), crate::rt::Error> {
             require(&mut caller, Capability::Log)?;
             let level =
-                Level::from_abi(level).ok_or_else(|| wasmi::Error::new("nível de log inválido"))?;
-            let msg = read_string(&caller, ptr, len)?;
+                Level::from_abi(level).ok_or_else(|| crate::rt::err("nível de log inválido"))?;
+            let msg = read_string(&mut caller, ptr, len)?;
             caller.data_mut().logs.push((level, msg));
             Ok(())
         },
@@ -257,7 +258,7 @@ fn linker<P: Platform + 'static>(engine: &Engine) -> Result<Linker<State<P>>, wa
     linker.func_wrap(
         "sora:app/host@0.2.0",
         "get-info",
-        |mut caller: Cx<'_, P>, ret: i32| -> Result<(), wasmi::Error> {
+        |mut caller: Cx<'_, P>, ret: i32| -> Result<(), crate::rt::Error> {
             let name = caller.data().app_name.clone();
             let (abi_ptr, abi_len) = write_string(&mut caller, ABI_VERSION)?;
             let (name_ptr, name_len) = write_string(&mut caller, &name)?;
@@ -282,9 +283,9 @@ fn linker<P: Platform + 'static>(engine: &Engine) -> Result<Linker<State<P>>, wa
          w: i32,
          h: i32,
          ret: i32|
-         -> Result<(), wasmi::Error> {
+         -> Result<(), crate::rt::Error> {
             require(&mut caller, Capability::Gfx)?;
-            let title = read_string(&caller, tptr, tlen)?;
+            let title = read_string(&mut caller, tptr, tlen)?;
             let r = caller
                 .data_mut()
                 .platform
@@ -307,13 +308,13 @@ fn linker<P: Platform + 'static>(engine: &Engine) -> Result<Linker<State<P>>, wa
          dptr: i32,
          dlen: i32,
          ret: i32|
-         -> Result<(), wasmi::Error> {
+         -> Result<(), crate::rt::Error> {
             require(&mut caller, Capability::Gfx)?;
-            let pixels = read_bytes(&caller, pptr, plen, MAX_PIXELS)?;
+            let pixels = read_bytes(&mut caller, pptr, plen, MAX_PIXELS)?;
             if dlen as u32 as usize > MAX_RECTS {
-                return Err(wasmi::Error::new("regiões de dano demais"));
+                return Err(crate::rt::err("regiões de dano demais"));
             }
-            let raw = read_bytes(&caller, dptr, (dlen as u32 * 16) as i32, MAX_RECTS * 16)?;
+            let raw = read_bytes(&mut caller, dptr, (dlen as u32 * 16) as i32, MAX_RECTS * 16)?;
             let u = |b: &[u8], i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
             let damage: Vec<(u32, u32, u32, u32)> = raw
                 .chunks_exact(16)
@@ -334,7 +335,7 @@ fn linker<P: Platform + 'static>(engine: &Engine) -> Result<Linker<State<P>>, wa
     linker.func_wrap(
         "sora:app/surface@0.2.0",
         "destroy",
-        |mut caller: Cx<'_, P>, id: i32| -> Result<(), wasmi::Error> {
+        |mut caller: Cx<'_, P>, id: i32| -> Result<(), crate::rt::Error> {
             require(&mut caller, Capability::Gfx)?;
             caller.data_mut().platform.destroy(id as u32);
             Ok(())
@@ -346,7 +347,7 @@ fn linker<P: Platform + 'static>(engine: &Engine) -> Result<Linker<State<P>>, wa
     linker.func_wrap(
         "sora:app/input@0.2.0",
         "poll",
-        |mut caller: Cx<'_, P>, ret: i32| -> Result<(), wasmi::Error> {
+        |mut caller: Cx<'_, P>, ret: i32| -> Result<(), crate::rt::Error> {
             require(&mut caller, Capability::Input)?;
             let mut rec = [0u8; 24];
             if let Some(ev) = caller.data_mut().platform.poll() {
@@ -364,7 +365,7 @@ fn linker<P: Platform + 'static>(engine: &Engine) -> Result<Linker<State<P>>, wa
     linker.func_wrap(
         "sora:app/input@0.2.0",
         "wait",
-        |mut caller: Cx<'_, P>, timeout_ms: i32, ret: i32| -> Result<(), wasmi::Error> {
+        |mut caller: Cx<'_, P>, timeout_ms: i32, ret: i32| -> Result<(), crate::rt::Error> {
             require(&mut caller, Capability::Input)?;
             let mut rec = [0u8; 24];
             if let Some(ev) = caller.data_mut().platform.wait(timeout_ms as u32) {
@@ -422,9 +423,7 @@ fn execute<P: Platform + 'static>(
     slot: &mut Option<Store<State<P>>>,
 ) -> Result<Report, LoadError> {
     platform.started(&manifest.name);
-    let mut config = Config::default();
-    config.consume_fuel(true);
-    let engine = Engine::new(&config);
+    let engine = rt::engine().map_err(|e| LoadError::Invalid(e.to_string()))?;
     let state = State {
         app_name: manifest.name.clone(),
         caps: manifest.capabilities.clone(),
@@ -439,19 +438,19 @@ fn execute<P: Platform + 'static>(
     let store = slot.insert(Store::new(&engine, state));
     store.limiter(|s| &mut s.limits);
 
-    let module_bytes = main_module(wasm).map_err(LoadError::Extract)?;
-    let module =
-        Module::new(&engine, module_bytes).map_err(|e| LoadError::Invalid(e.to_string()))?;
+    // Sem `aot`: `main_module` extrai o módulo core do componente. Com `aot`, `wasm` já é o `.cwasm`.
+    #[cfg(not(feature = "aot"))]
+    main_module(wasm).map_err(LoadError::Extract)?;
+    let module = rt::load_module(&engine, wasm).map_err(|e| LoadError::Invalid(e.to_string()))?;
     store
         .set_fuel(fuel)
         .map_err(|e| LoadError::Invalid(e.to_string()))?;
 
     let linker = linker::<P>(&engine).map_err(|e| LoadError::Invalid(e.to_string()))?;
-    let instance = linker
-        .instantiate_and_start(&mut *store, &module)
+    let instance = rt::instantiate(&linker, store, &module)
         .map_err(|e| LoadError::Invalid(e.to_string()))?;
     let run = instance
-        .get_typed_func::<(), i32>(&*store, "run")
+        .get_typed_func::<(), i32>(&mut *store, "run")
         .map_err(|_| LoadError::MissingExport("run"))?;
 
     let outcome = run.call(&mut *store, ());
@@ -468,8 +467,7 @@ fn execute<P: Platform + 'static>(
                 }
             } else if let Some(cap) = store.data().denied {
                 Status::CapabilityDenied(cap)
-            } else if e.as_trap_code() == Some(TrapCode::OutOfFuel)
-                || matches!(store.get_fuel(), Ok(0))
+            } else if rt::is_out_of_fuel(&e) || matches!(store.get_fuel(), Ok(0))
             {
                 Status::FuelExhausted
             } else {
@@ -479,7 +477,7 @@ fn execute<P: Platform + 'static>(
     };
 
     // Libera memória que o app alocou para o retorno, se ele exportar.
-    if let Ok(post) = instance.get_typed_func::<i32, ()>(&*store, "cabi_post_run")
+    if let Ok(post) = instance.get_typed_func::<i32, ()>(&mut *store, "cabi_post_run")
         && returned
         && let Status::Ok | Status::AppError(_) = status
     {
@@ -494,8 +492,8 @@ fn execute<P: Platform + 'static>(
 }
 
 /// Lê `result<_, string>` do ponteiro devolvido por `run`.
-fn read_result<P>(store: &mut Store<State<P>>, instance: &wasmi::Instance, ret: i32) -> Status {
-    let Some(mem) = instance.get_memory(&*store, "memory") else {
+fn read_result<P>(store: &mut Store<State<P>>, instance: &rt::Instance, ret: i32) -> Status {
+    let Some(mem) = instance.get_memory(&mut *store, "memory") else {
         return Status::Trap("app não exporta `memory`".into());
     };
     let mut raw = [0u8; 12];
