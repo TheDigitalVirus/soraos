@@ -117,12 +117,11 @@ pub fn load(dir: &str) -> Result<(Manifest, Vec<u8>), &'static str> {
     let toml = vfs::read(&format!("{dir}/app.toml")).map_err(|_| "app.toml ausente")?;
     let text = core::str::from_utf8(&toml).map_err(|_| "app.toml não é UTF-8")?;
     let manifest = Manifest::parse(text).map_err(|_| "app.toml inválido")?;
-    if native_allowed(dir) {
-        if let Ok(native) = vfs::read(&format!("{dir}/{}.cwasm", manifest.name)) {
-            if is_native(&native) {
-                return Ok((manifest, native));
-            }
-        }
+    if native_allowed(dir)
+        && let Ok(native) = vfs::read(&format!("{dir}/{}.cwasm", manifest.name))
+        && is_native(&native)
+    {
+        return Ok((manifest, native));
     }
     let wasm = vfs::read(&format!("{dir}/{}.wasm", manifest.name))
         .map_err(|_| "binário do app ausente")?;

@@ -138,22 +138,14 @@ impl sora_fat32::BlockDevice for FileDisk {
 pub const DATA_SIZE: u64 = 64 * 1024 * 1024;
 pub const DATA_LABEL: &str = "SORADATA";
 
-/// Cria o disco de dados FAT32 (`SORADATA`) **só se ainda não existir**:
-/// o conteúdo de `/data` persiste entre boots. Retorna se criou.
+/// Cria o disco de dados vibe-fs (F1) **só se ainda não existir**: o conteúdo de `/data`
+/// persiste entre boots. Retorna se criou.
 pub fn data(out: &Path, reset: bool) -> Result<bool> {
     if out.exists() && !reset {
         return Ok(false);
     }
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .read(true)
-        .write(true)
-        .open(out)?;
-    file.set_len(DATA_SIZE)?;
-    let mut disk = FileDisk(file, DATA_SIZE / SECTOR);
-    sora_fat32::format(&mut disk, DATA_LABEL, 0x5052_0001)
-        .map_err(|e| anyhow::anyhow!("formatando o disco de dados: {e:?}"))?;
+    vibe_fs::host::create_image(out, DATA_SIZE)
+        .map_err(|e| anyhow::anyhow!("formatando o disco de dados: {e}"))?;
     Ok(true)
 }
 
@@ -201,18 +193,13 @@ mod tests {
     }
 
     #[test]
-    fn data_disk_is_fat32_soradata() {
+    fn data_disk_is_vibe_fs() {
         let out = std::env::temp_dir().join("soraos-data-test.img");
         assert!(data(&out, true).unwrap());
         assert!(!data(&out, false).unwrap(), "não recria disco existente");
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&out)
-            .unwrap();
-        let mut fs = sora_fat32::Fat32::mount(FileDisk(file, DATA_SIZE / SECTOR)).unwrap();
-        assert_eq!(fs.label(), DATA_LABEL);
+        let mut fs = vibe_fs::host::open_image(&out, false).unwrap();
         fs.write_file("/x.txt", b"ok").unwrap();
+        fs.sync().unwrap();
         assert_eq!(fs.read_file("/x.txt").unwrap(), b"ok");
     }
 }

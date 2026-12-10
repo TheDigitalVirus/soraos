@@ -57,6 +57,12 @@ impl BlockDevice for DataDisk {
         }
     }
     fn sectors(&self) -> u64 {
+        self.sectors_total()
+    }
+}
+
+impl DataDisk {
+    fn sectors_total(&self) -> u64 {
         match self {
             DataDisk::Virtio { sectors, .. } => *sectors,
             DataDisk::Ram(m) => (m.len() / 512) as u64,
@@ -64,7 +70,136 @@ impl BlockDevice for DataDisk {
     }
 }
 
-static DATA: Mutex<Option<Fat32<DataDisk>>> = Mutex::new(None);
+/// Volume de dados: vibe-fs (F1, com commit atômico e `flush`) ou o FAT32 legado.
+pub enum DataFs {
+    Fat(Fat32<DataDisk>),
+    Vibe(vibe_fs::Fs<VibeDisk>),
+}
+
+/// Um disco virtio visto pelo vibe-fs (blocos de 512 bytes; o vibe-fs só pede múltiplos de 4 KiB).
+/// O `/data` na memória (sem disco) continua FAT32.
+pub struct VibeDisk {
+    index: usize,
+    sectors: u64,
+}
+
+fn vibe_io<T>(r: Result<T, ()>) -> vibe_fs::Result<T> {
+    r.map_err(|()| vibe_fs::Error::Io)
+}
+
+impl vibe_fs::BlockDevice for VibeDisk {
+    fn block_size(&self) -> usize {
+        512
+    }
+    fn num_blocks(&self) -> u64 {
+        self.sectors
+    }
+    fn read_only(&self) -> bool {
+        false
+    }
+    fn read_blocks(&self, lba: u64, buf: &mut [u8]) -> vibe_fs::Result<()> {
+        vibe_io(virtio::read_sectors(self.index, lba, buf))
+    }
+    fn write_blocks(&self, lba: u64, buf: &[u8]) -> vibe_fs::Result<()> {
+        vibe_io(virtio::write_sectors(self.index, lba, buf))
+    }
+    fn flush(&self) -> vibe_fs::Result<()> {
+        vibe_io(virtio::flush(self.index))
+    }
+}
+
+fn vibe_err(e: vibe_fs::Error) -> Error {
+    use sora_fat32::Error as F;
+    use vibe_fs::Error as V;
+    match e {
+        V::NotFound => Error::NotFound,
+        V::Exists => Error::Fat(F::AlreadyExists),
+        V::NotDir => Error::Fat(F::NotADirectory),
+        V::IsDir => Error::Fat(F::IsADirectory),
+        V::NotEmpty => Error::Fat(F::DirectoryNotEmpty),
+        V::NoSpace | V::FileTooLarge => Error::Fat(F::NoSpace),
+        V::NameTooLong | V::InvalidName | V::Invalid => Error::Fat(F::InvalidName),
+        V::ReadOnly => Error::ReadOnly,
+        V::Corrupt => Error::Fat(F::Corrupt("vibe-fs")),
+        _ => Error::Fat(F::Io),
+    }
+}
+
+impl DataFs {
+    fn read_file(&mut self, p: &str) -> Result<Vec<u8>, Error> {
+        match self {
+            DataFs::Fat(f) => Ok(f.read_file(p)?),
+            DataFs::Vibe(f) => f.read_file(p).map_err(vibe_err),
+        }
+    }
+    /// Grava e **só retorna depois do commit durável** (superbloco + `flush`).
+    fn write_file(&mut self, p: &str, d: &[u8]) -> Result<(), Error> {
+        match self {
+            DataFs::Fat(f) => Ok(f.write_file(p, d)?),
+            DataFs::Vibe(f) => {
+                f.write_file(p, d).map_err(vibe_err)?;
+                f.sync().map_err(vibe_err)
+            }
+        }
+    }
+    fn mkdir(&mut self, p: &str) -> Result<(), Error> {
+        match self {
+            DataFs::Fat(f) => Ok(f.mkdir(p)?),
+            DataFs::Vibe(f) => {
+                let (dir, name) = f.resolve_parent(p).map_err(vibe_err)?;
+                f.mkdir(dir, name).map_err(vibe_err)?;
+                f.sync().map_err(vibe_err)
+            }
+        }
+    }
+    fn remove(&mut self, p: &str) -> Result<(), Error> {
+        match self {
+            DataFs::Fat(f) => Ok(f.remove(p)?),
+            DataFs::Vibe(f) => {
+                f.remove(p).map_err(vibe_err)?;
+                f.sync().map_err(vibe_err)
+            }
+        }
+    }
+    fn exists(&mut self, p: &str) -> Result<bool, Error> {
+        match self {
+            DataFs::Fat(f) => Ok(f.exists(p)?),
+            DataFs::Vibe(f) => match f.resolve(p) {
+                Ok(_) => Ok(true),
+                Err(vibe_fs::Error::NotFound) => Ok(false),
+                Err(e) => Err(vibe_err(e)),
+            },
+        }
+    }
+    fn list(&mut self, p: &str) -> Result<Vec<DirEntry>, Error> {
+        match self {
+            DataFs::Fat(f) => Ok(f
+                .list(p)?
+                .into_iter()
+                .map(|e| DirEntry {
+                    name: e.name,
+                    is_dir: e.is_dir,
+                    size: e.size as u64,
+                })
+                .collect()),
+            DataFs::Vibe(f) => {
+                let dir = f.resolve(p).map_err(vibe_err)?;
+                let mut out = Vec::new();
+                for e in f.read_dir(dir).map_err(vibe_err)? {
+                    let size = f.stat(e.ino).map_err(vibe_err)?.size;
+                    out.push(DirEntry {
+                        name: e.name().into(),
+                        is_dir: e.kind == vibe_fs::Kind::Dir,
+                        size,
+                    });
+                }
+                Ok(out)
+            }
+        }
+    }
+}
+
+static DATA: Mutex<Option<DataFs>> = Mutex::new(None);
 static RAM_DATA: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 /// Tamanho do `/data` na memória (o FAT32 pede ~33 MiB no mínimo).
@@ -136,10 +271,23 @@ pub fn mount_data() -> Result<(), Error> {
         let Some(sectors) = virtio::disk_sectors(index) else {
             continue;
         };
+        // vibe-fs primeiro (F1); senão o FAT32 `SORADATA` legado.
+        let vdisk = VibeDisk { index, sectors };
+        if matches!(vibe_fs::probe(&vdisk), Ok(vibe_fs::Probe::VibeFs)) {
+            let opts = vibe_fs::MountOptions {
+                cache_bytes: 1 << 20,
+                ..vibe_fs::MountOptions::default()
+            };
+            if let Ok(fs) = vibe_fs::Fs::mount(vdisk, opts) {
+                *DATA.lock() = Some(DataFs::Vibe(fs));
+                return Ok(());
+            }
+            continue;
+        }
         if let Ok(fs) = Fat32::mount(DataDisk::Virtio { index, sectors })
             && fs.label() == DATA_LABEL
         {
-            *DATA.lock() = Some(fs);
+            *DATA.lock() = Some(DataFs::Fat(fs));
             return Ok(());
         }
     }
@@ -151,7 +299,7 @@ pub fn mount_data() -> Result<(), Error> {
 pub fn mount_ram_data() -> Result<(), Error> {
     let mut disk = DataDisk::Ram(alloc::vec![0u8; RAM_DATA_BYTES]);
     sora_fat32::format(&mut disk, DATA_LABEL, 0x5241_4D30)?;
-    *DATA.lock() = Some(Fat32::mount(disk)?);
+    *DATA.lock() = Some(DataFs::Fat(Fat32::mount(disk)?));
     RAM_DATA.store(true, core::sync::atomic::Ordering::Relaxed);
     Ok(())
 }
@@ -165,7 +313,7 @@ pub fn data_in_ram() -> bool {
 /// exemplo, outro processo no meio de uma syscall de arquivo, que dorme
 /// esperando o disco), **cede a vez** em vez de girar: com interrupções
 /// desligadas, girar travaria a CPU inteira.
-fn with_data<T>(f: impl FnOnce(&mut Fat32<DataDisk>) -> Result<T, Error>) -> Result<T, Error> {
+fn with_data<T>(f: impl FnOnce(&mut DataFs) -> Result<T, Error>) -> Result<T, Error> {
     let mut guard = loop {
         match DATA.try_lock() {
             Some(g) => break g,
@@ -178,52 +326,42 @@ fn with_data<T>(f: impl FnOnce(&mut Fat32<DataDisk>) -> Result<T, Error>) -> Res
 pub fn read(path: &str) -> Result<Vec<u8>, Error> {
     match resolve(path)? {
         Target::Sys(p) => Ok(sysimg::read(p)?),
-        Target::Data(p) => with_data(|fs| Ok(fs.read_file(p)?)),
+        Target::Data(p) => with_data(|fs| fs.read_file(p)),
     }
 }
 
 pub fn write(path: &str, data: &[u8]) -> Result<(), Error> {
     match resolve(path)? {
         Target::Sys(_) => Err(Error::ReadOnly),
-        Target::Data(p) => with_data(|fs| Ok(fs.write_file(p, data)?)),
+        Target::Data(p) => with_data(|fs| fs.write_file(p, data)),
     }
 }
 
 pub fn mkdir(path: &str) -> Result<(), Error> {
     match resolve(path)? {
         Target::Sys(_) => Err(Error::ReadOnly),
-        Target::Data(p) => with_data(|fs| Ok(fs.mkdir(p)?)),
+        Target::Data(p) => with_data(|fs| fs.mkdir(p)),
     }
 }
 
 pub fn remove(path: &str) -> Result<(), Error> {
     match resolve(path)? {
         Target::Sys(_) => Err(Error::ReadOnly),
-        Target::Data(p) => with_data(|fs| Ok(fs.remove(p)?)),
+        Target::Data(p) => with_data(|fs| fs.remove(p)),
     }
 }
 
 pub fn exists(path: &str) -> Result<bool, Error> {
     match resolve(path)? {
         Target::Sys(p) => Ok(sysimg::list().iter().any(|e| e.path == p)),
-        Target::Data(p) => with_data(|fs| Ok(fs.exists(p)?)),
+        Target::Data(p) => with_data(|fs| fs.exists(p)),
     }
 }
 
 pub fn list(path: &str) -> Result<Vec<DirEntry>, Error> {
     match resolve(path)? {
         Target::Sys(p) => Ok(list_sysimg(p)),
-        Target::Data(p) => with_data(|fs| {
-            Ok(fs
-                .list(p)?
-                .into_iter()
-                .map(|e| DirEntry {
-                    name: e.name,
-                    is_dir: e.is_dir,
-                    size: e.size as u64,
-                })
-                .collect())
-        }),
+        Target::Data(p) => with_data(|fs| fs.list(p)),
     }
 }
 

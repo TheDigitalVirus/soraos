@@ -41,6 +41,10 @@ fn name(i: usize) -> String {
         if &s0[..8] == b"SORAUSB0" {
             return "usb".into();
         }
+        // vibe-fs (F1): assinatura do superbloco no setor 0.
+        if &s0[..8] == b"VIBEFS\0\x01" {
+            return "data".into();
+        }
         // FAT32: rótulo do volume no offset 71.
         if &s0[71..79] == b"SORADATA" {
             return "data".into();

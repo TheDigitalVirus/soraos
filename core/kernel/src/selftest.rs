@@ -3138,3 +3138,116 @@ pub fn w1b() {
         gate::fail("AOT perf", "o código nativo não é ao menos 2x mais rápido");
     }
 }
+
+/// F1: o vibe-fs no kernel — queda de energia em cada fronteira de gravação deixa o volume
+/// montável, com `fsck` limpo e num dos estados já confirmados (commit atômico).
+pub fn f1() {
+    use alloc::collections::BTreeMap;
+    use alloc::string::String;
+    use alloc::vec;
+    use core::cell::RefCell;
+
+    use vibe_fs::{BlockDevice, FormatOptions, Fs, MemDevice, MountOptions};
+
+    /// Registra cada gravação (lba + dados) para reconstruir a imagem em qualquer corte.
+    struct LogDev {
+        inner: MemDevice,
+        log: RefCell<Vec<(u64, Vec<u8>)>>,
+    }
+    impl BlockDevice for LogDev {
+        fn block_size(&self) -> usize {
+            self.inner.block_size()
+        }
+        fn num_blocks(&self) -> u64 {
+            self.inner.num_blocks()
+        }
+        fn read_only(&self) -> bool {
+            false
+        }
+        fn read_blocks(&self, lba: u64, buf: &mut [u8]) -> vibe_fs::Result<()> {
+            self.inner.read_blocks(lba, buf)
+        }
+        fn write_blocks(&self, lba: u64, buf: &[u8]) -> vibe_fs::Result<()> {
+            self.log.borrow_mut().push((lba, buf.to_vec()));
+            self.inner.write_blocks(lba, buf)
+        }
+        fn flush(&self) -> vibe_fs::Result<()> {
+            self.inner.flush()
+        }
+    }
+
+    type Snap = BTreeMap<String, usize>;
+    fn snapshot<D: BlockDevice>(fs: &mut Fs<D>) -> Option<Snap> {
+        let mut m = Snap::new();
+        for e in fs.read_dir(vibe_fs::ROOT_INO).ok()? {
+            let size = fs.stat(e.ino).ok()?.size as usize;
+            m.insert(String::from(e.name()), size);
+        }
+        Some(m)
+    }
+
+    const SIZE: u64 = 1 << 20;
+    let base = MemDevice::new(SIZE);
+    let opts = FormatOptions {
+        blocks: None,
+        uuid: 0xF1,
+        time: 0,
+    };
+    if vibe_fs::format(&base, &opts).is_err() {
+        gate::fail("FS powercut", "não formatou o volume vibe-fs");
+        return;
+    }
+    let base_image = base.image();
+    let dev = LogDev {
+        inner: MemDevice::from_image(base_image.clone()),
+        log: RefCell::new(Vec::new()),
+    };
+    let Ok(mut fs) = Fs::mount(dev, MountOptions::default()) else {
+        gate::fail("FS powercut", "não montou o volume vibe-fs");
+        return;
+    };
+    let mut states = vec![Snap::new()];
+    for i in 0..10usize {
+        let data = vec![i as u8; 1000 + 3000 * i];
+        let name = alloc::format!("/f{i}");
+        let ok = fs.write_file(&name, &data).is_ok()
+            && (i % 3 != 2 || fs.remove(&alloc::format!("/f{}", i - 1)).is_ok())
+            && fs.sync().is_ok();
+        let Some(snap) = snapshot(&mut fs) else {
+            gate::fail("FS powercut", "não listou o volume");
+            return;
+        };
+        if !ok {
+            gate::fail("FS powercut", "operação falhou no volume de teste");
+            return;
+        }
+        states.push(snap);
+    }
+    let log = fs.into_device().log.into_inner();
+
+    let (mut cuts, mut bad) = (0usize, 0usize);
+    for cut in 0..=log.len() {
+        let mut image = base_image.clone();
+        for (lba, data) in &log[..cut] {
+            let at = *lba as usize * 512;
+            image[at..at + data.len()].copy_from_slice(data);
+        }
+        cuts += 1;
+        let good = Fs::mount(MemDevice::from_image(image), MountOptions::default())
+            .ok()
+            .and_then(|mut fs| {
+                let clean = fs.fsck().ok()?.is_clean();
+                Some(clean && snapshot(&mut fs).is_some_and(|s| states.contains(&s)))
+            })
+            .unwrap_or(false);
+        if !good {
+            bad += 1;
+        }
+    }
+    kprintln!("f1: {cuts} cortes de energia sobre {} gravações, {bad} inconsistentes", log.len());
+    if bad == 0 && cuts > 20 {
+        gate::pass("FS powercut");
+    } else {
+        gate::fail("FS powercut", "um corte de energia deixou o volume inconsistente");
+    }
+}

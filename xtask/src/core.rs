@@ -149,7 +149,7 @@ pub fn build_images() -> Result<Images> {
         update: out.join("update.img"),
         updsrv: out.join("updsrv"),
         scratch: out.join("scratch.img"),
-        data: out.join("data.img"),
+        data: out.join("data-vibe.img"),
         conf: out.join("conf.img"),
         resc: out.join("resc.img"),
         usb: out.join("usb.img"),
@@ -199,7 +199,7 @@ pub fn build_images() -> Result<Images> {
     std::fs::write(&images.usb, usb_image()).context("criando pendrive de teste")?;
     if crate::sysimg::data(&images.data, false)? {
         eprintln!(
-            "xtask: disco de dados FAT32 criado em {}",
+            "xtask: disco de dados vibe-fs criado em {}",
             images.data.display()
         );
     }
@@ -451,7 +451,7 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool, profile: Profile) -> R
             images.scratch.display()
         ));
         cmd.args(["-device", "virtio-blk-pci,drive=scratch"]);
-        // Disco de dados FAT32 (SORADATA), persistente: montado em /data.
+        // Disco de dados vibe-fs, persistente: montado em /data.
         cmd.arg("-drive").arg(format!(
             "if=none,id=data,format=raw,file={}",
             images.data.display()

@@ -236,6 +236,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     selftest::c9b();
     selftest::w1();
     selftest::w1b();
+    selftest::f1();
 
     // --- Resgate: arquivos de partições FAT32 (A3b) ---------------------------------
     selftest::a3b();

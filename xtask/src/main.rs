@@ -85,7 +85,7 @@ fn run(args: &[String]) -> Result<()> {
             fw => core::gates(core::Firmware::parse(fw)?),
         },
         "reset-data" => {
-            let path = root().join("target/soraos/data.img");
+            let path = root().join("target/soraos/data-vibe.img");
             std::fs::create_dir_all(path.parent().unwrap())?;
             sysimg::data(&path, true)?;
             eprintln!("xtask: disco de dados recriado em {}", path.display());

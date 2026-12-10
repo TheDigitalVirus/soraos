@@ -2,6 +2,10 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-10 — F1 (parte 2): vibe-fs em /data
+- Kernel: `vfs::DataFs` (vibe-fs ou FAT32 legado), `virtio::flush`, detecção `VIBEFS` em `storage`; gate `FS powercut`.
+- `xtask`: disco de dados `data-vibe.img` formatado com o vibe-fs.
+
 ## 2026-12-10 — W1b: apps da imagem em código nativo
 - `core/appvm`: camada `rt.rs` sobre wasmi/wasmtime (feature `aot`); `appvm-user` ganha a feature `aot` e vira `/bin/appvm-aot` (alvo com SSE2, `-Zbuild-std`).
 - Kernel: `mem_map` só reserva com prot 0 e `mem_protect` aloca sob demanda; `apps::load` lê `<app>.cwasm` só em `/sys/`; `spawn_opts` escolhe o runtime pelo ELF.

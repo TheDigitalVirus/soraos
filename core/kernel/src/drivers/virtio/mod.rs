@@ -131,6 +131,14 @@ pub fn write_sectors(disk: usize, lba: u64, buf: &[u8]) -> Result<(), ()> {
     unsafe { d.dev.complete_write_blocks(token, &req, buf, &mut resp) }.map_err(|_| ())
 }
 
+/// Torna duráveis as gravações já concluídas (`VIRTIO_BLK_T_FLUSH`; sem efeito se o dispositivo
+/// não negociou a feature). Bloqueia até o dispositivo responder.
+pub fn flush(disk: usize) -> Result<(), ()> {
+    let mut blk = lock_blk();
+    let d = blk.get_mut(disk).ok_or(())?;
+    d.dev.flush().map_err(|_| ())
+}
+
 pub fn disk_sectors(disk: usize) -> Option<u64> {
     lock_blk().get(disk).map(|d| d.sectors)
 }
