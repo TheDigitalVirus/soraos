@@ -38,6 +38,10 @@ const SYS_IPC_SEND: u64 = 31;
 const SYS_IPC_RECV: u64 = 32;
 const SYS_IPC_CLOSE: u64 = 33;
 const SYS_IPC_INHERITED: u64 = 34;
+const SYS_IPC_SEND_HANDLE: u64 = 52;
+const SYS_IPC_RECV_HANDLE: u64 = 53;
+const SYS_IPC_SEND_SURFACE: u64 = 54;
+const SYS_IPC_RECV_SURFACE: u64 = 55;
 const SYS_WM_WINDOWS: u64 = 35;
 const SYS_WM_FOCUS: u64 = 36;
 const SYS_WM_SCREEN: u64 = 37;
@@ -429,6 +433,56 @@ pub fn ipc_recv(end: u32, timeout_ms: u32) -> Result<Option<Vec<u8>>, String> {
     match syscall(SYS_IPC_RECV, end as u64, timeout_ms as u64) {
         IPC_NONE => Ok(None),
         n if n >= 0 => Ok(Some(take_reply(n))),
+        _ => Err(last_error()),
+    }
+}
+
+pub fn ipc_send_grant(end: u32, g: &sora_host_common::ipc::Grant) -> Result<(), String> {
+    let r = syscall5(
+        SYS_IPC_SEND_HANDLE,
+        end as u64,
+        g.path.as_ptr() as u64,
+        g.path.len() as u64,
+        g.rights as u64,
+        0,
+    );
+    if r == 0 { Ok(()) } else { Err(last_error()) }
+}
+
+pub fn ipc_recv_grant(
+    end: u32,
+    timeout_ms: u32,
+) -> Result<Option<sora_host_common::ipc::Grant>, String> {
+    match syscall(SYS_IPC_RECV_HANDLE, end as u64, timeout_ms as u64) {
+        IPC_NONE => Ok(None),
+        n if n >= 4 => {
+            let b = take_reply(n);
+            let path = String::from_utf8(b.get(4..).unwrap_or_default().to_vec())
+                .map_err(|_| String::from("handle recebido inválido"))?;
+            let rights = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+            Ok(Some(sora_host_common::ipc::Grant { path, rights }))
+        }
+        n if n >= 0 => Err(String::from("handle recebido inválido")),
+        _ => Err(last_error()),
+    }
+}
+
+pub fn ipc_send_surface(end: u32, surface: u32, rights: u32) -> Result<(), String> {
+    let r = syscall5(
+        SYS_IPC_SEND_SURFACE,
+        end as u64,
+        surface as u64,
+        rights as u64,
+        0,
+        0,
+    );
+    if r == 0 { Ok(()) } else { Err(last_error()) }
+}
+
+pub fn ipc_recv_surface(end: u32, timeout_ms: u32) -> Result<Option<u32>, String> {
+    match syscall(SYS_IPC_RECV_SURFACE, end as u64, timeout_ms as u64) {
+        IPC_NONE => Ok(None),
+        n if n >= 0 => Ok(Some(n as u32)),
         _ => Err(last_error()),
     }
 }

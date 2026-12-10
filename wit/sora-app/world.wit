@@ -472,6 +472,32 @@ interface ipc {
 
     /// Pontas recebidas de quem iniciou este app com `proc.spawn`, na ordem.
     inherited: func() -> list<u32>;
+
+    /// Passa um handle de arquivo (`handle`, H1) para a outra ponta, como uma mensagem da fila.
+    /// O handle `h` precisa ter o direito `transfer` (8); quem recebe fica com os direitos
+    /// `h & rights` (nunca mais que os de `h`; zero é erro). O `h` de quem envia continua valendo.
+    /// Requer as capabilities `ipc` e `fs`. Erros: os de `send`, mais "handle inválido",
+    /// "sem o direito de transferir", "direitos inválidos".
+    send-handle: func(end: u32, h: u32, rights: u32) -> result<_, string>;
+
+    /// Espera até `timeout-ms` por um handle. `ok(none)` = nada no prazo. Se a próxima mensagem
+    /// são bytes, `err("a próxima mensagem não é um handle: use recv")` e ela fica na fila
+    /// (e `recv` com um handle na frente dá `err("a próxima mensagem é um handle: use
+    /// recv-handle")`). Requer `ipc` e `fs`; o novo handle conta nos 64 abertos.
+    recv-handle: func(end: u32, timeout-ms: u32) -> result<option<u32>, string>;
+
+    /// Passa uma superfície (`surface`, H1) para a outra ponta. `rights` é uma soma de `present`
+    /// (1: apresentar pixels), `destroy` (2: destruir a janela do dono) e `transfer` (4: passar
+    /// adiante); quem recebe fica com `direitos & rights` (nunca mais; zero é erro). O dono pode
+    /// passar qualquer superfície sua; um app que recebeu só passa adiante com `transfer`. Requer
+    /// `ipc` e `gfx`. **Só no SORAOS Core**; na Linux Edition: "indisponível nesta edição".
+    send-surface: func(end: u32, surface: u32, rights: u32) -> result<_, string>;
+
+    /// Espera até `timeout-ms` por uma superfície e devolve o id local dela. Esse id vale em
+    /// `surface.present` (com `present`) e `surface.destroy` (com `destroy`; sem o direito, só
+    /// solta o id); a janela continua do dono, que também recebe a entrada. `ok(none)` = nada no
+    /// prazo; até 16 emprestadas por app. Requer `ipc` e `gfx`. Só no SORAOS Core.
+    recv-surface: func(end: u32, timeout-ms: u32) -> result<option<u32>, string>;
 }
 
 /// Leitura de discos crus, em setores de 512 bytes. Requer a capability

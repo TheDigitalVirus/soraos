@@ -52,6 +52,10 @@
 //! | 49 | `handle_write` | rdi = handle, rsi = deslocamento, rdx = ptr, r10 = len (≤ 64 KiB) | bytes gravados (exige WRITE) |
 //! | 50 | `handle_open` | rdi = caminho, rsi = len, rdx = direitos \| `OPEN_CREATE` (0x100) | handle de arquivo da pasta pessoal; exige a capability `fs` |
 //! | 51 | `handle_size` | rdi = handle | tamanho em bytes |
+//! | 52 | `ipc_send_handle` | rdi = ponta, rsi = caminho, rdx = len (≤ 512), r10 = direitos | 0 (exige `ipc` e `fs`) |
+//! | 54 | `ipc_send_surface` | rdi = ponta, rsi = superfície, rdx = direitos (1 present, 2 destroy, 4 transfer) | 0 (exige `ipc` e `gfx`) |
+//! | 55 | `ipc_recv_surface` | rdi = ponta, rsi = prazo em ms | id local da superfície emprestada (bit 31 ligado); -3 = nada no prazo (bloqueia) |
+//! | 53 | `ipc_recv_handle` | rdi = ponta, rsi = prazo em ms | bytes da resposta (lida com 21): direitos u32 LE + caminho; -3 = nada no prazo (bloqueia) |
 //!
 //! `fs` ops: 0 read, 1 write, 2 list (listagem codificada por
 //! `host_common::fs::encode_list`), 3 mkdir, 4 remove.
@@ -125,6 +129,10 @@ pub const SYS_HANDLE_READ: u64 = 48;
 pub const SYS_HANDLE_WRITE: u64 = 49;
 pub const SYS_HANDLE_OPEN: u64 = 50;
 pub const SYS_HANDLE_SIZE: u64 = 51;
+pub const SYS_IPC_SEND_HANDLE: u64 = 52;
+pub const SYS_IPC_RECV_HANDLE: u64 = 53;
+pub const SYS_IPC_SEND_SURFACE: u64 = 54;
+pub const SYS_IPC_RECV_SURFACE: u64 = 55;
 /// Bit de `handle_open`: cria o arquivo vazio se não existir.
 pub const OPEN_CREATE: u64 = 0x100;
 /// `ipc_recv`: nada chegou no prazo.
@@ -414,6 +422,37 @@ pub fn handle(r: &mut Regs) -> i64 {
             Ok(None) => IPC_NONE,
             Err(e) => fail_or::<()>(Err(e), |()| 0),
         },
+        SYS_IPC_SEND_HANDLE => {
+            let res = match copy_from_user(r.rsi, r.rdx, 512).and_then(|b| String::from_utf8(b).ok()) {
+                Some(path) => super::ipc_send_grant(
+                    r.rdi as u32,
+                    sora_host_common::ipc::Grant {
+                        path,
+                        rights: r.r10 as u32,
+                    },
+                ),
+                None => Err("caminho inválido".into()),
+            };
+            fail_or(res, |()| 0)
+        }
+        SYS_IPC_SEND_SURFACE => fail_or(
+            super::ipc_send_surface(r.rdi as u32, r.rsi as u32, r.rdx as u32),
+            |()| 0,
+        ),
+        SYS_IPC_RECV_SURFACE => {
+            match super::ipc_recv_surface(r.rdi as u32, r.rsi.min(u32::MAX as u64) as u32) {
+                Ok(Some(id)) => id as i64,
+                Ok(None) => IPC_NONE,
+                Err(e) => fail_or::<()>(Err(e), |()| 0),
+            }
+        }
+        SYS_IPC_RECV_HANDLE => {
+            match super::ipc_recv_grant(r.rdi as u32, r.rsi.min(u32::MAX as u64) as u32) {
+                Ok(Some(n)) => n as i64,
+                Ok(None) => IPC_NONE,
+                Err(e) => fail_or::<()>(Err(e), |()| 0),
+            }
+        }
         SYS_IPC_CLOSE => fail_or(super::ipc_close(r.rdi as u32), |()| 0),
         SYS_IPC_INHERITED => fail_or(super::ipc_inherited(), |n| n as i64),
         SYS_WM_WINDOWS => fail_or(super::wm_windows(), |n| n as i64),

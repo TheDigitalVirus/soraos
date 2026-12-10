@@ -232,7 +232,26 @@ pub fn conformance_a2a() -> Result<Vec<(String, Vec<u8>)>> {
 
 /// Componentes da conformance H1 (`sora:app/handle`) para a sysimg.
 pub fn conformance_h1() -> Result<Vec<(String, Vec<u8>)>> {
-    conformance("h1", &["handle"])
+    let mut files = conformance("h1", &["handle", "transfer", "xfer_parent", "surf_parent"])?;
+    // O filho de `xfer_parent` fica instalado como o app `xferchild` (`/apps/xferchild`).
+    let child = wat::parse_file(root().join("conformance/h1/xfer_child.wat"))
+        .context("lendo xfer_child.wat")?;
+    files.push((
+        "/apps/xferchild/app.toml".into(),
+        b"name = \"xferchild\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"ipc\", \"fs\"]\n"
+            .to_vec(),
+    ));
+    files.push(("/apps/xferchild/xferchild.wasm".into(), componentize(child)?));
+    // O filho de `surf_parent` (superfícies emprestadas, só no Core): o app `surfchild`.
+    let child = wat::parse_file(root().join("conformance/h1/surf_child.wat"))
+        .context("lendo surf_child.wat")?;
+    files.push((
+        "/apps/surfchild/app.toml".into(),
+        b"name = \"surfchild\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"gfx\", \"ipc\"]\n"
+            .to_vec(),
+    ));
+    files.push(("/apps/surfchild/surfchild.wasm".into(), componentize(child)?));
+    Ok(files)
 }
 
 /// Componentes da conformance A1c (subconjunto WASI) para a sysimg.

@@ -201,3 +201,162 @@ mod tests {
         );
     }
 }
+
+// --- Superfícies emprestadas (H1, passo 4) -----------------------------------------------------
+
+/// Pode apresentar pixels na superfície.
+pub const PRESENT: u32 = 1;
+/// Pode destruir a superfície (a janela do dono).
+pub const DESTROY: u32 = 2;
+/// Pode passar a superfície adiante pelo IPC.
+pub const TRANSFER: u32 = 4;
+/// Todos os direitos de superfície (o dono tem todos).
+pub const SURFACE_ALL: u32 = PRESENT | DESTROY | TRANSFER;
+/// Ids de superfícies emprestadas têm este bit ligado (os próprios ficam abaixo de `MAX_SURFACES`).
+pub const BORROWED_BIT: u32 = 0x8000_0000;
+/// Quantas superfícies emprestadas um processo pode ter.
+pub const MAX_BORROWED: usize = 16;
+
+/// Uma superfície de outro processo, com o que este pode fazer com ela.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Borrowed {
+    /// Processo dono (identificador de quem implementa a edição).
+    pub owner: u64,
+    /// Id da superfície no dono.
+    pub id: u32,
+    pub width: u32,
+    pub height: u32,
+    pub rights: u32,
+}
+
+/// Superfícies emprestadas de um processo. `insert` devolve o id local (com [`BORROWED_BIT`]).
+#[derive(Debug, Default)]
+pub struct BorrowedTable {
+    slots: Vec<Option<Borrowed>>,
+}
+
+fn bad_surface(id: u32) -> String {
+    format!("superfície inválida: {id}")
+}
+
+impl BorrowedTable {
+    pub fn insert(&mut self, b: Borrowed) -> Result<u32, String> {
+        let i = match self.slots.iter().position(Option::is_none) {
+            Some(i) => i,
+            None if self.slots.len() < MAX_BORROWED => {
+                self.slots.push(None);
+                self.slots.len() - 1
+            }
+            None => return Err(format!("limite de {MAX_BORROWED} superfícies emprestadas")),
+        };
+        self.slots[i] = Some(b);
+        Ok(BORROWED_BIT | (i as u32 + 1))
+    }
+
+    pub fn get(&self, id: u32) -> Option<&Borrowed> {
+        if id & BORROWED_BIT == 0 {
+            return None;
+        }
+        self.slots.get(((id & !BORROWED_BIT) as usize).checked_sub(1)?)?.as_ref()
+    }
+
+    /// Para `present`: o dono e a superfície dele, se `id` vale e tem [`PRESENT`].
+    pub fn for_present(&self, id: u32) -> Result<&Borrowed, String> {
+        let b = self.get(id).ok_or_else(|| bad_surface(id))?;
+        if b.rights & PRESENT == 0 {
+            return Err(String::from("sem o direito de apresentar"));
+        }
+        Ok(b)
+    }
+
+    /// Para `send-surface`: exige [`TRANSFER`]; devolve a superfície com `b.rights & mask`.
+    pub fn export(&self, id: u32, mask: u32) -> Result<Borrowed, String> {
+        let b = *self.get(id).ok_or_else(|| bad_surface(id))?;
+        narrow(b, mask, true)
+    }
+
+    /// O dono `owner` acabou: nenhum id emprestado dele vale mais (o identificador do processo
+    /// pode ser reaproveitado por outro).
+    pub fn revoke_owner(&mut self, owner: u64) {
+        for s in &mut self.slots {
+            if s.is_some_and(|b| b.owner == owner) {
+                *s = None;
+            }
+        }
+    }
+
+    /// `destroy`: com [`DESTROY`] devolve a superfície do dono para ser destruída; sem o direito
+    /// ela só é solta daqui (`Ok(None)`). Em ambos os casos o id local deixa de valer.
+    pub fn release(&mut self, id: u32) -> Option<Option<Borrowed>> {
+        let i = ((id & !BORROWED_BIT) as usize).checked_sub(1)?;
+        if id & BORROWED_BIT == 0 {
+            return None;
+        }
+        let b = self.slots.get_mut(i)?.take()?;
+        Some((b.rights & DESTROY != 0).then_some(b))
+    }
+}
+
+/// Reduz os direitos de `b` a `b.rights & mask`; com `need_transfer`, exige [`TRANSFER`] antes.
+pub fn narrow(b: Borrowed, mask: u32, need_transfer: bool) -> Result<Borrowed, String> {
+    if need_transfer && b.rights & TRANSFER == 0 {
+        return Err(String::from("sem o direito de transferir"));
+    }
+    let rights = b.rights & mask & SURFACE_ALL;
+    if rights == 0 {
+        return Err(String::from("direitos inválidos"));
+    }
+    Ok(Borrowed { rights, ..b })
+}
+
+/// Confere o tamanho de um quadro para uma superfície emprestada (mesma mensagem de `present`).
+pub fn check_frame(b: &Borrowed, len: usize) -> Result<(), String> {
+    let expected = (b.width as usize) * (b.height as usize) * 4;
+    if len != expected {
+        return Err(format!(
+            "present com {len} bytes; esperado {expected} ({}x{} BGRA8)",
+            b.width, b.height
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod borrowed_tests {
+    use super::*;
+
+    fn b(rights: u32) -> Borrowed {
+        Borrowed {
+            owner: 7,
+            id: 1,
+            width: 2,
+            height: 2,
+            rights,
+        }
+    }
+
+    #[test]
+    fn rights_only_narrow_and_release_follows_destroy() {
+        let mut t = BorrowedTable::default();
+        let id = t.insert(b(PRESENT | TRANSFER)).unwrap();
+        assert!(id & BORROWED_BIT != 0);
+        assert!(t.for_present(id).is_ok());
+        assert_eq!(t.for_present(5), Err("superfície inválida: 5".into()));
+        // Transfer só diminui.
+        assert_eq!(t.export(id, SURFACE_ALL).unwrap().rights, PRESENT | TRANSFER);
+        assert_eq!(t.export(id, PRESENT).unwrap().rights, PRESENT);
+        assert_eq!(t.export(id, DESTROY), Err("direitos inválidos".into()));
+        let no_tr = t.insert(b(PRESENT)).unwrap();
+        assert_eq!(t.export(no_tr, PRESENT), Err("sem o direito de transferir".into()));
+        let no_pr = t.insert(b(DESTROY)).unwrap();
+        assert_eq!(t.for_present(no_pr), Err("sem o direito de apresentar".into()));
+        // Sem `destroy`, soltar não destrói a do dono; com, devolve para destruir.
+        assert_eq!(t.release(no_tr), Some(None));
+        assert_eq!(t.release(no_tr), None, "id morto");
+        assert_eq!(t.release(no_pr).unwrap().map(|b| b.id), Some(1));
+        t.revoke_owner(7);
+        assert!(t.get(id).is_none(), "dono acabou: o id não vale");
+        assert!(check_frame(&b(1), 16).is_ok());
+        assert!(check_frame(&b(1), 15).is_err());
+    }
+}

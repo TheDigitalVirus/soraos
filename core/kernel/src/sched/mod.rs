@@ -611,6 +611,7 @@ fn reap() {
         if cr3 != 0 {
             crate::process::free_address_space(cr3);
         }
+        crate::process::revoke_surfaces_of(id);
         crate::gui::forget_owner(id);
         without_interrupts(|| SCHED.lock().tasks[id] = None);
         REAPED.fetch_add(1, Ordering::Relaxed);

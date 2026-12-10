@@ -173,3 +173,6 @@ HANDLE ring3
 HANDLE file
 HANDLE open cap
 CONF h1
+CONF h1b
+CONF h1c
+CONF h1d

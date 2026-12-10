@@ -169,6 +169,26 @@ impl Platform for Syscalls {
         sys::ipc_recv(end, timeout_ms)
     }
 
+    fn ipc_send_grant(&mut self, end: u32, grant: sora_host_common::ipc::Grant) -> Result<(), String> {
+        sys::ipc_send_grant(end, &grant)
+    }
+
+    fn ipc_recv_grant(
+        &mut self,
+        end: u32,
+        timeout_ms: u32,
+    ) -> Result<Option<sora_host_common::ipc::Grant>, String> {
+        sys::ipc_recv_grant(end, timeout_ms)
+    }
+
+    fn ipc_send_surface(&mut self, end: u32, surface: u32, rights: u32) -> Result<(), String> {
+        sys::ipc_send_surface(end, surface, rights)
+    }
+
+    fn ipc_recv_surface(&mut self, end: u32, timeout_ms: u32) -> Result<Option<u32>, String> {
+        sys::ipc_recv_surface(end, timeout_ms)
+    }
+
     fn ipc_close(&mut self, end: u32) {
         sys::ipc_close(end);
     }

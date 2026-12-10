@@ -128,6 +128,8 @@ struct Proc {
     children: Vec<crate::apps::JobId>,
     /// Handles com direitos (H1).
     handles: crate::handle::HandleTable,
+    /// Superfícies de outros processos que este pode usar (H1, passo 4).
+    borrowed: sora_host_common::gfx::BorrowedTable,
 }
 
 impl Proc {
@@ -431,6 +433,7 @@ pub fn spawn_image(name: &'static str, img: &Image, opts: Spawn) -> Result<TaskI
             depth: opts.depth,
             children: Vec::new(),
             handles: crate::handle::HandleTable::new(),
+            borrowed: Default::default(),
         });
         Ok(id)
     })?;
@@ -584,6 +587,13 @@ pub(crate) fn gfx_present(
     let owner = sched::current();
     with_current(|p| {
         require(p, Capability::Gfx)?;
+        // Superfície emprestada: vale o direito `present`; a janela é do dono.
+        if id & sora_host_common::gfx::BORROWED_BIT != 0 {
+            let b = *p.borrowed.for_present(id)?;
+            sora_host_common::gfx::check_frame(&b, pixels.len())?;
+            crate::gui::present(b.owner as usize, b.id, &pixels);
+            return Ok(());
+        }
         p.surfaces.present(id, pixels, damage)?;
         if let Some(f) = p.surfaces.frame(id) {
             crate::gui::present(owner, id, &f.pixels);
@@ -595,12 +605,81 @@ pub(crate) fn gfx_present(
 
 pub(crate) fn gfx_destroy(id: u32) {
     let owner = sched::current();
-    with_current(|p| {
-        if require(p, Capability::Gfx).is_ok() {
-            p.surfaces.destroy(id);
-            crate::gui::destroy(owner, id);
+    let foreign = with_current(|p| {
+        if require(p, Capability::Gfx).is_err() {
+            return None;
         }
-    });
+        if id & sora_host_common::gfx::BORROWED_BIT != 0 {
+            // Com `destroy`, destrói a janela do dono; sem, só solta o id daqui.
+            return p.borrowed.release(id).flatten();
+        }
+        p.surfaces.destroy(id);
+        crate::gui::destroy(owner, id);
+        None
+    })
+    .flatten();
+    if let Some(b) = foreign {
+        // Fora do lock do processo atual: o dono é outra entrada de `PROCS`.
+        if let Some(Some(o)) = PROCS.lock().get_mut(b.owner as usize) {
+            o.surfaces.destroy(b.id);
+        }
+        crate::gui::destroy(b.owner as usize, b.id);
+    }
+}
+
+/// O processo `owner` vai ser liberado: as superfícies dele que outros tinham emprestadas somem.
+pub(crate) fn revoke_surfaces_of(owner: usize) {
+    for p in PROCS.lock().iter_mut().flatten() {
+        p.borrowed.revoke_owner(owner as u64);
+    }
+}
+
+fn ipc_gfx_require() -> Result<u64, String> {
+    with_current(|p| require(p, Capability::Gfx)).unwrap_or_else(|| Err("sem processo".into()))?;
+    ipc_require()
+}
+
+/// `ipc.send-surface`: o dono passa uma superfície sua (todos os direitos); quem a recebeu só
+/// passa adiante com `transfer`. Os direitos só diminuem.
+pub(crate) fn ipc_send_surface(end: u32, id: u32, mask: u32) -> Result<(), String> {
+    use sora_host_common::gfx::{Borrowed, SURFACE_ALL, narrow};
+    let pid = ipc_gfx_require()?;
+    let grant = with_current(|p| {
+        if id & sora_host_common::gfx::BORROWED_BIT != 0 {
+            p.borrowed.export(id, mask)
+        } else {
+            let f = p
+                .surfaces
+                .frame(id)
+                .ok_or_else(|| alloc::format!("superfície inválida: {id}"))?;
+            let own = Borrowed {
+                owner: pid,
+                id,
+                width: f.width,
+                height: f.height,
+                rights: SURFACE_ALL,
+            };
+            narrow(own, mask, false)
+        }
+    })
+    .unwrap_or_else(|| Err("sem processo".into()))?;
+    without_interrupts(|| IPC.lock().send_surface(pid, end, grant))
+}
+
+/// `ipc.recv-surface`: espera até o prazo; devolve o id local da superfície emprestada.
+pub(crate) fn ipc_recv_surface(end: u32, timeout_ms: u32) -> Result<Option<u32>, String> {
+    let pid = ipc_gfx_require()?;
+    let deadline = crate::arch::apic::ticks() + ms_to_ticks(timeout_ms);
+    loop {
+        match without_interrupts(|| IPC.lock().try_recv_surface(pid, end))? {
+            Some(b) => {
+                return with_current(|p| p.borrowed.insert(b).map(Some))
+                    .unwrap_or_else(|| Err("sem processo".into()));
+            }
+            None if crate::arch::apic::ticks() < deadline => sched::sleep_ticks(1),
+            None => return Ok(None),
+        }
+    }
 }
 
 /// `input.poll` do processo atual.
@@ -1141,6 +1220,39 @@ pub(crate) fn ipc_recv(end: u32, timeout_ms: u32) -> Result<Option<usize>, Strin
             None => return Ok(None),
         }
     }
+}
+
+/// `ipc.send-handle`: exige `ipc` e `fs` (o arquivo é da pasta pessoal).
+pub(crate) fn ipc_send_grant(
+    end: u32,
+    grant: sora_host_common::ipc::Grant,
+) -> Result<(), String> {
+    let pid = ipc_fs_require()?;
+    without_interrupts(|| IPC.lock().send_grant(pid, end, grant))
+}
+
+/// `ipc.recv-handle`: como `ipc_recv`; a resposta é `direitos (u32 LE) + caminho`.
+pub(crate) fn ipc_recv_grant(end: u32, timeout_ms: u32) -> Result<Option<usize>, String> {
+    let pid = ipc_fs_require()?;
+    let deadline = crate::arch::apic::ticks() + ms_to_ticks(timeout_ms);
+    loop {
+        match without_interrupts(|| IPC.lock().try_recv_grant(pid, end))? {
+            Some(g) => {
+                let mut reply = g.rights.to_le_bytes().to_vec();
+                reply.extend_from_slice(g.path.as_bytes());
+                let n = reply.len();
+                with_current(|p| p.reply = reply);
+                return Ok(Some(n));
+            }
+            None if crate::arch::apic::ticks() < deadline => sched::sleep_ticks(1),
+            None => return Ok(None),
+        }
+    }
+}
+
+fn ipc_fs_require() -> Result<u64, String> {
+    with_current(|p| require(p, Capability::Fs)).unwrap_or_else(|| Err("sem processo".into()))?;
+    ipc_require()
 }
 
 pub(crate) fn ipc_close(end: u32) -> Result<(), String> {

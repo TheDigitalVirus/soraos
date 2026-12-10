@@ -72,3 +72,59 @@ fn handles_without_capability_trap() {
         .unwrap_err();
     assert!(format!("{err:#}").contains("capability 'fs'"), "{err:#}");
 }
+
+const TRANSFER_LOGS: [&str; 6] = [
+    "sem o direito de transferir",
+    "direitos inválidos",
+    "a próxima mensagem é um handle: use recv-handle",
+    "sem o direito de gravação",
+    "a próxima mensagem não é um handle: use recv",
+    "transfer ok",
+];
+
+#[test]
+fn handles_pass_through_ipc_with_reduced_rights() {
+    let rt = runtime("transfer");
+    let home = rt.home.clone();
+    let out = rt
+        .run_bytes(manifest("\"log\", \"fs\", \"ipc\""), &component("transfer.wat"))
+        .unwrap();
+    assert_eq!(out.result, Ok(()));
+    let logs: Vec<&str> = out.logs.iter().map(|(_, m)| m.as_str()).collect();
+    assert_eq!(logs, TRANSFER_LOGS);
+    assert!(!home.join("h7.txt").exists(), "o caso remove o arquivo");
+}
+
+#[test]
+fn handle_transfer_needs_ipc_and_fs() {
+    let err = runtime("transfer-nocap")
+        .run_bytes(manifest("\"log\", \"fs\""), &component("transfer.wat"))
+        .unwrap_err();
+    assert!(format!("{err:#}").contains("capability 'ipc'"), "{err:#}");
+}
+
+#[test]
+fn handle_passes_to_a_spawned_child_with_reduced_rights() {
+    let mut rt = runtime("xfer2p");
+    let apps = std::env::temp_dir().join(format!("sorad-h1c-{}", std::process::id()));
+    let child = apps.join("xferchild");
+    std::fs::create_dir_all(&child).unwrap();
+    std::fs::write(
+        child.join("app.toml"),
+        "name = \"xferchild\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"ipc\", \"fs\"]\n",
+    )
+    .unwrap();
+    std::fs::write(child.join("xferchild.wasm"), component("xfer_child.wat")).unwrap();
+    rt.apps_dirs = vec![apps];
+    let home = rt.home.clone();
+    let out = rt
+        .run_bytes(
+            manifest("\"log\", \"fs\", \"ipc\", \"proc\""),
+            &component("xfer_parent.wat"),
+        )
+        .unwrap();
+    let logs: Vec<&str> = out.logs.iter().map(|(_, m)| m.as_str()).collect();
+    assert_eq!(out.result, Ok(()), "{logs:?}");
+    assert_eq!(logs, ["filho leu e não gravou", "transfer 2p ok"]);
+    assert!(!home.join("h8.txt").exists());
+}

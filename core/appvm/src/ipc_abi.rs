@@ -5,6 +5,12 @@
 //! - `recv(end, timeout-ms) -> result<option<list<u8>>, string>`: 16 bytes em
 //!   `ret` — disc do result @0; ok: disc da option @4, lista @8/@12; err:
 //!   string @4/@8.
+//! - `send-handle(end, h, rights) -> result<_, string>`: (end, h, rights, ret) (H1, passo 3).
+//! - `recv-handle(end, timeout-ms) -> result<option<u32>, string>`: 12 bytes em `ret` — disc @0;
+//!   ok: disc da option @4, handle @8; err: string @4/@8.
+//! - `send-surface(end, surface, rights) -> result<_, string>` e
+//!   `recv-surface(end, timeout-ms) -> result<option<u32>, string>`: como `send-handle` /
+//!   `recv-handle` (H1, passo 4; só no Core).
 //! - `close(end)`.
 //! - `inherited() -> list<u32>`: (ptr, n) em `ret`.
 
@@ -74,6 +80,97 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
                     rec[4] = 1;
                     rec[8..12].copy_from_slice(&p.to_le_bytes());
                     rec[12..16].copy_from_slice(&l.to_le_bytes());
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    let (p, l) = write_string(&mut c, &e)?;
+                    rec[0] = 1;
+                    rec[4..8].copy_from_slice(&p.to_le_bytes());
+                    rec[8..12].copy_from_slice(&l.to_le_bytes());
+                }
+            }
+            write_bytes(&mut c, ret, &rec)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "send-handle",
+        |mut c: Cx<'_, P>, end: i32, h: i32, rights: i32, ret: i32| {
+            require(&mut c, Capability::Ipc)?;
+            require(&mut c, Capability::Fs)?;
+            let st = c.data_mut();
+            let r = match st.files.export(h as u32, rights as u32) {
+                Ok(g) => st.platform.ipc_send_grant(end as u32, g),
+                Err(e) => Err(e),
+            };
+            write_result(
+                &mut c,
+                ret,
+                r.as_ref().map(|()| &[][..]).map_err(String::as_str),
+            )
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "recv-handle",
+        |mut c: Cx<'_, P>, end: i32, timeout: i32, ret: i32| {
+            require(&mut c, Capability::Ipc)?;
+            require(&mut c, Capability::Fs)?;
+            let st = c.data_mut();
+            let r = match st.platform.ipc_recv_grant(end as u32, timeout as u32) {
+                Ok(Some(g)) => st.files.import(g).map(Some),
+                Ok(None) => Ok(None),
+                Err(e) => Err(e),
+            };
+            let mut rec = [0u8; 12];
+            match r {
+                Ok(Some(h)) => {
+                    rec[4] = 1;
+                    rec[8..12].copy_from_slice(&h.to_le_bytes());
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    let (p, l) = write_string(&mut c, &e)?;
+                    rec[0] = 1;
+                    rec[4..8].copy_from_slice(&p.to_le_bytes());
+                    rec[8..12].copy_from_slice(&l.to_le_bytes());
+                }
+            }
+            write_bytes(&mut c, ret, &rec)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "send-surface",
+        |mut c: Cx<'_, P>, end: i32, surface: i32, rights: i32, ret: i32| {
+            require(&mut c, Capability::Ipc)?;
+            require(&mut c, Capability::Gfx)?;
+            let r = c
+                .data_mut()
+                .platform
+                .ipc_send_surface(end as u32, surface as u32, rights as u32);
+            write_result(
+                &mut c,
+                ret,
+                r.as_ref().map(|()| &[][..]).map_err(String::as_str),
+            )
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "recv-surface",
+        |mut c: Cx<'_, P>, end: i32, timeout: i32, ret: i32| {
+            require(&mut c, Capability::Ipc)?;
+            require(&mut c, Capability::Gfx)?;
+            let r = c
+                .data_mut()
+                .platform
+                .ipc_recv_surface(end as u32, timeout as u32);
+            let mut rec = [0u8; 12];
+            match r {
+                Ok(Some(id)) => {
+                    rec[4] = 1;
+                    rec[8..12].copy_from_slice(&id.to_le_bytes());
                 }
                 Ok(None) => {}
                 Err(e) => {

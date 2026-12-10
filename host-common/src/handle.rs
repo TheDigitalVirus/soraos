@@ -1,7 +1,7 @@
 //! Regras de `sora:app/handle` (H1), iguais nas duas edições.
 //!
 //! Um handle de arquivo é um número `u32` por app (`época << 8 | índice + 1`) que leva os
-//! **direitos** [`READ`], [`WRITE`] e [`DUP`]. `dup` só pode diminuir direitos e exige `DUP`; um
+//! **direitos** [`READ`], [`WRITE`], [`DUP`] e [`TRANSFER`]. `dup` só pode diminuir direitos e exige `DUP`; um
 //! handle fechado nunca volta a valer (a época muda). O arquivo continua sendo o da pasta pessoal
 //! (`sora:app/fs`): o caminho é validado na abertura e os handles guardam só a chave canônica.
 //! O cheque de capability (`fs`) é de quem chama.
@@ -17,8 +17,10 @@ pub const READ: u32 = 1;
 pub const WRITE: u32 = 2;
 /// Pode duplicar o handle.
 pub const DUP: u32 = 4;
+/// Pode ser enviado a outro app pelo IPC (`ipc.send-handle`).
+pub const TRANSFER: u32 = 8;
 /// Todos os direitos que existem para apps.
-pub const ALL: u32 = READ | WRITE | DUP;
+pub const ALL: u32 = READ | WRITE | DUP | TRANSFER;
 /// Quantos handles um app pode ter abertos.
 pub const MAX_OPEN: usize = 64;
 
@@ -167,6 +169,28 @@ impl FileHandles {
         self.insert(path, new)
     }
 
+    /// Prepara `h` para ir a outro app: exige `TRANSFER` e entrega o arquivo com os direitos
+    /// `h & mask` (nunca mais que os de `h`; zero = erro). O handle de quem envia continua valendo.
+    pub fn export(&self, h: u32, mask: u32) -> Result<crate::ipc::Grant, String> {
+        let (path, rights) = self.get(h)?;
+        if rights & TRANSFER == 0 {
+            return Err(denied("transferir"));
+        }
+        let new = rights & mask & ALL;
+        if new == 0 {
+            return Err("direitos inválidos".to_string());
+        }
+        Ok(crate::ipc::Grant {
+            path: path.to_string(),
+            rights: new,
+        })
+    }
+
+    /// Recebe um handle vindo de outro app, com os direitos que ele trouxe.
+    pub fn import(&mut self, grant: crate::ipc::Grant) -> Result<u32, String> {
+        self.insert(grant.path, grant.rights & ALL)
+    }
+
     /// Fecha `h`; o número não volta a valer.
     pub fn close(&mut self, h: u32) -> Result<(), String> {
         self.get(h)?;
@@ -252,5 +276,27 @@ mod tests {
             t.open(&mut fs, "a.txt", READ, false).unwrap();
         }
         assert!(t.open(&mut fs, "a.txt", READ, false).is_err(), "limite");
+    }
+
+    #[test]
+    fn transfer_needs_the_right_and_only_narrows() {
+        let (mut fs, mut a, mut b) = (fs(), FileHandles::new(), FileHandles::new());
+        let all = a.open(&mut fs, "a.txt", ALL, false).unwrap();
+        let no_tr = a.open(&mut fs, "a.txt", READ | WRITE | DUP, false).unwrap();
+        assert_eq!(a.export(no_tr, ALL), Err("sem o direito de transferir".to_string()));
+        assert_eq!(a.export(all, 0), Err("direitos inválidos".to_string()));
+        assert_eq!(a.export(999, READ), Err("handle inválido".to_string()));
+        // Pedir mais do que tem não aumenta: só READ de um handle READ|TRANSFER.
+        let r = a.open(&mut fs, "a.txt", READ | TRANSFER, false).unwrap();
+        let g = a.export(r, ALL).unwrap();
+        assert_eq!(g.rights, READ | TRANSFER);
+        let g = a.export(all, READ).unwrap();
+        assert_eq!(g.rights, READ);
+        // Quem recebe só lê; o handle de quem enviou continua valendo.
+        let h = b.import(g).unwrap();
+        assert_eq!(b.read(&mut fs, h, 0, 5).unwrap(), b"hello");
+        assert!(b.write(&mut fs, h, 0, b"x").is_err());
+        assert!(b.export(h, READ).is_err(), "sem transfer não passa adiante");
+        assert_eq!(a.read(&mut fs, all, 0, 5).unwrap(), b"hello");
     }
 }

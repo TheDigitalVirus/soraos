@@ -62,3 +62,51 @@ fn handles_without_capability_trap() {
     let (r, _) = run("handle.wat", "\"log\"", Headless::default());
     assert_eq!(r.status, Status::CapabilityDenied("fs"));
 }
+
+#[test]
+fn handles_pass_through_ipc_with_reduced_rights() {
+    let (r, mut p) = run("transfer.wat", "\"log\", \"fs\", \"ipc\"", Headless::default());
+    assert_eq!(r.status, Status::Ok);
+    let logs: Vec<&str> = r.logs.iter().map(|(_, m)| m.as_str()).collect();
+    assert_eq!(
+        logs,
+        [
+    "sem o direito de transferir",
+    "direitos inválidos",
+    "a próxima mensagem é um handle: use recv-handle",
+    "sem o direito de gravação",
+    "a próxima mensagem não é um handle: use recv",
+    "transfer ok",
+]
+    );
+    use sora_host_common::fs::Fs;
+    assert!(p.fs.list("").unwrap().is_empty());
+}
+
+#[test]
+fn handle_transfer_needs_ipc_and_fs() {
+    let (r, _) = run("transfer.wat", "\"log\", \"fs\"", Headless::default());
+    assert_eq!(r.status, Status::CapabilityDenied("ipc"));
+}
+
+#[test]
+fn handle_passes_to_a_spawned_child_with_reduced_rights() {
+    use std::rc::Rc;
+    let mut p = Headless::default();
+    p.apps.insert(
+        "xferchild".into(),
+        (
+            Manifest::parse(
+                "name = \"xferchild\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"ipc\", \"fs\"]",
+            )
+            .unwrap(),
+            Rc::new(component("xfer_child.wat")),
+        ),
+    );
+    let (r, mut p) = run("xfer_parent.wat", "\"log\", \"fs\", \"ipc\", \"proc\"", p);
+    let logs: Vec<&str> = r.logs.iter().map(|(_, m)| m.as_str()).collect();
+    assert_eq!(r.status, Status::Ok, "{logs:?}");
+    assert_eq!(logs, ["filho leu e não gravou", "transfer 2p ok"]);
+    use sora_host_common::fs::Fs;
+    assert!(p.fs.list("").unwrap().is_empty());
+}

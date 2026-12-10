@@ -303,11 +303,21 @@ pub mod file {
     pub const READ: u32 = 1;
     pub const WRITE: u32 = 2;
     pub const DUP: u32 = 4;
+    /// Pode ser enviado a outro app com [`crate::ipc::send_file`].
+    pub const TRANSFER: u32 = 8;
 
     /// Handle de arquivo; fecha ao sair de escopo.
     pub struct File(u32);
 
     impl File {
+        pub(crate) fn raw(&self) -> u32 {
+            self.0
+        }
+
+        pub(crate) fn from_raw(h: u32) -> File {
+            File(h)
+        }
+
         /// Abre `path` com `rights` (soma de [`READ`], [`WRITE`], [`DUP`]).
         pub fn open(path: &str, rights: u32, create: bool) -> Result<File, String> {
             raw::open(path, rights, create).map(File)
@@ -421,6 +431,34 @@ pub mod ipc {
     /// Pontas recebidas de quem iniciou este app.
     pub fn inherited() -> Vec<u32> {
         raw::inherited()
+    }
+
+    /// Passa `file` para a outra ponta com os direitos `rights` que ele tem (nunca mais). Exige
+    /// que `file` tenha [`crate::file::TRANSFER`] e as capabilities `ipc` e `fs`.
+    pub fn send_file(end: u32, file: &crate::file::File, rights: u32) -> Result<(), String> {
+        raw::send_handle(end, file.raw(), rights)
+    }
+
+    /// Direitos de superfície (`send_surface`): apresentar, destruir a janela do dono, passar adiante.
+    pub const SURFACE_PRESENT: u32 = 1;
+    pub const SURFACE_DESTROY: u32 = 2;
+    pub const SURFACE_TRANSFER: u32 = 4;
+
+    /// Passa a superfície `surface` para a outra ponta com os direitos `rights` (nunca mais que os
+    /// que você tem). Só no SORAOS Core; exige `ipc` e `gfx`.
+    pub fn send_surface(end: u32, surface: u32, rights: u32) -> Result<(), String> {
+        raw::send_surface(end, surface, rights)
+    }
+
+    /// Espera uma superfície vinda da outra ponta e devolve o id local, que vale em
+    /// `surface::present`/`destroy` conforme os direitos. `Ok(None)` = nada em `timeout_ms`.
+    pub fn recv_surface(end: u32, timeout_ms: u32) -> Result<Option<u32>, String> {
+        raw::recv_surface(end, timeout_ms)
+    }
+
+    /// Espera um arquivo vindo da outra ponta. `Ok(None)` = nada em `timeout_ms`.
+    pub fn recv_file(end: u32, timeout_ms: u32) -> Result<Option<crate::file::File>, String> {
+        raw::recv_handle(end, timeout_ms).map(|h| h.map(crate::file::File::from_raw))
     }
 }
 

@@ -9,7 +9,7 @@
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::rc::Rc;
 use core::cell::{Cell, RefCell};
-use sora_host_common::ipc::{Detached, Hub, Pid};
+use sora_host_common::ipc::{Detached, Grant, Hub, Pid};
 use sora_host_common::wm::{Registry, WindowInfo};
 
 use alloc::string::String;
@@ -106,6 +106,22 @@ pub trait Platform: Fs {
     fn ipc_inherited(&mut self) -> Vec<u32> {
         Vec::new()
     }
+    /// `ipc.send-handle` (H1): a mensagem leva o arquivo e os direitos de `grant`.
+    fn ipc_send_grant(&mut self, _end: u32, _grant: Grant) -> Result<(), String> {
+        Err(NO_IPC.into())
+    }
+    /// `ipc.send-surface` (H1, passo 4): só o Core compartilha superfícies.
+    fn ipc_send_surface(&mut self, _end: u32, _surface: u32, _rights: u32) -> Result<(), String> {
+        Err(NO_SURFACE_SHARE.into())
+    }
+    /// `ipc.recv-surface` (H1, passo 4).
+    fn ipc_recv_surface(&mut self, _end: u32, _timeout_ms: u32) -> Result<Option<u32>, String> {
+        Err(NO_SURFACE_SHARE.into())
+    }
+    /// `ipc.recv-handle` (H1).
+    fn ipc_recv_grant(&mut self, _end: u32, _timeout_ms: u32) -> Result<Option<Grant>, String> {
+        Err(NO_IPC.into())
+    }
 
     /// O runtime vai rodar o app `name` (chamado uma vez, antes de `run`).
     fn started(&mut self, _name: &str) {}
@@ -130,6 +146,8 @@ pub const NO_DESKTOP: &str = "área de trabalho indisponível neste host";
 
 /// Erro de `ipc` num host sem canais.
 pub const NO_IPC: &str = "canais indisponíveis neste host";
+/// Superfícies só são compartilhadas no SORAOS Core (H1, passo 4).
+pub const NO_SURFACE_SHARE: &str = "indisponível nesta edição";
 
 /// Host sem gráficos nem entrada.
 pub struct NoPlatform;
@@ -321,9 +339,12 @@ impl Headless {
                 pid,
                 next_pid: self.next_pid.clone(),
                 wm: self.wm.clone(),
+                // A pasta pessoal é uma só: o filho enxerga os arquivos do pai e vice-versa.
+                fs: core::mem::take(&mut self.fs),
                 ..Headless::default()
             };
             let (r, mut child) = crate::run_with(&job.manifest, &job.wasm, self.child_fuel, child);
+            self.fs = core::mem::take(&mut child.fs);
             // Netos que o filho não esperou rodam agora (o filho acabou).
             child.run_pending();
             self.ipc.borrow_mut().remove_process(pid);
@@ -481,6 +502,17 @@ impl Platform for Headless {
         if matches!(r, Ok(None)) && !self.pending.is_empty() {
             self.run_pending();
             return self.ipc.borrow_mut().try_recv(self.pid, end);
+        }
+        r
+    }
+    fn ipc_send_grant(&mut self, end: u32, grant: Grant) -> Result<(), String> {
+        self.ipc.borrow_mut().send_grant(self.pid, end, grant)
+    }
+    fn ipc_recv_grant(&mut self, end: u32, _timeout_ms: u32) -> Result<Option<Grant>, String> {
+        let r = self.ipc.borrow_mut().try_recv_grant(self.pid, end);
+        if matches!(r, Ok(None)) && !self.pending.is_empty() {
+            self.run_pending();
+            return self.ipc.borrow_mut().try_recv_grant(self.pid, end);
         }
         r
     }

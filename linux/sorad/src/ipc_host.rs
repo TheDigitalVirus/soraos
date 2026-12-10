@@ -46,6 +46,58 @@ impl ipc::Host for AppState {
         }
     }
 
+    fn send_handle(&mut self, end: u32, h: u32, rights: u32) -> wasmtime::Result<Result<(), String>> {
+        self.require(Capability::Ipc, "sora:app/ipc")?;
+        self.require(Capability::Fs, "sora:app/ipc")?;
+        let pid = self.pid;
+        Ok(match self.files.export(h, rights) {
+            Ok(g) => self.hub().send_grant(pid, end, g),
+            Err(e) => Err(e),
+        })
+    }
+
+    fn recv_handle(
+        &mut self,
+        end: u32,
+        timeout_ms: u32,
+    ) -> wasmtime::Result<Result<Option<u32>, String>> {
+        self.require(Capability::Ipc, "sora:app/ipc")?;
+        self.require(Capability::Fs, "sora:app/ipc")?;
+        let pid = self.pid;
+        let deadline = Instant::now() + Duration::from_millis(timeout_ms as u64);
+        loop {
+            let r = self.hub().try_recv_grant(pid, end);
+            match r {
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Ok(g) => return Ok(g.map(|g| self.files.import(g)).transpose()),
+                Err(e) => return Ok(Err(e)),
+            }
+        }
+    }
+
+    fn send_surface(
+        &mut self,
+        _end: u32,
+        _surface: u32,
+        _rights: u32,
+    ) -> wasmtime::Result<Result<(), String>> {
+        self.require(Capability::Ipc, "sora:app/ipc")?;
+        self.require(Capability::Gfx, "sora:app/ipc")?;
+        Ok(Err("indisponível nesta edição".into()))
+    }
+
+    fn recv_surface(
+        &mut self,
+        _end: u32,
+        _timeout_ms: u32,
+    ) -> wasmtime::Result<Result<Option<u32>, String>> {
+        self.require(Capability::Ipc, "sora:app/ipc")?;
+        self.require(Capability::Gfx, "sora:app/ipc")?;
+        Ok(Err("indisponível nesta edição".into()))
+    }
+
     fn close(&mut self, end: u32) -> wasmtime::Result<()> {
         self.require(Capability::Ipc, "sora:app/ipc")?;
         let pid = self.pid;

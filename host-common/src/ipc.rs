@@ -10,6 +10,10 @@
 //! termina, as pontas dele fecham: a outra ponta recebe o que ainda estava na
 //! fila e depois vê `"canal fechado"`.
 //!
+//! Uma mensagem também pode ser um **handle de arquivo** (H1, passo 3): [`Hub::send_grant`] /
+//! [`Hub::try_recv_grant`]. Ela anda na mesma fila, em ordem, mas é de outro tipo: `recv` não a
+//! entrega como bytes (nem `recv-handle` entrega bytes), e quem manda bytes não consegue forjá-la.
+//!
 //! Este módulo não espera nada: `try_recv` devolve na hora. Quem implementa a
 //! ABI faz a espera com prazo (dormindo, no Core; com uma thread, no Linux).
 
@@ -29,6 +33,35 @@ pub const MAX_ENDS: usize = 64;
 pub type Pid = u64;
 
 pub const CLOSED: &str = "canal fechado";
+/// `recv` com um handle na frente da fila (a mensagem fica onde está).
+pub const GRANT_NEXT: &str = "a próxima mensagem é um handle: use recv-handle";
+/// `recv-handle` com bytes na frente da fila (a mensagem fica onde está).
+pub const DATA_NEXT: &str = "a próxima mensagem não é um handle: use recv";
+/// `recv`/`recv-handle` com uma superfície na frente da fila.
+pub const SURFACE_NEXT: &str = "a próxima mensagem é uma superfície: use recv-surface";
+/// `recv-surface` com outro tipo de mensagem na frente da fila.
+pub const NOT_SURFACE: &str = "a próxima mensagem não é uma superfície";
+
+/// Um arquivo da pasta pessoal com os direitos que o destinatário vai ter (ver `handle`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Grant {
+    pub path: String,
+    pub rights: u32,
+}
+
+#[derive(Debug)]
+enum Msg {
+    Data(Vec<u8>),
+    Grant(Grant),
+    Surface(crate::gfx::Borrowed),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Want {
+    Data,
+    Grant,
+    Surface,
+}
 
 pub fn invalid(end: u32) -> String {
     format!("ponta inválida: {end}")
@@ -61,7 +94,7 @@ pub struct Detached(End);
 #[derive(Debug, Default)]
 struct Chan {
     /// `queues[s]`: mensagens esperando a ponta `s` receber.
-    queues: [VecDeque<Vec<u8>>; 2],
+    queues: [VecDeque<Msg>; 2],
     open: [bool; 2],
 }
 
@@ -158,10 +191,20 @@ impl Hub {
 
     /// `ipc.send`.
     pub fn send(&mut self, pid: Pid, h: u32, msg: &[u8]) -> Result<(), String> {
-        let e = self.end(pid, h)?;
         if msg.len() > MAX_MSG {
+            self.end(pid, h)?;
             return Err(too_big());
         }
+        self.push(pid, h, Msg::Data(msg.to_vec()))
+    }
+
+    /// `ipc.send-handle`: enfileira um handle (quem chama já conferiu os direitos).
+    pub fn send_grant(&mut self, pid: Pid, h: u32, grant: Grant) -> Result<(), String> {
+        self.push(pid, h, Msg::Grant(grant))
+    }
+
+    fn push(&mut self, pid: Pid, h: u32, msg: Msg) -> Result<(), String> {
+        let e = self.end(pid, h)?;
         let c = self.chans[e.chan].as_mut().ok_or(CLOSED)?;
         let other = 1 - e.side;
         if !c.open[other] {
@@ -170,16 +213,61 @@ impl Hub {
         if c.queues[other].len() >= QUEUE {
             return Err(queue_full());
         }
-        c.queues[other].push_back(msg.to_vec());
+        c.queues[other].push_back(msg);
         Ok(())
+    }
+
+    /// `ipc.send-surface`: enfileira uma superfície (quem chama já conferiu os direitos).
+    pub fn send_surface(
+        &mut self,
+        pid: Pid,
+        h: u32,
+        s: crate::gfx::Borrowed,
+    ) -> Result<(), String> {
+        self.push(pid, h, Msg::Surface(s))
+    }
+
+    /// `ipc.recv-surface` sem espera.
+    pub fn try_recv_surface(
+        &mut self,
+        pid: Pid,
+        h: u32,
+    ) -> Result<Option<crate::gfx::Borrowed>, String> {
+        Ok(match self.pop(pid, h, Want::Surface)? {
+            Some(Msg::Surface(s)) => Some(s),
+            _ => None,
+        })
     }
 
     /// `ipc.recv` sem espera: `Ok(None)` = nada ainda.
     pub fn try_recv(&mut self, pid: Pid, h: u32) -> Result<Option<Vec<u8>>, String> {
+        Ok(match self.pop(pid, h, Want::Data)? {
+            Some(Msg::Data(d)) => Some(d),
+            _ => None,
+        })
+    }
+
+    /// `ipc.recv-handle` sem espera.
+    pub fn try_recv_grant(&mut self, pid: Pid, h: u32) -> Result<Option<Grant>, String> {
+        Ok(match self.pop(pid, h, Want::Grant)? {
+            Some(Msg::Grant(g)) => Some(g),
+            _ => None,
+        })
+    }
+
+    /// Tira a próxima mensagem se ela for do tipo pedido; do outro tipo, erro e ela fica.
+    fn pop(&mut self, pid: Pid, h: u32, want: Want) -> Result<Option<Msg>, String> {
         let e = self.end(pid, h)?;
         let c = self.chans[e.chan].as_mut().ok_or(CLOSED)?;
-        if let Some(m) = c.queues[e.side].pop_front() {
-            return Ok(Some(m));
+        match (c.queues[e.side].front(), want) {
+            (None, _) => {}
+            (Some(Msg::Data(_)), Want::Data)
+            | (Some(Msg::Grant(_)), Want::Grant)
+            | (Some(Msg::Surface(_)), Want::Surface) => return Ok(c.queues[e.side].pop_front()),
+            (Some(Msg::Surface(_)), _) => return Err(SURFACE_NEXT.into()),
+            (Some(Msg::Grant(_)), Want::Data) => return Err(GRANT_NEXT.into()),
+            (Some(Msg::Data(_)), Want::Grant) => return Err(DATA_NEXT.into()),
+            (Some(_), Want::Surface) => return Err(NOT_SURFACE.into()),
         }
         if c.open[1 - e.side] {
             Ok(None)
@@ -289,6 +377,51 @@ mod tests {
             hub.channel(1).unwrap();
         }
         assert_eq!(hub.channel(1), Err(too_many()));
+    }
+
+    #[test]
+    fn grants_travel_in_order_and_are_typed() {
+        let mut hub = Hub::new();
+        let (a, b) = hub.channel(1).unwrap();
+        let g = Grant {
+            path: "x.txt".into(),
+            rights: 1,
+        };
+        hub.send(1, a, b"antes").unwrap();
+        hub.send_grant(1, a, g.clone()).unwrap();
+        hub.send(1, a, b"depois").unwrap();
+        // Bytes primeiro; `recv-handle` não leva bytes e deixa a mensagem na fila.
+        assert_eq!(hub.try_recv_grant(1, b), Err(DATA_NEXT.into()));
+        assert_eq!(hub.try_recv(1, b).unwrap(), Some(b"antes".to_vec()));
+        // Agora o handle está na frente: `recv` não o entrega como bytes.
+        assert_eq!(hub.try_recv(1, b), Err(GRANT_NEXT.into()));
+        assert_eq!(hub.try_recv_grant(1, b).unwrap(), Some(g));
+        assert_eq!(hub.try_recv(1, b).unwrap(), Some(b"depois".to_vec()));
+        assert_eq!(hub.try_recv_grant(1, b).unwrap(), None);
+        // O fechamento vale para os dois tipos.
+        hub.close(1, a);
+        assert_eq!(hub.try_recv_grant(1, b), Err(CLOSED.into()));
+    }
+
+    #[test]
+    fn surfaces_are_a_third_message_type() {
+        use crate::gfx::Borrowed;
+        let mut hub = Hub::new();
+        let (a, b) = hub.channel(1).unwrap();
+        let s = Borrowed {
+            owner: 1,
+            id: 3,
+            width: 4,
+            height: 4,
+            rights: 1,
+        };
+        hub.send_surface(1, a, s).unwrap();
+        hub.send(1, a, b"x").unwrap();
+        assert_eq!(hub.try_recv(1, b), Err(SURFACE_NEXT.into()));
+        assert_eq!(hub.try_recv_grant(1, b), Err(SURFACE_NEXT.into()));
+        assert_eq!(hub.try_recv_surface(1, b).unwrap(), Some(s));
+        assert_eq!(hub.try_recv_surface(1, b), Err(NOT_SURFACE.into()));
+        assert_eq!(hub.try_recv(1, b).unwrap(), Some(b"x".to_vec()));
     }
 
     #[test]

@@ -3396,15 +3396,16 @@ pub fn conf_h1() {
 
     use crate::fs::vfs;
 
-    let run = |caps: &str| {
+    let run_file = |file: &str, caps: &str| {
         let manifest = Manifest::parse(&alloc::format!(
             "name = \"conf-h1\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [{caps}]"
         ))
         .expect("manifesto de teste válido");
-        let wasm = vfs::read("/sys/conformance/h1/handle.wasm").ok()?;
+        let wasm = vfs::read(&alloc::format!("/sys/conformance/h1/{file}.wasm")).ok()?;
         let job = apps::spawn_opts(manifest, wasm, 20_000_000, apps::Opts::default()).ok()?;
         apps::wait(job, 3000)
     };
+    let run = |caps: &str| run_file("handle", caps);
     let logs = |f: &apps::Finished| {
         f.result
             .as_ref()
@@ -3430,5 +3431,59 @@ pub fn conf_h1() {
         gate::pass("CONF h1");
     } else {
         gate::fail("CONF h1", "a conformance de handles divergiu da Linux Edition");
+    }
+
+    // Passo 3: handles pelo IPC, com direitos reduzidos (mesmas expectativas da Linux Edition).
+    let pass = run_file("transfer", "\"log\", \"fs\", \"ipc\"").is_some_and(|f| {
+        f.result.as_ref().ok().map(|r| r.status.clone()) == Some(Status::Ok)
+            && logs(&f)
+                == [
+                    "sem o direito de transferir",
+                    "direitos inválidos",
+                    "a próxima mensagem é um handle: use recv-handle",
+                    "sem o direito de gravação",
+                    "a próxima mensagem não é um handle: use recv",
+                    "transfer ok",
+                ]
+    });
+    let nocap = run_file("transfer", "\"log\", \"fs\"").is_some_and(|f| {
+        f.result.as_ref().ok().map(|r| r.status.clone()) == Some(Status::CapabilityDenied("ipc"))
+    });
+    kprintln!("conf h1b: transfer → {pass}, sem ipc → {nocap}");
+    if pass && nocap {
+        gate::pass("CONF h1b");
+    } else {
+        gate::fail("CONF h1b", "a passagem de handles divergiu da Linux Edition");
+    }
+
+    // Dois processos de verdade: o pai passa só a leitura ao filho (`xferchild`) pelo IPC.
+    let two = run_file("xfer_parent", "\"log\", \"fs\", \"ipc\", \"proc\"").is_some_and(|f| {
+        let ok = f.result.as_ref().ok().map(|r| r.status.clone()) == Some(Status::Ok)
+            && logs(&f) == ["filho leu e não gravou", "transfer 2p ok"];
+        if !ok {
+            kprintln!("conf h1c: {:?}", f.result);
+        }
+        ok
+    });
+    if two {
+        gate::pass("CONF h1c");
+    } else {
+        gate::fail("CONF h1c", "a passagem de handles entre dois processos falhou");
+    }
+
+    // Passo 4: superfícies emprestadas com direitos (só no Core): o filho presenta, não passa
+    // adiante sem `transfer`, e só destrói a janela que veio com `destroy`.
+    let surf = run_file("surf_parent", "\"log\", \"gfx\", \"ipc\", \"proc\", \"wm\"").is_some_and(|f| {
+        let ok = f.result.as_ref().ok().map(|r| r.status.clone()) == Some(Status::Ok)
+            && logs(&f) == ["direitos inválidos", "superfícies ok"];
+        if !ok {
+            kprintln!("conf h1d: {:?}", f.result);
+        }
+        ok
+    });
+    if surf {
+        gate::pass("CONF h1d");
+    } else {
+        gate::fail("CONF h1d", "as superfícies emprestadas entre dois processos falharam");
     }
 }

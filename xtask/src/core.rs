@@ -166,11 +166,19 @@ pub fn build_images() -> Result<Images> {
     )
     .context("criando a atualização")?;
     std::fs::create_dir_all(&images.updsrv)?;
-    // As imagens servidas pela rede (testes de download) não levam o código nativo (`.cwasm` e o
-    // runtime AOT): o download no QEMU/TCG é lento e os apps têm o `.wasm` de reserva.
+    // As imagens servidas pela rede (testes de download) não levam o código nativo (`.cwasm`, o
+    // runtime AOT e a sonda), nem as conformances: o download no QEMU/TCG é lento (no Windows
+    // chegou perto do teto de 90 s) e os apps têm o `.wasm` de reserva.
     let net_files: Vec<_> = files
         .iter()
-        .filter(|(p, _)| !p.ends_with(".cwasm") && p != "/bin/appvm-aot")
+        .filter(|(p, _)| {
+            !p.ends_with(".cwasm")
+                && !matches!(p.as_str(), "/bin/appvm-aot" | "/bin/aotprobe")
+                && !p.starts_with("/conformance/")
+                && !p.starts_with("/w1/")
+                && !p.starts_with("/apps/xferchild/")
+                && !p.starts_with("/apps/surfchild/")
+        })
         .cloned()
         .collect();
     for (name, generation) in [("gen3.img", GENERATION + 2), ("gen4.img", GENERATION + 3)] {
