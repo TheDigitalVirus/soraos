@@ -1,0 +1,22 @@
+//! `sora-ui` — toolkit de interface do SORAOS.
+//!
+//! Tudo é desenho por software num buffer BGRA8 (o formato de `sora:app/surface`):
+//! - [`Canvas`]: retângulos, cantos arredondados com serrilhado suave, círculos, bordas, sombras,
+//!   degradês e mistura com transparência (recorte por retângulo);
+//! - [`Fonts`]: texto suave (Inter, embutida, subconjunto Latin) com cache de glifos;
+//! - [`Icon`]: ícones vetoriais de traço (grade 24x24), rasterizados no tamanho pedido;
+//! - [`Theme`]: paletas escura ("lagoon") e clara.
+//!
+//! Não depende do SDK nem do host: roda nos apps WASM e nos testes nativos (`cargo run --example
+//! preview` gera PNGs para conferir o visual).
+
+mod canvas;
+mod icons;
+pub mod shell;
+mod text;
+mod theme;
+
+pub use canvas::{Canvas, Color, Rect};
+pub use icons::Icon;
+pub use text::{Align, Fonts, Weight};
+pub use theme::Theme;

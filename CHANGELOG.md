@@ -2,6 +2,11 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-10 — GUI: toolkit `sora-ui` e novo desktop
+
+- Novo `sdk/sora-ui` (canvas, texto Inter, ícones, temas, shell) e `apps/desktop` reescrito com ele; raiz `Cargo.toml` exclui `sdk/sora-ui`.
+- Verificado na nuvem (126/126); não verificado na máquina do usuário.
+
 ## 2026-12-10 — H1 (passo 4): superfícies emprestadas
 - ABI: `ipc.send-surface`/`recv-surface`, direitos `present`/`destroy`/`transfer` (só Core); `host-common::gfx::BorrowedTable`; kernel syscalls 54–55 e revogação quando o dono sai; conformance `surf_parent`/`surf_child` e gate `CONF h1d` (126 gates). Imagens de atualização servidas pela rede ficam menores nos testes.
 

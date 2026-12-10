@@ -1,279 +1,150 @@
-//! `desktop` — o desktop shell do SORAOS (A4b-2), um app WASM comum.
+//! `desktop` — o desktop shell do SORAOS, um app WASM comum feito com `sora-ui`.
 //!
-//! - Área de trabalho (`wm.desktop`): fundo, título e dicas.
-//! - Barra de tarefas embaixo: botão **Apps** (abre o lançador), um botão
-//!   por janela aberta (clique = traz para a frente; a da frente fica
-//!   destacada) e o relógio (UTC).
-//! - Lançador: Terminal, Editor, Paint, Gradiente (só os instalados). Abre
-//!   com clique, e pelo teclado quando não há janelas: setas, Enter, 1–9, Esc.
-//! - Apps abertos com `proc.spawn` (sem esperar); o desktop colhe os que
-//!   terminam (`proc.wait` com prazo 0).
-//!
-//! Desenho: uma linha pronta é copiada para as outras (cópia de memória em
-//! bloco, rápida mesmo no interpretador do Core).
+//! - Área de trabalho (`wm.desktop`): papel de parede com ondas.
+//! - Barra de tarefas flutuante embaixo: botão do **lançador**, um botão por janela aberta (clique =
+//!   traz para a frente; a da frente fica destacada), bandeja com teclado, relógio (UTC) e desligar.
+//! - Lançador: busca por digitação, grade de aplicativos (só os instalados), setas, Enter, 1–9 (com
+//!   a busca vazia) e Esc; abre com o botão ou pela barra de espaço quando não há janelas.
+//! - Apps abertos com `proc.spawn` (sem esperar); o desktop colhe os que terminam (`proc.wait`
+//!   com prazo 0).
 
-use noto_sans_mono_bitmap::{FontWeight, RasterHeight, get_raster, get_raster_width};
 use sora_sdk::App;
 use sora_sdk::gfx::Surface;
 use sora_sdk::input::{self, EventKind};
 use sora_sdk::{proc, time, wm};
+use sora_ui::shell::{self, AppEntry, Hit, Task, Tray};
+use sora_ui::{Canvas, Color, Fonts, Icon, Rect, Theme};
 
 struct Desktop;
 
-/// BGRA8.
-type Color = [u8; 4];
-const BG: Color = [0x4a, 0x3a, 0x2a, 255];
-const BG_TEXT: Color = [0xd8, 0xd0, 0xc8, 255];
-const BG_DIM: Color = [0x9a, 0x8a, 0x7a, 255];
-const BAR: Color = [0x24, 0x1e, 0x18, 255];
-const BTN: Color = [0x48, 0x40, 0x38, 255];
-const BTN_FOCUS: Color = [0xb0, 0x78, 0x30, 255];
-const TEXT: Color = [0xf0, 0xf0, 0xf0, 255];
-const MENU: Color = [0x38, 0x30, 0x28, 255];
-const MENU_SEL: Color = [0xb0, 0x78, 0x30, 255];
-
-const BAR_H: u32 = 32;
-const BTN_PAD: u32 = 4;
-const APPS_W: u32 = 72;
-const WIN_W: u32 = 168;
-const ITEM_H: u32 = 28;
-const MENU_W: u32 = 220;
-
-/// (rótulo, app). Só os instalados aparecem.
-const LAUNCH: &[(&str, &str)] = &[
-    ("Terminal", "shell"),
-    ("Editor", "edit"),
-    ("Paint", "paint"),
-    ("Gradiente", "gradient"),
-    ("Cubo 3D", "cube"),
+/// (rótulo, app, ícone, cor). Só os instalados aparecem; a ordem vale para as teclas 1–9.
+const LAUNCH: &[(&str, &str, Icon, u32)] = &[
+    ("Terminal", "shell", Icon::Terminal, 0xf0a44c),
+    ("Editor", "edit", Icon::Pencil, 0x8fd86c),
+    ("Paint", "paint", Icon::Image, 0xa58cf0),
+    ("Gradiente", "gradient", Icon::Sun, 0xf06c8c),
+    ("Cubo 3D", "cube", Icon::Grid, 0x6c9cf0),
+    ("Discos", "disks", Icon::Storage, 0x3fd0b8),
 ];
 
 // Teclas (códigos HID).
-const K_ENTER: u32 = 0x28;
-const K_ESC: u32 = 0x29;
-const K_SPACE: u32 = 0x2C;
-const K_DOWN: u32 = 0x51;
-const K_UP: u32 = 0x52;
+const K_A: u32 = 0x04;
+const K_Z: u32 = 0x1D;
 const K_1: u32 = 0x1E;
 const K_9: u32 = 0x26;
+const K_ENTER: u32 = 0x28;
+const K_ESC: u32 = 0x29;
+const K_BACKSPACE: u32 = 0x2A;
+const K_SPACE: u32 = 0x2C;
+const K_RIGHT: u32 = 0x4F;
+const K_LEFT: u32 = 0x50;
+const K_DOWN: u32 = 0x51;
+const K_UP: u32 = 0x52;
 
-const FONT: RasterHeight = RasterHeight::Size16;
-const WEIGHT: FontWeight = FontWeight::Regular;
+const COLS: usize = 5;
 
-struct Screen {
-    w: u32,
-    h: u32,
-    px: Vec<u8>,
-}
-
-impl Screen {
-    fn fill(&mut self, x: u32, y: u32, w: u32, h: u32, c: Color) {
-        let (x1, y1) = ((x + w).min(self.w), (y + h).min(self.h));
-        if x >= x1 || y >= y1 {
-            return;
-        }
-        let stride = self.w as usize * 4;
-        let (a, b) = (x as usize * 4, x1 as usize * 4);
-        // Primeira linha pixel a pixel; as outras, copiando a primeira.
-        let first = y as usize * stride;
-        for p in self.px[first + a..first + b].chunks_exact_mut(4) {
-            p.copy_from_slice(&c);
-        }
-        for row in y + 1..y1 {
-            let at = row as usize * stride;
-            self.px.copy_within(first + a..first + b, at + a);
-        }
-    }
-
-    fn text(&mut self, x: u32, y: u32, s: &str, fg: Color, bg: Color, max_w: u32) -> u32 {
-        let cw = get_raster_width(WEIGHT, FONT) as u32;
-        let mut cx = x;
-        for ch in s.chars() {
-            if cx + cw > x + max_w || cx + cw > self.w {
-                break;
-            }
-            let r = get_raster(ch, WEIGHT, FONT).or_else(|| get_raster('?', WEIGHT, FONT));
-            if let Some(r) = r {
-                for (dy, row) in r.raster().iter().enumerate() {
-                    let yy = y as usize + dy;
-                    if yy >= self.h as usize {
-                        break;
-                    }
-                    for (dx, &a) in row.iter().enumerate() {
-                        let i = (yy * self.w as usize + cx as usize + dx) * 4;
-                        let blend = |f: u8, b: u8| {
-                            (b as i32 + (f as i32 - b as i32) * a as i32 / 255) as u8
-                        };
-                        self.px[i..i + 4].copy_from_slice(&[
-                            blend(fg[0], bg[0]),
-                            blend(fg[1], bg[1]),
-                            blend(fg[2], bg[2]),
-                            255,
-                        ]);
-                    }
-                }
-            }
-            cx += cw;
-        }
-        cx - x
-    }
-}
-
-fn char_w() -> u32 {
-    get_raster_width(WEIGHT, FONT) as u32
-}
-
-/// O que há embaixo de um clique.
-enum Spot {
-    Apps,
-    Window(u32),
-    Item(usize),
-    Nothing,
+struct Entry {
+    label: &'static str,
+    app: &'static str,
+    icon: Icon,
+    tint: u32,
 }
 
 struct State {
-    screen: Screen,
+    w: u32,
+    h: u32,
+    px: Vec<u8>,
+    wallpaper: Vec<u8>,
     surface: Surface,
-    items: Vec<(&'static str, &'static str)>,
+    fonts: Fonts,
+    theme: Theme,
+    items: Vec<Entry>,
+    /// Lançador aberto, texto da busca e item destacado (índice na lista filtrada).
     menu: bool,
+    query: String,
     sel: usize,
     windows: Vec<wm::Window>,
     children: Vec<u32>,
-    clock: String,
+    time: String,
+    date: String,
     status: String,
+    hits: Vec<(Rect, Hit)>,
+}
+
+fn app_icon(app: &str) -> Icon {
+    LAUNCH.iter().find(|l| l.1 == app).map_or(Icon::Grid, |l| l.2)
+}
+
+/// "Thu 3 Dec" a partir dos segundos desde 1970 (UTC).
+fn date_label(secs: u64) -> String {
+    let days = (secs / 86400) as i64;
+    const WEEK: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+    const MONTH: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    // Dias desde 1970-01-01 → data civil (algoritmo de Howard Hinnant).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let _ = era;
+    format!("{} {} {}", WEEK[days.rem_euclid(7) as usize], d, MONTH[(m - 1) as usize])
 }
 
 impl State {
-    fn bar_y(&self) -> u32 {
-        self.screen.h.saturating_sub(BAR_H)
-    }
-
-    fn menu_y(&self) -> u32 {
-        self.bar_y()
-            .saturating_sub(self.items.len() as u32 * ITEM_H + 8)
+    fn filtered(&self) -> Vec<&Entry> {
+        let q = self.query.to_lowercase();
+        self.items.iter().filter(|e| q.is_empty() || e.label.to_lowercase().contains(&q)).collect()
     }
 
     fn draw(&mut self) {
-        let w = self.screen.w;
-        let bar_y = self.bar_y();
-        let my = self.menu_y();
-        let s = &mut self.screen;
-        s.fill(0, 0, w, bar_y, BG);
-        let cw = char_w();
-        s.text(48, 48, "SORAOS", BG_TEXT, BG, w);
-        s.text(
-            48,
-            72,
-            "Stellar Orbital Rust Atomic Operating System",
-            BG_DIM,
-            BG,
-            w,
-        );
-        let hints = [
-            "Apps (canto inferior esquerdo) abre o lançador.",
-            "Sem janelas abertas: setas + Enter, ou 1-9, no teclado.",
-            "Clique num botão da barra para trazer a janela para a frente.",
-        ];
-        for (i, t) in hints.iter().enumerate() {
-            s.text(48, 112 + i as u32 * 20, t, BG_DIM, BG, w);
-        }
-        if !self.status.is_empty() {
-            let st = self.status.clone();
-            s.text(48, 184, &st, BG_TEXT, BG, w);
-        }
-        // Barra de tarefas.
-        s.fill(0, bar_y, w, BAR_H, BAR);
-        let ty = bar_y + (BAR_H - 16) / 2;
-        let apps_bg = if self.menu { BTN_FOCUS } else { BTN };
-        s.fill(
-            BTN_PAD,
-            bar_y + BTN_PAD,
-            APPS_W,
-            BAR_H - 2 * BTN_PAD,
-            apps_bg,
-        );
-        s.text(
-            BTN_PAD + (APPS_W - 4 * cw) / 2,
-            ty,
-            "Apps",
-            TEXT,
-            apps_bg,
-            APPS_W,
-        );
-        let clock_w = self.clock.chars().count() as u32 * cw + 16;
-        let mut x = APPS_W + 2 * BTN_PAD;
-        for win in &self.windows {
-            if x + WIN_W > w.saturating_sub(clock_w) {
-                break;
-            }
-            let bg = if win.focused { BTN_FOCUS } else { BTN };
-            s.fill(x, bar_y + BTN_PAD, WIN_W, BAR_H - 2 * BTN_PAD, bg);
-            s.text(x + 8, ty, &win.title, TEXT, bg, WIN_W - 16);
-            x += WIN_W + BTN_PAD;
-        }
-        let clock = self.clock.clone();
-        s.text(
-            w.saturating_sub(clock_w) + 8,
-            ty,
-            &clock,
-            TEXT,
-            BAR,
-            clock_w,
-        );
-        // Lançador.
+        self.px.copy_from_slice(&self.wallpaper);
+        let (w, h) = (self.w, self.h);
+        let theme = self.theme;
+        let tasks: Vec<Task> = self
+            .windows
+            .iter()
+            .map(|win| Task { title: win.title.clone(), icon: app_icon(&win.app), active: win.focused })
+            .collect();
+        let tray = Tray { cpu: -1.0, mem: -1.0, layout: "US".into(), time: self.time.clone(), date: self.date.clone() };
+        let list: Vec<AppEntry> = self
+            .filtered()
+            .iter()
+            .map(|e| AppEntry { name: e.label.into(), icon: e.icon, tint: Color::hex(e.tint) })
+            .collect();
+        let sel = self.sel.min(list.len().saturating_sub(1));
+        let mut cv = Canvas::new(&mut self.px, w, h);
+        let mut hits = Vec::new();
         if self.menu {
-            let mh = self.items.len() as u32 * ITEM_H + 8;
-            s.fill(BTN_PAD, my, MENU_W, mh, MENU);
-            for (i, (label, _)) in self.items.iter().enumerate() {
-                let iy = my + 4 + i as u32 * ITEM_H;
-                let bg = if i == self.sel { MENU_SEL } else { MENU };
-                s.fill(BTN_PAD + 4, iy, MENU_W - 8, ITEM_H, bg);
-                let line = format!("{}  {label}", i + 1);
-                s.text(
-                    BTN_PAD + 12,
-                    iy + (ITEM_H - 16) / 2,
-                    &line,
-                    TEXT,
-                    bg,
-                    MENU_W - 24,
-                );
+            let r = shell::launcher_rect(w as i32, h as i32);
+            hits = shell::draw_launcher(&mut cv, &mut self.fonts, &theme, r, &self.query, &list, sel, ("SORAOS", "Stellar Orbital"));
+            if !self.status.is_empty() {
+                let st = self.status.clone();
+                self.fonts.draw(&mut cv, sora_ui::Weight::Regular, 12.0, r.x + 27, r.y + 120 + 2 * 104 + 8, &st, theme.danger);
             }
         }
-        let _ = self.surface.present(&self.screen.px, &[]);
+        // A barra por último: o lançador sobe por cima do papel de parede, a barra por cima de tudo.
+        let mut bar = shell::draw_taskbar(&mut cv, &mut self.fonts, &theme, &tasks, &tray, self.menu);
+        bar.extend(hits);
+        // O lançador pode ter coberto o botão: a barra vale primeiro.
+        self.hits = bar;
+        let _ = self.surface.present(&self.px, &[]);
     }
 
-    fn spot(&self, x: i32, y: i32) -> Spot {
-        let (x, y) = (x.max(0) as u32, y.max(0) as u32);
-        if self.menu {
-            let my = self.menu_y();
-            if (BTN_PAD..BTN_PAD + MENU_W).contains(&x) && y >= my + 4 {
-                let i = ((y - my - 4) / ITEM_H) as usize;
-                if i < self.items.len() {
-                    return Spot::Item(i);
-                }
-            }
-        }
-        if y < self.bar_y() {
-            return Spot::Nothing;
-        }
-        if (BTN_PAD..BTN_PAD + APPS_W).contains(&x) {
-            return Spot::Apps;
-        }
-        let mut bx = APPS_W + 2 * BTN_PAD;
-        for win in &self.windows {
-            if (bx..bx + WIN_W).contains(&x) {
-                return Spot::Window(win.id);
-            }
-            bx += WIN_W + BTN_PAD;
-        }
-        Spot::Nothing
+    fn hit(&self, x: i32, y: i32) -> Option<Hit> {
+        // Mais para o fim da lista = desenhado por último; o lançador vem depois da barra na lista.
+        self.hits.iter().rev().find(|(r, _)| r.contains(x, y)).map(|(_, h)| *h)
     }
 
     fn launch(&mut self, i: usize) {
-        let Some(&(label, app)) = self.items.get(i) else {
+        let Some((label, app)) = self.filtered().get(i).map(|e| (e.label, e.app)) else {
             return;
         };
         self.menu = false;
+        self.query.clear();
+        self.sel = 0;
         self.status = match proc::spawn(app, &[], &[]) {
             Ok(pid) => {
                 self.children.push(pid);
@@ -283,20 +154,26 @@ impl State {
         };
     }
 
+    fn open_menu(&mut self) {
+        self.menu = true;
+        self.query.clear();
+        self.sel = 0;
+    }
+
     /// Atualiza janelas, relógio e filhos; `true` se algo mudou na tela.
     fn refresh(&mut self) -> bool {
         let wins = wm::windows();
         let key = |v: &[wm::Window]| -> Vec<(u32, bool, String)> {
-            v.iter()
-                .map(|w| (w.id, w.focused, w.title.clone()))
-                .collect()
+            v.iter().map(|w| (w.id, w.focused, w.title.clone())).collect()
         };
         let changed = key(&wins) != key(&self.windows);
         self.windows = wins;
         let (secs, _) = time::wall();
-        let clock = format!("{:02}:{:02} UTC", secs / 3600 % 24, secs / 60 % 60);
-        let tick = clock != self.clock;
-        self.clock = clock;
+        let t = format!("{:02}:{:02}", secs / 3600 % 24, secs / 60 % 60);
+        let d = date_label(secs);
+        let tick = t != self.time || d != self.date;
+        self.time = t;
+        self.date = d;
         let mut ended = false;
         self.children.retain(|&pid| match proc::wait(pid, 0) {
             None => true,
@@ -307,6 +184,70 @@ impl State {
         });
         changed || tick || ended
     }
+
+    /// Trata uma tecla; `true` se a tela precisa ser redesenhada.
+    fn key(&mut self, code: u32) -> bool {
+        let n = self.filtered().len();
+        match code {
+            K_ESC => {
+                let was = self.menu;
+                self.menu = false;
+                self.query.clear();
+                was
+            }
+            K_SPACE if !self.menu => {
+                self.open_menu();
+                true
+            }
+            K_ENTER if self.menu => {
+                self.launch(self.sel);
+                true
+            }
+            K_ENTER => {
+                self.open_menu();
+                true
+            }
+            K_BACKSPACE if self.menu => {
+                self.query.pop();
+                self.sel = 0;
+                true
+            }
+            K_RIGHT if self.menu && n > 0 => {
+                self.sel = (self.sel + 1) % n;
+                true
+            }
+            K_LEFT if self.menu && n > 0 => {
+                self.sel = (self.sel + n - 1) % n;
+                true
+            }
+            K_DOWN if self.menu && n > 0 => {
+                self.sel = if self.sel + COLS < n { self.sel + COLS } else { (self.sel + 1) % n };
+                true
+            }
+            K_UP if self.menu && n > 0 => {
+                self.sel = if self.sel >= COLS { self.sel - COLS } else { (self.sel + n - 1) % n };
+                true
+            }
+            // Com a busca vazia, 1–9 abrem o item pelo número; com texto, digitar busca.
+            k @ K_1..=K_9 if self.query.is_empty() => {
+                self.launch((k - K_1) as usize);
+                true
+            }
+            k @ K_A..=K_Z => {
+                if !self.menu {
+                    self.open_menu();
+                }
+                self.query.push((b'a' + (k - K_A) as u8) as char);
+                self.sel = 0;
+                true
+            }
+            K_SPACE if !self.query.is_empty() => {
+                self.query.push(' ');
+                true
+            }
+            _ => false,
+        }
+    }
 }
 
 impl App for Desktop {
@@ -314,56 +255,61 @@ impl App for Desktop {
         let surface = wm::desktop()?;
         let (w, h) = (surface.width(), surface.height());
         let installed = proc::list();
-        let items: Vec<_> = LAUNCH
+        let items: Vec<Entry> = LAUNCH
             .iter()
-            .copied()
-            .filter(|(_, app)| installed.iter().any(|a| a == app))
+            .filter(|(_, app, _, _)| installed.iter().any(|a| a == app))
+            .map(|&(label, app, icon, tint)| Entry { label, app, icon, tint })
             .collect();
+        let theme = Theme::dark();
         let mut st = State {
-            screen: Screen {
-                w,
-                h,
-                px: vec![0; (w * h * 4) as usize],
-            },
+            w,
+            h,
+            px: vec![0; (w * h * 4) as usize],
+            wallpaper: shell::wallpaper(w, h, &theme),
             surface,
+            fonts: Fonts::new(),
+            theme,
             items,
             // Começa com o lançador aberto: dá para usar só com o teclado.
             menu: true,
+            query: String::new(),
             sel: 0,
             windows: Vec::new(),
             children: Vec::new(),
-            clock: String::new(),
+            time: String::new(),
+            date: String::new(),
             status: String::new(),
+            hits: Vec::new(),
         };
         st.refresh();
         st.draw();
         loop {
             let mut dirty = false;
             if let Some(ev) = input::wait(500) {
-                dirty = true;
                 match ev.kind {
-                    EventKind::PointerDown if ev.code == 1 => match st.spot(ev.x, ev.y) {
-                        Spot::Apps => st.menu = !st.menu,
-                        Spot::Item(i) => st.launch(i),
-                        Spot::Window(id) => {
-                            st.menu = false;
-                            let _ = wm::focus(id);
+                    EventKind::PointerDown if ev.code == 1 => {
+                        dirty = true;
+                        match st.hit(ev.x, ev.y) {
+                            Some(Hit::Launcher) => {
+                                if st.menu {
+                                    st.menu = false;
+                                } else {
+                                    st.open_menu();
+                                }
+                            }
+                            Some(Hit::App(i)) => st.launch(i),
+                            Some(Hit::Task(i)) => {
+                                st.menu = false;
+                                if let Some(win) = st.windows.get(i) {
+                                    let _ = wm::focus(win.id);
+                                }
+                            }
+                            Some(Hit::Search) => {}
+                            Some(Hit::Power) | None => st.menu = false,
                         }
-                        Spot::Nothing => st.menu = false,
-                    },
-                    EventKind::KeyDown => match ev.code {
-                        K_ESC => st.menu = false,
-                        K_SPACE if !st.menu => st.menu = true,
-                        K_DOWN if st.menu => st.sel = (st.sel + 1) % st.items.len().max(1),
-                        K_UP if st.menu => {
-                            st.sel = (st.sel + st.items.len().max(1) - 1) % st.items.len().max(1)
-                        }
-                        K_ENTER if st.menu => st.launch(st.sel),
-                        K_ENTER => st.menu = true,
-                        k @ K_1..=K_9 => st.launch((k - K_1) as usize),
-                        _ => dirty = false,
-                    },
-                    _ => dirty = false,
+                    }
+                    EventKind::KeyDown => dirty = st.key(ev.code),
+                    _ => {}
                 }
             }
             if st.refresh() || dirty {

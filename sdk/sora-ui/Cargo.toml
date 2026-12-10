@@ -1,0 +1,16 @@
+[package]
+name = "sora-ui"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Toolkit de interface do SORAOS: desenho por software (BGRA8), texto suave, ícones vetoriais e temas. Usado pelos apps WASM e testável no host."
+
+[dependencies]
+fontdue = { version = "0.9", default-features = false, features = ["hashbrown"] }
+
+[dev-dependencies]
+png = "0.17"
+
+[profile.release]
+opt-level = "s"
+lto = true

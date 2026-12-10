@@ -9,7 +9,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 sora-sdk = { path = "../../sdk/sora-sdk" }
-noto-sans-mono-bitmap = { version = "0.3", default-features = false, features = ["regular", "size_16", "unicode-basic-latin", "unicode-latin-1-supplement", "unicode-specials"] }
+sora-ui = { path = "../../sdk/sora-ui" }
 
 [profile.release]
 opt-level = "s"
