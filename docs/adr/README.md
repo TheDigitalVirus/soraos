@@ -356,3 +356,29 @@ da leitura, app que morre com buffer em uso, fence perdido. **Alternativas desca
 textura (cópia por quadro, não escala); expor o Device ao compositor (acopla o compositor ao app). **Degrau 1 feito (2026-12-11):** `create-swapchain`, `acquire-next`, `write-buffer`, `commit`; o release é observado por `acquire-next` (devolve o buffer liberado ou `none`), sem evento ainda. **Degrau 2 feito (2026-12-11):** fences de acquire (`commit-fenced`) e release por `poll-release`, sem evento assíncrono. **Degraus 3a–3e feitos (2026-12-11):** memória compartilhada (`Shared`), IPC de objetos, framebuffer e entrada em ring 3, e o compositor `compd` em ring 3 verificado por gate próprio (o desktop padrão já é o `compd`; o app escreve direto no buffer mapeado, com buffer múltiplo e release explícito entre app e compositor). **Degrau 4a feito (2026-12-11):** o `present` da textura de GPU de software vai direto para o buffer compartilhado do swapchain (sem clone da textura). **Pendente:** degrau 4b (textura de GPU compartilhada de verdade: Device fora do app, depende de ADR próprio com a GPU de hardware), fences de GPU, formato
 do evento `buffer-released` na `sora:app`, limites (≤ 4 buffers, ≤ 8192², 96 MiB por app) e a política de `acquire-next`
 bloqueante.
+
+## ADR-025 — Áudio: interface `sora:app/audio`, driver Intel HDA no Core e backend na Linux Edition (Music)
+**Status:** proposto (2026-12-11). **Contexto:** o app Music do vibeOS (tocar áudio) não existe no SORAOS porque não há
+caminho de áudio em nenhuma camada: nem driver no Core, nem interface WIT, nem backend na Linux Edition. Regra de ouro 1:
+nenhum app depende de nada fora de `wit/`; regra 3: o Core só recebe o que roda no boot padrão **e tem gate**, sem stubs.
+**Decisão (proposta).**
+1. **WIT `audio` (versionada, capability `audio`):** `open-output(rate: u32, channels: u8) -> result<stream, string>`;
+   `stream.write(samples: list<s16>) -> result<u32, string>` (devolve quantas amostras coube; não bloqueia),
+   `stream.queued() -> u32`, `stream.drain()`, `stream.close()`. Formato único PCM s16 little-endian, 44100/48000 Hz,
+   1–2 canais. O app decodifica (WAV primeiro; outros formatos depois, como biblioteca do app) e só entrega PCM.
+2. **Core:** driver **Intel HDA** (o controlador que o QEMU emula com `-device intel-hda -device hda-duplex`), com buffer
+   circular por DMA (BDL), IRQ/polling de posição e conversão simples de taxa. Novo syscall (próximo livre: 68+) e
+   `appvm-user::Platform` correspondente. AC97 fica fora (hardware antigo). Sem controlador → `open-output` devolve erro
+   claro, nunca silêncio fingido.
+3. **Linux Edition:** backend atrás de um trait no `sorad`; saída real por ALSA/PulseAudio via crate opcional, e um
+   backend **nulo que grava em arquivo** para testes (determinístico).
+4. **Conformance `au1`:** o mesmo componente nas duas edições abre a saída, escreve uma senoide conhecida e confere
+   `queued()`/`drain()`; no Core o gate lê de volta o buffer do dispositivo emulado (QEMU `-audiodev wav`) e compara o
+   WAV gerado.
+5. **App `music`:** lista `.wav` da pasta pessoal (`musica/`), play/pause/seek/volume, barra de progresso; só entra no
+   lançador quando os gates `CONF au1` e `APP music` existirem.
+**Consequências.** `xtask` passa `-audiodev wav,id=a0,path=...` e `-device intel-hda` nos perfis de gate (Hardware inclui);
+o gate deve falhar se o WAV sair vazio. Volume é feito no app (sem mixer do sistema nesta fase; um só stream por vez).
+**Fora de escopo / pendente:** mixagem de vários apps, captura (microfone), MP3/OGG/FLAC no host, sincronia áudio-vídeo,
+áudio USB, hardware real fora do HDA. **Ordem de trabalho:** (a) esta ADR aceita; (b) WIT + conformance + backend nulo
+Linux; (c) driver HDA + syscall + gate; (d) app `music` + gate; (e) lançadores e docs.
