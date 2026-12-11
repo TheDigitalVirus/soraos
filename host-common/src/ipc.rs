@@ -39,6 +39,10 @@ pub const GRANT_NEXT: &str = "a próxima mensagem é um handle: use recv-handle"
 pub const DATA_NEXT: &str = "a próxima mensagem não é um handle: use recv";
 /// `recv`/`recv-handle` com uma superfície na frente da fila.
 pub const SURFACE_NEXT: &str = "a próxima mensagem é uma superfície: use recv-surface";
+/// `recv`/`recv-handle`/`recv-surface` com um objeto na frente da fila.
+pub const OBJECT_NEXT: &str = "a próxima mensagem é um objeto: use recv-object";
+/// `recv-object` com outro tipo de mensagem na frente da fila.
+pub const NOT_OBJECT: &str = "a próxima mensagem não é um objeto";
 /// `recv-surface` com outro tipo de mensagem na frente da fila.
 pub const NOT_SURFACE: &str = "a próxima mensagem não é uma superfície";
 
@@ -49,11 +53,26 @@ pub struct Grant {
     pub rights: u32,
 }
 
-#[derive(Debug)]
+/// Objeto do kernel (opaco aqui) com os direitos que o destinatário vai ter (G1, memória
+/// compartilhada). O kernel faz o `downcast` para o seu tipo de objeto.
+pub type Object = alloc::sync::Arc<dyn core::any::Any + Send + Sync>;
+
+impl core::fmt::Debug for Msg {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Msg::Data(d) => write!(f, "Data({} bytes)", d.len()),
+            Msg::Grant(g) => write!(f, "{g:?}"),
+            Msg::Surface(s) => write!(f, "{s:?}"),
+            Msg::Object(_, r) => write!(f, "Object(direitos {r})"),
+        }
+    }
+}
+
 enum Msg {
     Data(Vec<u8>),
     Grant(Grant),
     Surface(crate::gfx::Borrowed),
+    Object(Object, u32),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -61,6 +80,7 @@ enum Want {
     Data,
     Grant,
     Surface,
+    Object,
 }
 
 pub fn invalid(end: u32) -> String {
@@ -239,6 +259,19 @@ impl Hub {
         })
     }
 
+    /// Enfileira um objeto do kernel com os direitos já reduzidos (quem chama conferiu `TRANSFER`).
+    pub fn send_object(&mut self, pid: Pid, h: u32, obj: Object, rights: u32) -> Result<(), String> {
+        self.push(pid, h, Msg::Object(obj, rights))
+    }
+
+    /// `recv-object` sem espera.
+    pub fn try_recv_object(&mut self, pid: Pid, h: u32) -> Result<Option<(Object, u32)>, String> {
+        Ok(match self.pop(pid, h, Want::Object)? {
+            Some(Msg::Object(o, r)) => Some((o, r)),
+            _ => None,
+        })
+    }
+
     /// `ipc.recv` sem espera: `Ok(None)` = nada ainda.
     pub fn try_recv(&mut self, pid: Pid, h: u32) -> Result<Option<Vec<u8>>, String> {
         Ok(match self.pop(pid, h, Want::Data)? {
@@ -263,8 +296,11 @@ impl Hub {
             (None, _) => {}
             (Some(Msg::Data(_)), Want::Data)
             | (Some(Msg::Grant(_)), Want::Grant)
-            | (Some(Msg::Surface(_)), Want::Surface) => return Ok(c.queues[e.side].pop_front()),
+            | (Some(Msg::Surface(_)), Want::Surface)
+            | (Some(Msg::Object(..)), Want::Object) => return Ok(c.queues[e.side].pop_front()),
             (Some(Msg::Surface(_)), _) => return Err(SURFACE_NEXT.into()),
+            (Some(Msg::Object(..)), _) => return Err(OBJECT_NEXT.into()),
+            (Some(_), Want::Object) => return Err(NOT_OBJECT.into()),
             (Some(Msg::Grant(_)), Want::Data) => return Err(GRANT_NEXT.into()),
             (Some(Msg::Data(_)), Want::Grant) => return Err(DATA_NEXT.into()),
             (Some(_), Want::Surface) => return Err(NOT_SURFACE.into()),
@@ -432,5 +468,28 @@ mod tests {
         assert_eq!(hub.try_recv(1, a).unwrap(), None, "em trânsito: aberto");
         hub.discard(moved);
         assert_eq!(hub.try_recv(1, a), Err(CLOSED.into()));
+    }
+}
+
+#[cfg(test)]
+mod object_tests {
+    use super::*;
+    use alloc::sync::Arc;
+
+    #[test]
+    fn objects_cross_the_channel_and_keep_the_queue_typed() {
+        let mut hub = Hub::default();
+        hub.add_process(1, Vec::new());
+        let (a, b) = hub.channel(1).unwrap();
+        let obj: Object = Arc::new(7u32);
+        hub.send_object(1, a, obj.clone(), 5).unwrap();
+        hub.send(1, a, b"x").unwrap();
+        assert_eq!(hub.try_recv(1, b), Err(OBJECT_NEXT.into()));
+        let (got, rights) = hub.try_recv_object(1, b).unwrap().unwrap();
+        assert_eq!(rights, 5);
+        assert_eq!(got.downcast_ref::<u32>(), Some(&7));
+        assert_eq!(hub.try_recv_object(1, b).err(), Some(NOT_OBJECT.into()));
+        assert_eq!(hub.try_recv(1, b), Ok(Some(b"x".to_vec())));
+        assert!(matches!(hub.try_recv_object(1, b), Ok(None)));
     }
 }

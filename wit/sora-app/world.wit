@@ -66,6 +66,40 @@ interface surface {
 
     /// Destrói a superfície. Identificadores inválidos são ignorados.
     destroy: func(surface: u32);
+
+    /// Swapchain da superfície (ADR-024): `count` buffers (2..=4) BGRA8 do
+    /// tamanho dela; um por superfície. O conteúdo de cada buffer persiste entre
+    /// quadros, então o app reescreve só o que mudou.
+    create-swapchain: func(surface: u32, count: u32) -> result<_, string>;
+
+    /// Pega um buffer livre (índice 0..count) para escrever. `none` = todos em
+    /// uso (um com o app, o outro em exibição): tente de novo depois do próximo
+    /// `commit`.
+    acquire-next: func(surface: u32) -> result<option<u32>, string>;
+
+    /// Escreve `data` no buffer adquirido a partir do byte `offset`.
+    write-buffer: func(surface: u32, buffer: u32, offset: u32, data: list<u8>) -> result<_, string>;
+
+    /// Entrega o buffer adquirido ao compositor. O buffer que estava em exibição
+    /// volta a ficar livre (release). `damage` vazio = superfície inteira.
+    commit: func(surface: u32, buffer: u32, damage: list<rect>) -> result<_, string>;
+
+    /// Como `commit`, mas o compositor só usa o buffer depois que o fence
+    /// `acquire` for sinalizado (o app sinaliza ao terminar de escrever). Os
+    /// commits de uma superfície são apresentados em ordem. Fence destruído sem
+    /// sinalizar = quadro descartado e buffer livre de novo.
+    commit-fenced: func(surface: u32, buffer: u32, damage: list<rect>, acquire: u32) -> result<_, string>;
+
+    /// Próximo buffer liberado pelo compositor (o que saiu de exibição porque um
+    /// quadro novo foi apresentado), ou `none`. Equivale a esperar o fence de
+    /// release: o buffer devolvido já pode ser readquirido.
+    poll-release: func(surface: u32) -> result<option<u32>, string>;
+
+    /// Fences de CPU (até 64 por app), sinalizáveis e consultáveis.
+    create-fence: func() -> result<u32, string>;
+    signal-fence: func(fence: u32) -> result<_, string>;
+    fence-signaled: func(fence: u32) -> result<bool, string>;
+    destroy-fence: func(fence: u32);
 }
 
 /// Eventos de entrada. Requer a capability `input`.

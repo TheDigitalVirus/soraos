@@ -11,6 +11,8 @@ Arquivo: `wit/sora-app/world.wit`. Mundos: `app` (mínimo) e `gui-app` (completo
 | `surface` | `create(title, w, h) -> result<u32, string>` | `gfx` |
 | `surface` | `present(id, pixels: list<u8>, damage: list<rect>) -> result<_, string>` | `gfx` |
 | `surface` | `destroy(id)` | `gfx` |
+| `surface` | `create-swapchain(id, count 2..=4)`, `acquire-next(id) -> option<u32>`, `write-buffer(id, buffer, offset, data)`, `commit(id, buffer, damage)` (ADR-024; aditivo) | `gfx` |
+| `surface` | `commit-fenced(id, buffer, damage, acquire-fence)`, `poll-release(id) -> option<u32>`, `create-fence`, `signal-fence`, `fence-signaled`, `destroy-fence` (ADR-024, degrau 2; aditivo) | `gfx` |
 | `input` | `poll() -> option<event { kind, surface, code, x, y }>`, `wait(timeout-ms) -> option<event>` (C6b); ponteiro: `code` 1 esquerdo, 2 direito, 3 meio | `input` |
 | `term` | `write(text)`, `size() -> tuple<u32, u32>`, `read-line() -> option<string>`, `read-key() -> option<key>` | `term` |
 | `fs` | `read`, `write`, `list-dir -> list<dir-entry>`, `mkdir`, `remove` (todos `result<_, string>`) | `fs` |

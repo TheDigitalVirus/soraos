@@ -328,3 +328,31 @@ superbloco; o FAT32 `SORADATA` continua montável para discos antigos. Cada oper
 (commit + `flush`). `/data` sem disco também é vibe-fs (40 MiB na memória). **Consequências:** `xtask` cria
 `data-vibe.img`; o `data.img` antigo não é tocado nem migrado. **Pendente:** `flush` nos drivers NVMe/AHCI quando ganharem
 escrita; migração de dados FAT32 → vibe-fs; `fsck` no boot após corte de energia.
+
+## ADR-024 — Buffers de apresentação: handle opaco, buffer múltiplo e fence explícito (G1)
+**Contexto.** Hoje `surface.present` copia `w*h*4` bytes por quadro (ADR-009/017), e o `sora-compositor` copia de novo no
+lugar do `Vmo` do vibe-proto. Isso escala mal com resolução, taxa de quadros e número de janelas, e não serve ao
+compositor em ring 3 nem à GPU compartilhada. O vibeOS só tem memória compartilhada de CPU (Vmo), sem fences. O Wayland
+resolve com buffer por handle (`wl_shm`/dma-buf), `commit` com dano, `release` e sync explícito (acquire/release).
+**Decisão.** (1) O app recebe um **handle opaco** `buffer` (`u32`, ADR-009), contado por referência, cujo ciclo de vida é do
+kernel; o app só tem o direito `write` e o compositor só `read` (direitos H1). (2) `surface` ganha `create-swapchain(surface,
+count 2..=4, format)` → buffers; `acquire-next(swapchain) -> buffer` e `commit(surface, buffer, damage, acquire: fence)`.
+(3) **Fences explícitos**: `acquire` = o app terminou de escrever (o compositor só lê depois); `release` = o compositor
+terminou de ler (o app só reescreve depois), entregue por evento `buffer-released`. Fence é handle (`u32`) sinalizável e
+consultável, com ponto monotônico (estilo syncobj); sem fence = pronto na hora (caminho de CPU). (4) Dois tipos de
+armazenamento atrás do mesmo handle: **memória de CPU** (`shm`, pixels BGRA8) e **textura de GPU** (`gpu`, de
+`webgpu.create-texture` com uso `present`); o compositor escolhe a leitura pelo tipo, sem o app mudar. (5) Se o app
+morrer, os buffers em uso pelo compositor ficam vivos até o `release` e depois são liberados; um fence nunca sinalizado
+vira `lost` e o quadro é descartado (sem travar o compositor). (6) `surface.present(pixels)` continua como atalho
+(copia para um buffer interno), para não quebrar apps existentes.
+**Plano em degraus.** 1) `shm` + buffer múltiplo + `release`, com fences triviais (sinalizados no commit), no kernel;
+2) fences de verdade e `buffer-released`; 3) compositor em ring 3 recebendo os handles (traduzir vibe-proto `Vmo` →
+`buffer`); 4) textura de GPU compartilhada (exige o Device fora do app: ADR próprio quando a GPU de hardware chegar; hoje a
+GPU é por software, ADR-017, então `gpu` é só memória de CPU com o formato da textura).
+**Consequências.** Custo por janela passa a ser constante (sem cópia) e há contrapressão natural (sem buffer livre o
+`acquire-next` espera ou devolve `none`). O ABI continua 0.2.0 (funções novas em `surface`, aditivas; `present` mantido). Mais
+estado no kernel (swapchains, fences, contagem de referências) e mais gates: buffer duplo sem rasgo, `release` só depois
+da leitura, app que morre com buffer em uso, fence perdido. **Alternativas descartadas:** snapshot somente leitura da
+textura (cópia por quadro, não escala); expor o Device ao compositor (acopla o compositor ao app). **Degrau 1 feito (2026-12-11):** `create-swapchain`, `acquire-next`, `write-buffer`, `commit`; o release é observado por `acquire-next` (devolve o buffer liberado ou `none`), sem evento ainda. **Degrau 2 feito (2026-12-11):** fences de acquire (`commit-fenced`) e release por `poll-release`, sem evento assíncrono. **Pendente:** fences de GPU, formato
+do evento `buffer-released` na `sora:app`, limites (≤ 4 buffers, ≤ 8192², 96 MiB por app) e a política de `acquire-next`
+bloqueante.

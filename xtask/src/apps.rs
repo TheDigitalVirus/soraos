@@ -171,7 +171,7 @@ pub fn conformance_a0() -> Result<Vec<(String, Vec<u8>)>> {
 
 /// Componentes da conformance A1 (gráficos e entrada) para a sysimg.
 pub fn conformance_a1() -> Result<Vec<(String, Vec<u8>)>> {
-    conformance("a1", &["draw", "badpresent", "input", "pointer"])
+    conformance("a1", &["draw", "swap", "fence", "badpresent", "input", "pointer"])
 }
 
 /// Conformance A2b para a sysimg: o pai em `/conformance/a2b/parent.wasm` e o

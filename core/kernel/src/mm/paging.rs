@@ -138,6 +138,12 @@ pub fn try_is_mapped(addr: VirtAddr) -> Option<bool> {
 }
 
 /// O endereço virtual está mapeado?
+/// Endereço físico de um endereço virtual do kernel (se mapeado).
+pub fn translate(addr: VirtAddr) -> Option<u64> {
+    let guard = MAPPER.try_lock()?;
+    guard.as_ref()?.translate_addr(addr).map(|p| p.as_u64())
+}
+
 pub fn is_mapped(addr: VirtAddr) -> bool {
     let guard = MAPPER.lock();
     let mapper = guard.as_ref().expect("paginação não inicializada");

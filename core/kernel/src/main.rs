@@ -240,6 +240,8 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     selftest::f1();
     selftest::h1();
     selftest::h1b();
+    selftest::g1_shared();
+    selftest::g1_display();
     selftest::conf_h1();
     selftest::g1();
 

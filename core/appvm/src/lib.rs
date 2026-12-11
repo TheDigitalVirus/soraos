@@ -137,6 +137,8 @@ struct State<P> {
     files: sora_host_common::handle::FileHandles,
     limits: StoreLimits,
     platform: P,
+    /// `surface` swapchains (ADR-024).
+    swaps: sora_host_common::gfx::Swapchains,
     /// Código de `wasi:cli/exit` (o app encerra por trap).
     exit_code: Option<u8>,
     /// `sora:app/webgpu`: a GPU de software do app (depois do `request-device`).
@@ -226,6 +228,68 @@ fn write_result<P>(
     write_bytes(caller, ret, &rec)
 }
 
+/// Apresenta à plataforma os quadros de swapchain que ficaram prontos.
+fn flush_swaps<P: Platform>(st: &mut State<P>) -> Result<(), String> {
+    let mut first = Ok(());
+    for (sid, px, dmg) in st.swaps.pump() {
+        let r = st.platform.present(sid, px, &dmg);
+        if first.is_ok() {
+            first = r;
+        }
+    }
+    first
+}
+
+/// Grava `result<option<u32>, string>` (option @4, valor @8).
+fn write_option_u32<P>(
+    caller: &mut Cx<'_, P>,
+    ret: i32,
+    r: Result<Option<u32>, String>,
+) -> Result<(), crate::rt::Error> {
+    match r {
+        Ok(b) => {
+            let mut payload = [0u8; 8];
+            if let Some(i) = b {
+                payload[0] = 1;
+                payload[4..8].copy_from_slice(&i.to_le_bytes());
+            }
+            write_result(caller, ret, Ok(&payload))
+        }
+        Err(e) => write_result(caller, ret, Err(&e)),
+    }
+}
+
+/// `surface.commit` e `commit-fenced`.
+fn do_commit<P: Platform>(
+    caller: &mut Cx<'_, P>,
+    id: i32,
+    buffer: i32,
+    dptr: i32,
+    dlen: i32,
+    fence: Option<u32>,
+    ret: i32,
+) -> Result<(), crate::rt::Error> {
+    require(caller, Capability::Gfx)?;
+    if dlen as u32 as usize > MAX_RECTS {
+        return Err(crate::rt::err("regiões de dano demais"));
+    }
+    let raw = read_bytes(caller, dptr, (dlen as u32 * 16) as i32, MAX_RECTS * 16)?;
+    let u = |b: &[u8], i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+    let damage: Vec<(u32, u32, u32, u32)> = raw
+        .chunks_exact(16)
+        .map(|r| (u(r, 0), u(r, 4), u(r, 8), u(r, 12)))
+        .collect();
+    let st = caller.data_mut();
+    let r = st
+        .swaps
+        .commit(id as u32, buffer as u32, &damage, fence)
+        .and_then(|()| flush_swaps(st));
+    match r {
+        Ok(()) => write_result(caller, ret, Ok(&[])),
+        Err(e) => write_result(caller, ret, Err(&e)),
+    }
+}
+
 /// Verifica a capability; sem ela, registra e devolve o trap.
 fn require<P>(caller: &mut Cx<'_, P>, cap: Capability) -> Result<(), crate::rt::Error> {
     if caller.data().caps.contains(&cap) {
@@ -293,7 +357,10 @@ fn linker<P: Platform + 'static>(engine: &Engine) -> Result<Linker<State<P>>, cr
                 .platform
                 .create(&title, w as u32, h as u32);
             match r {
-                Ok(id) => write_result(&mut caller, ret, Ok(&id.to_le_bytes())),
+                Ok(id) => {
+                    caller.data_mut().swaps.note(id, w as u32, h as u32);
+                    write_result(&mut caller, ret, Ok(&id.to_le_bytes()))
+                }
                 Err(e) => write_result(&mut caller, ret, Err(&e)),
             }
         },
@@ -339,7 +406,155 @@ fn linker<P: Platform + 'static>(engine: &Engine) -> Result<Linker<State<P>>, cr
         "destroy",
         |mut caller: Cx<'_, P>, id: i32| -> Result<(), crate::rt::Error> {
             require(&mut caller, Capability::Gfx)?;
+            caller.data_mut().swaps.forget(id as u32);
             caller.data_mut().platform.destroy(id as u32);
+            Ok(())
+        },
+    )?;
+
+    // surface.create-swapchain(surface, count) -> result<_, string>
+    linker.func_wrap(
+        "sora:app/surface@0.2.0",
+        "create-swapchain",
+        |mut caller: Cx<'_, P>, id: i32, count: i32, ret: i32| -> Result<(), crate::rt::Error> {
+            require(&mut caller, Capability::Gfx)?;
+            match caller.data_mut().swaps.create(id as u32, count as u32) {
+                Ok(()) => write_result(&mut caller, ret, Ok(&[])),
+                Err(e) => write_result(&mut caller, ret, Err(&e)),
+            }
+        },
+    )?;
+
+    // surface.acquire-next(surface) -> result<option<u32>, string>
+    linker.func_wrap(
+        "sora:app/surface@0.2.0",
+        "acquire-next",
+        |mut caller: Cx<'_, P>, id: i32, ret: i32| -> Result<(), crate::rt::Error> {
+            require(&mut caller, Capability::Gfx)?;
+            let r = caller.data_mut().swaps.acquire_next(id as u32);
+            write_option_u32(&mut caller, ret, r)
+        },
+    )?;
+
+    // surface.write-buffer(surface, buffer, offset, data: list<u8>) -> result<_, string>
+    linker.func_wrap(
+        "sora:app/surface@0.2.0",
+        "write-buffer",
+        |mut caller: Cx<'_, P>,
+         id: i32,
+         buffer: i32,
+         offset: i32,
+         dptr: i32,
+         dlen: i32,
+         ret: i32|
+         -> Result<(), crate::rt::Error> {
+            require(&mut caller, Capability::Gfx)?;
+            let data = read_bytes(&mut caller, dptr, dlen, MAX_PIXELS)?;
+            match caller
+                .data_mut()
+                .swaps
+                .write(id as u32, buffer as u32, offset as u32, &data)
+            {
+                Ok(()) => write_result(&mut caller, ret, Ok(&[])),
+                Err(e) => write_result(&mut caller, ret, Err(&e)),
+            }
+        },
+    )?;
+
+    // surface.commit(surface, buffer, damage: list<rect>) -> result<_, string>
+    linker.func_wrap(
+        "sora:app/surface@0.2.0",
+        "commit",
+        |mut caller: Cx<'_, P>,
+         id: i32,
+         buffer: i32,
+         dptr: i32,
+         dlen: i32,
+         ret: i32|
+         -> Result<(), crate::rt::Error> {
+            do_commit(&mut caller, id, buffer, dptr, dlen, None, ret)
+        },
+    )?;
+
+    // surface.commit-fenced(surface, buffer, damage, acquire) -> result<_, string>
+    linker.func_wrap(
+        "sora:app/surface@0.2.0",
+        "commit-fenced",
+        |mut caller: Cx<'_, P>,
+         id: i32,
+         buffer: i32,
+         dptr: i32,
+         dlen: i32,
+         fence: i32,
+         ret: i32|
+         -> Result<(), crate::rt::Error> {
+            do_commit(&mut caller, id, buffer, dptr, dlen, Some(fence as u32), ret)
+        },
+    )?;
+
+    // surface.poll-release(surface) -> result<option<u32>, string>
+    linker.func_wrap(
+        "sora:app/surface@0.2.0",
+        "poll-release",
+        |mut caller: Cx<'_, P>, id: i32, ret: i32| -> Result<(), crate::rt::Error> {
+            require(&mut caller, Capability::Gfx)?;
+            let r = caller.data_mut().swaps.poll_release(id as u32);
+            write_option_u32(&mut caller, ret, r)
+        },
+    )?;
+
+    // surface.create-fence() -> result<u32, string>
+    linker.func_wrap(
+        "sora:app/surface@0.2.0",
+        "create-fence",
+        |mut caller: Cx<'_, P>, ret: i32| -> Result<(), crate::rt::Error> {
+            require(&mut caller, Capability::Gfx)?;
+            match caller.data_mut().swaps.create_fence() {
+                Ok(f) => write_result(&mut caller, ret, Ok(&f.to_le_bytes())),
+                Err(e) => write_result(&mut caller, ret, Err(&e)),
+            }
+        },
+    )?;
+
+    // surface.signal-fence(fence) -> result<_, string>; depois apresenta o que ficou pronto
+    linker.func_wrap(
+        "sora:app/surface@0.2.0",
+        "signal-fence",
+        |mut caller: Cx<'_, P>, fence: i32, ret: i32| -> Result<(), crate::rt::Error> {
+            require(&mut caller, Capability::Gfx)?;
+            let r = caller
+                .data_mut()
+                .swaps
+                .signal_fence(fence as u32)
+                .and_then(|()| flush_swaps(caller.data_mut()));
+            match r {
+                Ok(()) => write_result(&mut caller, ret, Ok(&[])),
+                Err(e) => write_result(&mut caller, ret, Err(&e)),
+            }
+        },
+    )?;
+
+    // surface.fence-signaled(fence) -> result<bool, string>
+    linker.func_wrap(
+        "sora:app/surface@0.2.0",
+        "fence-signaled",
+        |mut caller: Cx<'_, P>, fence: i32, ret: i32| -> Result<(), crate::rt::Error> {
+            require(&mut caller, Capability::Gfx)?;
+            match caller.data().swaps.fence_signaled(fence as u32) {
+                Ok(b) => write_result(&mut caller, ret, Ok(&[b as u8])),
+                Err(e) => write_result(&mut caller, ret, Err(&e)),
+            }
+        },
+    )?;
+
+    // surface.destroy-fence(fence); quadros que o esperavam são descartados
+    linker.func_wrap(
+        "sora:app/surface@0.2.0",
+        "destroy-fence",
+        |mut caller: Cx<'_, P>, fence: i32| -> Result<(), crate::rt::Error> {
+            require(&mut caller, Capability::Gfx)?;
+            caller.data_mut().swaps.destroy_fence(fence as u32);
+            let _ = flush_swaps(caller.data_mut());
             Ok(())
         },
     )?;
@@ -434,6 +649,7 @@ fn execute<P: Platform + 'static>(
         files: sora_host_common::handle::FileHandles::new(),
         limits: StoreLimitsBuilder::new().memory_size(MEMORY_LIMIT).build(),
         platform,
+        swaps: Default::default(),
         exit_code: None,
         #[cfg(feature = "gpu")]
         gpu: None,

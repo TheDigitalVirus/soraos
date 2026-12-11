@@ -125,6 +125,16 @@ impl Asm {
         self.c.extend_from_slice(&[0xC7, 0x44, 0x24, d]);
         self.c.extend_from_slice(&v.to_le_bytes());
     }
+    /// `mov rdi, [rsp+d]` / `mov rsi, [rsp+d]` / `mov [rsp+d], rax`.
+    fn rdi_slot(&mut self, d: u8) {
+        self.c.extend_from_slice(&[0x48, 0x8B, 0x7C, 0x24, d]);
+    }
+    fn rsi_slot(&mut self, d: u8) {
+        self.c.extend_from_slice(&[0x48, 0x8B, 0x74, 0x24, d]);
+    }
+    fn store_rax(&mut self, d: u8) {
+        self.c.extend_from_slice(&[0x48, 0x89, 0x44, 0x24, d]);
+    }
     fn sys(&mut self, nr: u32) {
         self.c.push(0xB8);
         self.c.extend_from_slice(&nr.to_le_bytes());
@@ -253,5 +263,163 @@ pub fn handles(with_fs: bool) -> Vec<u8> {
     a.rdi_rbx();
     a.sys(51);
     a.expect(8);
+    a.finish()
+}
+
+/// Primeiro handle de um processo recém-criado (época 1, índice 0).
+const FIRST_HANDLE: u64 = (1 << 32) | 1;
+
+/// Memória compartilhada (G1): mapeia o handle 1 (já posto pelo kernel) com leitura e escrita e
+/// grava duas palavras em páginas diferentes. Sai com 0 se tudo certo.
+pub fn shared_writer() -> Vec<u8> {
+    let mut a = Asm::new();
+    a.rdi(FIRST_HANDLE);
+    a.rsi(3); // leitura e escrita
+    a.sys(57);
+    a.expect_positive();
+    a.save_rbx();
+    a.c.extend_from_slice(&[0xC7, 0x03]); // mov dword [rbx], 0x11223344
+    a.c.extend_from_slice(&0x1122_3344u32.to_le_bytes());
+    a.c.extend_from_slice(&[0xC7, 0x83, 0x00, 0x10, 0x00, 0x00]); // mov dword [rbx+0x1000], 0x55667788
+    a.c.extend_from_slice(&0x5566_7788u32.to_le_bytes());
+    a.finish()
+}
+
+/// Lê a memória compartilhada escrita por `shared_writer` (handle só de leitura): a escrita é
+/// negada, o mapeamento só de leitura vê os dados do outro processo, e `handle_unmap` vale uma vez.
+pub fn shared_reader() -> Vec<u8> {
+    let mut a = Asm::new();
+    a.rdi(FIRST_HANDLE);
+    a.rsi(3);
+    a.sys(57);
+    a.expect(-13); // sem o direito WRITE
+    a.rdi(FIRST_HANDLE);
+    a.rsi(1);
+    a.sys(57);
+    a.expect_positive();
+    a.save_rbx();
+    // espera a segunda palavra aparecer: yield; mov eax,[rbx+0x1000]; test eax,eax; jz espera
+    a.c.extend_from_slice(&[0xB8, 2, 0, 0, 0, 0xCD, 0x80]);
+    a.c.extend_from_slice(&[0x8B, 0x83, 0x00, 0x10, 0x00, 0x00]);
+    a.c.extend_from_slice(&[0x85, 0xC0, 0x74, 0xEF]);
+    a.c.extend_from_slice(&[0x89, 0x44, 0x24, 0x14]); // mov [rsp+20], eax
+    a.c.extend_from_slice(&[0x8B, 0x03, 0x89, 0x44, 0x24, 0x10]); // mov eax,[rbx]; mov [rsp+16], eax
+    a.expect_stack32(16, 0x1122_3344);
+    a.expect_stack32(20, 0x5566_7788);
+    a.rdi_rbx();
+    a.sys(58);
+    a.expect(0);
+    a.rdi_rbx();
+    a.sys(58);
+    a.expect(-1); // já desmapeado
+    a.finish()
+}
+
+/// Objeto passado pelo IPC (G1, 3b): cria um canal, um objeto `Shared` com um valor, envia-o pelo
+/// canal com direitos reduzidos (só leitura), recebe-o do outro lado (laço no mesmo processo) e
+/// confere espécie, direitos, mapeamento e que `TRANSFER` não foi herdado.
+pub fn ipc_object() -> Vec<u8> {
+    const VALUE: u32 = 0xCAFE_BABE;
+    let mut a = Asm::new();
+    a.sys(30); // ipc_channel → ponta a << 32 | ponta b
+    a.save_rbx();
+    a.save_r12();
+    a.c.extend_from_slice(&[0x48, 0xC1, 0xEB, 0x20]); // shr rbx, 32
+    a.c.extend_from_slice(&[0x45, 0x89, 0xE4]); // mov r12d, r12d
+    a.rdi(4096);
+    a.rsi(15); // todos os direitos
+    a.sys(56);
+    a.expect_positive();
+    a.store_rax(64);
+    a.store32(0, VALUE);
+    a.rdi_slot(64);
+    a.io(49, 0, 0, 4);
+    a.expect(4);
+    // envia só com READ
+    a.rdi_rbx();
+    a.rsi_slot(64);
+    a.rdx(1);
+    a.sys(59);
+    a.expect(0);
+    // recebe do outro lado
+    a.rdi_r12();
+    a.rsi(1000);
+    a.sys(60);
+    a.expect_positive();
+    a.store_rax(72);
+    a.rdi_slot(72);
+    a.sys(47);
+    a.expect64((3 << 32) | 1); // espécie Shared, só READ
+    // mapear para escrita é negado; para leitura vê o valor
+    a.rdi_slot(72);
+    a.rsi(3);
+    a.sys(57);
+    a.expect(-13);
+    a.rdi_slot(72);
+    a.rsi(1);
+    a.sys(57);
+    a.expect_positive();
+    a.save_rbx();
+    a.c.extend_from_slice(&[0x8B, 0x03, 0x89, 0x44, 0x24, 0x10]); // eax = [rbx]; [rsp+16] = eax
+    a.expect_stack32(16, VALUE);
+    // sem TRANSFER no handle recebido: não dá para passar adiante (rbx já foi sobrescrito: use r12)
+    a.rdi_r12();
+    a.rsi_slot(72);
+    a.rdx(15);
+    a.sys(59);
+    a.expect(-1);
+    a.finish()
+}
+
+/// Processo de exibição: mapeia o framebuffer, pinta o pixel (0, 0) e confere que o mapeamento não
+/// pode ser desfeito por `mem_unmap` nem repetido.
+pub fn fb_paint() -> Vec<u8> {
+    let mut a = Asm::new();
+    a.rdi_stack(16);
+    a.sys(61);
+    a.expect_positive();
+    a.save_rbx();
+    a.c.extend_from_slice(&[0xC7, 0x03]); // mov dword [rbx], 0x00FF8040
+    a.c.extend_from_slice(&0x00FF_8040u32.to_le_bytes());
+    a.rdi_rbx();
+    a.rsi(4096);
+    a.sys(43); // mem_unmap no framebuffer: recusado
+    a.expect(-1);
+    a.rdi_stack(16);
+    a.sys(61); // de novo: recusado
+    a.expect(-1);
+    a.finish()
+}
+
+/// Sem permissão de exibição: `fb_map` e `input_grab` são negados.
+pub fn fb_denied() -> Vec<u8> {
+    let mut a = Asm::new();
+    a.rdi_stack(16);
+    a.sys(61);
+    a.expect(-1);
+    a.sys(62);
+    a.expect(-13);
+    a.finish()
+}
+
+/// Processo de exibição que assume a entrada e confere uma tecla e um movimento do ponteiro.
+pub fn input_sink() -> Vec<u8> {
+    let mut a = Asm::new();
+    a.sys(62);
+    a.expect(0);
+    a.rdi_stack(16);
+    a.rsi(5000);
+    a.sys(27);
+    a.expect(1);
+    a.expect_stack32(16, 0); // KeyDown
+    a.expect_stack32(20, 0); // sem superfície
+    a.expect_stack32(24, 0x04); // HID da tecla A
+    a.rdi_stack(16);
+    a.rsi(5000);
+    a.sys(27);
+    a.expect(1);
+    a.expect_stack32(16, 2); // PointerMove
+    a.expect_stack32(28, 10);
+    a.expect_stack32(32, 20);
     a.finish()
 }

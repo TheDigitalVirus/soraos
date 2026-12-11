@@ -55,6 +55,13 @@
 //! | 52 | `ipc_send_handle` | rdi = ponta, rsi = caminho, rdx = len (≤ 512), r10 = direitos | 0 (exige `ipc` e `fs`) |
 //! | 54 | `ipc_send_surface` | rdi = ponta, rsi = superfície, rdx = direitos (1 present, 2 destroy, 4 transfer) | 0 (exige `ipc` e `gfx`) |
 //! | 55 | `ipc_recv_surface` | rdi = ponta, rsi = prazo em ms | id local da superfície emprestada (bit 31 ligado); -3 = nada no prazo (bloqueia) |
+//! | 56 | `handle_shared` | rdi = tamanho (1..=64 MiB), rsi = direitos | handle de memória compartilhada (G1) |
+//! | 57 | `handle_map` | rdi = handle, rsi = prot (1 leitura, 2 escrita; exige READ / WRITE) | endereço do mapeamento |
+//! | 58 | `handle_unmap` | rdi = endereço devolvido por `handle_map` | 0 |
+//! | 59 | `ipc_send_object` | rdi = ponta, rsi = handle (exige TRANSFER), rdx = máscara de direitos | 0 (exige `ipc`) |
+//! | 60 | `ipc_recv_object` | rdi = ponta, rsi = prazo em ms | handle novo; -3 = nada no prazo (bloqueia) |
+//! | 61 | `fb_map` | rdi = ptr p/ 20 bytes (largura, altura, bytes por linha, bytes por pixel, formato 0 RGB/1 BGR/2 outro) | endereço do framebuffer; só processo de exibição |
+//! | 62 | `input_grab` | — | 0; o processo de exibição passa a receber toda a entrada bruta (`input_poll`/`input_wait`); -13 se não for de exibição |
 //! | 53 | `ipc_recv_handle` | rdi = ponta, rsi = prazo em ms | bytes da resposta (lida com 21): direitos u32 LE + caminho; -3 = nada no prazo (bloqueia) |
 //!
 //! `fs` ops: 0 read, 1 write, 2 list (listagem codificada por
@@ -133,6 +140,13 @@ pub const SYS_IPC_SEND_HANDLE: u64 = 52;
 pub const SYS_IPC_RECV_HANDLE: u64 = 53;
 pub const SYS_IPC_SEND_SURFACE: u64 = 54;
 pub const SYS_IPC_RECV_SURFACE: u64 = 55;
+pub const SYS_HANDLE_SHARED: u64 = 56;
+pub const SYS_HANDLE_MAP: u64 = 57;
+pub const SYS_HANDLE_UNMAP: u64 = 58;
+pub const SYS_IPC_SEND_OBJECT: u64 = 59;
+pub const SYS_IPC_RECV_OBJECT: u64 = 60;
+pub const SYS_FB_MAP: u64 = 61;
+pub const SYS_INPUT_GRAB: u64 = 62;
 /// Bit de `handle_open`: cria o arquivo vazio se não existir.
 pub const OPEN_CREATE: u64 = 0x100;
 /// `ipc_recv`: nada chegou no prazo.
@@ -180,6 +194,42 @@ pub fn handle(r: &mut Regs) -> i64 {
             t.insert(obj, r.rsi as u32)
         })
         .map(|h| h as i64)),
+        SYS_HANDLE_SHARED => handle_result(super::with_handles(|t| {
+            let obj = crate::handle::Object::shared(r.rdi as usize)?;
+            t.insert(obj, r.rsi as u32)
+        })
+        .map(|h| h as i64)),
+        SYS_HANDLE_MAP => handle_result(super::handle_map(r.rdi, r.rsi).map(|a| a as i64)),
+        SYS_HANDLE_UNMAP => handle_result(super::handle_unmap(r.rdi).map(|()| 0i64)),
+        SYS_IPC_SEND_OBJECT => fail_or(
+            super::ipc_send_object(r.rdi as u32, r.rsi, r.rdx as u32),
+            |()| 0,
+        ),
+        SYS_IPC_RECV_OBJECT => {
+            match super::ipc_recv_object(r.rdi as u32, r.rsi.min(u32::MAX as u64) as u32) {
+                Ok(Some(h)) => h as i64,
+                Ok(None) => IPC_NONE,
+                Err(e) => fail_or::<()>(Err(e), |()| 0),
+            }
+        }
+        SYS_FB_MAP => match super::fb_map() {
+            Ok((addr, info)) => {
+                let mut rec = [0u8; 20];
+                for (i, v) in info.iter().enumerate() {
+                    rec[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+                }
+                if copy_to_user(r.rdi, &rec) { addr as i64 } else { EINVAL }
+            }
+            Err(e) => fail_or::<()>(Err(e.into()), |()| 0),
+        },
+        SYS_INPUT_GRAB => {
+            if super::is_display() {
+                crate::input::grab(sched::current());
+                0
+            } else {
+                -13
+            }
+        }
         SYS_HANDLE_DUP => handle_result(
             super::with_handles(|t| t.dup(r.rdi, r.rsi as u32)).map(|h| h as i64),
         ),

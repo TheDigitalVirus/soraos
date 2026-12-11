@@ -58,6 +58,7 @@ pub struct AppState {
     /// Se `true`, imprime os logs em stderr.
     echo: bool,
     surfaces: gfx::Surfaces,
+    swaps: gfx::Swapchains,
     events: VecDeque<Event>,
     /// `wasi:cli/environment`: `[nome do app, argumentos...]` e ambiente.
     args: Vec<String>,
@@ -135,6 +136,7 @@ impl sora::app::surface::Host for AppState {
         self.require(Capability::Gfx, "sora:app/surface")?;
         let r = self.surfaces.create(title.clone(), width, height);
         if let Ok(id) = r {
+            self.swaps.note(id, width, height);
             let (pid, app) = (self.pid, self.manifest.name.clone());
             self.wm().add(pid, id, &app, &title);
         }
@@ -158,9 +160,111 @@ impl sora::app::surface::Host for AppState {
     fn destroy(&mut self, surface: u32) -> wasmtime::Result<()> {
         self.require(Capability::Gfx, "sora:app/surface")?;
         self.surfaces.destroy(surface);
+        self.swaps.forget(surface);
         let pid = self.pid;
         self.wm().remove(pid, surface);
         Ok(())
+    }
+
+    fn create_swapchain(&mut self, surface: u32, count: u32) -> wasmtime::Result<Result<(), String>> {
+        self.require(Capability::Gfx, "sora:app/surface")?;
+        Ok(self.swaps.create(surface, count))
+    }
+
+    fn acquire_next(&mut self, surface: u32) -> wasmtime::Result<Result<Option<u32>, String>> {
+        self.require(Capability::Gfx, "sora:app/surface")?;
+        Ok(self.swaps.acquire_next(surface))
+    }
+
+    fn write_buffer(
+        &mut self,
+        surface: u32,
+        buffer: u32,
+        offset: u32,
+        data: Vec<u8>,
+    ) -> wasmtime::Result<Result<(), String>> {
+        self.require(Capability::Gfx, "sora:app/surface")?;
+        Ok(self.swaps.write(surface, buffer, offset, &data))
+    }
+
+    fn commit(
+        &mut self,
+        surface: u32,
+        buffer: u32,
+        damage: Vec<Rect>,
+    ) -> wasmtime::Result<Result<(), String>> {
+        self.require(Capability::Gfx, "sora:app/surface")?;
+        let damage = Self::rects(&damage);
+        Ok(self
+            .swaps
+            .commit(surface, buffer, &damage, None)
+            .and_then(|()| self.flush_swaps()))
+    }
+
+    fn commit_fenced(
+        &mut self,
+        surface: u32,
+        buffer: u32,
+        damage: Vec<Rect>,
+        acquire: u32,
+    ) -> wasmtime::Result<Result<(), String>> {
+        self.require(Capability::Gfx, "sora:app/surface")?;
+        let damage = Self::rects(&damage);
+        Ok(self
+            .swaps
+            .commit(surface, buffer, &damage, Some(acquire))
+            .and_then(|()| self.flush_swaps()))
+    }
+
+    fn poll_release(&mut self, surface: u32) -> wasmtime::Result<Result<Option<u32>, String>> {
+        self.require(Capability::Gfx, "sora:app/surface")?;
+        Ok(self.swaps.poll_release(surface))
+    }
+
+    fn create_fence(&mut self) -> wasmtime::Result<Result<u32, String>> {
+        self.require(Capability::Gfx, "sora:app/surface")?;
+        Ok(self.swaps.create_fence())
+    }
+
+    fn signal_fence(&mut self, fence: u32) -> wasmtime::Result<Result<(), String>> {
+        self.require(Capability::Gfx, "sora:app/surface")?;
+        Ok(self
+            .swaps
+            .signal_fence(fence)
+            .and_then(|()| self.flush_swaps()))
+    }
+
+    fn fence_signaled(&mut self, fence: u32) -> wasmtime::Result<Result<bool, String>> {
+        self.require(Capability::Gfx, "sora:app/surface")?;
+        Ok(self.swaps.fence_signaled(fence))
+    }
+
+    fn destroy_fence(&mut self, fence: u32) -> wasmtime::Result<()> {
+        self.require(Capability::Gfx, "sora:app/surface")?;
+        self.swaps.destroy_fence(fence);
+        let _ = self.flush_swaps();
+        Ok(())
+    }
+}
+
+impl AppState {
+    /// Apresenta os quadros de swapchain que ficaram prontos.
+    fn flush_swaps(&mut self) -> Result<(), String> {
+        let mut first = Ok(());
+        for (sid, px, dmg) in self.swaps.pump() {
+            let r = self.surfaces.present(sid, px, &dmg);
+            if first.is_ok() {
+                first = r;
+            }
+        }
+        first
+    }
+
+    fn rects(damage: &[Rect]) -> Vec<(u32, u32, u32, u32)> {
+        damage
+            .iter()
+            .map(|r| (r.x, r.y, r.width, r.height))
+            .collect()
     }
 }
 
@@ -437,6 +541,7 @@ pub(crate) fn run_inner(
             logs: Vec::new(),
             echo: ctx.echo_logs,
             surfaces: gfx::Surfaces::default(),
+            swaps: Default::default(),
             events: events.into(),
             term_input,
             term_output: String::new(),

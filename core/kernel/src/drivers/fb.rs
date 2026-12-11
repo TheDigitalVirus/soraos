@@ -202,6 +202,16 @@ pub fn suspend_console() {
     SUSPENDED.store(true, Ordering::SeqCst);
 }
 
+/// Endereço virtual, tamanho em bytes e formato do framebuffer (para mapeá-lo em ring 3).
+pub fn raw() -> Option<(u64, usize, FrameBufferInfo)> {
+    without_interrupts(|| {
+        CONSOLE
+            .lock()
+            .as_ref()
+            .map(|c| (c.canvas.buf.as_ptr() as u64, c.canvas.buf.len(), c.canvas.info))
+    })
+}
+
 /// Executa `f` com o canvas do framebuffer (se existir).
 pub fn with_canvas<R>(f: impl FnOnce(&mut Canvas) -> R) -> Option<R> {
     without_interrupts(|| CONSOLE.lock().as_mut().map(|c| f(&mut c.canvas)))

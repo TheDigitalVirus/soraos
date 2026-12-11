@@ -128,6 +128,13 @@ struct Proc {
     children: Vec<crate::apps::JobId>,
     /// Handles com direitos (H1).
     handles: crate::handle::HandleTable,
+    /// Pode mapear o framebuffer e assumir a entrada (`Spawn::display`).
+    display: bool,
+    /// Região do framebuffer mapeada (início, fim): não é do processo, nunca é liberada.
+    fb_range: Option<(u64, u64)>,
+    /// Mapeamentos de memória compartilhada (`handle_map`): (início, páginas, objeto). O `Arc`
+    /// mantém os frames vivos enquanto houver mapeamento.
+    shared_maps: Vec<(u64, u64, alloc::sync::Arc<crate::handle::Object>)>,
     /// Superfícies de outros processos que este pode usar (H1, passo 4).
     borrowed: sora_host_common::gfx::BorrowedTable,
 }
@@ -167,6 +174,9 @@ pub struct Spawn {
     /// Não começa a rodar até [`start`] (ex.: `proc.spawn`, que ainda passa
     /// pontas de canal ao filho).
     pub paused: bool,
+    /// Processo de exibição (o compositor): pode mapear o framebuffer (`fb_map`) e assumir a
+    /// entrada (`input_grab`). Só o kernel concede; o manifesto não tem como pedir.
+    pub display: bool,
 }
 
 /// Mais eventos pendentes por processo (o excesso é descartado).
@@ -194,6 +204,15 @@ static IPC: Mutex<sora_host_common::ipc::Hub> = Mutex::new(sora_host_common::ipc
 /// Frames em uso por espaços de endereçamento de processos (tabelas + páginas).
 static LIVE_FRAMES: AtomicUsize = AtomicUsize::new(0);
 static LIVE_SPACES: AtomicUsize = AtomicUsize::new(0);
+
+/// Frame zerado para objetos `Shared` (devolva com [`free_frame_phys`]).
+pub(crate) fn alloc_frame_phys() -> Result<u64, &'static str> {
+    alloc_frame().map(|f| f.start_address().as_u64())
+}
+
+pub(crate) fn free_frame_phys(phys: u64) {
+    free_frame(phys);
+}
 
 fn alloc_frame() -> Result<PhysFrame, &'static str> {
     let f = GlobalFrames.allocate_frame().ok_or("sem memória")?;
@@ -334,7 +353,10 @@ pub fn free_address_space(cr3: u64) {
                 for e2 in p2.iter().filter(|e| !e.is_unused()) {
                     let p1 = &*table(e2.addr().as_u64());
                     for e1 in p1.iter().filter(|e| !e.is_unused()) {
-                        free_frame(e1.addr().as_u64());
+                        // Memória compartilhada (BIT_9): o dono dos frames é o objeto.
+                        if !e1.flags().contains(SHARED_PTE) {
+                            free_frame(e1.addr().as_u64());
+                        }
                     }
                     free_frame(e2.addr().as_u64());
                 }
@@ -433,6 +455,9 @@ pub fn spawn_image(name: &'static str, img: &Image, opts: Spawn) -> Result<TaskI
             depth: opts.depth,
             children: Vec::new(),
             handles: crate::handle::HandleTable::new(),
+            display: opts.display,
+            fb_range: None,
+            shared_maps: Vec::new(),
             borrowed: Default::default(),
         });
         Ok(id)
@@ -977,6 +1002,10 @@ pub const PROT_R: u64 = 1;
 pub const PROT_W: u64 = 2;
 pub const PROT_X: u64 = 4;
 
+/// Bit de PTE (disponível ao sistema) que marca página de memória compartilhada: o frame não
+/// pertence ao processo e não é liberado ao desmapear nem ao encerrá-lo.
+const SHARED_PTE: PageTableFlags = PageTableFlags::BIT_9;
+
 fn map_flags(prot: u64) -> Result<(PageTableFlags, PageTableFlags), &'static str> {
     if prot & !(PROT_R | PROT_W | PROT_X) != 0 {
         return Err("prot inválido");
@@ -1053,6 +1082,17 @@ fn map_range(addr: u64, len: u64) -> Result<(Page<Size4KiB>, u64), &'static str>
     if addr < USER_MAP_START || end > map_end {
         return Err("fora da região mem_map");
     }
+    let shared = with_current(|p| {
+        p.shared_maps
+            .iter()
+            .any(|&(s, n, _)| addr < s + n * 4096 && s < end)
+    });
+    if shared == Some(true) {
+        return Err("região de memória compartilhada (use handle_unmap)");
+    }
+    if with_current(|p| p.fb_range.is_some_and(|(s, e)| addr < e && s < end)) == Some(true) {
+        return Err("região do framebuffer");
+    }
     Ok((Page::containing_address(VirtAddr::new(addr)), pages))
 }
 
@@ -1103,6 +1143,200 @@ pub(crate) fn mem_unmap(addr: u64, len: u64) -> Result<(), &'static str> {
     }
     mm::paging::bump_tlb_gen();
     Ok(())
+}
+
+/// `handle_map`: mapeia o objeto `Shared` de `h` no processo atual (somente leitura ou leitura e
+/// escrita, conforme `prot` e os direitos do handle) e devolve o endereço. Os frames são do objeto.
+pub(crate) fn handle_map(h: u64, prot: u64) -> Result<u64, crate::handle::Error> {
+    use crate::handle::{Error, Object, READ, WRITE};
+    if prot & !(PROT_R | PROT_W) != 0 || prot == 0 {
+        return Err(Error::Invalid);
+    }
+    let need = if prot & PROT_W != 0 { READ | WRITE } else { READ };
+    let (obj, _) = with_handles_get(h, need)?;
+    let Object::Shared(mem) = &*obj else {
+        return Err(Error::Invalid);
+    };
+    let pages = mem.pages() as u64;
+    let start = with_current(|p| p.map_end).ok_or(Error::BadHandle)?;
+    let end = pages
+        .checked_mul(4096)
+        .and_then(|n| start.checked_add(n))
+        .ok_or(Error::Invalid)?;
+    if end > USER_MAP_START + USER_MAP_MAX {
+        return Err(Error::Full);
+    }
+    with_current(|p| p.map_end = end);
+    let table =
+        PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::USER_ACCESSIBLE;
+    let mut leaf = PageTableFlags::PRESENT
+        | PageTableFlags::USER_ACCESSIBLE
+        | PageTableFlags::NO_EXECUTE
+        | SHARED_PTE;
+    if prot & PROT_W != 0 {
+        leaf |= PageTableFlags::WRITABLE;
+    }
+    let mut mapper = current_mapper();
+    for (i, &frame) in mem.frames().iter().enumerate() {
+        let page = Page::<Size4KiB>::containing_address(VirtAddr::new(start + i as u64 * 4096));
+        let frame = PhysFrame::containing_address(PhysAddr::new(frame));
+        // SAFETY: página nova na região de `mem_map` do processo; o frame é do objeto `Shared`
+        // (que fica vivo, pelo `Arc` guardado abaixo) e a PTE leva `SHARED_PTE`, então nunca é
+        // liberado por este processo.
+        let r = unsafe { mapper.map_to_with_table_flags(page, frame, leaf, table, &mut CountingFrames) };
+        match r {
+            Ok(f) => f.flush(),
+            Err(_) => {
+                unmap_shared(start, i as u64);
+                return Err(Error::Full);
+            }
+        }
+    }
+    with_current(|p| p.shared_maps.push((start, pages, obj.clone())));
+    Ok(start)
+}
+
+/// Desmapeia `pages` páginas a partir de `start` sem devolver os frames.
+fn unmap_shared(start: u64, pages: u64) {
+    let mut mapper = current_mapper();
+    for i in 0..pages {
+        let page = Page::<Size4KiB>::containing_address(VirtAddr::new(start + i * 4096));
+        if let Ok((_, flush)) = mapper.unmap(page) {
+            flush.flush();
+        }
+    }
+    mm::paging::bump_tlb_gen();
+}
+
+/// `handle_unmap`: desfaz um `handle_map` (o endereço devolvido por ele).
+pub(crate) fn handle_unmap(addr: u64) -> Result<(), crate::handle::Error> {
+    let entry = with_current(|p| {
+        let i = p.shared_maps.iter().position(|m| m.0 == addr)?;
+        Some(p.shared_maps.remove(i))
+    })
+    .flatten()
+    .ok_or(crate::handle::Error::Invalid)?;
+    unmap_shared(entry.0, entry.1);
+    Ok(()) // o `Arc` cai aqui; se era o último, os frames voltam ao sistema
+}
+
+fn with_handles_get(
+    h: u64,
+    need: u32,
+) -> Result<(alloc::sync::Arc<crate::handle::Object>, u32), crate::handle::Error> {
+    with_handles(|t| t.get(h, need))
+}
+
+/// Põe `obj` na tabela de handles de outro processo (testes e o futuro compositor).
+pub(crate) fn insert_handle(
+    id: TaskId,
+    obj: alloc::sync::Arc<crate::handle::Object>,
+    rights: u32,
+) -> Result<u64, crate::handle::Error> {
+    match PROCS.lock().get_mut(id) {
+        Some(Some(p)) => p.handles.insert(obj, rights),
+        _ => Err(crate::handle::Error::BadHandle),
+    }
+}
+
+/// `fb_map`: mapeia o framebuffer (leitura e escrita) no processo de exibição. Devolve o endereço
+/// e `[largura, altura, bytes por linha, bytes por pixel, formato]` (formato: 0 RGB, 1 BGR, 2 outro).
+pub(crate) fn fb_map() -> Result<(u64, [u32; 5]), &'static str> {
+    use bootloader_api::info::PixelFormat;
+    if with_current(|p| p.display) != Some(true) {
+        return Err("sem permissão de exibição");
+    }
+    if with_current(|p| p.fb_range.is_some()) == Some(true) {
+        return Err("framebuffer já mapeado");
+    }
+    let (virt, len, info) = crate::drivers::fb::raw().ok_or("sem framebuffer")?;
+    let pages = (len as u64).div_ceil(4096);
+    let start = with_current(|p| p.map_end).ok_or("sem processo")?;
+    let end = start + pages * 4096;
+    if end > USER_MAP_START + USER_MAP_MAX {
+        return Err("limite da região mem_map");
+    }
+    with_current(|p| {
+        p.map_end = end;
+        p.fb_range = Some((start, end));
+    });
+    let table =
+        PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::USER_ACCESSIBLE;
+    let leaf = table | PageTableFlags::NO_EXECUTE | PageTableFlags::WRITE_THROUGH | SHARED_PTE;
+    let mut mapper = current_mapper();
+    for i in 0..pages {
+        let phys = mm::paging::translate(VirtAddr::new(virt + i * 4096)).ok_or("framebuffer sem mapeamento")?;
+        let page = Page::<Size4KiB>::containing_address(VirtAddr::new(start + i * 4096));
+        let frame = PhysFrame::containing_address(PhysAddr::new(phys));
+        // SAFETY: página nova na região de `mem_map` do processo; o frame é do framebuffer (não é
+        // da memória do sistema) e a PTE leva `SHARED_PTE`, então nunca é liberado.
+        unsafe {
+            mapper
+                .map_to_with_table_flags(page, frame, leaf, table, &mut CountingFrames)
+                .map_err(|_| "falha ao mapear o framebuffer")?
+                .flush();
+        }
+    }
+    let format = match info.pixel_format {
+        PixelFormat::Rgb => 0,
+        PixelFormat::Bgr => 1,
+        _ => 2,
+    };
+    Ok((
+        start,
+        [
+            info.width as u32,
+            info.height as u32,
+            (info.stride * info.bytes_per_pixel) as u32,
+            info.bytes_per_pixel as u32,
+            format,
+        ],
+    ))
+}
+
+/// O processo atual é de exibição?
+pub(crate) fn is_display() -> bool {
+    with_current(|p| p.display) == Some(true)
+}
+
+/// O processo `id` existe e ainda não terminou?
+pub fn alive(id: TaskId) -> bool {
+    without_interrupts(|| {
+        matches!(PROCS.lock().get(id), Some(Some(p)) if p.exit == Exit::Running)
+    })
+}
+
+/// `ipc.send-object`: passa o objeto de `handle` com direitos `handle & mask` (exige `TRANSFER`;
+/// `TRANSFER` só segue se estiver em `mask`).
+pub(crate) fn ipc_send_object(end: u32, handle: u64, mask: u32) -> Result<(), String> {
+    let pid = ipc_require()?;
+    let (obj, rights) = with_handles(|t| t.get(handle, crate::handle::TRANSFER))
+        .map_err(|e| alloc::format!("handle: {e:?}"))?;
+    let object: sora_host_common::ipc::Object = obj;
+    without_interrupts(|| {
+        IPC.lock()
+            .send_object(pid, end, object, rights & mask & crate::handle::ALL)
+    })
+}
+
+/// `ipc.recv-object`: espera até o prazo; devolve o handle novo, com os direitos que vieram.
+pub(crate) fn ipc_recv_object(end: u32, timeout_ms: u32) -> Result<Option<u64>, String> {
+    let pid = ipc_require()?;
+    let deadline = crate::arch::apic::ticks() + ms_to_ticks(timeout_ms);
+    loop {
+        match without_interrupts(|| IPC.lock().try_recv_object(pid, end))? {
+            Some((any, rights)) => {
+                let obj = any
+                    .downcast::<crate::handle::Object>()
+                    .map_err(|_| String::from("objeto de outro tipo"))?;
+                return with_handles(|t| t.insert(obj, rights))
+                    .map(Some)
+                    .map_err(|e| alloc::format!("handle: {e:?}"));
+            }
+            None if crate::arch::apic::ticks() < deadline => sched::sleep_ticks(1),
+            None => return Ok(None),
+        }
+    }
 }
 
 pub fn live_frames() -> usize {

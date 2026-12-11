@@ -2,6 +2,30 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-11 — ADR-024, degrau 3b: IPC de objetos, framebuffer e entrada para ring 3
+
+- Syscalls 59–62 (`ipc_send_object`, `ipc_recv_object`, `fb_map`, `input_grab`), `Spawn::display`, `Msg::Object` no IPC compartilhado; gates `IPC object`, `FB map`, `INPUT grab` (133).
+- Verificado só na nuvem (`cargo xtask test` EXIT=0).
+
+## 2026-12-11 — ADR-024, degrau 3a: memória compartilhada mapeável
+
+- Objeto `Shared`, syscalls `handle_shared`/`handle_map`/`handle_unmap` (56–58), bit de PTE `SHARED_PTE`; gates `SHARED map` e `SHARED frames` (130 gates).
+- Verificado só na nuvem (`cargo xtask test` EXIT=0).
+
+## 2026-12-11 — ADR-024, degrau 2: fences e release
+
+- `commit-fenced`, `poll-release`, `create-fence`/`signal-fence`/`fence-signaled`/`destroy-fence` (aditivo, ABI 0.2.0); SDK `gfx::Fence`; `conformance/a1/fence.wat`.
+- Verificado só na nuvem (`cargo xtask test` EXIT=0).
+
+## 2026-12-11 — ADR-024, degrau 1: swapchain na `surface`
+
+- `create-swapchain`, `acquire-next`, `write-buffer`, `commit` (aditivo, ABI 0.2.0); `host-common::gfx::Swapchains`; SDK; `conformance/a1/swap.wat`.
+- Verificado só na nuvem.
+
+## 2026-12-11 — ADR-024: buffers por handle, buffer múltiplo e fences
+
+- Decisão de design (sem código): swapchain, `commit` com fence de acquire e evento de release.
+
 ## 2026-12-11 — G1 (passo 3): shell do vibe-wm no kernel
 
 - `gui.rs` reescrito sobre `sora-compositor`; shell do vibe-wm (barra, lançador, menu, Alt-Tab) substitui o app `desktop`.

@@ -937,6 +937,26 @@ pub fn c6() {
                 })
         }),
     );
+    let swap = run("swap.wasm", "\"log\", \"gfx\"", Vec::new());
+    check(
+        "swapchain",
+        swap.as_ref().is_some_and(|f| {
+            status(f) == Some(Status::Ok)
+                && first_log(f).as_deref() == Some("swap")
+                && f.frames
+                    .first()
+                    .is_some_and(|fr| fr.presents == 2 && fr.pixels[..4] == [0, 0, 255, 255])
+        }),
+    );
+    let fence = run("fence.wasm", "\"log\", \"gfx\"", Vec::new());
+    check(
+        "fences",
+        fence.as_ref().is_some_and(|f| {
+            status(f) == Some(Status::Ok)
+                && first_log(f).as_deref() == Some("fence")
+                && f.frames.first().is_some_and(|fr| fr.presents == 2)
+        }),
+    );
     let nogfx = run("draw.wasm", "\"log\"", Vec::new());
     check(
         "draw sem gfx",
@@ -3378,6 +3398,152 @@ pub fn h1b() {
     } else {
         kprintln!("handles nocap: {nocap:?}");
         gate::fail("HANDLE open cap", "handle_open funcionou sem a capability fs");
+    }
+}
+
+/// G1 (memória compartilhada): um objeto `Shared` mapeado em dois processos ring 3 (um escreve, o
+/// outro lê só leitura), direitos respeitados e nenhum frame vazado nem liberado em dobro.
+pub fn g1_shared() {
+    use crate::handle::{self, Object};
+    use crate::process::{self, Exit, Image, Spawn, programs};
+
+    let before = process::live_frames();
+    let obj = match Object::shared(8192) {
+        Ok(o) => o,
+        Err(e) => {
+            kprintln!("shared: {e:?}");
+            gate::fail("SHARED map", "não criou o objeto de memória compartilhada");
+            return;
+        }
+    };
+    let spawn = |name: &'static str, code: Vec<u8>, rights: u32| {
+        let opts = Spawn {
+            paused: true,
+            ..Spawn::default()
+        };
+        let id = process::spawn_image(name, &Image::flat(&code), opts).ok()?;
+        process::insert_handle(id, obj.clone(), rights).ok()?;
+        Some(id)
+    };
+    let writer = spawn(
+        "ring3-shared-w",
+        programs::shared_writer(),
+        handle::READ | handle::WRITE,
+    );
+    let reader = spawn("ring3-shared-r", programs::shared_reader(), handle::READ);
+    // Os dois nascem parados e só então rodam: um processo que acabasse antes do outro nascer
+    // deixaria o `TaskId` ser reaproveitado pelo segundo.
+    for id in [writer, reader].into_iter().flatten() {
+        process::start(id);
+    }
+    // (o leitor espera o escritor girando em `yield`: prazo folgado para o TCG lento)
+    let w = writer.and_then(|id| process::wait(id, 2000)).map(|f| f.exit);
+    let r = reader.and_then(|id| process::wait(id, 2000)).map(|f| f.exit);
+    let seen = obj.read(0, 4).ok();
+    let seen2 = obj.read(4096, 4).ok();
+    if w == Some(Exit::Exited(0))
+        && r == Some(Exit::Exited(0))
+        && seen.as_deref() == Some(&0x1122_3344u32.to_le_bytes()[..])
+        && seen2.as_deref() == Some(&0x5566_7788u32.to_le_bytes()[..])
+    {
+        gate::pass("SHARED map");
+    } else {
+        kprintln!(
+            "shared: escritor {w:?} ({writer:?}), leitor {r:?} ({reader:?}), kernel viu {seen:?} {seen2:?}"
+        );
+        gate::fail("SHARED map", "memória compartilhada entre processos não funcionou");
+    }
+    drop(obj);
+    let after = process::live_frames();
+    if after == before {
+        gate::pass("SHARED frames");
+    } else {
+        kprintln!("shared: frames vivos {before} → {after}");
+        gate::fail("SHARED frames", "frames vazados ou liberados em dobro");
+    }
+}
+
+/// G1 (3b): objeto passado pelo IPC, framebuffer mapeado em ring 3 e entrada bruta para o processo
+/// de exibição.
+pub fn g1_display() {
+    use sora_host_common::Capability;
+
+    use crate::drivers::fb;
+    use crate::process::{self, Exit, Image, Spawn, programs};
+
+    let run = |name: &'static str, code: Vec<u8>, caps: Vec<Capability>, display: bool| {
+        let spawn = Spawn {
+            caps,
+            display,
+            ..Spawn::default()
+        };
+        process::spawn_image(name, &Image::flat(&code), spawn)
+            .ok()
+            .and_then(|id| process::wait(id, 1000))
+            .map(|f| f.exit)
+    };
+
+    let before = process::live_frames();
+    let obj = run(
+        "ring3-ipc-object",
+        programs::ipc_object(),
+        alloc::vec![Capability::Ipc],
+        false,
+    );
+    if obj == Some(Exit::Exited(0)) && process::live_frames() == before {
+        gate::pass("IPC object");
+    } else {
+        kprintln!("ipc object: {obj:?}, frames {before} → {}", process::live_frames());
+        gate::fail("IPC object", "objeto passado pelo canal falhou (código = passo) ou vazou frames");
+    }
+
+    let painted = run("ring3-fb", programs::fb_paint(), Vec::new(), true);
+    // O pixel (0, 0) tem os bytes 40 80 FF 00 (o programa grava 0x00FF8040 direto na memória).
+    let px = fb::raw().map(|(virt, _, _)| {
+        // SAFETY: o framebuffer está mapeado no kernel e tem pelo menos um pixel.
+        unsafe { core::ptr::read_volatile(virt as *const [u8; 4]) }
+    });
+    let denied = run("ring3-fb-denied", programs::fb_denied(), Vec::new(), false);
+    if painted == Some(Exit::Exited(0))
+        && px == Some([0x40, 0x80, 0xFF, 0x00])
+        && denied == Some(Exit::Exited(0))
+    {
+        gate::pass("FB map");
+    } else {
+        kprintln!("fb map: {painted:?}, pixel {px:?}, sem permissão {denied:?}");
+        gate::fail("FB map", "o processo de exibição não pintou o framebuffer, ou o acesso não foi negado");
+    }
+
+    // Entrada bruta: o processo assume a entrada; uma tecla e um movimento chegam a ele.
+    let spawn = Spawn {
+        caps: alloc::vec![Capability::Input],
+        display: true,
+        ..Spawn::default()
+    };
+    let id = process::spawn_image("ring3-sink", &Image::flat(&programs::input_sink()), spawn).ok();
+    let mut grabbed = false;
+    if let Some(id) = id {
+        for _ in 0..300 {
+            if crate::input::sink() == Some(id) {
+                grabbed = true;
+                break;
+            }
+            crate::sched::sleep_ticks(1);
+        }
+    }
+    let key = grabbed
+        && crate::input::route_key(sora_host_common::gfx::EventKind::KeyDown, 0x04);
+    if grabbed {
+        crate::input::inject_move(10, 20);
+    }
+    let exit = id.and_then(|id| process::wait(id, 1000)).map(|f| f.exit);
+    let released = crate::input::sink().is_none();
+    crate::input::release();
+    if key && exit == Some(Exit::Exited(0)) && released {
+        gate::pass("INPUT grab");
+    } else {
+        kprintln!("input grab: pegou {grabbed}, tecla {key}, saída {exit:?}, devolveu {released}");
+        gate::fail("INPUT grab", "o processo de exibição não recebeu a entrada bruta, ou ela não voltou ao kernel");
     }
 }
 

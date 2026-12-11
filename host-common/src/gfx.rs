@@ -7,6 +7,7 @@
 //!
 //! Também define [`InputEvent`], a forma neutra dos eventos de `sora:app/input`.
 
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -117,6 +118,268 @@ impl Frame {
         let mut out = format!("P6\n{} {}\n255\n", self.width, self.height).into_bytes();
         for px in self.pixels.chunks_exact(4) {
             out.extend_from_slice(&[px[2], px[1], px[0]]); // BGRA → RGB
+        }
+        out
+    }
+}
+
+/// Limites do swapchain (ADR-024).
+pub const MIN_BUFFERS: u32 = 2;
+pub const MAX_BUFFERS: u32 = 4;
+/// Memória máxima de buffers de um app (todos os swapchains).
+pub const MAX_SWAP_BYTES: usize = 96 * 1024 * 1024;
+/// Fences vivos por app.
+pub const MAX_FENCES: usize = 64;
+
+/// Região de dano: (x, y, largura, altura).
+pub type Damage = (u32, u32, u32, u32);
+
+/// Quadro pronto para o compositor: (superfície, pixels, dano).
+pub type Ready = (u32, Vec<u8>, Vec<Damage>);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BufState {
+    /// Livre para `acquire-next`.
+    Free,
+    /// Com o app, que escreve com `write-buffer`.
+    Acquired,
+    /// Entregue com `commit`, esperando o fence de acquire (ou a vez na fila).
+    Queued,
+    /// Último buffer apresentado ao compositor (ainda em exibição).
+    Front,
+}
+
+struct Pending {
+    buffer: u32,
+    /// Fence de acquire (`None` = pronto na hora).
+    fence: Option<u32>,
+    damage: Vec<Damage>,
+}
+
+struct Chain {
+    width: u32,
+    height: u32,
+    bufs: Vec<(BufState, Vec<u8>)>,
+    /// Commits em ordem de chegada; só o primeiro pode ser apresentado.
+    queue: VecDeque<Pending>,
+    /// Buffers liberados que o app ainda não leu com `poll-release`.
+    released: VecDeque<u32>,
+}
+
+/// Swapchains por superfície (ADR-024): buffers múltiplos com `acquire-next` /
+/// `write-buffer` / `commit`, mais **fences** de acquire e o **release**.
+///
+/// - `commit` coloca o buffer na fila. Ele só chega ao compositor quando o fence
+///   de acquire (se houver) foi sinalizado — o app sinaliza ao terminar de
+///   escrever (hoje fence de CPU; um dia, de GPU) — e depois dos commits
+///   anteriores da mesma superfície.
+/// - Ao apresentar um buffer, o que estava em exibição é liberado (release):
+///   volta a ficar livre e entra na fila de `poll-release`.
+/// - Fence destruído sem sinalizar = quadro perdido: é descartado e o buffer
+///   volta a ficar livre, sem travar a fila.
+///
+/// O host chama [`Swapchains::pump`] depois de cada operação e repassa os
+/// quadros prontos ao `present` da plataforma.
+#[derive(Default)]
+pub struct Swapchains {
+    dims: BTreeMap<u32, (u32, u32)>,
+    chains: BTreeMap<u32, Chain>,
+    /// Fences vivos: `true` = sinalizado.
+    fences: BTreeMap<u32, bool>,
+    next_fence: u32,
+}
+
+impl Swapchains {
+    /// Registra o tamanho de uma superfície recém-criada.
+    pub fn note(&mut self, id: u32, width: u32, height: u32) {
+        self.dims.insert(id, (width, height));
+    }
+
+    /// Esquece a superfície (e o swapchain) ao destruí-la.
+    pub fn forget(&mut self, id: u32) {
+        self.dims.remove(&id);
+        self.chains.remove(&id);
+    }
+
+    fn chain(&mut self, id: u32) -> Result<&mut Chain, String> {
+        self.chains
+            .get_mut(&id)
+            .ok_or_else(|| format!("superfície sem swapchain: {id}"))
+    }
+
+    pub fn create(&mut self, id: u32, count: u32) -> Result<(), String> {
+        let &(width, height) = self
+            .dims
+            .get(&id)
+            .ok_or_else(|| format!("superfície inválida: {id}"))?;
+        if self.chains.contains_key(&id) {
+            return Err(format!("a superfície {id} já tem swapchain"));
+        }
+        if !(MIN_BUFFERS..=MAX_BUFFERS).contains(&count) {
+            return Err(format!(
+                "swapchain com {count} buffers; use {MIN_BUFFERS}..={MAX_BUFFERS}"
+            ));
+        }
+        let each = (width as usize) * (height as usize) * 4;
+        let used: usize = self
+            .chains
+            .values()
+            .map(|c| c.bufs.len() * c.bufs[0].1.len())
+            .sum();
+        if used + each * count as usize > MAX_SWAP_BYTES {
+            return Err(format!("swapchains passam de {} MiB", MAX_SWAP_BYTES >> 20));
+        }
+        self.chains.insert(
+            id,
+            Chain {
+                width,
+                height,
+                bufs: (0..count).map(|_| (BufState::Free, vec![0; each])).collect(),
+                queue: VecDeque::new(),
+                released: VecDeque::new(),
+            },
+        );
+        Ok(())
+    }
+
+    /// Primeiro buffer livre (passa a `Acquired`), ou `None` se todos estão em uso.
+    pub fn acquire_next(&mut self, id: u32) -> Result<Option<u32>, String> {
+        let c = self.chain(id)?;
+        let Some(i) = c.bufs.iter().position(|b| b.0 == BufState::Free) else {
+            return Ok(None);
+        };
+        c.bufs[i].0 = BufState::Acquired;
+        c.released.retain(|&r| r != i as u32);
+        Ok(Some(i as u32))
+    }
+
+    /// Próximo buffer liberado (release) que o app ainda não viu, se ainda livre.
+    pub fn poll_release(&mut self, id: u32) -> Result<Option<u32>, String> {
+        let c = self.chain(id)?;
+        while let Some(b) = c.released.pop_front() {
+            if c.bufs[b as usize].0 == BufState::Free {
+                return Ok(Some(b));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Escreve `data` no buffer adquirido, a partir do byte `offset`.
+    pub fn write(&mut self, id: u32, buffer: u32, offset: u32, data: &[u8]) -> Result<(), String> {
+        let c = self.chain(id)?;
+        let b = c
+            .bufs
+            .get_mut(buffer as usize)
+            .ok_or_else(|| format!("buffer inválido: {buffer}"))?;
+        if b.0 != BufState::Acquired {
+            return Err(format!("buffer {buffer} não foi adquirido"));
+        }
+        let end = (offset as usize).checked_add(data.len());
+        if end.is_none_or(|e| e > b.1.len()) {
+            return Err(format!(
+                "escrita fora do buffer: {offset}+{} > {}",
+                data.len(),
+                b.1.len()
+            ));
+        }
+        b.1[offset as usize..offset as usize + data.len()].copy_from_slice(data);
+        Ok(())
+    }
+
+    /// Entrega o buffer à fila (valida o dano e o fence). Use [`Self::pump`] depois.
+    pub fn commit(
+        &mut self,
+        id: u32,
+        buffer: u32,
+        damage: &[Damage],
+        fence: Option<u32>,
+    ) -> Result<(), String> {
+        if let Some(f) = fence
+            && !self.fences.contains_key(&f)
+        {
+            return Err(format!("fence inválido: {f}"));
+        }
+        let c = self.chain(id)?;
+        match c.bufs.get(buffer as usize) {
+            None => return Err(format!("buffer inválido: {buffer}")),
+            Some(b) if b.0 != BufState::Acquired => {
+                return Err(format!("buffer {buffer} não foi adquirido"));
+            }
+            Some(_) => {}
+        }
+        for &(x, y, w, h) in damage {
+            let inside = x.checked_add(w).is_some_and(|r| r <= c.width)
+                && y.checked_add(h).is_some_and(|b| b <= c.height);
+            if !inside {
+                return Err(format!(
+                    "região de dano fora da superfície: {x},{y} {w}x{h}"
+                ));
+            }
+        }
+        c.bufs[buffer as usize].0 = BufState::Queued;
+        c.queue.push_back(Pending {
+            buffer,
+            fence,
+            damage: damage.to_vec(),
+        });
+        Ok(())
+    }
+
+    pub fn create_fence(&mut self) -> Result<u32, String> {
+        if self.fences.len() >= MAX_FENCES {
+            return Err(format!("limite de {MAX_FENCES} fences"));
+        }
+        self.next_fence += 1;
+        self.fences.insert(self.next_fence, false);
+        Ok(self.next_fence)
+    }
+
+    pub fn signal_fence(&mut self, fence: u32) -> Result<(), String> {
+        *self
+            .fences
+            .get_mut(&fence)
+            .ok_or_else(|| format!("fence inválido: {fence}"))? = true;
+        Ok(())
+    }
+
+    pub fn fence_signaled(&self, fence: u32) -> Result<bool, String> {
+        self.fences
+            .get(&fence)
+            .copied()
+            .ok_or_else(|| format!("fence inválido: {fence}"))
+    }
+
+    /// Destrói o fence; commits que ainda o esperam viram quadros perdidos.
+    pub fn destroy_fence(&mut self, fence: u32) {
+        self.fences.remove(&fence);
+    }
+
+    /// Apresenta o que estiver pronto (em ordem, por superfície) e devolve os
+    /// quadros para o `present` da plataforma.
+    pub fn pump(&mut self) -> Vec<Ready> {
+        let mut out = Vec::new();
+        for (&sid, c) in self.chains.iter_mut() {
+            while let Some(p) = c.queue.front() {
+                let lost = p.fence.is_some_and(|f| !self.fences.contains_key(&f));
+                let ready = p.fence.is_none_or(|f| self.fences.get(&f) == Some(&true));
+                if !lost && !ready {
+                    break;
+                }
+                let p = c.queue.pop_front().expect("frente da fila");
+                if lost {
+                    c.bufs[p.buffer as usize].0 = BufState::Free;
+                    c.released.push_back(p.buffer);
+                    continue;
+                }
+                for (i, b) in c.bufs.iter_mut().enumerate() {
+                    if b.0 == BufState::Front {
+                        b.0 = BufState::Free;
+                        c.released.push_back(i as u32);
+                    }
+                }
+                c.bufs[p.buffer as usize].0 = BufState::Front;
+                out.push((sid, c.bufs[p.buffer as usize].1.clone(), p.damage));
+            }
         }
         out
     }
@@ -358,5 +621,75 @@ mod borrowed_tests {
         assert!(t.get(id).is_none(), "dono acabou: o id não vale");
         assert!(check_frame(&b(1), 16).is_ok());
         assert!(check_frame(&b(1), 15).is_err());
+    }
+
+    #[test]
+    fn swapchain_double_buffering() {
+        let mut sc = Swapchains::default();
+        assert!(sc.create(1, 2).is_err()); // superfície desconhecida
+        sc.note(1, 2, 2);
+        assert!(sc.create(1, 1).is_err() && sc.create(1, 5).is_err());
+        sc.create(1, 2).unwrap();
+        assert!(sc.create(1, 2).is_err());
+        let a = sc.acquire_next(1).unwrap().unwrap();
+        let b = sc.acquire_next(1).unwrap().unwrap();
+        assert_ne!(a, b);
+        assert_eq!(sc.acquire_next(1).unwrap(), None); // sem buffer livre
+        sc.write(1, a, 0, &[7; 16]).unwrap();
+        assert!(sc.write(1, a, 1, &[0; 16]).is_err()); // fora do buffer
+        sc.commit(1, a, &[], None).unwrap();
+        let ready = sc.pump();
+        assert_eq!(ready.len(), 1);
+        assert_eq!(ready[0].1, vec![7; 16]);
+        assert!(sc.commit(1, a, &[], None).is_err()); // já entregue
+        assert_eq!(sc.acquire_next(1).unwrap(), None); // `b` com o app, `a` em exibição
+        assert!(sc.commit(1, b, &[(1, 1, 2, 1)], None).is_err()); // dano fora
+        sc.commit(1, b, &[(0, 0, 2, 2)], None).unwrap();
+        assert_eq!(sc.pump().len(), 1); // `a` volta a ficar livre
+        assert_eq!(sc.poll_release(1).unwrap(), Some(a));
+        assert_eq!(sc.poll_release(1).unwrap(), None);
+        assert_eq!(sc.acquire_next(1).unwrap(), Some(a));
+        // o conteúdo do buffer persiste: escrita parcial só mexe no que mudou
+        sc.write(1, a, 4, &[9; 4]).unwrap();
+        sc.commit(1, a, &[], None).unwrap();
+        let px = &sc.pump()[0].1;
+        assert_eq!(&px[..4], &[7; 4]);
+        assert_eq!(&px[4..8], &[9; 4]);
+        sc.forget(1);
+        assert!(sc.acquire_next(1).is_err());
+    }
+
+    #[test]
+    fn fences_hold_frames_until_signaled() {
+        let mut sc = Swapchains::default();
+        sc.note(1, 1, 1);
+        sc.create(1, 3).unwrap();
+        let a = sc.acquire_next(1).unwrap().unwrap();
+        sc.commit(1, a, &[], None).unwrap();
+        assert_eq!(sc.pump().len(), 1); // `a` em exibição
+        let f = sc.create_fence().unwrap();
+        let b = sc.acquire_next(1).unwrap().unwrap();
+        assert!(sc.commit(1, b, &[], Some(99)).is_err()); // fence inexistente
+        sc.commit(1, b, &[], Some(f)).unwrap();
+        assert!(sc.pump().is_empty()); // fence não sinalizado: `a` segue em exibição
+        assert_eq!(sc.poll_release(1).unwrap(), None);
+        assert!(!sc.fence_signaled(f).unwrap());
+        // um commit sem fence atrás não passa na frente (ordem preservada)
+        let c = sc.acquire_next(1).unwrap().unwrap();
+        sc.commit(1, c, &[], None).unwrap();
+        assert!(sc.pump().is_empty());
+        sc.signal_fence(f).unwrap();
+        sc.signal_fence(f).unwrap(); // idempotente
+        assert_eq!(sc.pump().len(), 2);
+        assert_eq!(sc.poll_release(1).unwrap(), Some(a));
+        // fence destruído sem sinalizar = quadro perdido, buffer volta a ficar livre
+        let g = sc.create_fence().unwrap();
+        let d = sc.acquire_next(1).unwrap().unwrap();
+        sc.commit(1, d, &[], Some(g)).unwrap();
+        sc.destroy_fence(g);
+        assert!(sc.pump().is_empty());
+        assert_eq!(sc.poll_release(1).unwrap(), Some(b)); // liberado antes, com o `c`
+        assert_eq!(sc.poll_release(1).unwrap(), Some(d));
+        assert!(sc.acquire_next(1).unwrap().is_some());
     }
 }

@@ -172,6 +172,11 @@ HANDLE close
 HANDLE ring3
 HANDLE file
 HANDLE open cap
+SHARED map
+SHARED frames
+IPC object
+FB map
+INPUT grab
 CONF h1
 CONF h1b
 CONF h1c

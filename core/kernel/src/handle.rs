@@ -6,7 +6,8 @@
 //! reaproveitado: um handle fechado nunca volta a valer. Os objetos são compartilhados (`Arc`):
 //! duplicar um handle não copia o objeto.
 //!
-//! Objetos: `Blob` (memória do kernel, objeto de teste) e `File` (arquivo da pasta pessoal, H1
+//! Objetos: `Blob` (memória do kernel, objeto de teste), `Shared` (páginas mapeáveis em vários
+//! processos, G1 passo 4) e `File` (arquivo da pasta pessoal, H1
 //! passo 2). Os canais de IPC viram objetos no passo 3.
 
 use alloc::sync::Arc;
@@ -29,6 +30,8 @@ pub const ALL: u32 = READ | WRITE | DUP | TRANSFER;
 pub const MAX_HANDLES: usize = 256;
 /// Tamanho máximo de um `Blob`.
 pub const MAX_BLOB: usize = 1 << 20;
+/// Tamanho máximo de um `Shared` (memória compartilhada mapeável).
+pub const MAX_SHARED: usize = 64 << 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -50,6 +53,7 @@ pub enum Error {
 pub enum Kind {
     Blob = 1,
     File = 2,
+    Shared = 3,
 }
 
 /// Objeto do kernel a que os handles se referem.
@@ -58,6 +62,37 @@ pub enum Object {
     Blob(Mutex<Vec<u8>>),
     /// Arquivo da pasta pessoal: caminho real no VFS, já validado e confinado na abertura.
     File(Mutex<alloc::string::String>),
+    /// Memória compartilhada: frames próprios, mapeados por `handle_map` em quantos processos
+    /// tiverem o handle. Os frames voltam ao sistema quando o último `Arc` (handles e mapeamentos)
+    /// some.
+    Shared(SharedMem),
+}
+
+/// Frames de um objeto `Shared` (zerados; endereços físicos).
+pub struct SharedMem {
+    frames: Vec<u64>,
+}
+
+impl SharedMem {
+    pub fn pages(&self) -> usize {
+        self.frames.len()
+    }
+
+    pub fn frames(&self) -> &[u64] {
+        &self.frames
+    }
+
+    fn bytes(&self, page: usize) -> *mut u8 {
+        crate::mm::phys_to_virt(self.frames[page]).as_mut_ptr::<u8>()
+    }
+}
+
+impl Drop for SharedMem {
+    fn drop(&mut self) {
+        for &f in &self.frames {
+            crate::process::free_frame_phys(f);
+        }
+    }
 }
 
 impl Object {
@@ -68,10 +103,25 @@ impl Object {
         Ok(Arc::new(Object::Blob(Mutex::new(alloc::vec![0; len]))))
     }
 
+    /// Memória compartilhada de `len` bytes (arredondado a páginas), zerada.
+    pub fn shared(len: usize) -> Result<Arc<Object>, Error> {
+        if len == 0 || len > MAX_SHARED {
+            return Err(Error::Invalid);
+        }
+        let mut mem = SharedMem { frames: Vec::new() };
+        for _ in 0..len.div_ceil(4096) {
+            // Se faltar memória no meio, o `Drop` devolve o que já foi pego.
+            mem.frames
+                .push(crate::process::alloc_frame_phys().map_err(|_| Error::Full)?);
+        }
+        Ok(Arc::new(Object::Shared(mem)))
+    }
+
     pub fn kind(&self) -> Kind {
         match self {
             Object::Blob(_) => Kind::Blob,
             Object::File(_) => Kind::File,
+            Object::Shared(_) => Kind::Shared,
         }
     }
 
@@ -83,6 +133,7 @@ impl Object {
     pub fn size(&self) -> Result<u64, Error> {
         match self {
             Object::Blob(b) => Ok(b.lock().len() as u64),
+            Object::Shared(m) => Ok(m.pages() as u64 * 4096),
             Object::File(p) => {
                 let real = p.lock().clone();
                 crate::fs::vfs::read(&real)
@@ -99,6 +150,20 @@ impl Object {
                 let start = usize::try_from(off).map_err(|_| Error::Invalid)?;
                 let end = start.checked_add(len).ok_or(Error::Invalid)?;
                 Ok(b.get(start..end).ok_or(Error::Invalid)?.to_vec())
+            }
+            Object::Shared(m) => {
+                let start = usize::try_from(off).map_err(|_| Error::Invalid)?;
+                let end = start.checked_add(len).ok_or(Error::Invalid)?;
+                if end > m.pages() * 4096 {
+                    return Err(Error::Invalid);
+                }
+                let mut out = alloc::vec![0u8; len];
+                for (i, b) in out.iter_mut().enumerate() {
+                    let at = start + i;
+                    // SAFETY: `at` está dentro do objeto; o frame é nosso e está mapeado pelo kernel.
+                    *b = unsafe { m.bytes(at / 4096).add(at % 4096).read_volatile() };
+                }
+                Ok(out)
             }
             Object::File(p) => {
                 let real = p.lock().clone();
@@ -120,6 +185,19 @@ impl Object {
                 b.get_mut(start..end)
                     .ok_or(Error::Invalid)?
                     .copy_from_slice(data);
+                Ok(())
+            }
+            Object::Shared(m) => {
+                let start = usize::try_from(off).map_err(|_| Error::Invalid)?;
+                let end = start.checked_add(data.len()).ok_or(Error::Invalid)?;
+                if end > m.pages() * 4096 {
+                    return Err(Error::Invalid);
+                }
+                for (i, &b) in data.iter().enumerate() {
+                    let at = start + i;
+                    // SAFETY: como em `read`.
+                    unsafe { m.bytes(at / 4096).add(at % 4096).write_volatile(b) };
+                }
                 Ok(())
             }
             Object::File(p) => {

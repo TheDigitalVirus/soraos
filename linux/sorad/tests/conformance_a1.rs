@@ -126,3 +126,31 @@ fn pointer_click_with_wait() {
     let logs: Vec<&str> = out.logs.iter().map(|(_, m)| m.as_str()).collect();
     assert_eq!(logs, ["clique ok", "fim"]);
 }
+
+#[test]
+fn swapchain_double_buffer_and_release() {
+    let out = runtime()
+        .run_bytes(manifest("\"log\", \"gfx\""), &component("swap.wat"))
+        .unwrap();
+    assert_eq!(out.result, Ok(()));
+    assert_eq!(out.logs[0].1, "swap");
+    let f = &out.frames[0];
+    assert_eq!((f.width, f.height, f.presents), (2, 2, 2));
+    assert_eq!(
+        f.pixels,
+        [
+            0, 0, 255, 255, 0, 255, 0, 255, 255, 0, 0, 255, 255, 255, 255, 255
+        ]
+    );
+}
+
+#[test]
+fn fences_hold_frame_and_release_follows() {
+    let out = runtime()
+        .run_bytes(manifest("\"log\", \"gfx\""), &component("fence.wat"))
+        .unwrap();
+    assert_eq!(out.result, Ok(()));
+    assert_eq!(out.logs[0].1, "fence");
+    let f = &out.frames[0];
+    assert_eq!((f.width, f.height, f.presents), (2, 2, 2));
+}

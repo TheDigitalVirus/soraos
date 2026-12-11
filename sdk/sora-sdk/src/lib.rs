@@ -98,6 +98,66 @@ pub mod gfx {
         pub fn present(&self, pixels: &[u8], damage: &[Rect]) -> Result<(), String> {
             raw::present(self.id, pixels, damage)
         }
+
+        /// Cria o swapchain (ADR-024) com `count` buffers (2..=4).
+        pub fn create_swapchain(&self, count: u32) -> Result<(), String> {
+            raw::create_swapchain(self.id, count)
+        }
+
+        /// Buffer livre para escrever, ou `None` se todos estão em uso.
+        pub fn acquire_next(&self) -> Result<Option<u32>, String> {
+            raw::acquire_next(self.id)
+        }
+
+        /// Escreve `data` no buffer adquirido, a partir do byte `offset`.
+        pub fn write_buffer(&self, buffer: u32, offset: u32, data: &[u8]) -> Result<(), String> {
+            raw::write_buffer(self.id, buffer, offset, data)
+        }
+
+        /// Entrega o buffer (`damage` vazio = superfície toda); o que estava em
+        /// exibição volta a ficar livre.
+        pub fn commit(&self, buffer: u32, damage: &[Rect]) -> Result<(), String> {
+            raw::commit(self.id, buffer, damage)
+        }
+
+        /// Como `commit`, mas o compositor só usa o buffer depois que `acquire` for
+        /// sinalizado (ver [`Fence`]).
+        pub fn commit_fenced(
+            &self,
+            buffer: u32,
+            damage: &[Rect],
+            acquire: &Fence,
+        ) -> Result<(), String> {
+            raw::commit_fenced(self.id, buffer, damage, acquire.0)
+        }
+
+        /// Próximo buffer que o compositor liberou, ou `None`.
+        pub fn poll_release(&self) -> Result<Option<u32>, String> {
+            raw::poll_release(self.id)
+        }
+    }
+
+    /// Fence de CPU: sinalize quando terminar de escrever o buffer.
+    pub struct Fence(u32);
+
+    impl Fence {
+        pub fn new() -> Result<Self, String> {
+            raw::create_fence().map(Self)
+        }
+
+        pub fn signal(&self) -> Result<(), String> {
+            raw::signal_fence(self.0)
+        }
+
+        pub fn is_signaled(&self) -> Result<bool, String> {
+            raw::fence_signaled(self.0)
+        }
+    }
+
+    impl Drop for Fence {
+        fn drop(&mut self) {
+            raw::destroy_fence(self.0);
+        }
     }
 
     impl Drop for Surface {

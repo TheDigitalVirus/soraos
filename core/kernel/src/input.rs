@@ -57,6 +57,48 @@ pub fn scale(value: u32, min: u32, max: u32, size: usize) -> usize {
     (v as u64 * (size as u64 - 1) / (max - min) as u64) as usize
 }
 
+/// Processo de exibição que assumiu a entrada (`input_grab`): recebe toda tecla e todo movimento
+/// do ponteiro como evento bruto (`surface` 0; ponteiro em coordenadas da tela) e o compositor do
+/// kernel (`gui`) deixa de ver a entrada. Se o processo morre, a entrada volta ao `gui`.
+static SINK: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(usize::MAX);
+
+/// Faz de `pid` o destino da entrada bruta.
+pub fn grab(pid: crate::sched::TaskId) {
+    SINK.store(pid, Ordering::SeqCst);
+}
+
+/// Devolve a entrada ao compositor do kernel.
+pub fn release() {
+    SINK.store(usize::MAX, Ordering::SeqCst);
+}
+
+/// O processo que tem a entrada, se ainda estiver vivo (senão a entrada volta ao `gui`).
+pub fn sink() -> Option<crate::sched::TaskId> {
+    let pid = SINK.load(Ordering::SeqCst);
+    if pid == usize::MAX {
+        return None;
+    }
+    if process::alive(pid) {
+        Some(pid)
+    } else {
+        release();
+        None
+    }
+}
+
+fn raw(pid: crate::sched::TaskId, kind: EventKind, code: u32, x: i32, y: i32) -> bool {
+    process::push_event(
+        pid,
+        InputEvent {
+            kind,
+            surface: 0,
+            code,
+            x,
+            y,
+        },
+    )
+}
+
 /// Entrega eventos de ponteiro do compositor aos processos.
 fn deliver(evs: gui::Deliveries) {
     for (owner, ev) in evs {
@@ -66,11 +108,20 @@ fn deliver(evs: gui::Deliveries) {
 
 /// Simula o ponteiro indo para (x, y) da tela (autotestes).
 pub fn inject_move(x: usize, y: usize) {
+    if let Some(pid) = sink() {
+        raw(pid, EventKind::PointerMove, 0, x as i32, y as i32);
+        return;
+    }
     deliver(gui::pointer_move(x, y));
 }
 
 /// Simula um botão do ponteiro (autotestes).
 pub fn inject_button(button: u32, down: bool) {
+    if let Some(pid) = sink() {
+        let kind = if down { EventKind::PointerDown } else { EventKind::PointerUp };
+        raw(pid, kind, button, 0, 0);
+        return;
+    }
     deliver(gui::pointer_button(button, down));
 }
 
@@ -221,6 +272,10 @@ pub fn route_key(kind: EventKind, hid: u32) -> bool {
     }
     if hid == keys::LEFT_CTRL || hid == keys::RIGHT_CTRL {
         CTRL.store(kind == EventKind::KeyDown, Ordering::Relaxed);
+    }
+    // Com um compositor em ring 3 (`input_grab`), a tecla bruta vai para ele.
+    if let Some(pid) = sink() {
+        return raw(pid, kind, hid, 0, 0);
     }
     // O shell (atalhos, lançador, menu, Alt-Tab) vê toda tecla; se ele a usou, o app não recebe.
     let (consumed, evs) = gui::key(hid, kind == EventKind::KeyDown);

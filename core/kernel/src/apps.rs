@@ -185,6 +185,7 @@ pub fn spawn_opts(
         term_owner: opts.term_owner,
         depth: opts.depth,
         paused: opts.paused,
+        display: false,
     };
     let task = process::spawn_image("app", &image, opts)?;
     jobs[id] = Some(Job {
