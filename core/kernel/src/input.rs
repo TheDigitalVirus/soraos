@@ -273,9 +273,24 @@ impl Set1 {
 static SHIFT: AtomicBool = AtomicBool::new(false);
 static CTRL: AtomicBool = AtomicBool::new(false);
 
-/// Tecla de terminal correspondente (só em `key-down`).
-pub fn term_key(hid: u32, shift: bool, ctrl: bool) -> Option<Key> {
-    keys::from_hid(hid, shift, ctrl)
+/// Layout do teclado em uso (preferência `layout`) e teclas mortas pendentes.
+static LAYOUT: spin::Mutex<(keys::Layout, keys::Composer)> = spin::Mutex::new((keys::Layout::Us, keys::Composer::new()));
+
+/// Troca o layout do teclado (descarta acento pendente).
+pub fn set_layout(layout: keys::Layout) {
+    *LAYOUT.lock() = (layout, keys::Composer::new());
+}
+
+pub fn layout() -> keys::Layout {
+    LAYOUT.lock().0
+}
+
+/// Teclas de terminal correspondentes (só em `key-down`): normalmente uma; uma tecla morta
+/// (acento) não dá nenhuma, e um acento que não combinou dá duas (o acento e a letra).
+pub fn term_keys(hid: u32, shift: bool, ctrl: bool) -> [Option<Key>; 2] {
+    let mut l = LAYOUT.lock();
+    let layout = l.0;
+    keys::keys_from_hid(hid, shift, ctrl, layout, &mut l.1)
 }
 
 /// Entrega um evento de tecla ao processo em foco. Retorna se havia foco.
@@ -315,14 +330,12 @@ pub fn route_key(kind: EventKind, hid: u32) -> bool {
 /// para a fila de eventos do processo.
 pub fn deliver_event(owner: crate::sched::TaskId, ev: InputEvent) -> bool {
     if matches!(ev.kind, EventKind::KeyDown | EventKind::KeyUp) && ev.surface == gui::TERM_ID {
-        if ev.kind == EventKind::KeyDown
-            && let Some(k) = term_key(
-                ev.code,
-                SHIFT.load(Ordering::Relaxed),
-                CTRL.load(Ordering::Relaxed),
-            )
-        {
-            process::term_key(owner, k);
+        if ev.kind == EventKind::KeyDown {
+            let shift = SHIFT.load(Ordering::Relaxed);
+            let ctrl = CTRL.load(Ordering::Relaxed);
+            for k in term_keys(ev.code, shift, ctrl).into_iter().flatten() {
+                process::term_key(owner, k);
+            }
         }
         return true;
     }

@@ -554,6 +554,24 @@ interface storage {
     read: func(disk: u32, lba: u64, count: u32) -> result<list<u8>, string>;
 }
 
+/// Preferências do usuário (tema, layout do teclado, fuso e relógio de 24 h). Requer a capability
+/// `settings`. Chave/valor em texto, para novas preferências não mudarem a ABI:
+///
+/// - `theme`: `dark` | `light`
+/// - `layout`: `us` | `br-abnt2`
+/// - `utc-offset`: minutos a leste de UTC (−720 a 840, múltiplo de 15; Brasília: `-180`)
+/// - `clock-24h`: `true` | `false`
+///
+/// O valor guardado é igual nas duas edições; o Core também **aplica** (compositor, tradução de
+/// teclas do terminal), e a Linux Edition só guarda: os apps leem e se ajustam.
+interface settings {
+    /// Valor atual de `key`; string vazia se a chave não existe.
+    get: func(key: string) -> string;
+
+    /// Altera `key` (e grava). Chave desconhecida ou valor inválido → erro, sem mudar nada.
+    set: func(key: string, value: string) -> result<_, string>;
+}
+
 /// Atualização do sistema (C9b). Só no SORAOS Core; requer a capability
 /// `update` (na prática, só o app `update`). A imagem baixada passa pela mesma
 /// verificação de sempre (assinatura ed25519, hashes, geração maior): o
@@ -615,4 +633,5 @@ world gui-app {
     import wm;
     import webgpu;
     import update;
+    import settings;
 }

@@ -28,6 +28,7 @@ mod proc_abi;
 mod rt;
 mod storage_abi;
 mod term_fs;
+mod settings_abi;
 mod update_abi;
 mod wasi;
 #[cfg(feature = "gpu")]
@@ -269,6 +270,10 @@ pub(crate) fn present_texture<P: Platform>(st: &mut State<P>, tex: u32, surface:
         return Err(format!("textura {w}x{h} não cabe na superfície ({bytes} bytes)"));
     }
     // Backpressure: espera o compositor devolver um buffer.
+    // O prazo é de tempo (não de tentativas): quanto o compositor leva para devolver um buffer
+    // depende da máquina (no QEMU/TCG um quadro de 1280×800 pode levar centenas de ms).
+    const WAIT_NS: u64 = 10_000_000_000;
+    let start = st.platform.monotonic_ns();
     let mut tries = 0u32;
     let buffer = loop {
         sync_releases(st, surface);
@@ -276,7 +281,7 @@ pub(crate) fn present_texture<P: Platform>(st: &mut State<P>, tex: u32, surface:
             Some(b) => break b,
             None => {
                 tries += 1;
-                if tries > 300_000 {
+                if tries % 1024 == 0 && st.platform.monotonic_ns().saturating_sub(start) > WAIT_NS {
                     return Err("sem buffer livre no swapchain".into());
                 }
             }
@@ -679,6 +684,7 @@ fn linker<P: Platform + 'static>(engine: &Engine) -> Result<Linker<State<P>>, cr
     ipc_abi::add_to_linker(&mut linker)?;
     wm_abi::add_to_linker(&mut linker)?;
     update_abi::add_to_linker(&mut linker)?;
+    settings_abi::add_to_linker(&mut linker)?;
     #[cfg(feature = "gpu")]
     webgpu_abi::add_to_linker(&mut linker)?;
     Ok(linker)

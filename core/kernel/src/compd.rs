@@ -167,6 +167,13 @@ pub fn ready() -> Option<(u32, u32)> {
     with(|b| b.ready).flatten()
 }
 
+/// Manda as preferências ao compositor (tema, fuso, relógio). Sem compositor, não faz nada.
+pub fn send_settings(dark: bool, tz_minutes: i32, clock_24h: bool) {
+    if with(|_| ()).is_some() {
+        push([msg(ToComp::Settings { dark, tz_minutes, clock_24h })]);
+    }
+}
+
 pub fn connect(key: u32, app: &str) {
     push([msg(ToComp::Connect { key, app: app.into() })]);
 }

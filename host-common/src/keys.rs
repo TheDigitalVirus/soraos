@@ -213,6 +213,119 @@ pub fn to_char(hid: u32, shift: bool) -> Option<char> {
     }
 }
 
+// --- Layouts (US e ABNT2) e teclas mortas ----------------------------------------------------
+
+pub use crate::settings::Layout;
+
+/// O que uma tecla produz num layout: um caractere ou uma tecla morta (acento à espera da letra).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Produced {
+    Char(char),
+    /// Acento (´ ` ~ ^ ¨): combina com a próxima letra.
+    Dead(char),
+}
+
+/// O que a tecla `hid` produz em `layout` (só caracteres; teclas de controle dão `None`).
+///
+/// ABNT2: aspas simples/duplas na tecla do `` ` ``, `´`/`` ` `` e `~`/`^` mortos, `ç`, `[ ]` e
+/// `\ |` deslocados em relação ao US, `; :` e `/ ?` nas teclas do ABNT2. (AltGr não é tratado:
+/// a ABI de entrada só informa Shift e Ctrl.)
+pub fn produce(hid: u32, shift: bool, layout: Layout) -> Option<Produced> {
+    use Produced::{Char, Dead};
+    if layout == Layout::Us {
+        return to_char(hid, shift).map(Char);
+    }
+    let pick = |a: Produced, b: Produced| Some(if shift { b } else { a });
+    match hid {
+        0x23 if shift => Some(Dead('¨')), // Shift+6
+        0x35 => pick(Char('\''), Char('"')),
+        0x2F => pick(Dead('´'), Dead('`')),
+        0x30 => pick(Char('['), Char('{')),
+        0x31 | 0x32 => pick(Char(']'), Char('}')),
+        0x33 => pick(Char('ç'), Char('Ç')),
+        0x34 => pick(Dead('~'), Dead('^')),
+        0x38 => pick(Char(';'), Char(':')),
+        0x64 => pick(Char('\\'), Char('|')),
+        0x87 => pick(Char('/'), Char('?')),
+        _ => to_char(hid, shift).map(Char),
+    }
+}
+
+/// Combina teclas mortas com a letra seguinte (`´` + `a` = `á`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Composer {
+    dead: Option<char>,
+}
+
+/// Acento + letra → letra acentuada.
+fn compose(accent: char, base: char) -> Option<char> {
+    let table: &[(char, &str, &str)] = match accent {
+        '´' => &[('a', "a", "á"), ('e', "e", "é"), ('i', "i", "í"), ('o', "o", "ó"), ('u', "u", "ú"), ('c', "c", "ç"), ('y', "y", "ý")],
+        '`' => &[('a', "a", "à"), ('e', "e", "è"), ('i', "i", "ì"), ('o', "o", "ò"), ('u', "u", "ù")],
+        '~' => &[('a', "a", "ã"), ('o', "o", "õ"), ('n', "n", "ñ")],
+        '^' => &[('a', "a", "â"), ('e', "e", "ê"), ('i', "i", "î"), ('o', "o", "ô"), ('u', "u", "û")],
+        '¨' => &[('a', "a", "ä"), ('e', "e", "ë"), ('i', "i", "ï"), ('o', "o", "ö"), ('u', "u", "ü"), ('y', "y", "ÿ")],
+        _ => return None,
+    };
+    let lower = base.to_lowercase().next()?;
+    let (_, _, out) = table.iter().find(|(b, _, _)| *b == lower)?;
+    let c = out.chars().next()?;
+    Some(if base.is_uppercase() { c.to_uppercase().next().unwrap_or(c) } else { c })
+}
+
+impl Composer {
+    pub const fn new() -> Self {
+        Self { dead: None }
+    }
+
+    /// Esquece uma tecla morta pendente (tecla de controle no meio).
+    pub fn reset(&mut self) {
+        self.dead = None;
+    }
+
+    /// Processa uma tecla produzida: devolve até dois caracteres prontos.
+    pub fn feed(&mut self, p: Produced) -> [Option<char>; 2] {
+        match (self.dead.take(), p) {
+            (None, Produced::Char(c)) => [Some(c), None],
+            (None, Produced::Dead(d)) => {
+                self.dead = Some(d);
+                [None, None]
+            }
+            // Acento duas vezes: o próprio acento, uma vez.
+            (Some(d), Produced::Dead(e)) if d == e => [Some(d), None],
+            (Some(d), Produced::Dead(e)) => {
+                self.dead = Some(e);
+                [Some(d), None]
+            }
+            // Acento + espaço: o acento sozinho.
+            (Some(d), Produced::Char(' ')) => [Some(d), None],
+            (Some(d), Produced::Char(c)) => match compose(d, c) {
+                Some(x) => [Some(x), None],
+                None => [Some(d), Some(c)],
+            },
+        }
+    }
+}
+
+/// Como [`from_hid`], para qualquer layout e com teclas mortas. Devolve até duas teclas (acento
+/// que não combinou + a letra).
+pub fn keys_from_hid(hid: u32, shift: bool, ctrl: bool, layout: Layout, composer: &mut Composer) -> [Option<Key>; 2] {
+    if layout == Layout::Us || ctrl {
+        composer.reset();
+        return [from_hid(hid, shift, ctrl), None];
+    }
+    match produce(hid, shift, layout) {
+        Some(p) => {
+            let [a, b] = composer.feed(p);
+            [a.map(Key::char), b.map(Key::char)]
+        }
+        None => {
+            composer.reset();
+            [from_hid(hid, shift, ctrl), None]
+        }
+    }
+}
+
 /// Diferença entre dois relatórios de teclado USB no *boot protocol* (8 bytes:
 /// modificadores, reservado, até 6 teclas). Devolve `(apertou, código HID)`
 /// na ordem: soltas primeiro, depois apertadas. Relatório de "rollover"
@@ -293,5 +406,43 @@ mod tests {
         assert_eq!(from_hid(UP, false, false), Some(Key::special(KeyCode::Up)));
         assert_eq!(from_hid(0x04, true, false), Some(Key::char('A')));
         assert_eq!(KeyCode::from_u8(13), Some(KeyCode::PageDown));
+    }
+
+    #[test]
+    fn abnt2_layout_and_dead_keys() {
+        use Layout::{BrAbnt2, Us};
+        let abnt = |h, s| produce(h, s, BrAbnt2);
+        assert_eq!(abnt(0x33, false), Some(Produced::Char('ç')));
+        assert_eq!(abnt(0x33, true), Some(Produced::Char('Ç')));
+        assert_eq!(abnt(0x38, false), Some(Produced::Char(';')));
+        assert_eq!(abnt(0x35, true), Some(Produced::Char('"')));
+        assert_eq!(abnt(0x2F, false), Some(Produced::Dead('´')));
+        assert_eq!(abnt(0x34, true), Some(Produced::Dead('^')));
+        assert_eq!(abnt(0x23, true), Some(Produced::Dead('¨')));
+        assert_eq!(abnt(0x23, false), Some(Produced::Char('6')));
+        assert_eq!(abnt(0x64, false), Some(Produced::Char('\\')));
+        assert_eq!(abnt(0x87, true), Some(Produced::Char('?')));
+        assert_eq!(abnt(0x04, true), Some(Produced::Char('A')));
+        assert_eq!(produce(0x33, false, Us), Some(Produced::Char(';')));
+        // Composição.
+        let mut c = Composer::new();
+        let typed = |c: &mut Composer, ps: &[Produced]| -> alloc::string::String {
+            ps.iter().flat_map(|p| c.feed(*p)).flatten().collect()
+        };
+        use Produced::{Char, Dead};
+        assert_eq!(typed(&mut c, &[Dead('´'), Char('a'), Dead('~'), Char('o')]), "áõ");
+        assert_eq!(typed(&mut c, &[Dead('^'), Char('E')]), "Ê");
+        assert_eq!(typed(&mut c, &[Dead('´'), Char('c')]), "ç");
+        assert_eq!(typed(&mut c, &[Dead('~'), Char('x')]), "~x", "não combina: acento e letra");
+        assert_eq!(typed(&mut c, &[Dead('´'), Char(' ')]), "´");
+        assert_eq!(typed(&mut c, &[Dead('´'), Dead('´')]), "´");
+        assert_eq!(typed(&mut c, &[Dead('´'), Dead('~'), Char('a')]), "´ã");
+        // Via teclas: `~` (0x34) + a (0x04) em ABNT2.
+        let mut c = Composer::new();
+        assert_eq!(keys_from_hid(0x34, false, false, BrAbnt2, &mut c), [None, None]);
+        assert_eq!(keys_from_hid(0x04, false, false, BrAbnt2, &mut c), [Some(Key::char('ã')), None]);
+        // Ctrl ignora o layout (Ctrl+S continua Ctrl+S) e US não muda.
+        assert_eq!(keys_from_hid(0x16, false, true, BrAbnt2, &mut c), [Some(Key::ctrl('s')), None]);
+        assert_eq!(keys_from_hid(0x33, false, false, Us, &mut c), [Some(Key::char(';')), None]);
     }
 }

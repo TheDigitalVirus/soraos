@@ -26,11 +26,13 @@ mod ipc_host;
 mod proc_host;
 mod storage_host;
 mod term_fs;
+mod settings_host;
 mod update_host;
 mod wasi_host;
 mod webgpu_host;
 mod wm_host;
 
+pub use settings_host::default_settings_file;
 pub use term_fs::{DiskFs, default_home};
 
 wasmtime::component::bindgen!({
@@ -316,6 +318,8 @@ pub struct Runtime {
     pub apps_dirs: Vec<PathBuf>,
     /// Imagens de disco para `sora:app/storage` (id = posição na lista).
     pub disks: Vec<PathBuf>,
+    /// Arquivo das preferências (`sora:app/settings`); padrão: [`default_settings_file`].
+    pub settings_file: PathBuf,
 }
 
 impl Runtime {
@@ -340,6 +344,7 @@ impl Runtime {
                 .map(|v| std::env::split_paths(&v).collect())
                 .unwrap_or_default(),
             disks: Vec::new(),
+            settings_file: default_settings_file(),
         })
     }
 
@@ -367,6 +372,7 @@ impl Runtime {
             home: self.home.clone(),
             apps_dirs: self.apps_dirs.clone(),
             disks: self.disks.clone(),
+            settings_file: self.settings_file.clone(),
             ipc: Mutex::new(sora_host_common::ipc::Hub::new()),
             next_pid: AtomicU64::new(1),
             wm: Mutex::new(sora_host_common::wm::Registry::new()),
@@ -449,6 +455,7 @@ pub(crate) struct Ctx {
     home: PathBuf,
     apps_dirs: Vec<PathBuf>,
     disks: Vec<PathBuf>,
+    settings_file: PathBuf,
     /// Canais entre os apps desta execução (`sora:app/ipc`).
     ipc: Mutex<sora_host_common::ipc::Hub>,
     next_pid: AtomicU64,

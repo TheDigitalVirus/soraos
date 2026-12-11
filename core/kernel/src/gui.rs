@@ -435,6 +435,8 @@ fn start_remote(installed: &[usize]) {
         g.px = w as usize - 1;
         g.py = h as usize - 1;
     });
+    // O compositor sobe com o padrão; manda as preferências do usuário (tema, fuso, relógio).
+    crate::settings::apply();
     crate::kprintln!("[gui] compositor em ring 3 (compd) ativo (console da tela suspenso; log segue na serial)");
 }
 

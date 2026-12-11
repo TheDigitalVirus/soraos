@@ -42,6 +42,8 @@
 //! | 36 | `wm_focus` | rdi = id da janela | 0 |
 //! | 37 | `wm_screen` | — | largura << 32 \| altura |
 //! | 38 | `wm_desktop` | — | id da superfície da área de trabalho |
+//! | 66 | `settings_get` | rdi/rsi = chave (ptr, len) | bytes do valor (lidos com 21); vazio se a chave não existe |
+//! | 67 | `settings_set` | rdi/rsi = chave, rdx/r10 = valor | 0; -1 + `last_error` se o valor é inválido (aplica na hora e grava em `/data/settings.cfg`) |
 //! | 39 | `update_status` | — | bytes da resposta (`host_common::update::encode_status`, lida com 21) (C9b) |
 //! | 40 | `update_install` | rdi = URL, rsi = len (≤ 2 KiB) | bytes da resposta (`encode_installed`, lida com 21; bloqueia no download) |
 //! | 44 | `handle_blob` | rdi = tamanho (1..=1 MiB), rsi = direitos | handle (H1) |
@@ -151,6 +153,10 @@ pub const SYS_INPUT_GRAB: u64 = 62;
 pub const SYS_SWAP_CREATE: u64 = 63;
 pub const SYS_SWAP_COMMIT: u64 = 64;
 pub const SYS_SWAP_POLL: u64 = 65;
+/// Preferências (`sora:app/settings`): `get(key ptr, len)` → bytes do valor (lidos com 21);
+/// `set(key ptr, len, value ptr, len)` → 0, ou -1 com a mensagem em `last_error`.
+pub const SYS_SETTINGS_GET: u64 = 66;
+pub const SYS_SETTINGS_SET: u64 = 67;
 /// Bit de `handle_open`: cria o arquivo vazio se não existir.
 pub const OPEN_CREATE: u64 = 0x100;
 /// `ipc_recv`: nada chegou no prazo.
@@ -338,7 +344,13 @@ pub fn handle(r: &mut Regs) -> i64 {
         }
         SYS_SWAP_POLL => {
             crate::compd::pump();
-            super::swap_poll(r.rdi as u32) as i64
+            let got = super::swap_poll(r.rdi as u32);
+            if got == 0 {
+                // Nada devolvido ainda: o app está esperando o compositor, então cede a CPU a ele
+                // (sem isso a espera dependia só da preempção por tempo).
+                crate::sched::yield_now();
+            }
+            got as i64
         }
         SYS_GFX_DESTROY => {
             super::gfx_destroy(r.rdi as u32);
@@ -541,6 +553,22 @@ pub fn handle(r: &mut Regs) -> i64 {
                     None => Err("URL inválida".into()),
                 };
             fail_or(res, |n| n as i64)
+        }
+        SYS_SETTINGS_GET => {
+            let key = copy_from_user(r.rdi, r.rsi, 64).and_then(|b| String::from_utf8(b).ok());
+            let value = key.map(|k| crate::settings::get(&k)).unwrap_or_default();
+            let n = value.len() as i64;
+            super::set_reply(value.into_bytes());
+            n
+        }
+        SYS_SETTINGS_SET => {
+            let key = copy_from_user(r.rdi, r.rsi, 64).and_then(|b| String::from_utf8(b).ok());
+            let value = copy_from_user(r.rdx, r.r10, 256).and_then(|b| String::from_utf8(b).ok());
+            let res = match (key, value) {
+                (Some(k), Some(v)) => crate::settings::set(&k, &v),
+                _ => Err("chave ou valor inválidos".into()),
+            };
+            fail_or(res, |()| 0)
         }
         SYS_FS_REPLY => {
             let reply = super::take_reply();

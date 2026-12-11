@@ -1073,6 +1073,11 @@ pub(crate) fn fs_call(op: u64, path: &str, data: &[u8]) -> Result<usize, String>
 }
 
 /// Tira a resposta pendente de `fs_call`.
+/// Deixa `reply` como a resposta pendente da syscall em curso.
+pub(crate) fn set_reply(reply: Vec<u8>) {
+    with_current(|p| p.reply = reply);
+}
+
 pub(crate) fn take_reply() -> Vec<u8> {
     with_current(|p| core::mem::take(&mut p.reply)).unwrap_or_default()
 }

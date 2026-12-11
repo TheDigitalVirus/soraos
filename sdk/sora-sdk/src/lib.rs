@@ -670,3 +670,26 @@ pub mod gpu {
         }
     }
 }
+
+/// Preferências do usuário (`sora:app/settings`). Requer `capabilities = ["settings"]`.
+///
+/// Chaves: `theme` (`dark`/`light`), `layout` (`us`/`br-abnt2`), `utc-offset` (minutos a leste de
+/// UTC) e `clock-24h` (`true`/`false`). O valor é o mesmo nas duas edições; o Core também aplica
+/// (tema do compositor, teclas do terminal).
+///
+/// ```ignore
+/// let tema = settings::get("theme");       // "dark"
+/// settings::set("theme", "light")?;        // erro se o valor for inválido
+/// ```
+pub mod settings {
+    use crate::bindings::sora::app::settings as raw;
+
+    /// Valor de `key` (vazio se a chave não existe).
+    pub fn get(key: &str) -> String {
+        raw::get(key)
+    }
+
+    pub fn set(key: &str, value: &str) -> Result<(), String> {
+        raw::set(key, value)
+    }
+}

@@ -1,0 +1,18 @@
+[package]
+name = "sora-appkit"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Lógica e desenho dos apps de área de trabalho do SORAOS (Calculator, Clock, Files...), testáveis no host. Os apps WASM só traduzem eventos e chamam a ABI."
+
+[dependencies]
+sora-ui = { path = "../sora-ui" }
+sora-host-common = { path = "../../host-common" }
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+
+[dev-dependencies]
+png = "0.17"
+
+[profile.release]
+opt-level = "s"
+lto = true

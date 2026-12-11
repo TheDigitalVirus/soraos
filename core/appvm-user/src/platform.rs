@@ -204,6 +204,14 @@ impl Platform for Syscalls {
         sys::storage_read(disk, lba, count)
     }
 
+    fn settings_get(&mut self, key: &str) -> String {
+        sys::settings_get(key)
+    }
+
+    fn settings_set(&mut self, key: &str, value: &str) -> Result<(), String> {
+        sys::settings_set(key, value)
+    }
+
     fn update_status(&mut self) -> Result<sora_host_common::update::BootStatus, String> {
         sys::update_status()
     }

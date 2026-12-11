@@ -255,6 +255,25 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Segmento com espessura `width` e pontas redondas (suavizado). Coordenadas fracionárias.
+    pub fn line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, c: Color) {
+        let r = width / 2.0;
+        let (minx, maxx) = ((x0.min(x1) - r - 1.0).floor() as i32, (x0.max(x1) + r + 1.0).ceil() as i32);
+        let (miny, maxy) = ((y0.min(y1) - r - 1.0).floor() as i32, (y0.max(y1) + r + 1.0).ceil() as i32);
+        let (dx, dy) = (x1 - x0, y1 - y0);
+        let len2 = dx * dx + dy * dy;
+        for y in miny..maxy {
+            for x in minx..maxx {
+                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                let t = if len2 == 0.0 { 0.0 } else { (((px - x0) * dx + (py - y0) * dy) / len2).clamp(0.0, 1.0) };
+                let (qx, qy) = (x0 + t * dx, y0 + t * dy);
+                let d = ((px - qx).powi(2) + (py - qy).powi(2)).sqrt() - r;
+                let cov = ((0.5 - d).clamp(0.0, 1.0) * 255.0) as u8;
+                self.blend(x, y, c, cov);
+            }
+        }
+    }
+
     /// Degradê vertical de `top` a `bottom`.
     pub fn gradient_v(&mut self, r: Rect, top: Color, bottom: Color) {
         let v = r.intersect(&self.clip);

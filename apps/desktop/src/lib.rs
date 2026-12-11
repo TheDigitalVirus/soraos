@@ -25,6 +25,13 @@ const LAUNCH: &[(&str, &str, Icon, u32)] = &[
     ("Gradiente", "gradient", Icon::Sun, 0xf06c8c),
     ("Cubo 3D", "cube", Icon::Grid, 0x6c9cf0),
     ("Discos", "disks", Icon::Storage, 0x3fd0b8),
+    ("Arquivos", "files", Icon::Folder, 0xf0c84c),
+    ("Notas", "notes", Icon::Pencil, 0xe8d86c),
+    ("Calculadora", "calc", Icon::Calculator, 0x6cc8f0),
+    ("Fotos", "photos", Icon::Image, 0xf08cc0),
+    ("Monitor", "monitor", Icon::Grid, 0x6cf0a8),
+    ("Relógio", "clock", Icon::Sun, 0xf0986c),
+    ("Configurações", "settings", Icon::Gear, 0x9aa8b8),
 ];
 
 // Teclas (códigos HID).

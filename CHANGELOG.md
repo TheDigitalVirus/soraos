@@ -2,6 +2,9 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-11 — Apps do desktop e Configurações
+- Apps `calc`, `clock`, `monitor`, `notes`, `files`, `photos`, `settings` (`sdk/sora-appkit`), nos dois lançadores. Interface `sora:app/settings` (capability `settings`, conformance `s1`, Core syscalls 66/67, Linux `settings.cfg`); tema, fuso, relógio 24 h e layout ABNT2 aplicados de verdade. `present_texture` espera por tempo. 148 gates. Music fica para depois (ADR de áudio). Verificado só na nuvem.
+
 ## 2026-12-11 — ADR-024, degrau 4a: `webgpu.present` direto no buffer do compositor
 - `present_texture` (appvm): swapchain compartilhado criado sob demanda, escrita em pedaços (`write_texture_bgra`), sem clone da textura; fallback de cópia sem memória compartilhada. Gate `GPU mapped` (139 gates). Não é textura de GPU compartilhada real (GPU ainda por software no app). Verificado só na nuvem.
 

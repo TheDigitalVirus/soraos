@@ -242,6 +242,11 @@ impl State {
                     self.close_win(key, w);
                 }
             }
+            ToComp::Settings { dark, tz_minutes, clock_24h } => {
+                self.comp.engine.set_dark(dark);
+                self.comp.engine.set_timezone(tz_minutes);
+                self.comp.engine.set_clock_24h(clock_24h);
+            }
             ToComp::Quit => self.quit = true,
         }
     }

@@ -74,6 +74,9 @@ pub fn run(check: bool) -> ! {
 
     // /data: disco SORADATA, ou na memória.
     let data = vfs::mount_data().or_else(|_| vfs::mount_ram_data());
+    if data.is_ok() {
+        crate::settings::load();
+    }
     match data {
         Ok(()) if vfs::data_in_ram() => {
             kprintln!("/data: na memória (o que for salvo some ao desligar)");

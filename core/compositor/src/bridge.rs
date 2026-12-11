@@ -28,6 +28,9 @@ pub enum ToComp {
     Destroy { key: u32, window: u32 },
     /// O processo do cliente terminou.
     Disconnect { key: u32 },
+    /// Preferências do usuário (tema escuro, fuso em minutos a leste de UTC, relógio de 24 h): o
+    /// compositor repinta e atualiza o relógio.
+    Settings { dark: bool, tz_minutes: i32, clock_24h: bool },
     /// Encerra o compositor.
     Quit,
 }
@@ -152,6 +155,9 @@ impl ToComp {
             ToComp::Rebuffer { key, window, count } => {
                 w.u8(8).u32(*key).u32(*window).u8(*count);
             }
+            ToComp::Settings { dark, tz_minutes, clock_24h } => {
+                w.u8(9).u8(u8::from(*dark)).u32(*tz_minutes as u32).u8(u8::from(*clock_24h));
+            }
         }
         w.0
     }
@@ -186,6 +192,7 @@ impl ToComp {
             6 => ToComp::Disconnect { key: r.u32()? },
             7 => ToComp::Quit,
             8 => ToComp::Rebuffer { key: r.u32()?, window: r.u32()?, count: r.u8()? },
+            9 => ToComp::Settings { dark: r.u8()? != 0, tz_minutes: r.u32()? as i32, clock_24h: r.u8()? != 0 },
             _ => return None,
         };
         r.done().then_some(m)
@@ -290,6 +297,7 @@ mod tests {
             ToComp::Create { key: 7, window: 3, width: 200, height: 100, title: "Olá".to_string(), count: 3 },
             ToComp::Commit { key: 7, window: 3, buffer: 2, samples: vec![5 | 9 << 16, 1] },
             ToComp::Rebuffer { key: 7, window: 3, count: 3 },
+            ToComp::Settings { dark: false, tz_minutes: -180, clock_24h: true },
             ToComp::Destroy { key: 7, window: 3 },
             ToComp::Disconnect { key: 7 },
             ToComp::Quit,

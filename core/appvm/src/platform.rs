@@ -103,6 +103,15 @@ pub trait Platform: Fs {
         Err(sora_host_common::update::not_available())
     }
 
+    /// `sora:app/settings`: valor de `key` (vazio se não existe).
+    fn settings_get(&mut self, _key: &str) -> String {
+        String::new()
+    }
+    /// `settings.set`: altera e grava (erro se a chave/valor for inválido).
+    fn settings_set(&mut self, _key: &str, _value: &str) -> Result<(), String> {
+        Err(String::from("preferências indisponíveis neste host"))
+    }
+
     /// `proc.spawn` (A4a): inicia sem esperar, passando as pontas `ends`.
     fn proc_spawn(&mut self, name: &str, _args: &[String], _ends: &[u32]) -> Result<u32, String> {
         Err(sora_host_common::proc::not_found(name))
@@ -267,6 +276,8 @@ pub struct Headless {
     pub term_output: String,
     /// Pasta pessoal em memória.
     pub fs: MemFs,
+    /// Preferências (`sora:app/settings`), em memória.
+    pub prefs: sora_host_common::settings::Prefs,
     /// Apps instalados para `proc.run`: nome → (manifesto, componente).
     pub apps: BTreeMap<String, (Manifest, Rc<Vec<u8>>)>,
     /// Nível deste app (0 = o primeiro).
@@ -314,6 +325,7 @@ impl Default for Headless {
             term_keys: VecDeque::new(),
             term_output: String::new(),
             fs: MemFs::default(),
+            prefs: sora_host_common::settings::Prefs::default(),
             apps: BTreeMap::new(),
             depth: 0,
             child_fuel: 10_000_000,
@@ -376,6 +388,12 @@ impl Headless {
 }
 
 impl Platform for Headless {
+    fn settings_get(&mut self, key: &str) -> String {
+        self.prefs.get(key).unwrap_or_default()
+    }
+    fn settings_set(&mut self, key: &str, value: &str) -> Result<(), String> {
+        self.prefs.set(key, value)
+    }
     fn create(&mut self, title: &str, width: u32, height: u32) -> Result<u32, String> {
         let id = self.surfaces.create(title.into(), width, height)?;
         self.wm.borrow_mut().add(self.pid, id, &self.app, title);

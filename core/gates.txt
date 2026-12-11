@@ -189,3 +189,13 @@ CONF h1c
 CONF h1d
 CONF h1e
 GUI vibe-wm
+APP calc
+APP clock
+APP monitor
+APP notes
+APP files
+APP photos
+# Preferências (settings)
+CONF s1
+APP settings
+SET keyboard layout

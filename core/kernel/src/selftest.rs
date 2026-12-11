@@ -360,6 +360,7 @@ pub fn c3b() {
         return;
     }
     gate::pass("FS data mount");
+    crate::settings::load();
 
     // Escrita, leitura, listagem e remoção em /data.
     let rw = (|| -> Result<bool, Error> {
@@ -782,9 +783,10 @@ pub fn c5e(prot: crate::arch::cpu::Protections) {
     use crate::mm::heap;
     use crate::process::{self, USER_CODE};
 
-    // 1. Heap crescente: uma alocação maior que todo o heap inicial.
+    // 1. Heap crescente: uma alocação maior que todo o heap já mapeado (o heap pode ter crescido
+    //    antes, por exemplo ao carregar uma sysimg maior).
     let (before, _) = heap::stats();
-    let size = (heap::HEAP_INITIAL + 8 * 1024 * 1024) as usize;
+    let size = (before.max(heap::HEAP_INITIAL as _) as usize) + 8 * 1024 * 1024;
     let mut big: Vec<u8> = Vec::new();
     let ok = big.try_reserve_exact(size).is_ok() && {
         big.resize(size, 0x5A);
@@ -1166,7 +1168,7 @@ pub fn a2a() {
     use sora_host_common::gfx::EventKind;
 
     use crate::fs::{home, vfs};
-    use crate::input::{Set1, term_key};
+    use crate::input::{Set1, term_keys};
     use crate::{apps, gui};
 
     // 1. Teclas → caracteres do terminal (set 1 com shift).
@@ -1177,10 +1179,8 @@ pub fn a2a() {
         if let Some((kind, hid)) = set1.feed(b) {
             if hid == sora_host_common::keys::LEFT_SHIFT {
                 shift = kind == EventKind::KeyDown;
-            } else if kind == EventKind::KeyDown
-                && let Some(k) = term_key(hid, shift, false)
-            {
-                typed.push(k);
+            } else if kind == EventKind::KeyDown {
+                typed.extend(term_keys(hid, shift, false).into_iter().flatten());
             }
         }
     }
@@ -4005,4 +4005,352 @@ pub fn g1() {
     } else {
         gate::fail("GUI vibe-wm", "o vibe-wm não desenhou a janela dentro do kernel");
     }
+}
+
+/// Eventos de teclado (layout US) para digitar `text` numa janela: `\n` = Enter, `\x08` = Backspace.
+fn typed(text: &str) -> Vec<sora_host_common::gfx::InputEvent> {
+    use sora_host_common::gfx::{EventKind, InputEvent};
+    let mut out = Vec::new();
+    let mut key = |code: u32, shift: bool| {
+        let ev = |kind, code| InputEvent { kind, surface: 1, code, x: 0, y: 0 };
+        if shift {
+            out.push(ev(EventKind::KeyDown, 0xE1));
+        }
+        out.push(ev(EventKind::KeyDown, code));
+        out.push(ev(EventKind::KeyUp, code));
+        if shift {
+            out.push(ev(EventKind::KeyUp, 0xE1));
+        }
+    };
+    for c in text.chars() {
+        match c {
+            'a'..='z' => key(0x04 + (c as u32 - 'a' as u32), false),
+            'A'..='Z' => key(0x04 + (c as u32 - 'A' as u32), true),
+            '1'..='9' => key(0x1E + (c as u32 - '1' as u32), false),
+            '0' => key(0x27, false),
+            '!' => key(0x1E, true),
+            '(' => key(0x26, true),
+            ')' => key(0x27, true),
+            '%' => key(0x22, true),
+            '^' => key(0x23, true),
+            '*' => key(0x25, true),
+            '+' => key(0x2E, true),
+            '=' => key(0x2E, false),
+            '-' => key(0x2D, false),
+            '.' => key(0x37, false),
+            '/' => key(0x38, false),
+            ' ' => key(0x2C, false),
+            '\n' => key(0x28, false),
+            '\x08' => key(0x2A, false),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Executa um app da sysimg (`/sys/apps/<name>`) com `events` + fechar a janela no fim.
+fn run_app_events(
+    name: &str,
+    mut events: Vec<sora_host_common::gfx::InputEvent>,
+) -> Option<crate::apps::Finished> {
+    use sora_host_common::gfx::{EventKind, InputEvent};
+    events.push(InputEvent { kind: EventKind::Close, surface: 1, code: 0, x: 0, y: 0 });
+    let (m, w) = crate::apps::load(&alloc::format!("/sys/apps/{name}")).ok()?;
+    let job = crate::apps::spawn_with_events(m, w, 800_000_000, events).ok()?;
+    crate::apps::wait(job, 6000)
+}
+
+/// Linhas de log do app, na ordem.
+fn app_logs(f: &crate::apps::Finished) -> Vec<alloc::string::String> {
+    f.result
+        .as_ref()
+        .ok()
+        .map(|r| r.logs.iter().map(|(_, m)| m.clone()).collect())
+        .unwrap_or_default()
+}
+
+/// Quadro final com tamanho `(w, h)` e pelo menos `min_colors` cores diferentes (janela de verdade,
+/// não um retângulo liso).
+fn frame_looks_drawn(f: &crate::apps::Finished, w: u32, h: u32, min_colors: usize) -> bool {
+    let Some(fr) = f.frames.first() else { return false };
+    if (fr.width, fr.height) != (w, h) {
+        return false;
+    }
+    let mut seen: Vec<[u8; 4]> = Vec::new();
+    for p in fr.pixels.chunks_exact(4) {
+        let c = [p[0], p[1], p[2], p[3]];
+        if !seen.contains(&c) {
+            seen.push(c);
+            if seen.len() >= min_colors {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Apps do lançador (vindos do vibeOS): cada um roda de verdade na sysimg, com teclas roteirizadas.
+pub fn desktop_apps() {
+    use sora_appvm::Status;
+
+    // Calculadora: 7*6 = 42, depois +8 = 50, 1/0 → erro; as contas saem no log.
+    let calc = run_app_events("calc", typed("7*6\n+8\n3/0\n"));
+    let calc_ok = calc.as_ref().is_some_and(|f| {
+        f.result.as_ref().ok().map(|r| r.status.clone()) == Some(Status::Ok)
+            && app_logs(f)
+                == ["calc: 7×6 = 42", "calc: 42+8 = 50", "calc: 3÷0 = erro: Divisão por zero"]
+            && frame_looks_drawn(f, 320, 480, 8)
+    });
+    if calc_ok {
+        gate::pass("APP calc");
+    } else {
+        kprintln!("calc: {:?}", calc.as_ref().map(app_logs));
+        gate::fail("APP calc", "a calculadora não calculou/desenhou como esperado");
+    }
+
+    // Relógio: aba do cronômetro (tecla 2), inicia/para (Espaço); aba do timer (3) com +1 min (↑).
+    let mut ev = typed("2 ");
+    ev.extend(typed(" "));
+    ev.extend(typed("3"));
+    let up = sora_host_common::gfx::InputEvent {
+        kind: sora_host_common::gfx::EventKind::KeyDown,
+        surface: 1,
+        code: 0x52,
+        x: 0,
+        y: 0,
+    };
+    ev.push(up);
+    ev.extend(typed(" "));
+    let clock = run_app_events("clock", ev);
+    let clock_ok = clock.as_ref().is_some_and(|f| {
+        let logs = app_logs(f);
+        f.result.as_ref().ok().map(|r| r.status.clone()) == Some(Status::Ok)
+            && logs.len() == 2
+            && logs[0].starts_with("clock: cronômetro 00:0")
+            && logs[1] == "clock: timer iniciado 06:00"
+            && frame_looks_drawn(f, 360, 440, 8)
+    });
+    if clock_ok {
+        gate::pass("APP clock");
+    } else {
+        kprintln!("clock: {:?}", clock.as_ref().map(app_logs));
+        gate::fail("APP clock", "o relógio não cronometrou/desenhou como esperado");
+    }
+
+    // Monitor: lê as janelas (ele mesmo, pelo menos) e os apps instalados pela ABI.
+    let monitor = run_app_events("monitor", Vec::new());
+    let counts = monitor.as_ref().and_then(|f| {
+        let line = app_logs(f).into_iter().next()?;
+        let rest = line.strip_prefix("monitor: ")?;
+        let (wins, apps) = rest.split_once(" janela(s), ")?;
+        let apps = apps.strip_suffix(" app(s)")?;
+        Some((wins.parse::<u32>().ok()?, apps.parse::<u32>().ok()?))
+    });
+    let monitor_ok = counts.is_some_and(|(w, a)| w >= 1 && a >= 10)
+        && monitor.as_ref().is_some_and(|f| {
+            f.result.as_ref().ok().map(|r| r.status.clone()) == Some(Status::Ok)
+                && frame_looks_drawn(f, 420, 480, 8)
+        });
+    if monitor_ok {
+        gate::pass("APP monitor");
+    } else {
+        kprintln!("monitor: {:?} {:?}", counts, monitor.as_ref().map(app_logs));
+        gate::fail("APP monitor", "o monitor não listou janelas/apps nem desenhou");
+    }
+
+    // Notas: escreve duas notas (Ctrl+N cria a segunda) e confere os arquivos na pasta pessoal.
+    {
+        use sora_host_common::fs::Fs;
+        let mut hfs = crate::fs::home::HomeFs;
+        for f in ["notas/n0001.txt", "notas/n0002.txt", "notas/n0003.txt"] {
+            let _ = hfs.remove(f);
+        }
+        let mut ev = typed("ola\nmundo");
+        let ctrl = |code: u32, down: bool| sora_host_common::gfx::InputEvent {
+            kind: if down { sora_host_common::gfx::EventKind::KeyDown } else { sora_host_common::gfx::EventKind::KeyUp },
+            surface: 1,
+            code,
+            x: 0,
+            y: 0,
+        };
+        ev.extend([ctrl(0xE0, true), ctrl(0x11, true), ctrl(0x11, false), ctrl(0xE0, false)]);
+        ev.extend(typed("segunda"));
+        let notes = run_app_events("notes", ev);
+        let a = hfs.read("notas/n0001.txt");
+        let b = hfs.read("notas/n0002.txt");
+        let notes_ok = notes.as_ref().is_some_and(|f| {
+            f.result.as_ref().ok().map(|r| r.status.clone()) == Some(Status::Ok)
+                && frame_looks_drawn(f, 640, 440, 8)
+        }) && a.as_deref() == Ok(&b"ola\nmundo"[..])
+            && b.as_deref() == Ok(&b"segunda"[..]);
+        // Reabre: carrega as duas notas e salva uma terceira (Ctrl+N) vazia.
+        let reopen = run_app_events("notes", Vec::new());
+        let reopen_ok = reopen.as_ref().is_some_and(|f| app_logs(f).first().map(|s| s.as_str()) == Some("notas: 2 nota(s)"));
+        for f in ["notas/n0001.txt", "notas/n0002.txt", "notas/n0003.txt"] {
+            let _ = hfs.remove(f);
+        }
+        if notes_ok && reopen_ok {
+            gate::pass("APP notes");
+        } else {
+            kprintln!("notes: {a:?} {b:?} {:?}", reopen.as_ref().map(app_logs));
+            gate::fail("APP notes", "as notas não foram gravadas/recarregadas na pasta pessoal");
+        }
+    }
+
+    // Arquivos: Ctrl+N abre o campo, digita o nome, Enter cria a pasta na pasta pessoal.
+    {
+        use sora_host_common::fs::Fs;
+        let mut hfs = crate::fs::home::HomeFs;
+        let _ = hfs.remove("fotos");
+        let k = |code: u32, down: bool| sora_host_common::gfx::InputEvent {
+            kind: if down { sora_host_common::gfx::EventKind::KeyDown } else { sora_host_common::gfx::EventKind::KeyUp },
+            surface: 1,
+            code,
+            x: 0,
+            y: 0,
+        };
+        let mut ev = alloc::vec![k(0xE0, true), k(0x11, true), k(0x11, false), k(0xE0, false)];
+        ev.extend(typed("fotos\n"));
+        let files = run_app_events("files", ev);
+        let made = hfs.list("").map(|v| v.iter().any(|e| e.name == "fotos" && e.is_dir)).unwrap_or(false);
+        let logs = files.as_ref().map(app_logs).unwrap_or_default();
+        let files_ok = made
+            && logs.iter().any(|l| l == "arquivos: criou fotos")
+            && files.as_ref().is_some_and(|f| frame_looks_drawn(f, 600, 440, 8));
+        let _ = hfs.remove("fotos");
+        if files_ok {
+            gate::pass("APP files");
+        } else {
+            kprintln!("files: made={made} {logs:?}");
+            gate::fail("APP files", "o gerenciador não listou/criou a pasta na pasta pessoal");
+        }
+    }
+
+    // Fotos: grava um PPM 4×2 (esquerda vermelha, direita azul) e abre no app; confere os pixels.
+    {
+        use sora_host_common::fs::Fs;
+        let mut hfs = crate::fs::home::HomeFs;
+        let mut ppm = b"P6 4 2 255\n".to_vec();
+        for _ in 0..2 {
+            ppm.extend([255, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 255]);
+        }
+        let wrote = hfs.write("t.ppm", &ppm).is_ok();
+        let photos = (|| {
+            let (m, w) = crate::apps::load("/sys/apps/photos").ok()?;
+            let events = alloc::vec![sora_host_common::gfx::InputEvent {
+                kind: sora_host_common::gfx::EventKind::Close,
+                surface: 1,
+                code: 0,
+                x: 0,
+                y: 0,
+            }];
+            let opts = crate::apps::Opts { args: alloc::vec![alloc::string::String::from("t.ppm")], events, ..crate::apps::Opts::default() };
+            crate::apps::wait(crate::apps::spawn_opts(m, w, 800_000_000, opts).ok()?, 6000)
+        })();
+        let _ = hfs.remove("t.ppm");
+        let pixel = |f: &crate::apps::Finished, x: usize, y: usize| {
+            f.frames.first().map(|fr| {
+                let i = (y * fr.width as usize + x) * 4;
+                [fr.pixels[i], fr.pixels[i + 1], fr.pixels[i + 2]]
+            })
+        };
+        let photos_ok = wrote
+            && photos.as_ref().is_some_and(|f| {
+                app_logs(f).first().map(|s| s.as_str()) == Some("fotos: t.ppm 4x2")
+                    && frame_looks_drawn(f, 640, 480, 4)
+                    && pixel(f, 320 - 6, 222) == Some([0, 0, 255])
+                    && pixel(f, 320 + 6, 222) == Some([255, 0, 0])
+            });
+        if photos_ok {
+            gate::pass("APP photos");
+        } else {
+            kprintln!("photos: wrote={wrote} {:?}", photos.as_ref().map(|f| (app_logs(f), pixel(f, 314, 222), pixel(f, 326, 222))));
+            gate::fail("APP photos", "o Fotos não decodificou/mostrou a imagem esperada");
+        }
+    }
+}
+
+/// Preferências do sistema (`sora:app/settings`): conformance S1 em ring 3, o app Configurações
+/// mudando tema/fuso/layout de verdade e o layout ABNT2 traduzindo as teclas do terminal.
+pub fn settings() {
+    use sora_appvm::Status;
+    use sora_host_common::Manifest;
+    use sora_host_common::gfx::{EventKind, InputEvent};
+    use sora_host_common::keys::{Key, Layout};
+
+    use crate::{apps, settings};
+
+    let defaults = || {
+        for (k, v) in [("theme", "dark"), ("layout", "us"), ("utc-offset", "0"), ("clock-24h", "true")] {
+            let _ = settings::set(k, v);
+        }
+    };
+    defaults();
+
+    // 1. Conformance S1 (a mesma da Linux Edition): validação e valores reais do kernel.
+    let conf = (|| {
+        let wasm = crate::fs::vfs::read("/sys/conformance/s1/settings.wasm").ok()?;
+        let m = Manifest::parse(
+            "name = \"conf-s1\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"log\", \"settings\"]",
+        )
+        .ok()?;
+        let f = apps::wait(apps::spawn_opts(m, wasm, 5_000_000, apps::Opts::default()).ok()?, 3000)?;
+        f.result.as_ref().ok().filter(|r| r.status == Status::Ok)?;
+        Some(app_logs(&f))
+    })();
+    let want = [
+        "theme=dark",
+        "theme=light",
+        "layout=us",
+        "tema inválido: azul (use dark ou light)",
+        "preferência desconhecida: zoom",
+        "vazio",
+        "settings ok",
+    ];
+    if conf.as_deref() == Some(&want.map(alloc::string::String::from)[..]) && settings::current().dark {
+        gate::pass("CONF s1");
+    } else {
+        kprintln!("conf s1: {conf:?}");
+        gate::fail("CONF s1", "a conformance S1 divergiu da Linux Edition");
+    }
+    defaults();
+
+    // 2. O app Configurações: cliques reais mudam as preferências do kernel.
+    let click = |x: i32, y: i32| InputEvent { kind: EventKind::PointerDown, surface: 1, code: 1, x, y };
+    let ev = alloc::vec![
+        click(84, 127),  // Aparência
+        click(484, 159), // Claro
+        click(84, 171),  // Data e hora
+        click(286, 193), // Brasília
+        click(84, 215),  // Teclado
+        click(384, 173), // ABNT2
+    ];
+    let app = run_app_events("settings", ev);
+    let p = settings::current();
+    let logs = app.as_ref().map(app_logs).unwrap_or_default();
+    let ok = !p.dark
+        && p.utc_offset_min == -180
+        && p.layout == Layout::BrAbnt2
+        && logs == ["config: theme=light", "config: utc-offset=-180", "config: layout=br-abnt2"]
+        && app.as_ref().is_some_and(|f| frame_looks_drawn(f, 600, 460, 8));
+    if ok {
+        gate::pass("APP settings");
+    } else {
+        kprintln!("settings: {p:?} {logs:?}");
+        gate::fail("APP settings", "o app Configurações não alterou as preferências do sistema");
+    }
+
+    // 3. Com ABNT2: a tecla do `;` (HID 0x33) dá `ç`; acento morto + letra compõe `ã`.
+    let ccedilla = crate::input::term_keys(0x33, false, false);
+    let keys_ok = ccedilla[0] == Some(Key::char('ç')) && ccedilla[1].is_none();
+    // Layout US devolve `;`.
+    defaults();
+    let semi = crate::input::term_keys(0x33, false, false);
+    if keys_ok && semi[0] == Some(Key::char(';')) && crate::input::layout() == Layout::Us {
+        gate::pass("SET keyboard layout");
+    } else {
+        kprintln!("settings: ç={ccedilla:?} ;={semi:?}");
+        gate::fail("SET keyboard layout", "o layout ABNT2 não traduziu as teclas");
+    }
+    defaults();
 }

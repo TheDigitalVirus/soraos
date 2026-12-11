@@ -567,6 +567,8 @@ const SYS_HANDLE_UNMAP: u64 = 58;
 const SYS_SWAP_CREATE: u64 = 63;
 const SYS_SWAP_COMMIT: u64 = 64;
 const SYS_SWAP_POLL: u64 = 65;
+const SYS_SETTINGS_GET: u64 = 66;
+const SYS_SETTINGS_SET: u64 = 67;
 const ENOSYS: i64 = -38;
 
 /// Cria os buffers do swapchain da superfície `id` e devolve um handle por buffer.
@@ -604,4 +606,23 @@ pub fn swap_commit(id: u32, buffer: u32) -> Result<(), String> {
 pub fn swap_poll(id: u32) -> Option<u32> {
     let r = syscall(SYS_SWAP_POLL, id as u64, 0);
     (r > 0).then(|| (r - 1) as u32)
+}
+
+/// Valor da preferência `key` (vazio se não existe).
+pub fn settings_get(key: &str) -> String {
+    let n = syscall(SYS_SETTINGS_GET, key.as_ptr() as u64, key.len() as u64);
+    String::from_utf8_lossy(&take_reply(n)).into_owned()
+}
+
+/// Altera a preferência `key`; erro com a mensagem do kernel se o valor for inválido.
+pub fn settings_set(key: &str, value: &str) -> Result<(), String> {
+    let r = syscall5(
+        SYS_SETTINGS_SET,
+        key.as_ptr() as u64,
+        key.len() as u64,
+        value.as_ptr() as u64,
+        value.len() as u64,
+        0,
+    );
+    if r == 0 { Ok(()) } else { Err(last_error()) }
 }

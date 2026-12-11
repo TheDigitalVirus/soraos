@@ -27,6 +27,7 @@ mod rng;
 mod sched;
 mod selftest;
 mod serial;
+mod settings;
 mod smp;
 mod storage;
 mod sync;
@@ -266,6 +267,8 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // --- Gerência de janelas para o desktop shell (A4b) ------------------------------
     selftest::a4b();
     selftest::desktop();
+    selftest::desktop_apps();
+    selftest::settings();
     selftest::a5();
     selftest::gpu_demo();
     selftest::smp_apps();

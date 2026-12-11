@@ -40,6 +40,8 @@ pub enum Capability {
     Gpu,
     /// `sora:app/update` (atualizar o sistema: só o app `update`)
     Update,
+    /// `sora:app/settings` (ler e alterar as preferências do usuário)
+    Settings,
 }
 
 impl Capability {
@@ -56,6 +58,7 @@ impl Capability {
             "wm" => Some(Self::Wm),
             "gpu" => Some(Self::Gpu),
             "update" => Some(Self::Update),
+            "settings" => Some(Self::Settings),
             _ => None,
         }
     }
@@ -73,6 +76,7 @@ impl Capability {
             Self::Wm => "wm",
             Self::Gpu => "gpu",
             Self::Update => "update",
+            Self::Settings => "settings",
         }
     }
 }
