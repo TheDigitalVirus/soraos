@@ -1,0 +1,16 @@
+[package]
+name = "h1peer"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+sora-sdk = { path = "../../sdk/sora-sdk" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

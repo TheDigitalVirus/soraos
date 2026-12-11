@@ -847,6 +847,10 @@ pub fn c6() {
     use crate::process::{self, Exit, programs};
     use crate::{apps, gui, input};
 
+    // O compositor liga com a primeira janela (dentro de uma syscall, sem poder ler o disco):
+    // a lista de apps do lançador é lida antes.
+    gui::prepare();
+
     // 1. Tradução de teclas: PS/2 set 1 (com prefixo E0) e evdev → HID.
     let mut s = Set1::default();
     let seq = [0x1E, 0x9E, 0xE0, 0x48, 0x39, 0x5B];
@@ -2049,9 +2053,20 @@ pub fn c6b() {
             }
             sched::sleep_ticks(1);
         }
-        let (wx, wy, ww, _) = rect?;
+        let (wx, wy, _, _) = rect?;
+        // A janela só aparece (e recebe o ponteiro) depois do primeiro quadro dela.
+        for _ in 0..500 {
+            if gui::hit_test(wx + 10, wy + 10).is_some() {
+                break;
+            }
+            sched::sleep_ticks(1);
+        }
+        let (wx, wy, _, _) = gui::window_rect(task, 1)?;
+        // Botão × da barra de título: o último da barra (34×28, a 6 px da direita).
+        let (fx, fy, fw, _) = gui::frame_rect(task, 1)?;
+        let (cx, cy) = ((fx + fw - 23) as usize, (fy + 19) as usize);
         let hit_ok = gui::hit_test(wx + 10, wy + 10) == Some((task, 1, Hit::Content(10, 10)))
-            && gui::hit_test(wx + ww - 4, wy - 6) == Some((task, 1, Hit::Close));
+            && gui::hit_test(cx, cy) == Some((task, 1, Hit::Close));
         inject_move(wx + 10, wy + 10);
         inject_button(1, true);
         sched::sleep_ticks(5);
@@ -2060,7 +2075,7 @@ pub fn c6b() {
         inject_button(1, false);
         sched::sleep_ticks(5);
         // Botão × da barra de título → `close` → o app termina.
-        inject_move(wx + ww - 4, wy - 6);
+        inject_move(cx, cy);
         inject_button(1, true);
         inject_button(1, false);
         let f = apps::wait(job, 3000)?;
@@ -2484,13 +2499,12 @@ pub fn a4b() {
 
 // --- A4b-2 --------------------------------------------------------------------
 
-/// O app `desktop` de verdade: abre a área de trabalho, abre o Paint pelo
-/// teclado (tecla 3 no lançador), o Paint aparece na lista de janelas e some
-/// quando fechado, e o desktop continua rodando.
+/// O shell do sistema (vibe-wm): Alt+F1 abre o lançador, digitar "pai" filtra, Enter inicia o
+/// Paint (pelo `inputd`), o Paint aparece na lista de janelas e Alt+F4 o fecha.
 pub fn desktop() {
-    use sora_host_common::gfx::{EventKind, InputEvent};
+    use sora_host_common::gfx::EventKind::{KeyDown, KeyUp};
 
-    use crate::{apps, gui, input, process, sched};
+    use crate::{gui, input, sched};
 
     let wait_until = |ticks: u64, cond: &mut dyn FnMut() -> bool| {
         for _ in 0..ticks {
@@ -2501,60 +2515,39 @@ pub fn desktop() {
         }
         cond()
     };
-    let leftovers = gui::wm_list().len();
-    let Some(job) = apps::load("/sys/apps/desktop")
-        .ok()
-        .and_then(|(m, w)| apps::spawn(m, w, u64::MAX / 4).ok())
-    else {
-        gate::fail("DESKTOP app", "o app desktop não abriu");
-        return;
+    let tap = |hid: u32| {
+        input::route_key(KeyDown, hid);
+        input::route_key(KeyUp, hid);
     };
-    let task = apps::task_of(job);
-    let up = wait_until(1000, &mut || task.is_some() && gui::desktop_owner() == task);
-    // Lançador aberto desde o início; sem janelas, o teclado vai ao desktop.
-    // Ordem: 1 Terminal, 2 Editor, 3 Paint, 4 Gradiente.
-    input::route_key(EventKind::KeyDown, 0x20);
-    input::route_key(EventKind::KeyUp, 0x20);
-    let mut paint = None;
-    let opened = up
-        && wait_until(1000, &mut || {
-            paint = gui::wm_list().into_iter().find(|w| w.app == "paint");
-            paint.is_some()
-        });
-    // Fecha o Paint (botão ×) e espera a janela sumir.
-    let closed = paint
-        .as_ref()
-        .and_then(|w| gui::window_owner(w.id))
-        .is_some_and(|(owner, id)| {
-            process::push_event(
-                owner,
-                InputEvent {
-                    kind: EventKind::Close,
-                    surface: id,
-                    code: 0,
-                    x: 0,
-                    y: 0,
-                },
-            )
-        })
-        && wait_until(1000, &mut || {
-            gui::wm_list().iter().all(|w| w.app != "paint")
-        });
-    let alive = apps::wait(job, 1).is_none();
-    kprintln!(
-        "desktop: janelas antes {leftovers}, área de trabalho {up}, paint aberto {opened}, fechado {closed}, desktop vivo {alive}"
-    );
-    if let Some(t) = task {
-        process::kill(t);
+    gui::start();
+    let leftovers = gui::wm_list().len();
+    // Alt+F1: lançador; "pai"; Enter.
+    input::route_key(KeyDown, 0xE2);
+    tap(0x3A);
+    input::route_key(KeyUp, 0xE2);
+    for hid in [0x13, 0x04, 0x0C] {
+        tap(hid);
     }
-    let _ = apps::wait(job, 300);
-    if up && opened && closed && alive {
-        gate::pass("DESKTOP app");
+    tap(0x28);
+    let opened = wait_until(1500, &mut || gui::wm_list().iter().any(|w| w.app == "paint"));
+    // O foco só vai à janela depois do primeiro quadro dela.
+    let focused = opened && wait_until(1500, &mut || gui::focused().is_some());
+    // Alt+F4 fecha a janela em foco (o Paint): o motor pede o fechamento e o app termina.
+    let mut closed = false;
+    for _ in 0..3 {
+        if !focused || closed {
+            break;
+        }
+        input::route_key(KeyDown, 0xE2);
+        tap(0x3D);
+        input::route_key(KeyUp, 0xE2);
+        closed = wait_until(500, &mut || gui::wm_list().iter().all(|w| w.app != "paint"));
+    }
+    kprintln!("desktop: janelas antes {leftovers}, paint aberto {opened}, fechado {closed}");
+    if opened && closed {
+        gate::pass("DESKTOP shell");
     } else {
-        gate::fail(
-            "DESKTOP app",
-            "o desktop não abriu/fechou o Paint pelo lançador",
-        );
+        gate::fail("DESKTOP shell", "o lançador do shell não abriu/fechou o Paint");
     }
 }
 
@@ -3471,6 +3464,27 @@ pub fn conf_h1() {
         gate::fail("CONF h1c", "a passagem de handles entre dois processos falhou");
     }
 
+    // V1: dois apps reais feitos com o SDK (`h1e2e` + `h1peer`, em /sys/apps), ponta a ponta.
+    let e2e = apps::load("/sys/apps/h1e2e")
+        .ok()
+        .and_then(|(m, w)| {
+            let job = apps::spawn_opts(m, w, 50_000_000, apps::Opts::default()).ok()?;
+            apps::wait(job, 6000)
+        })
+        .is_some_and(|f| {
+            let ok = f.result.as_ref().ok().map(|r| r.status.clone()) == Some(Status::Ok)
+                && logs(&f) == ["e2e h1 ok"];
+            if !ok {
+                kprintln!("conf h1e: {:?}", f.result);
+            }
+            ok
+        });
+    if e2e {
+        gate::pass("CONF h1e");
+    } else {
+        gate::fail("CONF h1e", "o teste ponta a ponta com apps do SDK falhou");
+    }
+
     // Passo 4: superfícies emprestadas com direitos (só no Core): o filho presenta, não passa
     // adiante sem `transfer`, e só destrói a janela que veio com `destroy`.
     let surf = run_file("surf_parent", "\"log\", \"gfx\", \"ipc\", \"proc\", \"wm\"").is_some_and(|f| {
@@ -3485,5 +3499,37 @@ pub fn conf_h1() {
         gate::pass("CONF h1d");
     } else {
         gate::fail("CONF h1d", "as superfícies emprestadas entre dois processos falharam");
+    }
+}
+
+/// G1: o motor de janelas do vibeOS (`vibe-wm`, via `sora-compositor`) roda dentro do kernel:
+/// uma janela de 200×100 vermelha é desenhada com moldura sobre o papel de parede, numa tela de
+/// memória (sem SSE, no heap do kernel).
+pub fn g1() {
+    use sora_compositor::{Compositor, Config};
+    let t0 = crate::arch::apic::ticks();
+    let ok = (|| {
+        let mut c = Compositor::new(Config { dark: true, ..Config::default() }, 640, 400)?;
+        let a = c.connect(0, "g1")?;
+        c.create_window(0, a, 1, "g1", 200, 100);
+        if !c.commit(0, a, 1, 200, 100, &alloc::vec![0xffff_0000u32; 200 * 100]) {
+            return None;
+        }
+        let mut px = alloc::vec![0u32; 640 * 400];
+        for t in 1..=20u64 {
+            c.engine.tick(t * 50);
+            c.render(t * 50, &mut px, 640, 400);
+        }
+        let red = px.iter().filter(|&&p| p == 0xffff_0000).count();
+        let painted = px.iter().filter(|&&p| p != 0).count();
+        kprintln!("g1: {red} px do app, {painted} px pintados, {} janela(s)", c.engine.windows().len());
+        (red >= 200 * 100 - 400 && painted > 640 * 300 && c.engine.windows().len() == 1).then_some(())
+    })()
+    .is_some();
+    kprintln!("g1: {} ms", (crate::arch::apic::ticks() - t0) * crate::arch::apic::TICK_MS);
+    if ok {
+        gate::pass("GUI vibe-wm");
+    } else {
+        gate::fail("GUI vibe-wm", "o vibe-wm não desenhou a janela dentro do kernel");
     }
 }

@@ -104,6 +104,31 @@ impl Canvas {
         }
     }
 
+    /// Copia o retângulo (`x`, `y`, `w`, `h`) de uma imagem `0xAARRGGBB` do tamanho da tela
+    /// (`stride` pixels por linha) para a tela. Rápido nos formatos de 4 bytes por pixel.
+    pub fn blit_u32(&mut self, x: usize, y: usize, w: usize, h: usize, src: &[u32], stride: usize) {
+        let (sw, sh) = (self.info.width, self.info.height);
+        let w = w.min(sw.saturating_sub(x));
+        let bpp = self.info.bytes_per_pixel;
+        let fmt = self.info.pixel_format;
+        for yy in y..(y + h).min(sh) {
+            let Some(row) = src.get(yy * stride + x..yy * stride + x + w) else { break };
+            let off = (yy * self.info.stride + x) * bpp;
+            if bpp == 4 && matches!(fmt, PixelFormat::Bgr | PixelFormat::Rgb) {
+                let Some(dst) = self.buf.get_mut(off..off + w * 4) else { break };
+                for (d, &p) in dst.chunks_exact_mut(4).zip(row) {
+                    let [b, g, r, _] = p.to_le_bytes();
+                    let px = if matches!(fmt, PixelFormat::Bgr) { [b, g, r, 0] } else { [r, g, b, 0] };
+                    d.copy_from_slice(&px);
+                }
+            } else {
+                for (i, &p) in row.iter().enumerate() {
+                    self.put(x + i, yy, ((p >> 16) as u8, (p >> 8) as u8, p as u8));
+                }
+            }
+        }
+    }
+
     fn draw_char(&mut self, x: usize, y: usize, c: char, fg: Rgb, bg: Rgb) {
         let raster = get_raster(c, WEIGHT, HEIGHT)
             .or_else(|| get_raster('?', WEIGHT, HEIGHT))

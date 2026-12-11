@@ -241,6 +241,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     selftest::h1();
     selftest::h1b();
     selftest::conf_h1();
+    selftest::g1();
 
     // --- Resgate: arquivos de partições FAT32 (A3b) ---------------------------------
     selftest::a3b();
@@ -286,27 +287,22 @@ fn shell_session() -> ! {
             ""
         }
     );
-    // O desktop (A4b-2); se ele não abrir ou terminar, o shell.
-    for app in ["desktop", "shell"] {
-        let started = apps::load(&alloc::format!("/sys/apps/{app}")).and_then(|(m, w)| {
-            let opts = apps::Opts {
-                term_input: None, // teclado
-                ..apps::Opts::default()
-            };
-            apps::spawn_opts(m, w, u64::MAX / 4, opts)
-        });
-        match started {
-            Ok(job) => {
-                let done = apps::wait(job, 1 << 40);
-                kprintln!(
-                    "[{app}] terminou: {:?}",
-                    done.map(|f| f.result.map(|r| r.status))
-                );
-            }
-            Err(e) => kprintln!("[{app}] não abriu: {e}"),
-        }
+    // O shell do sistema (vibe-wm: barra, lançador, janelas) e um terminal aberto nele. O
+    // lançador inicia os outros apps; "desligar" no menu do shell encerra o QEMU.
+    gui::start();
+    match apps::load("/sys/apps/shell").and_then(|(m, w)| {
+        let opts = apps::Opts {
+            term_input: None, // teclado
+            ..apps::Opts::default()
+        };
+        apps::spawn_opts(m, w, u64::MAX / 4, opts)
+    }) {
+        Ok(_) => {}
+        Err(e) => kprintln!("[shell] não abriu: {e}"),
     }
-    qemu::exit(qemu::ExitCode::Success);
+    loop {
+        sched::sleep_ticks(100);
+    }
 }
 
 #[panic_handler]

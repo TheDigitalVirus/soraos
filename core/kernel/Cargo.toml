@@ -23,6 +23,7 @@ sha2 = { version = "0.10", default-features = false }
 sora-sysimg = { path = "../sysimg", features = ["sign"] }
 sora-fat32 = { path = "../fat32" }
 vibe-fs = { path = "../../vendor/vibeos/fs" }
+sora-compositor = { path = "../compositor" }
 sora-parts = { path = "../parts" }
 sora-ext4 = { path = "../ext4" }
 sora-ntfs = { path = "../ntfs" }

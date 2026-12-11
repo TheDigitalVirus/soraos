@@ -118,6 +118,16 @@ fn run(args: &[String]) -> Result<()> {
                 "sora-gpu",
                 "-p",
                 "sora-sysimg",
+                "-p",
+                "vibe-gfx",
+                "-p",
+                "vibe-ui",
+                "-p",
+                "vibe-proto",
+                "-p",
+                "vibe-wm",
+                "-p",
+                "sora-compositor",
             ])?;
             core::gates(core::Firmware::Uefi)?;
             core::gates(core::Firmware::Bios)?;

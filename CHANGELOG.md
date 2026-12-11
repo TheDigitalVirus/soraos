@@ -2,6 +2,26 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-11 — G1 (passo 3): shell do vibe-wm no kernel
+
+- `gui.rs` reescrito sobre `sora-compositor`; shell do vibe-wm (barra, lançador, menu, Alt-Tab) substitui o app `desktop`.
+- Teclas: Alt, F1–F12, Logo em `input.rs`; lançador inicia apps via `input::launch`.
+- `fb::Canvas::blit_u32`; gates `CONF h1e`, `GUI vibe-wm`, `DESKTOP shell`.
+- Corrigido travamento intermitente (leitura de VFS com `PROCS` travado) com `gui::prepare()`.
+- Verificado só na nuvem (`cargo xtask test` EXIT=0).
+
+## 2026-12-10 — G1 (passo 2): cola `core/compositor`
+
+- `sora-compositor` sobre o `vibe-wm`, com testes e prévia em PNG. Só na nuvem; o kernel ainda não usa.
+
+## 2026-12-10 — G1 (passo 1): importação de vibe-gfx/ui/proto/wm
+
+- `vendor/vibeos/{gfx,ui,proto,wm}` + `vendor/assets`; testes no `cargo xtask test`. Verificado na nuvem; não verificado na máquina do usuário.
+
+## 2026-12-10 — H1 (V1): teste ponta a ponta com apps do SDK
+
+- Novos apps `h1e2e` e `h1peer`; gate `CONF h1e` (Core) e `cargo xtask run-app h1e2e` (Linux Edition). Verificado na nuvem (127/127); não verificado na máquina do usuário.
+
 ## 2026-12-10 — GUI: toolkit `sora-ui` e novo desktop
 
 - Novo `sdk/sora-ui` (canvas, texto Inter, ícones, temas, shell) e `apps/desktop` reescrito com ele; raiz `Cargo.toml` exclui `sdk/sora-ui`.

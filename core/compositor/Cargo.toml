@@ -1,0 +1,15 @@
+[package]
+name = "sora-compositor"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Cola entre o motor de janelas do vibeOS (vibe-wm) e o SORAOS: sem kernel, testável no host."
+
+[dependencies]
+vibe-gfx = { path = "../../vendor/vibeos/gfx" }
+vibe-ui = { path = "../../vendor/vibeos/ui" }
+vibe-proto = { path = "../../vendor/vibeos/proto" }
+vibe-wm = { path = "../../vendor/vibeos/wm" }
+
+[dev-dependencies]
+png = "0.17"

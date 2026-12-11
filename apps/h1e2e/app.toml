@@ -1,0 +1,4 @@
+name = "h1e2e"
+version = "0.1.0"
+abi = "0.2.0"
+capabilities = ["log", "fs", "ipc", "proc"]

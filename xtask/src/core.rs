@@ -178,6 +178,8 @@ pub fn build_images() -> Result<Images> {
                 && !p.starts_with("/w1/")
                 && !p.starts_with("/apps/xferchild/")
                 && !p.starts_with("/apps/surfchild/")
+                && !p.starts_with("/apps/h1e2e/")
+                && !p.starts_with("/apps/h1peer/")
         })
         .cloned()
         .collect();
@@ -230,7 +232,7 @@ pub fn sysimg_files() -> Result<Vec<(String, Vec<u8>)>> {
     // Apps de usuário na sysimg (`/sys/apps/<nome>`), usados pelos gates.
     for app in [
         "sysinfo", "echo", "cat", "ls", "put", "rm", "mkdir", "hexdump", "shell", "edit", "disks",
-        "rescue", "paint", "desktop", "cube", "update",
+        "rescue", "paint", "cube", "update", "h1e2e", "h1peer",
     ] {
         extra.extend(
             crate::apps::sysimg_files(app).with_context(|| format!("compilando apps/{app}"))?,

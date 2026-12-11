@@ -115,6 +115,10 @@ fn hid_from_set1(code: u8) -> Option<u32> {
         0x2A => keys::LEFT_SHIFT,
         0x1D => keys::LEFT_CTRL,
         0x36 => keys::RIGHT_SHIFT,
+        0x38 => 0xE2, // Alt esquerdo
+        0x3B..=0x44 => 0x3A + (code - 0x3B) as u32, // F1..F10
+        0x57 => 0x44, // F11
+        0x58 => 0x45, // F12
         0x0C => 0x2D, // - _
         0x0D => 0x2E, // = +
         0x1A => 0x2F, // [ {
@@ -143,6 +147,9 @@ fn hid_from_set1_extended(code: u8) -> Option<u32> {
         0x51 => keys::PAGE_DOWN,
         0x53 => keys::DELETE,
         0x1D => keys::RIGHT_CTRL,
+        0x38 => 0xE6, // Alt direito (AltGr)
+        0x5B => 0xE3, // Logo esquerdo
+        0x5C => 0xE7, // Logo direito
         0x1C => keys::ENTER, // Enter do teclado numérico
         _ => return None,
     })
@@ -162,6 +169,9 @@ pub fn hid_from_evdev(code: u16) -> Option<u32> {
         111 => Some(keys::DELETE),
         97 => Some(keys::RIGHT_CTRL),
         96 => Some(keys::ENTER),
+        100 => Some(0xE6),
+        125 => Some(0xE3),
+        126 => Some(0xE7),
         c if c < 0x80 => hid_from_set1(c as u8),
         _ => None,
     }
@@ -211,6 +221,12 @@ pub fn route_key(kind: EventKind, hid: u32) -> bool {
     }
     if hid == keys::LEFT_CTRL || hid == keys::RIGHT_CTRL {
         CTRL.store(kind == EventKind::KeyDown, Ordering::Relaxed);
+    }
+    // O shell (atalhos, lançador, menu, Alt-Tab) vê toda tecla; se ele a usou, o app não recebe.
+    let (consumed, evs) = gui::key(hid, kind == EventKind::KeyDown);
+    deliver(evs);
+    if consumed {
+        return true;
     }
     let Some((owner, surface)) = gui::focused() else {
         return false;
@@ -335,7 +351,41 @@ fn inputd() {
         if core::mem::take(&mut moved) {
             inject_move(px, py);
         }
+        // Relógio e animações do compositor; apps pedidos pelo lançador; desligar.
+        deliver(gui::tick());
+        for app in gui::take_launches() {
+            launch(&app);
+        }
+        reap_launched();
+        if gui::take_power_off() {
+            crate::qemu::exit(crate::qemu::ExitCode::Success);
+        }
         sched::sleep_ticks(1);
+    }
+}
+
+/// Jobs iniciados pelo lançador (colhidos aqui quando terminam).
+static LAUNCHED: spin::Mutex<alloc::vec::Vec<crate::apps::JobId>> = spin::Mutex::new(alloc::vec::Vec::new());
+
+/// Inicia o app `name` (do lançador do shell) com o teclado e sem esperar por ele.
+fn launch(name: &str) {
+    let started = crate::apps::load(&alloc::format!("/sys/apps/{name}")).and_then(|(m, w)| {
+        let opts = crate::apps::Opts { term_input: None, ..crate::apps::Opts::default() };
+        crate::apps::spawn_opts(m, w, u64::MAX / 4, opts)
+    });
+    match started {
+        Ok(job) => LAUNCHED.lock().push(job),
+        Err(e) => crate::kprintln!("[launcher] {name}: não abriu: {e}"),
+    }
+}
+
+/// Colhe os apps do lançador que já terminaram.
+fn reap_launched() {
+    let jobs: alloc::vec::Vec<_> = LAUNCHED.lock().clone();
+    let done: alloc::vec::Vec<_> =
+        jobs.into_iter().filter(|j| crate::apps::wait(*j, 0).is_some()).collect();
+    if !done.is_empty() {
+        LAUNCHED.lock().retain(|j| !done.contains(j));
     }
 }
 

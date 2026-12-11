@@ -280,6 +280,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sora-compositor"
+version = "0.1.0"
+dependencies = [
+ "vibe-gfx",
+ "vibe-proto",
+ "vibe-ui",
+ "vibe-wm",
+]
+
+[[package]]
 name = "sora-ext4"
 version = "0.1.0"
 
@@ -318,6 +328,7 @@ dependencies = [
  "sha2",
  "smoltcp",
  "sora-appvm",
+ "sora-compositor",
  "sora-ext4",
  "sora-fat32",
  "sora-host-common",
@@ -427,6 +438,30 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "vibe-fs"
 version = "0.1.0"
+
+[[package]]
+name = "vibe-gfx"
+version = "0.1.0"
+
+[[package]]
+name = "vibe-proto"
+version = "0.1.0"
+
+[[package]]
+name = "vibe-ui"
+version = "0.1.0"
+dependencies = [
+ "vibe-gfx",
+]
+
+[[package]]
+name = "vibe-wm"
+version = "0.1.0"
+dependencies = [
+ "vibe-gfx",
+ "vibe-proto",
+ "vibe-ui",
+]
 
 [[package]]
 name = "virtio-drivers"
