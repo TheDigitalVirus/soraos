@@ -27,7 +27,8 @@ use x86_64::instructions::interrupts::without_interrupts;
 
 use crate::drivers::fb::{self, CHAR_H, CHAR_W, Rgb};
 use crate::sched::TaskId;
-use sora_compositor::{AppEntry, ClientId, Compositor, Config, Event, HostAction, Icon};
+use sora_compositor::bridge::{FromComp, WinGeom};
+use sora_compositor::{AppEntry, ClientId, Compositor, Config, Event, HostAction};
 use sora_host_common::gfx::{EventKind, InputEvent};
 
 
@@ -283,6 +284,37 @@ struct Meta {
     /// BGRA8; só nas janelas de terminal (para redesenhar linhas).
     pixels: Vec<u8>,
     grid: Option<Grid>,
+    /// Título da janela.
+    title: String,
+    /// Quadros enviados ao `compd` (a conferência de pixels é por amostragem).
+    commits: u32,
+    /// Número da última operação enviada ao `compd` para esta janela (modo remoto).
+    last_seq: u32,
+}
+
+/// Última foto que o `compd` mandou (modo remoto).
+struct Snap {
+    ops: u32,
+    px: i32,
+    py: i32,
+    wins: Vec<WinGeom>,
+}
+
+/// Chaves de cliente a partir daqui são de testes (não são processos): os eventos que voltam para
+/// elas ficam em `stray`.
+pub const TEST_KEY_BASE: u32 = 0x7000_0000;
+
+/// Uma janela como o compositor (local ou remoto) a vê.
+struct Geo {
+    owner: TaskId,
+    /// Id da janela no motor (`cid`).
+    id: u32,
+    title: String,
+    mapped: bool,
+    minimized: bool,
+    focused: bool,
+    frame: (i32, i32, i32, i32),
+    content: (i32, i32, i32, i32),
 }
 
 /// Área de trabalho "virtual" (A4b): o desktop agora é do sistema; um app pode reivindicá-la
@@ -313,6 +345,12 @@ struct Gui {
     next_wid: u32,
     launches: Vec<String>,
     power_off: bool,
+    /// O desenho é feito pelo `compd` (ring 3), não por `comp`.
+    remote: bool,
+    rclients: Vec<TaskId>,
+    snap: Snap,
+    sent_ops: u32,
+    stray: Vec<(u32, u32, u8, i32, i32)>,
 }
 
 static GUI: Mutex<Gui> = Mutex::new(Gui {
@@ -334,18 +372,14 @@ static GUI: Mutex<Gui> = Mutex::new(Gui {
     next_wid: 0,
     launches: Vec::new(),
     power_off: false,
+    remote: false,
+    rclients: Vec::new(),
+    snap: Snap { ops: 0, px: 0, py: 0, wins: Vec::new() },
+    sent_ops: 0,
+    stray: Vec::new(),
 });
 
-/// Apps que o lançador oferece (só os instalados): (nome, ícone, comando).
-const LAUNCHER: &[(&str, Icon, &str)] = &[
-    ("Terminal", Icon::Terminal, "shell"),
-    ("Editor", Icon::FileText, "edit"),
-    ("Paint", Icon::Image, "paint"),
-    ("Gradiente", Icon::Image, "gradient"),
-    ("Cubo 3D", Icon::Cpu, "cube"),
-    ("Discos", Icon::Folder, "disks"),
-    ("Sistema", Icon::Info, "sysinfo"),
-];
+use sora_compositor::{LAUNCHER, evdev_from_hid};
 
 /// Índices de `LAUNCHER` dos apps instalados (lidos do disco **antes** de travar o compositor:
 /// ler o VFS com interrupções desligadas travaria).
@@ -357,10 +391,48 @@ pub fn prepare() {
     if INSTALLED.lock().is_some() {
         return;
     }
-    let v = (0..LAUNCHER.len())
+    let v: Vec<usize> = (0..LAUNCHER.len())
         .filter(|&i| crate::fs::vfs::read(&alloc::format!("/sys/apps/{}/app.toml", LAUNCHER[i].2)).is_ok())
         .collect();
-    *INSTALLED.lock() = Some(v);
+    *INSTALLED.lock() = Some(v.clone());
+    start_remote(&v);
+}
+
+/// Liga o compositor de ring 3 (`compd`), se a sysimg o tiver; senão o desenho fica no kernel.
+fn start_remote(installed: &[usize]) {
+    if fb::raw().is_none() || without_interrupts(|| GUI.lock().remote) {
+        return;
+    }
+    let apps: Vec<u8> = installed.iter().map(|&i| i as u8).collect();
+    if crate::compd::start(&apps).is_err() {
+        return;
+    }
+    let mut ready = None;
+    for _ in 0..600 {
+        ready = crate::compd::ready();
+        if ready.is_some() || !crate::compd::running() {
+            break;
+        }
+        crate::sched::sleep_ticks(1);
+    }
+    let Some((w, h)) = ready else {
+        crate::kprintln!("[gui] compd não ficou pronto: o desenho fica no kernel");
+        crate::compd::stop();
+        return;
+    };
+    fb::suspend_console();
+    if let Some(task) = crate::compd::task() {
+        crate::input::set_default_sink(task);
+    }
+    without_interrupts(|| {
+        let mut g = GUI.lock();
+        g.remote = true;
+        g.sw = w as usize;
+        g.sh = h as usize;
+        g.px = w as usize - 1;
+        g.py = h as usize - 1;
+    });
+    crate::kprintln!("[gui] compositor em ring 3 (compd) ativo (console da tela suspenso; log segue na serial)");
 }
 
 fn now_ms() -> u64 {
@@ -369,7 +441,7 @@ fn now_ms() -> u64 {
 
 /// Liga o compositor (uma vez): suspende o console, cria o motor e pinta a tela.
 fn activate(g: &mut Gui) {
-    if g.comp.is_some() {
+    if g.comp.is_some() || g.remote {
         return;
     }
     let Some((sw, sh)) = fb::with_canvas(|c| (c.width(), c.height())) else {
@@ -413,7 +485,12 @@ fn activate(g: &mut Gui) {
 /// Liga o compositor agora (o shell aparece mesmo sem janelas): boot interativo.
 pub fn start() {
     prepare();
-    without_interrupts(|| activate(&mut GUI.lock()));
+    without_interrupts(|| {
+        let mut g = GUI.lock();
+        if !g.remote {
+            activate(&mut g);
+        }
+    });
 }
 
 /// Avança o relógio do motor e, se for hora (ou `force`), desenha e envia ao framebuffer o que
@@ -445,11 +522,135 @@ fn frame(g: &mut Gui, force: bool) {
 
 /// Chamado a cada tick pelo `inputd`: relógio, animações e quadros.
 pub fn tick() -> Deliveries {
+    if remote() {
+        return pump();
+    }
     without_interrupts(|| {
         let mut g = GUI.lock();
         frame(&mut g, false);
         collect(&mut g)
     })
+}
+
+fn remote() -> bool {
+    without_interrupts(|| GUI.lock().remote)
+}
+
+/// Lê o que o `compd` mandou (quadros, eventos para apps, pedidos do shell). Nunca chamar com
+/// `GUI` travado.
+fn pump() -> Deliveries {
+    let mut out = Vec::new();
+    if !crate::compd::running() {
+        // O compositor de ring 3 morreu: o kernel volta a desenhar.
+        crate::compd::stop();
+        without_interrupts(|| fallback_local(&mut GUI.lock()));
+        return out;
+    }
+    let msgs = crate::compd::poll();
+    if msgs.is_empty() {
+        return out;
+    }
+    without_interrupts(|| {
+        let mut g = GUI.lock();
+        let g = &mut *g;
+        for m in msgs {
+            match m {
+                FromComp::Frame { ops, px, py, wins } => {
+                    g.snap = Snap { ops, px, py, wins };
+                    g.px = px.max(0) as usize;
+                    g.py = py.max(0) as usize;
+                }
+                FromComp::Deliver { key, window, kind, code, x, y } => {
+                    if key >= TEST_KEY_BASE {
+                        if g.stray.len() < 64 {
+                            g.stray.push((key, window, kind, x, y));
+                        }
+                        continue;
+                    }
+                    let surface = window.saturating_sub(1);
+                    let k = match kind {
+                        0 => EventKind::KeyDown,
+                        1 => EventKind::KeyUp,
+                        2 => EventKind::PointerMove,
+                        3 => EventKind::PointerDown,
+                        4 => EventKind::PointerUp,
+                        5 => EventKind::Close,
+                        _ => continue,
+                    };
+                    let pointer = !matches!(k, EventKind::KeyDown | EventKind::KeyUp);
+                    if pointer && surface == TERM_ID {
+                        continue;
+                    }
+                    out.push((key as TaskId, ev(k, surface, code, x, y)));
+                }
+                FromComp::Launch { name } => g.launches.push(name),
+                FromComp::PowerOff => g.power_off = true,
+                FromComp::Verified { ok, bad, .. } => {
+                    if bad == 0 && ok > 0 {
+                        g.verified += 1;
+                    } else if bad > 0 {
+                        g.mismatches += 1;
+                    }
+                }
+                FromComp::Ready { .. } => {}
+            }
+        }
+    });
+    out
+}
+
+/// Entrega já o que o `compd` mandou (para consultas que precisam do estado atual).
+fn settle() {
+    if remote() {
+        for (owner, e) in pump() {
+            crate::input::deliver_event(owner, e);
+        }
+    }
+}
+
+/// Espera o `compd` desenhar e conferir o que já recebeu (para ler os contadores).
+fn settle_wait() {
+    if !remote() {
+        return;
+    }
+    let target = without_interrupts(|| GUI.lock().sent_ops);
+    for _ in 0..300 {
+        settle();
+        if without_interrupts(|| GUI.lock().snap.ops.wrapping_sub(target) as i32 >= 0) {
+            break;
+        }
+        crate::sched::sleep_ticks(1);
+    }
+    // Dá um tempo para as conferências do último quadro chegarem.
+    crate::sched::sleep_ticks(3);
+    settle();
+}
+
+/// Eventos de teste (chaves ≥ `TEST_KEY_BASE`) que o `compd` devolveu: `(chave, janela, tipo, x, y)`.
+pub fn take_stray() -> Vec<(u32, u32, u8, i32, i32)> {
+    settle();
+    without_interrupts(|| core::mem::take(&mut GUI.lock().stray))
+}
+
+/// O `compd` morreu: o motor do kernel assume e recria as janelas (o conteúdo volta no próximo
+/// `present` de cada app).
+fn fallback_local(g: &mut Gui) {
+    if !g.remote {
+        return;
+    }
+    g.remote = false;
+    g.rclients.clear();
+    g.snap.wins.clear();
+    activate(g);
+    let wins: Vec<(TaskId, u32, String, usize, usize)> =
+        g.wins.iter().map(|w| (w.owner, w.id, w.app.clone(), w.w, w.h)).collect();
+    for (owner, id, app, w, h) in wins {
+        let Some(client) = client_for(g, owner, &app) else { continue };
+        if let Some(comp) = g.comp.as_mut() {
+            comp.create_window(now_ms(), client, cid(id), &app, w as u32, h as u32);
+        }
+    }
+    crate::kprintln!("[gui] compd terminou: o kernel voltou a desenhar");
 }
 
 /// Apps que o lançador pediu para iniciar (esvazia a fila).
@@ -522,12 +723,28 @@ fn find(g: &Gui, owner: TaskId, id: u32) -> Option<usize> {
 
 #[allow(clippy::too_many_arguments)]
 fn open(g: &mut Gui, owner: TaskId, id: u32, app: &str, title: &str, w: usize, h: usize, grid: Option<Grid>) {
+    if g.remote {
+        let key = owner as u32;
+        if !g.rclients.contains(&owner) {
+            crate::compd::connect(key, app);
+            g.rclients.push(owner);
+        }
+        g.next_wid += 1;
+        let wid = g.next_wid;
+        let pixels = if grid.is_some() { alloc::vec![0; w * h * 4] } else { Vec::new() };
+        g.sent_ops = g.sent_ops.wrapping_add(1);
+        let last_seq = g.sent_ops;
+        g.wins.push(Meta { owner, id, wid, app: app.into(), w, h, pixels, grid, last_seq, title: title.into(), commits: 0 });
+        crate::compd::create_window(key, cid(id), w as u32, h as u32, title, &alloc::vec![0xFF00_0000; w * h]);
+        g.created += 1;
+        return;
+    }
     activate(g);
     let Some(client) = client_for(g, owner, app) else { return };
     g.next_wid += 1;
     let wid = g.next_wid;
     let pixels = if grid.is_some() { alloc::vec![0; w * h * 4] } else { Vec::new() };
-    g.wins.push(Meta { owner, id, wid, app: app.into(), w, h, pixels, grid });
+    g.wins.push(Meta { owner, id, wid, app: app.into(), w, h, pixels, grid, last_seq: 0, title: title.into(), commits: 0 });
     if let Some(comp) = g.comp.as_mut() {
         comp.create_window(now_ms(), client, cid(id), title, w as u32, h as u32);
     }
@@ -537,6 +754,23 @@ fn open(g: &mut Gui, owner: TaskId, id: u32, app: &str, title: &str, w: usize, h
 /// Nova janela para a superfície `id` do processo `owner`.
 pub fn create(owner: TaskId, id: u32, app: &str, title: &str, w: u32, h: u32) {
     without_interrupts(|| open(&mut GUI.lock(), owner, id, app, title, w as usize, h as usize, None));
+}
+
+/// A conferência de pixels custa um quadro forçado no `compd`: só os dois primeiros quadros de uma
+/// janela e depois um a cada 16.
+fn sample_now(commits: &mut u32) -> bool {
+    *commits = commits.wrapping_add(1);
+    *commits <= 2 || *commits % 16 == 0
+}
+
+/// Deixa no máximo 64 amostras, espaçadas.
+fn thin(samples: &mut Vec<u32>) {
+    let step = samples.len().div_ceil(64).max(1);
+    let mut i = 0;
+    samples.retain(|_| {
+        i += 1;
+        (i - 1) % step == 0
+    });
 }
 
 /// BGRA8 do app → `0xAARRGGBB` opaco (o conteúdo do app não tem transparência).
@@ -549,20 +783,56 @@ fn to_argb(bytes: &[u8]) -> Vec<u32> {
 
 /// O pixel `(lx, ly)` da janela (local) está na tela e é o que o app mandou? `None` = não dá
 /// para conferir (janela coberta, minimizada, fora da tela).
+fn geometry(g: &Gui) -> Vec<Geo> {
+    if g.remote {
+        return g
+            .snap
+            .wins
+            .iter()
+            .map(|w| Geo {
+                owner: w.key as TaskId,
+                id: w.window,
+                title: w.title.clone(),
+                mapped: w.mapped,
+                minimized: w.minimized,
+                focused: w.focused,
+                frame: (w.frame[0], w.frame[1], w.frame[2], w.frame[3]),
+                content: (w.content[0], w.content[1], w.content[2], w.content[3]),
+            })
+            .collect();
+    }
+    let Some(comp) = g.comp.as_ref() else { return Vec::new() };
+    comp.engine
+        .windows()
+        .into_iter()
+        .filter_map(|i| {
+            Some(Geo {
+                owner: owner_of(g, i.client)?,
+                id: i.id,
+                title: i.title,
+                mapped: i.mapped,
+                minimized: i.minimized,
+                focused: i.focused,
+                frame: (i.frame.x, i.frame.y, i.frame.w, i.frame.h),
+                content: (i.content.x, i.content.y, i.content.w, i.content.h),
+            })
+        })
+        .collect()
+}
+
 fn verify_at(g: &Gui, owner: TaskId, id: u32, lx: usize, ly: usize, want: Rgb) -> Option<bool> {
-    let comp = g.comp.as_ref()?;
-    let infos = comp.engine.windows();
+    let infos = geometry(g);
     let top = infos.iter().rev().find(|i| i.mapped && !i.minimized)?;
-    let me = infos.iter().find(|i| i.id == cid(id) && owner_of(g, i.client) == Some(owner))?;
-    if top.client != me.client || top.id != me.id {
+    let me = infos.iter().find(|i| i.id == cid(id) && i.owner == owner)?;
+    if top.owner != me.owner || top.id != me.id {
         return None;
     }
-    let (x, y) = (me.content.x + lx as i32, me.content.y + ly as i32);
+    let (x, y) = (me.content.0 + lx as i32, me.content.1 + ly as i32);
     if x < 0 || y < 0 {
         return None;
     }
     // Os cantos de baixo são arredondados (raio 10) e a borda suaviza: fora dos cantos.
-    let (cw, ch) = (me.content.w, me.content.h);
+    let (cw, ch) = (me.content.2, me.content.3);
     let (lx, ly) = (lx as i32, ly as i32);
     if cw >= 40 && ch >= 40 && (lx < 12 || lx + 12 > cw) && (ly < 12 || ly + 12 > ch) {
         return None;
@@ -606,6 +876,28 @@ pub fn term_write(owner: TaskId, title: &str, text: &str) {
             }
         }
         let frame_px = to_argb(&win.pixels);
+        if g.remote {
+            g.term_writes += 1;
+            g.term_ink += ink;
+            g.sent_ops = g.sent_ops.wrapping_add(1);
+            let seq = g.sent_ops;
+            g.wins[idx].last_seq = seq;
+            let mut samples = Vec::new();
+            for row in (0..TERM_ROWS).filter(|r| dirty[*r]) {
+                let y = row * CHAR_H + CHAR_H / 2;
+                for x in (0..w).step_by(7) {
+                    let i = (y * w + x) * 4;
+                    let p = &g.wins[idx].pixels[i..i + 4];
+                    samples.push(x as u32 | (y as u32) << 16);
+                }
+            }
+            thin(&mut samples);
+            if !sample_now(&mut g.wins[idx].commits) {
+                samples.clear();
+            }
+            crate::compd::commit(owner as u32, cid(TERM_ID), &frame_px, samples);
+            return;
+        }
         let client = g.clients.iter().find(|(o, _)| *o == owner).map(|(_, c)| *c);
         if let (Some(comp), Some(client)) = (g.comp.as_mut(), client) {
             comp.commit(now_ms(), client, cid(TERM_ID), w as u32, h as u32, &frame_px);
@@ -646,6 +938,18 @@ pub fn present(owner: TaskId, id: u32, pixels: &[u8]) {
         }
         let Some(i) = find(g, owner, id) else { return };
         let (w, h) = (g.wins[i].w, g.wins[i].h);
+        if g.remote {
+            g.presents += 1;
+            g.sent_ops = g.sent_ops.wrapping_add(1);
+            let seq = g.sent_ops;
+            g.wins[i].last_seq = seq;
+            let (mx, my) = (w / 2, h / 2);
+            let k = (my * w + mx) * 4;
+            let sampled = sample_now(&mut g.wins[i].commits);
+            let samples = if sampled && pixels.len() >= k + 3 { alloc::vec![mx as u32 | (my as u32) << 16] } else { Vec::new() };
+            crate::compd::commit(owner as u32, cid(id), &to_argb(pixels), samples);
+            return;
+        }
         let client = g.clients.iter().find(|(o, _)| *o == owner).map(|(_, c)| *c);
         let (Some(comp), Some(client)) = (g.comp.as_mut(), client) else { return };
         comp.commit(now_ms(), client, cid(id), w as u32, h as u32, &to_argb(pixels));
@@ -669,6 +973,11 @@ pub fn present(owner: TaskId, id: u32, pixels: &[u8]) {
 fn drop_window(g: &mut Gui, owner: TaskId, id: u32) {
     if let Some(i) = find(g, owner, id) {
         g.wins.remove(i);
+        if g.remote {
+            g.sent_ops = g.sent_ops.wrapping_add(1);
+            crate::compd::destroy_window(owner as u32, cid(id));
+            return;
+        }
         let client = g.clients.iter().find(|(o, _)| *o == owner).map(|(_, c)| *c);
         if let (Some(comp), Some(client)) = (g.comp.as_mut(), client) {
             comp.destroy_window(now_ms(), client, cid(id));
@@ -695,6 +1004,14 @@ pub fn forget_owner(owner: TaskId) {
             g.desktop = None;
         }
         g.wins.retain(|w| w.owner != owner);
+        if g.remote {
+            if let Some(pos) = g.rclients.iter().position(|o| *o == owner) {
+                g.rclients.remove(pos);
+                g.sent_ops = g.sent_ops.wrapping_add(1);
+                crate::compd::disconnect(owner as u32);
+            }
+            return;
+        }
         if let Some(pos) = g.clients.iter().position(|(o, _)| *o == owner) {
             let (_, client) = g.clients.remove(pos);
             if let Some(comp) = g.comp.as_mut() {
@@ -707,8 +1024,13 @@ pub fn forget_owner(owner: TaskId) {
 
 /// Processo e superfície com o foco (janela da frente).
 pub fn focused() -> Option<(TaskId, u32)> {
+    settle();
     without_interrupts(|| {
         let g = GUI.lock();
+        if g.remote {
+            let w = geometry(&g).into_iter().find(|i| i.focused)?;
+            return Some((w.owner, w.id.saturating_sub(1)));
+        }
         let (client, w) = g.comp.as_ref()?.engine.focused()?;
         Some((owner_of(&g, client)?, w.saturating_sub(1)))
     })
@@ -716,6 +1038,7 @@ pub fn focused() -> Option<(TaskId, u32)> {
 
 /// (escritas em terminais, pixels de texto desenhados)
 pub fn term_stats() -> (u64, u64) {
+    settle_wait();
     without_interrupts(|| {
         let g = GUI.lock();
         (g.term_writes, g.term_ink)
@@ -724,6 +1047,7 @@ pub fn term_stats() -> (u64, u64) {
 
 /// (janelas criadas, presents, presents verificados, divergências)
 pub fn stats() -> (u64, u64, u64, u64) {
+    settle_wait();
     without_interrupts(|| {
         let g = GUI.lock();
         (g.created, g.presents, g.verified, g.mismatches)
@@ -732,51 +1056,44 @@ pub fn stats() -> (u64, u64, u64, u64) {
 
 /// Posição da área de conteúdo de uma janela: (x, y, largura, altura).
 pub fn window_rect(owner: TaskId, id: u32) -> Option<(usize, usize, usize, usize)> {
+    settle();
     without_interrupts(|| {
         let g = GUI.lock();
-        let comp = g.comp.as_ref()?;
-        comp.engine
-            .windows()
+        geometry(&g)
             .into_iter()
-            .find(|i| i.id == cid(id) && owner_of(&g, i.client) == Some(owner))
-            .map(|i| (i.content.x.max(0) as usize, i.content.y.max(0) as usize, i.content.w as usize, i.content.h as usize))
+            .find(|i| i.id == cid(id) && i.owner == owner)
+            .map(|i| (i.content.0.max(0) as usize, i.content.1.max(0) as usize, i.content.2 as usize, i.content.3 as usize))
     })
 }
 
 /// Moldura da janela (com barra de título): (x, y, largura, altura).
 pub fn frame_rect(owner: TaskId, id: u32) -> Option<(i32, i32, i32, i32)> {
+    settle();
     without_interrupts(|| {
         let g = GUI.lock();
-        g.comp
-            .as_ref()?
-            .engine
-            .windows()
-            .into_iter()
-            .find(|i| i.id == cid(id) && owner_of(&g, i.client) == Some(owner))
-            .map(|i| (i.frame.x, i.frame.y, i.frame.w, i.frame.h))
+        geometry(&g).into_iter().find(|i| i.id == cid(id) && i.owner == owner).map(|i| i.frame)
     })
 }
 
 /// Onde o ponteiro está em relação a uma janela.
 pub fn hit_test(x: usize, y: usize) -> Option<(TaskId, u32, Hit)> {
+    settle();
     without_interrupts(|| {
         let g = GUI.lock();
-        let comp = g.comp.as_ref()?;
         let (px, py) = (x as i32, y as i32);
-        comp.engine.windows().into_iter().rev().filter(|i| i.mapped && !i.minimized).find_map(|i| {
+        geometry(&g).into_iter().rev().filter(|i| i.mapped && !i.minimized).find_map(|i| {
             let f = i.frame;
-            if px < f.x || py < f.y || px >= f.x + f.w || py >= f.y + f.h {
+            if px < f.0 || py < f.1 || px >= f.0 + f.2 || py >= f.1 + f.3 {
                 return None;
             }
-            let owner = owner_of(&g, i.client)?;
             let surface = i.id - 1;
             let c = i.content;
-            if px >= c.x && py >= c.y && px < c.x + c.w && py < c.y + c.h {
-                return Some((owner, surface, Hit::Content(px - c.x, py - c.y)));
+            if px >= c.0 && py >= c.1 && px < c.0 + c.2 && py < c.1 + c.3 {
+                return Some((i.owner, surface, Hit::Content(px - c.0, py - c.1)));
             }
             // Botão de fechar: o último da barra (34×28, a 6 px da direita).
-            let close = px >= f.x + f.w - 6 - 34 && px < f.x + f.w - 6 && py < c.y;
-            Some((owner, surface, if close { Hit::Close } else { Hit::Title }))
+            let close = px >= f.0 + f.2 - 6 - 34 && px < f.0 + f.2 - 6 && py < c.1;
+            Some((i.owner, surface, if close { Hit::Close } else { Hit::Title }))
         })
     })
 }
@@ -815,58 +1132,6 @@ pub fn pointer_button(button: u32, down: bool) -> Deliveries {
     })
 }
 
-/// Uso HID → código evdev (o motor trata layout, modificadores e atalhos a partir do evdev).
-fn evdev_from_hid(hid: u32) -> Option<u16> {
-    const LETTERS: [u16; 26] = [
-        30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17,
-        45, 21, 44,
-    ];
-    Some(match hid {
-        0x04..=0x1D => LETTERS[(hid - 0x04) as usize],
-        0x1E..=0x26 => 2 + (hid - 0x1E) as u16, // 1..9
-        0x27 => 11,                             // 0
-        0x28 => 28,
-        0x29 => 1,
-        0x2A => 14,
-        0x2B => 15,
-        0x2C => 57,
-        0x2D => 12,
-        0x2E => 13,
-        0x2F => 26,
-        0x30 => 27,
-        0x31 => 43,
-        0x33 => 39,
-        0x34 => 40,
-        0x35 => 41,
-        0x36 => 51,
-        0x37 => 52,
-        0x38 => 53,
-        0x39 => 58,
-        0x3A..=0x43 => 59 + (hid - 0x3A) as u16, // F1..F10
-        0x44 => 87,
-        0x45 => 88,
-        0x49 => 110,
-        0x4A => 102,
-        0x4B => 104,
-        0x4C => 111,
-        0x4D => 107,
-        0x4E => 109,
-        0x4F => 106,
-        0x50 => 105,
-        0x51 => 108,
-        0x52 => 103,
-        0xE0 => 29,
-        0xE1 => 42,
-        0xE2 => 56,
-        0xE3 => 125,
-        0xE4 => 97,
-        0xE5 => 54,
-        0xE6 => 100,
-        0xE7 => 126,
-        _ => return None,
-    })
-}
-
 /// Alimenta o motor com uma tecla (atalhos, lançador, Alt-Tab). Devolve `true` se o shell a usou
 /// (lançador, menu ou Alt-Tab abertos): o app não deve recebê-la.
 pub fn key(hid: u32, down: bool) -> (bool, Deliveries) {
@@ -895,18 +1160,27 @@ pub fn cursor_selftest(x: usize, y: usize) -> bool {
         })
         .unwrap_or_default()
     };
-    let (ox, oy) = without_interrupts(|| {
+    let (ox, oy, remote) = without_interrupts(|| {
         let mut g = GUI.lock();
         activate(&mut g);
-        (g.px, g.py)
+        (g.px, g.py, g.remote)
     });
-    let _ = pointer_move(1, 1);
+    // No `compd` o ponteiro vai pela entrada bruta e o quadro sai de forma assíncrona.
+    let mv = |x: usize, y: usize| {
+        if remote {
+            crate::input::inject_move(x, y);
+            crate::sched::sleep_ticks(10);
+        } else {
+            let _ = pointer_move(x, y);
+        }
+    };
+    mv(1, 1);
     let before = grab();
-    let _ = pointer_move(x, y);
+    mv(x, y);
     let drawn = grab() != before;
-    let _ = pointer_move(1, 1);
+    mv(1, 1);
     let restored = grab() == before;
-    let _ = pointer_move(ox, oy);
+    mv(ox, oy);
     drawn && restored
 }
 
@@ -931,22 +1205,28 @@ pub fn screen_size() -> (u32, u32) {
 pub fn wm_list() -> Vec<sora_host_common::wm::WindowInfo> {
     without_interrupts(|| {
         let g = GUI.lock();
-        let Some(comp) = g.comp.as_ref() else { return Vec::new() };
-        let mut list: Vec<_> = comp
-            .engine
-            .windows()
-            .into_iter()
+        let geo = geometry(&g);
+        let info = |m: &Meta, title: String, focused: bool| sora_host_common::wm::WindowInfo {
+            id: m.wid,
+            app: m.app.clone(),
+            title,
+            focused,
+        };
+        // Quem manda na existência das janelas é o kernel (`wins`); a ordem, o título e o foco
+        // vêm do compositor. No `compd` a foto chega depois do `create`: as janelas que ele ainda
+        // não mostrou entram na frente.
+        let mut list: Vec<_> = geo
+            .iter()
             .filter_map(|i| {
-                let owner = owner_of(&g, i.client)?;
-                let m = g.wins.iter().find(|w| w.owner == owner && cid(w.id) == i.id)?;
-                Some(sora_host_common::wm::WindowInfo {
-                    id: m.wid,
-                    app: m.app.clone(),
-                    title: i.title,
-                    focused: i.focused,
-                })
+                let m = g.wins.iter().find(|w| w.owner == i.owner && cid(w.id) == i.id)?;
+                Some(info(m, i.title.clone(), i.focused))
             })
             .collect();
+        for m in &g.wins {
+            if !geo.iter().any(|i| i.owner == m.owner && i.id == cid(m.id)) {
+                list.push(info(m, m.title.clone(), false));
+            }
+        }
         // O motor só dá o foco a uma janela depois do primeiro quadro; até lá, a da frente.
         if !list.iter().any(|w| w.focused)
             && let Some(last) = list.last_mut()

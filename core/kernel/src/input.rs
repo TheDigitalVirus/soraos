@@ -69,7 +69,20 @@ pub fn grab(pid: crate::sched::TaskId) {
 
 /// Devolve a entrada ao compositor do kernel.
 pub fn release() {
-    SINK.store(usize::MAX, Ordering::SeqCst);
+    SINK.store(DEFAULT_SINK.load(Ordering::SeqCst), Ordering::SeqCst);
+}
+
+/// Dono padrão da entrada bruta (o compositor de ring 3): para onde ela volta quando outro
+/// processo de exibição, de teste, devolve ou morre.
+static DEFAULT_SINK: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(usize::MAX);
+
+pub fn set_default_sink(pid: crate::sched::TaskId) {
+    DEFAULT_SINK.store(pid, Ordering::SeqCst);
+    SINK.store(pid, Ordering::SeqCst);
+}
+
+pub fn clear_default_sink() {
+    DEFAULT_SINK.store(usize::MAX, Ordering::SeqCst);
 }
 
 /// O processo que tem a entrada, se ainda estiver vivo (senão a entrada volta ao `gui`).
@@ -102,7 +115,7 @@ fn raw(pid: crate::sched::TaskId, kind: EventKind, code: u32, x: i32, y: i32) ->
 /// Entrega eventos de ponteiro do compositor aos processos.
 fn deliver(evs: gui::Deliveries) {
     for (owner, ev) in evs {
-        process::push_event(owner, ev);
+        deliver_event(owner, ev);
     }
 }
 
@@ -286,19 +299,7 @@ pub fn route_key(kind: EventKind, hid: u32) -> bool {
     let Some((owner, surface)) = gui::focused() else {
         return false;
     };
-    if surface == gui::TERM_ID {
-        if kind == EventKind::KeyDown
-            && let Some(k) = term_key(
-                hid,
-                SHIFT.load(Ordering::Relaxed),
-                CTRL.load(Ordering::Relaxed),
-            )
-        {
-            process::term_key(owner, k);
-        }
-        return true;
-    }
-    process::push_event(
+    deliver_event(
         owner,
         InputEvent {
             kind,
@@ -308,6 +309,24 @@ pub fn route_key(kind: EventKind, hid: u32) -> bool {
             y: 0,
         },
     )
+}
+
+/// Entrega um evento a um app: tecla para a janela de terminal vira tecla de terminal; o resto vai
+/// para a fila de eventos do processo.
+pub fn deliver_event(owner: crate::sched::TaskId, ev: InputEvent) -> bool {
+    if matches!(ev.kind, EventKind::KeyDown | EventKind::KeyUp) && ev.surface == gui::TERM_ID {
+        if ev.kind == EventKind::KeyDown
+            && let Some(k) = term_key(
+                ev.code,
+                SHIFT.load(Ordering::Relaxed),
+                CTRL.load(Ordering::Relaxed),
+            )
+        {
+            process::term_key(owner, k);
+        }
+        return true;
+    }
+    process::push_event(owner, ev)
 }
 
 fn inputd() {

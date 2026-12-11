@@ -2,6 +2,16 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-11 — ADR-024, degrau 3d: desktop padrão no compositor de ring 3
+- O desktop padrão agora é desenhado pelo `compd` (ring 3); `gui.rs` virou o lado kernel da ponte (janelas, entrada, consultas de geometria, conferência de pixels feita pelo `compd`). Fallback para o motor do kernel se o `compd` morrer (sem gate).
+- Protocolo: `Frame` (geometria, ponteiro, operações desenhadas) e `Verified` do `compd`; `Commit` com amostras. `input::set_default_sink`, `input::deliver_event`.
+- Corrigido: travas da ponte (nunca segurar `BRIDGE`/`OUTBOX` ao usar IPC ou `PROCS`). Verificado só na nuvem (`cargo xtask test` EXIT=0, 134 gates).
+
+## 2026-12-11 — ADR-024, degrau 3c: compositor em ring 3
+- Novo crate `core/compositor-user` (`compd`, entra na sysimg como `/sys/bin/compd`): roda o sora-compositor como processo de exibição, desenha no framebuffer mapeado (bpp 3/4) e recebe a entrada bruta.
+- Ponte do kernel em `core/kernel/src/compd.rs` (janelas em objetos `Shared` + `Create`/`Commit`/`Destroy`; volta `Ready`/`Deliver`/`Launch`/`PowerOff`); protocolo em `sora_compositor::bridge`; `LAUNCHER` e `evdev_from_hid` movidos para `sora-compositor`.
+- Gate `COMPD ring3` (134 gates). Verificado só na nuvem (`cargo xtask test` EXIT=0). A área de trabalho padrão continua a do kernel.
+
 ## 2026-12-11 — ADR-024, degrau 3b: IPC de objetos, framebuffer e entrada para ring 3
 
 - Syscalls 59–62 (`ipc_send_object`, `ipc_recv_object`, `fb_map`, `input_grab`), `Spawn::display`, `Msg::Object` no IPC compartilhado; gates `IPC object`, `FB map`, `INPUT grab` (133).

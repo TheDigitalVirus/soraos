@@ -1299,6 +1299,64 @@ pub(crate) fn is_display() -> bool {
     with_current(|p| p.display) == Some(true)
 }
 
+/// "Processo" do próprio kernel no hub de IPC (as pontas de canal que ele segura).
+pub const KERNEL_PID: u64 = u64::MAX - 1;
+
+/// Inicia o compositor de ring 3 (`elf`) como processo de exibição, com uma ponta de canal herdada;
+/// devolve o processo e a ponta do kernel.
+pub fn spawn_display(name: &'static str, elf: &[u8]) -> Result<(TaskId, u32), &'static str> {
+    let image = elf::load(elf, 1024 * 1024)?;
+    let (kernel_end, child_end) = without_interrupts(|| IPC.lock().channel(KERNEL_PID))
+        .map_err(|_| "sem canal para o compositor")?;
+    let moved = without_interrupts(|| IPC.lock().detach(KERNEL_PID, &[child_end]))
+        .map_err(|_| "sem canal para o compositor")?;
+    let opts = Spawn {
+        caps: alloc::vec![Capability::Input, Capability::Ipc],
+        label: name.into(),
+        paused: true,
+        display: true,
+        ..Spawn::default()
+    };
+    let id = match spawn_image(name, &image, opts) {
+        Ok(id) => id,
+        Err(e) => {
+            without_interrupts(|| {
+                IPC.lock().discard(moved);
+                IPC.lock().close(KERNEL_PID, kernel_end);
+            });
+            return Err(e);
+        }
+    };
+    without_interrupts(|| IPC.lock().add_process(id as u64, moved));
+    start(id);
+    Ok((id, kernel_end))
+}
+
+/// O kernel manda uma mensagem de dados pela sua ponta.
+pub fn kernel_send(end: u32, msg: &[u8]) -> Result<(), String> {
+    without_interrupts(|| IPC.lock().send(KERNEL_PID, end, msg))
+}
+
+/// O kernel manda um objeto (com `rights`) pela sua ponta.
+pub fn kernel_send_object(
+    end: u32,
+    obj: alloc::sync::Arc<crate::handle::Object>,
+    rights: u32,
+) -> Result<(), String> {
+    let object: sora_host_common::ipc::Object = obj;
+    without_interrupts(|| IPC.lock().send_object(KERNEL_PID, end, object, rights))
+}
+
+/// O kernel lê (sem esperar) uma mensagem de dados da sua ponta. `Err` = canal fechado.
+pub fn kernel_recv(end: u32) -> Result<Option<Vec<u8>>, String> {
+    without_interrupts(|| IPC.lock().try_recv(KERNEL_PID, end))
+}
+
+/// Fecha a ponta do kernel.
+pub fn kernel_close(end: u32) {
+    without_interrupts(|| IPC.lock().close(KERNEL_PID, end));
+}
+
 /// O processo `id` existe e ainda não terminou?
 pub fn alive(id: TaskId) -> bool {
     without_interrupts(|| {

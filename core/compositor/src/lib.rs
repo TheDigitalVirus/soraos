@@ -10,6 +10,8 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+pub mod bridge;
+
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -49,6 +51,69 @@ impl ClientMemory for Buffers {
             None => false,
         }
     }
+}
+
+/// Apps que o lançador oferece: (nome, ícone, comando). O kernel manda os índices dos instalados.
+pub const LAUNCHER: &[(&str, Icon, &str)] = &[
+    ("Terminal", Icon::Terminal, "shell"),
+    ("Editor", Icon::FileText, "edit"),
+    ("Paint", Icon::Image, "paint"),
+    ("Gradiente", Icon::Image, "gradient"),
+    ("Cubo 3D", Icon::Cpu, "cube"),
+    ("Discos", Icon::Folder, "disks"),
+    ("Sistema", Icon::Info, "sysinfo"),
+];
+
+/// Uso HID → código evdev (o motor trata layout, modificadores e atalhos a partir do evdev).
+pub fn evdev_from_hid(hid: u32) -> Option<u16> {
+    const LETTERS: [u16; 26] = [
+        30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17,
+        45, 21, 44,
+    ];
+    Some(match hid {
+        0x04..=0x1D => LETTERS[(hid - 0x04) as usize],
+        0x1E..=0x26 => 2 + (hid - 0x1E) as u16, // 1..9
+        0x27 => 11,                             // 0
+        0x28 => 28,
+        0x29 => 1,
+        0x2A => 14,
+        0x2B => 15,
+        0x2C => 57,
+        0x2D => 12,
+        0x2E => 13,
+        0x2F => 26,
+        0x30 => 27,
+        0x31 => 43,
+        0x33 => 39,
+        0x34 => 40,
+        0x35 => 41,
+        0x36 => 51,
+        0x37 => 52,
+        0x38 => 53,
+        0x39 => 58,
+        0x3A..=0x43 => 59 + (hid - 0x3A) as u16, // F1..F10
+        0x44 => 87,
+        0x45 => 88,
+        0x49 => 110,
+        0x4A => 102,
+        0x4B => 104,
+        0x4C => 111,
+        0x4D => 107,
+        0x4E => 109,
+        0x4F => 106,
+        0x50 => 105,
+        0x51 => 108,
+        0x52 => 103,
+        0xE0 => 29,
+        0xE1 => 42,
+        0xE2 => 56,
+        0xE3 => 125,
+        0xE4 => 97,
+        0xE5 => 54,
+        0xE6 => 100,
+        0xE7 => 126,
+        _ => return None,
+    })
 }
 
 /// O compositor: o motor mais a memória dos clientes.

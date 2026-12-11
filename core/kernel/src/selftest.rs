@@ -3537,13 +3537,120 @@ pub fn g1_display() {
         crate::input::inject_move(10, 20);
     }
     let exit = id.and_then(|id| process::wait(id, 1000)).map(|f| f.exit);
-    let released = crate::input::sink().is_none();
+    let released = crate::input::sink() != id;
     crate::input::release();
     if key && exit == Some(Exit::Exited(0)) && released {
         gate::pass("INPUT grab");
     } else {
         kprintln!("input grab: pegou {grabbed}, tecla {key}, saída {exit:?}, devolveu {released}");
         gate::fail("INPUT grab", "o processo de exibição não recebeu a entrada bruta, ou ela não voltou ao kernel");
+    }
+}
+
+/// G1 (degrau 3c): o compositor roda como processo de ring 3 (`compd`). O kernel manda uma janela
+/// vermelha de 200×100, o compositor a desenha no framebuffer, um clique injetado no centro dela
+/// volta como evento com coordenadas da janela, e depois a janela some e o compositor encerra.
+pub fn g1_compd() {
+    use crate::gui::{self, TEST_KEY_BASE};
+    use crate::{compd, drivers::fb};
+
+    const KEY: u32 = TEST_KEY_BASE + 7;
+
+    const W: usize = 200;
+    const H: usize = 100;
+    let red = |buf: &[u8], info: &bootloader_api::info::FrameBufferInfo| -> (usize, (usize, usize, usize, usize)) {
+        let bpp = info.bytes_per_pixel.max(1);
+        let want: [u8; 3] = match info.pixel_format {
+            bootloader_api::info::PixelFormat::Bgr => [0x00, 0x00, 0xFF],
+            _ => [0xFF, 0x00, 0x00],
+        };
+        let (mut n, mut x0, mut y0, mut x1, mut y1) = (0, usize::MAX, usize::MAX, 0, 0);
+        for y in 0..info.height {
+            for x in 0..info.width {
+                let o = y * info.stride * bpp + x * bpp;
+                if buf.get(o..o + 3) == Some(&want[..]) {
+                    n += 1;
+                    x0 = x0.min(x);
+                    y0 = y0.min(y);
+                    x1 = x1.max(x);
+                    y1 = y1.max(y);
+                }
+            }
+        }
+        (n, (x0, y0, x1, y1))
+    };
+    let scan = || {
+        fb::raw().map(|(virt, len, info)| {
+            // SAFETY: o framebuffer está mapeado no kernel com `len` bytes.
+            let buf = unsafe { core::slice::from_raw_parts(virt as *const u8, len) };
+            red(buf, &info)
+        })
+    };
+
+    // O desktop padrão já é o `compd` (ligado por `gui::prepare`); o gate usa o mesmo.
+    gui::prepare();
+    let started = compd::active() && compd::running();
+    let ready = compd::ready();
+    compd::connect(KEY, "red");
+    let pixels = alloc::vec![0xFFFF_0000u32; W * H];
+    let created = compd::create_window(KEY, 1, W as u32, H as u32, "vermelha", &pixels);
+    compd::commit(KEY, 1, &pixels, Vec::new());
+
+    // Espera a janela aparecer na tela.
+    let mut seen = None;
+    for _ in 0..300 {
+        if let Some((n, bbox)) = scan()
+            && n >= W * H * 9 / 10
+        {
+            seen = Some((n, bbox));
+            break;
+        }
+        crate::sched::sleep_ticks(1);
+    }
+
+    // Clique no centro do conteúdo.
+    let mut delivered = None;
+    if let Some((_, (x0, y0, x1, y1))) = seen {
+        let (cx, cy) = ((x0 + x1) / 2, (y0 + y1) / 2);
+        crate::input::inject_move(cx, cy);
+        crate::sched::sleep_ticks(5);
+        crate::input::inject_button(1, true);
+        crate::input::inject_button(1, false);
+        for _ in 0..200 {
+            for (key, window, kind, x, y) in gui::take_stray() {
+                if (key, window, kind) == (KEY, 1, 3) {
+                    delivered = Some((x, y, cx - x0, cy - y0));
+                }
+            }
+            if delivered.is_some() {
+                break;
+            }
+            crate::sched::sleep_ticks(1);
+        }
+    }
+
+    compd::destroy_window(KEY, 1);
+    compd::disconnect(KEY);
+    let mut gone = false;
+    for _ in 0..300 {
+        if scan().is_some_and(|(n, _)| n < 50) {
+            gone = true;
+            break;
+        }
+        crate::sched::sleep_ticks(1);
+    }
+    // O compositor continua vivo e com a entrada.
+    let exited = compd::running();
+    let released = crate::input::sink() == compd::task();
+
+    let hit = delivered.is_some_and(|(x, y, ex, ey)| (x - ex as i32).abs() <= 2 && (y - ey as i32).abs() <= 2);
+    kprintln!(
+        "g1 compd: iniciou {started}, pronto {ready:?}, janela {created}, na tela {seen:?}, clique {delivered:?}, sumiu {gone}, segue vivo {exited}, entrada com ele {released}"
+    );
+    if started && ready.is_some() && created && seen.is_some() && hit && gone && exited && released {
+        gate::pass("COMPD ring3");
+    } else {
+        gate::fail("COMPD ring3", "o compositor de ring 3 não desenhou a janela, não devolveu o clique ou perdeu a entrada");
     }
 }
 

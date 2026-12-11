@@ -177,6 +177,7 @@ SHARED frames
 IPC object
 FB map
 INPUT grab
+COMPD ring3
 CONF h1
 CONF h1b
 CONF h1c

@@ -10,6 +10,7 @@
 extern crate alloc;
 
 mod apps;
+mod compd;
 mod arch;
 mod drivers;
 mod fs;
@@ -242,6 +243,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     selftest::h1b();
     selftest::g1_shared();
     selftest::g1_display();
+    selftest::g1_compd();
     selftest::conf_h1();
     selftest::g1();
 

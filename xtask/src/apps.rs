@@ -90,6 +90,30 @@ pub fn runtime_elf() -> Result<(String, Vec<u8>)> {
     Ok(("/bin/appvm".to_string(), bytes))
 }
 
+/// Compila o compositor de ring 3 (`core/compositor-user`, ELF para `x86_64-unknown-none`) e
+/// devolve o arquivo para a sysimg (`/bin/compd`).
+pub fn compositor_elf() -> Result<(String, Vec<u8>)> {
+    let manifest = root().join("core/compositor-user/Cargo.toml");
+    let target_dir = root().join("target/compositor-user");
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    status(
+        Command::new(cargo)
+            .args(["build", "--release", "--target", "x86_64-unknown-none"])
+            .arg("--manifest-path")
+            .arg(&manifest)
+            .arg("--target-dir")
+            .arg(&target_dir)
+            .env(
+                "CARGO_TARGET_X86_64_UNKNOWN_NONE_RUSTFLAGS",
+                "-C link-arg=-zseparate-code",
+            )
+            .current_dir(root()),
+    )?;
+    let elf = target_dir.join("x86_64-unknown-none/release/compd");
+    let bytes = std::fs::read(&elf).with_context(|| format!("lendo {}", elf.display()))?;
+    Ok(("/bin/compd".to_string(), bytes))
+}
+
 /// Compila um binário de ring 3 com o runtime wasmtime: alvo próprio (SSE2, float em hardware) com
 /// `-Zbuild-std`, porque o wasmtime só carrega código nativo se o runtime usar a mesma ABI de ponto
 /// flutuante do Cranelift. O arquivo do alvo se chama `x86_64-unknown-none.json` para o wasmtime

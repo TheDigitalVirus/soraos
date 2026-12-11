@@ -250,6 +250,7 @@ pub fn sysimg_files() -> Result<Vec<(String, Vec<u8>)>> {
     extra.extend(crate::apps::conformance("a3a", &["storage"])?);
     extra.extend(crate::apps::conformance("a5", &["triangle"])?);
     extra.push(crate::apps::runtime_elf().context("compilando o runtime de ring 3")?);
+    extra.push(crate::apps::compositor_elf().context("compilando o compositor de ring 3")?);
     extra.push(crate::apps::runtime_aot_elf().context("compilando o runtime AOT de ring 3")?);
     extra.extend(crate::apps::w1_files().context("compilando a sonda AOT (W1)")?);
     crate::sysimg::files(extra)
