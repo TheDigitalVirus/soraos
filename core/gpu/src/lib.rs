@@ -390,6 +390,33 @@ impl Device {
         Ok((t.width, t.height, px))
     }
 
+    /// Entrega os pixels de uma textura de cor em BGRA8 por pedaços (`deslocamento`, bytes),
+    /// sem montar uma cópia inteira: o destino (por exemplo, um buffer compartilhado com o
+    /// compositor) recebe direto. Devolve (largura, altura).
+    pub fn write_texture_bgra(&self, id: u32, mut sink: impl FnMut(usize, &[u8])) -> Res<(u32, u32)> {
+        let Some(Object::Texture(t)) = self.objects.get(&id) else {
+            return Err(format!("textura inexistente: {id}"));
+        };
+        if t.format == Format::Depth32Float {
+            return Err("textura de profundidade não é imagem".into());
+        }
+        let swap = t.format == Format::Rgba8Unorm;
+        let mut tmp = [0u8; 4096];
+        let mut off = 0;
+        for chunk in t.data.chunks(tmp.len()) {
+            let out = &mut tmp[..chunk.len()];
+            out.copy_from_slice(chunk);
+            if swap {
+                for p in out.chunks_exact_mut(4) {
+                    p.swap(0, 2);
+                }
+            }
+            sink(off, out);
+            off += chunk.len();
+        }
+        Ok((t.width, t.height))
+    }
+
     pub fn create_pipeline(
         &mut self,
         shader: u32,

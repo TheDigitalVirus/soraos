@@ -609,6 +609,8 @@ struct MappedSwap {
     objs: Vec<alloc::sync::Arc<crate::handle::Object>>,
     /// Bytes úteis de cada buffer (`largura * altura * 4`; o objeto é arredondado a páginas).
     len: usize,
+    /// Buffers entregues que o app ainda não viu liberados (se o `compd` morrer, são devolvidos de uma vez).
+    outstanding: Vec<bool>,
     /// Último buffer entregue e quantos já foram.
     last: Option<usize>,
     commits: u32,
@@ -649,7 +651,7 @@ pub(crate) fn swap_create(id: u32, count: u32) -> Result<Vec<u64>, SwapErr> {
             }
             return Err(None);
         }
-        p.swaps.insert(id, MappedSwap { objs, len, last: None, commits: 0 });
+        p.swaps.insert(id, MappedSwap { outstanding: alloc::vec![false; objs.len()], objs, len, last: None, commits: 0 });
         Ok(handles)
     })
     .unwrap_or_else(|| Err(Some("sem processo".into())))
@@ -664,7 +666,16 @@ pub(crate) fn swap_commit(id: u32, buffer: u32) -> Result<(), String> {
         if buffer as usize >= m.objs.len() {
             return Err("buffer inexistente".into());
         }
-        crate::gui::swap_commit(owner, id, buffer).map_err(String::from)?;
+        if crate::gui::remote_mode() {
+            crate::gui::swap_commit(owner, id, buffer).map_err(String::from)?;
+            m.outstanding[buffer as usize] = true;
+        } else {
+            // O `compd` morreu e o kernel voltou a desenhar: copia o buffer para o motor e devolve
+            // o buffer ao app já (`swap_poll`).
+            let px = m.objs[buffer as usize].read(0, m.len).map_err(|e| alloc::format!("buffer: {e:?}"))?;
+            crate::gui::present(owner, id, &px);
+            m.outstanding[buffer as usize] = true;
+        }
         m.last = Some(buffer as usize);
         m.commits += 1;
         Ok(())
@@ -678,7 +689,29 @@ pub(crate) fn swap_poll(id: u32) -> u32 {
     if with_current(|p| p.swaps.contains_key(&id)) != Some(true) {
         return 0;
     }
-    crate::gui::swap_poll(owner, id)
+    if !crate::gui::remote_mode() {
+        // Sem compositor de ring 3 ninguém devolve os buffers: libera o que ficou com ele e o que
+        // foi copiado para o motor do kernel.
+        let b = with_current(|p| {
+            let m = p.swaps.get_mut(&id)?;
+            let i = m.outstanding.iter().position(|o| *o)?;
+            m.outstanding[i] = false;
+            Some(i as u32 + 1)
+        })
+        .flatten();
+        if let Some(b) = b {
+            return b;
+        }
+    }
+    let r = crate::gui::swap_poll(owner, id);
+    if r != 0 {
+        with_current(|p| {
+            if let Some(m) = p.swaps.get_mut(&id) {
+                m.outstanding[r as usize - 1] = false;
+            }
+        });
+    }
+    r
 }
 
 /// `surface.create` do processo atual: valida, registra e abre a janela.
@@ -702,6 +735,9 @@ pub(crate) fn gfx_present(
     let owner = sched::current();
     with_current(|p| {
         require(p, Capability::Gfx)?;
+        if p.swaps.contains_key(&id) {
+            return Err("a superfície usa swapchain compartilhado: apresente por ele".into());
+        }
         // Superfície emprestada: vale o direito `present`; a janela é do dono.
         if id & sora_host_common::gfx::BORROWED_BIT != 0 {
             let b = *p.borrowed.for_present(id)?;

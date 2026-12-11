@@ -2723,7 +2723,7 @@ pub fn a5() {
     use sora_appvm::Status;
     use sora_host_common::Manifest;
 
-    use crate::apps;
+    use crate::{apps, gui};
     use crate::fs::vfs;
 
     let run = |caps: &str| {
@@ -2735,7 +2735,9 @@ pub fn a5() {
         apps::wait(apps::spawn(m, wasm, 50_000_000).ok()?, 6000)
     };
     let started = crate::arch::apic::ticks();
+    let mapped0 = gui::mapped_commits();
     let full = run("\"log\", \"gfx\", \"gpu\"");
+    let gpu_mapped = gui::mapped_commits() - mapped0;
     let ms = (crate::arch::apic::ticks() - started) * 10;
     let logs: Vec<alloc::string::String> = full
         .as_ref()
@@ -2759,6 +2761,13 @@ pub fn a5() {
     kprintln!(
         "gpu: triângulo 32x32 pela GPU de software em {ms} ms, quadro conferido {frame_ok}, logs {logs:?}"
     );
+    // A textura foi direto para o buffer compartilhado com o compositor (sem cópia do runtime).
+    kprintln!("gpu: {gpu_mapped} quadro(s) da textura pelo swapchain compartilhado");
+    if gpu_mapped >= 1 {
+        gate::pass("GPU mapped");
+    } else {
+        gate::fail("GPU mapped", "o present da textura não usou o buffer compartilhado com o compositor");
+    }
     if logs.iter().any(|l| l == "triângulo ok") && frame_ok {
         gate::pass("GPU sw-triangle");
     } else {
@@ -3730,6 +3739,118 @@ pub fn g1_fences() {
         gate::pass("COMPD fences");
     } else {
         gate::fail("COMPD fences", "release/acquire entre o kernel e o compositor falhou (buffer reusado cedo, quadro final errado ou buffer não devolvido)");
+    }
+}
+
+/// G1: o `compd` morre e o kernel volta a desenhar (`fallback_local`). Roda por último entre os
+/// gates de GUI (depois dele o desktop é o do kernel).
+pub fn g1_fallback() {
+    use crate::{compd, gui, process};
+    use sora_appvm::Status;
+    use sora_host_common::gfx::{EventKind, InputEvent};
+
+    const ID: u32 = 90;
+    const W: usize = 120;
+    const H: usize = 80;
+    gui::prepare();
+    if !gui::remote_mode() {
+        gate::fail("COMPD fallback", "o compd não está ativo antes do teste");
+        return;
+    }
+    let owner = crate::sched::current();
+    let solid = |r: u8, g: u8, b: u8| -> Vec<u8> {
+        [r, g, b, 0xFF].iter().copied().cycle().take(W * H * 4).collect()
+    };
+    gui::create(owner, ID, "fallback", "fallback", W as u32, H as u32);
+    gui::present(owner, ID, &solid(0xFF, 0, 0xFF));
+    let mut before = 0;
+    for _ in 0..400 {
+        before = fb_color(0xFF, 0, 0xFF).map_or(0, |c| c.0);
+        if before >= W * H * 9 / 10 {
+            break;
+        }
+        crate::sched::sleep_ticks(1);
+    }
+    // App com swapchain mapeado: 30 quadros pelo compositor, depois espera uma tecla.
+    let mapped_app = {
+        use sora_host_common::Manifest;
+        let manifest = Manifest::parse(
+            "name = \"conf-a1\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"log\", \"gfx\", \"input\"]",
+        )
+        .expect("manifesto de teste válido");
+        crate::fs::vfs::read("/sys/conformance/a1/swaploop.wasm")
+            .ok()
+            .and_then(|wasm| crate::apps::spawn(manifest, wasm, 4_000_000_000).ok())
+    };
+    let red0 = fb_color(0xFF, 0, 0).map_or(0, |c| c.0);
+    let blue0 = fb_color(0, 0, 0xFF).map_or(0, |c| c.0);
+    let mapped0 = gui::mapped_commits();
+    let mut phase1 = false;
+    for _ in 0..3000 {
+        if gui::mapped_commits() >= mapped0 + 30 {
+            phase1 = true;
+            break;
+        }
+        crate::sched::sleep_ticks(1);
+    }
+    // O último quadro da fase 1 é vermelho em BGRA (`[0, 0, 255, 255]`): a janela 64×64 mostra
+    // vermelho na tela e nada de azul (pega troca de canais entre o app e o compositor).
+    let mut red_new = 0;
+    for _ in 0..200 {
+        red_new = fb_color(0xFF, 0, 0).map_or(0, |c| c.0).saturating_sub(red0);
+        if red_new >= 64 * 64 * 9 / 10 {
+            break;
+        }
+        crate::sched::sleep_ticks(1);
+    }
+    let blue_new = fb_color(0, 0, 0xFF).map_or(0, |c| c.0).saturating_sub(blue0);
+    // Mata o compositor (sem o `Quit` educado) e espera o kernel assumir.
+    let killed = compd::task().is_some_and(process::kill);
+    let mut took_over = false;
+    for _ in 0..600 {
+        gui::poll_compositor();
+        if !gui::remote_mode() {
+            took_over = true;
+            break;
+        }
+        crate::sched::sleep_ticks(1);
+    }
+    // O motor do kernel desenha o que o app mandar agora.
+    gui::present(owner, ID, &solid(0, 0xFF, 0));
+    let mut after = 0;
+    for _ in 0..400 {
+        gui::poll_compositor();
+        after = fb_color(0, 0xFF, 0).map_or(0, |c| c.0);
+        if after >= W * H * 9 / 10 {
+            break;
+        }
+        crate::sched::sleep_ticks(1);
+    }
+    gui::destroy(owner, ID);
+    // Acorda o app mapeado: a fase 2 roda com o kernel desenhando.
+    let key = InputEvent { kind: EventKind::KeyDown, surface: 1, code: 1, x: 0, y: 0 };
+    let sent = mapped_app
+        .and_then(crate::apps::task_of)
+        .is_some_and(|t| process::push_event(t, key));
+    let mapped_done = mapped_app.and_then(|j| crate::apps::wait(j, 6000));
+    let mapped_frames = gui::mapped_commits() - mapped0;
+    let mapped_ok = mapped_done.as_ref().is_some_and(|f| {
+        f.result.as_ref().ok().map(|r| r.status.clone()) == Some(Status::Ok)
+            && f.frames.first().is_some_and(|fr| fr.presents == 60 && fr.pixels[..4] == [0, 255, 0, 255])
+    });
+    kprintln!(
+        "g1 fallback mapeado: fase1 {phase1}, vermelho +{red_new}, azul +{blue_new}, tecla {sent}, quadros pelo compd {mapped_frames}, ok {mapped_ok}"
+    );
+    if phase1 && red_new >= 64 * 64 * 9 / 10 && blue_new < 100 && sent && mapped_frames == 30 && mapped_ok {
+        gate::pass("COMPD fallback mapped");
+    } else {
+        gate::fail("COMPD fallback mapped", "o swapchain mapeado não sobreviveu à morte do compd");
+    }
+    kprintln!("g1 fallback: magenta antes {before}, matou {killed}, kernel assumiu {took_over}, verde depois {after}");
+    if before >= W * H * 9 / 10 && killed && took_over && after >= W * H * 9 / 10 {
+        gate::pass("COMPD fallback");
+    } else {
+        gate::fail("COMPD fallback", "o kernel não voltou a desenhar depois que o compd morreu");
     }
 }
 

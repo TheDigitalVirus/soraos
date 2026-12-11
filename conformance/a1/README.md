@@ -13,3 +13,4 @@ exige `width*height*4` bytes, dano dentro da superfície (ver `docs/gui.md`).
 
 - Linux Edition: `linux/sorad/tests/conformance_a1.rs` ✅
 - Core: pendente (A1b/C6 — `appvm` + compositor).
+- `swaploop.wat` (só Core): gate `COMPD fallback mapped`.

@@ -386,8 +386,17 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
         "present",
         |mut c: Cx<'_, P>, tex: i32, surface: i32, ret: i32| {
             require(&mut c, Capability::Gfx)?;
-            let r = match with(&mut c, |d| d.texture_bgra(tex as u32))? {
-                Ok((_, _, px)) => c.data_mut().platform.present(surface as u32, px, &[]),
+            // Com memória compartilhada, a textura vai direto para o buffer do compositor.
+            let direct = match gpu(&mut c)? {
+                Ok(_) => crate::present_texture(c.data_mut(), tex as u32, surface as u32),
+                Err(e) => Err(e),
+            };
+            let r = match direct {
+                Ok(true) => Ok(()),
+                Ok(false) => match with(&mut c, |d| d.texture_bgra(tex as u32))? {
+                    Ok((_, _, px)) => c.data_mut().platform.present(surface as u32, px, &[]),
+                    Err(e) => Err(e),
+                },
                 Err(e) => Err(e),
             };
             reply_unit(&mut c, ret, r)

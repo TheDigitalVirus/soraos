@@ -535,6 +535,16 @@ pub fn tick() -> Deliveries {
     })
 }
 
+/// O desktop está sendo desenhado pelo `compd` (ring 3)? `false` depois de um fallback.
+pub fn remote_mode() -> bool {
+    remote()
+}
+
+/// Lê o que o compositor de ring 3 mandou e, se ele morreu, devolve o desenho ao kernel.
+pub fn poll_compositor() {
+    settle();
+}
+
 fn remote() -> bool {
     without_interrupts(|| GUI.lock().remote)
 }

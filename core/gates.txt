@@ -152,6 +152,7 @@ SMP boot
 SMP sched
 SMP apps
 # C7 + A5 — GPU de software (WebGPU/WGSL) e demo 3D
+GPU mapped
 GPU sw-triangle
 CONF a5
 GPU demo
@@ -180,6 +181,8 @@ FB map
 INPUT grab
 COMPD ring3
 COMPD fences
+COMPD fallback
+COMPD fallback mapped
 CONF h1
 CONF h1b
 CONF h1c

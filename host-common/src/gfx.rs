@@ -307,6 +307,11 @@ impl Swapchains {
         Ok(())
     }
 
+    /// A superfície já tem swapchain (de qualquer tipo)?
+    pub fn has_chain(&self, id: u32) -> bool {
+        self.chains.contains_key(&id)
+    }
+
     /// A superfície tem swapchain com memória da plataforma?
     pub fn is_external(&self, id: u32) -> bool {
         self.chains.get(&id).is_some_and(|c| c.external)

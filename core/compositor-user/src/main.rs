@@ -46,7 +46,8 @@ struct Win {
     bufs: Vec<(u64, u64)>,
     w: u32,
     h: u32,
-    /// Buffers escritos direto pelo app (bytes RGBA), em vez de `0xAARRGGBB` do kernel.
+    /// Buffers escritos direto pelo app (BGRA), em vez de copiados pelo kernel.
+    #[allow(dead_code)]
     mapped: bool,
 }
 
@@ -208,14 +209,8 @@ impl State {
                 // `Released`, que só mandamos depois de ler.
                 let src = unsafe { core::slice::from_raw_parts(addr as *const u32, len) };
                 self.scratch.clear();
-                if w.mapped {
-                    // Bytes RGBA do app: o `u32` little-endian é `0xAABBGGRR`.
-                    self.scratch.extend(src.iter().map(|p| {
-                        0xFF00_0000 | (p & 0xFF00) | (p & 0xFF) << 16 | (p >> 16) & 0xFF
-                    }));
-                } else {
-                    self.scratch.extend(src.iter().map(|p| p | 0xFF00_0000));
-                }
+                // Os bytes do app são BGRA: o `u32` little-endian já é `0xAARRGGBB`; só força o alfa.
+                self.scratch.extend(src.iter().map(|p| p | 0xFF00_0000));
                 self.comp.commit(now, c, window, w.w, w.h, &self.scratch);
                 // Cores esperadas, lidas já (o buffer volta ao kernel logo abaixo).
                 let expect: Vec<(u32, u32)> = samples

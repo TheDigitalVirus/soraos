@@ -246,6 +246,55 @@ fn flush_swaps<P: Platform>(st: &mut State<P>) -> Result<(), String> {
     first
 }
 
+/// `webgpu.present`: a textura vai direto para um buffer compartilhado com o compositor (sem a
+/// cópia inteira em memória do runtime). Cria sozinho um swapchain de 2 buffers na primeira vez.
+/// `Ok(false)`: a plataforma não tem memória compartilhada (ou a superfície já tem outro
+/// swapchain) e o chamador usa o caminho de cópia.
+#[cfg(feature = "gpu")]
+pub(crate) fn present_texture<P: Platform>(st: &mut State<P>, tex: u32, surface: u32) -> Result<bool, String> {
+    let Some(bytes) = st.swaps.buffer_bytes(surface) else { return Ok(false) };
+    if !st.swaps.is_external(surface) {
+        if st.swaps.has_chain(surface) {
+            return Ok(false);
+        }
+        match st.platform.create_swapchain_mem(surface, 2, bytes) {
+            None => return Ok(false),
+            Some(Err(e)) => return Err(e),
+            Some(Ok(mems)) => st.swaps.create_external(surface, mems)?,
+        }
+    }
+    let Some(dev) = st.gpu.as_ref() else { return Ok(false) };
+    let (w, h, _) = dev.texture_info(tex)?;
+    if (w as usize) * (h as usize) * 4 != bytes {
+        return Err(format!("textura {w}x{h} não cabe na superfície ({bytes} bytes)"));
+    }
+    // Backpressure: espera o compositor devolver um buffer.
+    let mut tries = 0u32;
+    let buffer = loop {
+        sync_releases(st, surface);
+        match st.swaps.acquire_next(surface)? {
+            Some(b) => break b,
+            None => {
+                tries += 1;
+                if tries > 300_000 {
+                    return Err("sem buffer livre no swapchain".into());
+                }
+            }
+        }
+    };
+    let dev = st.gpu.as_ref().ok_or("sem device")?;
+    let mut res = Ok(());
+    dev.write_texture_bgra(tex, |off, chunk| {
+        if res.is_ok() {
+            res = st.swaps.write(surface, buffer, off as u32, chunk);
+        }
+    })?;
+    res?;
+    st.swaps.commit(surface, buffer, &[], None)?;
+    flush_swaps(st)?;
+    Ok(true)
+}
+
 /// Passa ao `Swapchains` os buffers que o compositor já terminou de ler.
 fn sync_releases<P: Platform>(st: &mut State<P>, id: u32) {
     if st.swaps.is_external(id) {

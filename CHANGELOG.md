@@ -2,6 +2,15 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-11 — ADR-024, degrau 4a: `webgpu.present` direto no buffer do compositor
+- `present_texture` (appvm): swapchain compartilhado criado sob demanda, escrita em pedaços (`write_texture_bgra`), sem clone da textura; fallback de cópia sem memória compartilhada. Gate `GPU mapped` (139 gates). Não é textura de GPU compartilhada real (GPU ainda por software no app). Verificado só na nuvem.
+
+## 2026-12-11 — ADR-024, degrau 3g: gate do swapchain mapeado com o compd morto
+- `swaploop.wat` (só Core) + gate `COMPD fallback mapped` (138 gates). Corrigido: o `compd` trocava R e B nas janelas mapeadas (bytes BGRA). Verificado só na nuvem.
+
+## 2026-12-11 — ADR-024, degrau 3f: gate do compd morto
+- Gate `COMPD fallback` (137 gates): mata o `compd` e confere que o motor do kernel volta a desenhar. Swapchain mapeado: com o `compd` morto, `swap_commit` copia para o motor e `swap_poll` devolve os buffers pendentes (sem gate). Verificado só na nuvem.
+
 ## 2026-12-11 — ADR-024, degrau 3e: buffer mapeado com fences
 - O app escreve direto em buffers `Shared` compartilhados com o `compd` (syscalls 63–65, `ToComp::Rebuffer`); o kernel só repassa `Commit`/`Released`. Buffer múltiplo entre kernel e `compd` (`Commit{buffer}`/`Released`).
 - `host-common::gfx`: `BufMem`, swapchains externos com release explícito (substituído e lido). `appvm`: hooks no `Platform`. Conformance `swap`/`fence` esperam o release assíncrono. Gates `COMPD fences` e `SWAP mapped` (136). Verificado só na nuvem (`cargo xtask test` EXIT=0).
