@@ -893,8 +893,9 @@ pub fn c6() {
     };
     let run = |file: &str, caps: &str, events: Vec<InputEvent>| {
         let wasm = vfs::read(&alloc::format!("/sys/conformance/a1/{file}")).ok()?;
-        let job = apps::spawn_with_events(manifest(caps), wasm, 5_000_000, events).ok()?;
-        apps::wait(job, 1000)
+        // Combustível folgado: swap/fence esperam o release assíncrono do compositor em laço.
+        let job = apps::spawn_with_events(manifest(caps), wasm, 200_000_000, events).ok()?;
+        apps::wait(job, 3000)
     };
     let key42 = InputEvent {
         kind: EventKind::KeyDown,
@@ -937,6 +938,7 @@ pub fn c6() {
                 })
         }),
     );
+    let mapped0 = gui::mapped_commits();
     let swap = run("swap.wasm", "\"log\", \"gfx\"", Vec::new());
     check(
         "swapchain",
@@ -992,6 +994,15 @@ pub fn c6() {
             "CONF a1",
             "algum caso da conformance A1 divergiu da Linux Edition",
         );
+    }
+
+    // Os dois apps de swapchain escreveram direto na memória compartilhada (4 quadros).
+    let mapped = gui::mapped_commits() - mapped0;
+    kprintln!("swap mapeado: {mapped} quadro(s) sem cópia no kernel");
+    if mapped >= 4 {
+        gate::pass("SWAP mapped");
+    } else {
+        gate::fail("SWAP mapped", "os apps de swapchain não usaram buffers compartilhados com o compositor");
     }
 
     // 4. O compositor desenhou e o framebuffer confere com o que o app mandou.
@@ -3593,7 +3604,7 @@ pub fn g1_compd() {
     let ready = compd::ready();
     compd::connect(KEY, "red");
     let pixels = alloc::vec![0xFFFF_0000u32; W * H];
-    let created = compd::create_window(KEY, 1, W as u32, H as u32, "vermelha", &pixels);
+    let created = compd::create_window(KEY, 1, W as u32, H as u32, "vermelha");
     compd::commit(KEY, 1, &pixels, Vec::new());
 
     // Espera a janela aparecer na tela.
@@ -3651,6 +3662,74 @@ pub fn g1_compd() {
         gate::pass("COMPD ring3");
     } else {
         gate::fail("COMPD ring3", "o compositor de ring 3 não desenhou a janela, não devolveu o clique ou perdeu a entrada");
+    }
+}
+
+/// Conta os pixels de uma cor `(r, g, b)` no framebuffer; devolve a contagem e a caixa que os cerca.
+fn fb_color(r: u8, g: u8, b: u8) -> Option<(usize, (usize, usize, usize, usize))> {
+    use crate::drivers::fb;
+    let (virt, len, info) = fb::raw()?;
+    // SAFETY: o framebuffer está mapeado no kernel com `len` bytes.
+    let buf = unsafe { core::slice::from_raw_parts(virt as *const u8, len) };
+    let bpp = info.bytes_per_pixel.max(1);
+    let want = match info.pixel_format {
+        bootloader_api::info::PixelFormat::Bgr => [b, g, r],
+        _ => [r, g, b],
+    };
+    let (mut n, mut x0, mut y0, mut x1, mut y1) = (0, usize::MAX, usize::MAX, 0, 0);
+    for y in 0..info.height {
+        for x in 0..info.width {
+            let o = y * info.stride * bpp + x * bpp;
+            if buf.get(o..o + 3) == Some(&want[..]) {
+                n += 1;
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x);
+                y1 = y1.max(y);
+            }
+        }
+    }
+    Some((n, (x0, y0, x1, y1)))
+}
+
+/// G1 (fences kernel↔compositor): uma rajada de quadros numa janela sem esperar. Nunca mais de 2
+/// buffers com o compositor, o quadro mais recente é o que fica na tela (os intermediários podem
+/// ser descartados) e, quando tudo assenta, todos os buffers voltaram (release).
+pub fn g1_fences() {
+    use crate::{compd, gui::{self, TEST_KEY_BASE}};
+
+    const KEY: u32 = TEST_KEY_BASE + 8;
+    const W: usize = 160;
+    const H: usize = 100;
+    gui::prepare();
+    compd::connect(KEY, "fences");
+    let created = compd::create_window(KEY, 1, W as u32, H as u32, "fences");
+    let colors = [(0xFFu8, 0u8, 0u8), (0, 0xFF, 0), (0, 0, 0xFF), (0xFF, 0xFF, 0), (0xFF, 0, 0xFF)];
+    let mut max_in_flight = 0;
+    for &(r, g, b) in &colors {
+        let px = alloc::vec![0xFF00_0000u32 | (r as u32) << 16 | (g as u32) << 8 | b as u32; W * H];
+        compd::commit(KEY, 1, &px, Vec::new());
+        max_in_flight = max_in_flight.max(compd::in_flight(KEY, 1).unwrap_or(99));
+    }
+    // Espera a última cor (magenta) aparecer e os buffers voltarem.
+    let mut last = 0;
+    let mut settled = false;
+    for _ in 0..400 {
+        last = fb_color(0xFF, 0, 0xFF).map_or(0, |c| c.0);
+        if last >= W * H * 9 / 10 && compd::quiescent() && compd::in_flight(KEY, 1) == Some(0) {
+            settled = true;
+            break;
+        }
+        crate::sched::sleep_ticks(1);
+    }
+    let stale = fb_color(0xFF, 0, 0).map_or(0, |c| c.0).max(fb_color(0, 0xFF, 0).map_or(0, |c| c.0));
+    compd::destroy_window(KEY, 1);
+    compd::disconnect(KEY);
+    kprintln!("g1 fences: criada {created}, máx. com o compositor {max_in_flight}, magenta {last}, vermelho/verde {stale}, assentou {settled}");
+    if created && max_in_flight <= 2 && settled && stale < 100 {
+        gate::pass("COMPD fences");
+    } else {
+        gate::fail("COMPD fences", "release/acquire entre o kernel e o compositor falhou (buffer reusado cedo, quadro final errado ou buffer não devolvido)");
     }
 }
 

@@ -1,7 +1,8 @@
 ;; Conformance A1 — swap (ADR-024)
 ;; Superfície 2×2 com swapchain de 2 buffers: adquire, escreve pixels conhecidos,
 ;; entrega; adquire o outro; sem buffer livre (`none`); entrega; o primeiro volta a
-;; ficar livre (release). Registra "swap" e retorna ok. Quadro final: 2 presents.
+;; ficar livre (release; na Core o compositor devolve de forma assíncrona, então a espera é um
+;; laço limitado). Registra "swap" e retorna ok. Quadro final: 2 presents.
 ;; Layouts (ABI canônica):
 ;;   result<_, string>          @ret: disc u8 @0, err ptr @4, len @8
 ;;   result<u32, string>        @ret: disc u8 @0, ok u32 @4
@@ -37,7 +38,7 @@
     (i32.const 512))
 
   (func (export "run") (result i32)
-    (local $id i32) (local $a i32) (local $b i32)
+    (local $id i32) (local $a i32) (local $b i32) (local $n i32)
     (call $create (i32.const 16) (i32.const 7) (i32.const 2) (i32.const 2) (i32.const 256))
     (if (i32.load8_u (i32.const 256)) (then (return (call $fail))))
     (local.set $id (i32.load (i32.const 260)))
@@ -65,8 +66,15 @@
     (if (i32.load8_u (i32.const 340)) (then (return (call $fail))))
     (call $commit (local.get $id) (local.get $b) (i32.const 2048) (i32.const 0) (i32.const 360))
     (if (i32.load8_u (i32.const 360)) (then (return (call $fail))))
-    ;; A foi liberado
-    (call $acquire (local.get $id) (i32.const 320))
+    ;; A foi liberado (o release pode demorar: tenta de novo, no máximo 200000 vezes)
+    (local.set $n (i32.const 200000))
+    (loop $espera
+      (call $acquire (local.get $id) (i32.const 320))
+      (if (i32.load8_u (i32.const 320)) (then (return (call $fail))))
+      (if (i32.eqz (i32.load8_u (i32.const 324)))
+        (then
+          (local.set $n (i32.sub (local.get $n) (i32.const 1)))
+          (br_if $espera (i32.gt_s (local.get $n) (i32.const 0))))))
     (if (i32.eqz (i32.load8_u (i32.const 324))) (then (return (call $fail))))
     (if (i32.ne (i32.load (i32.const 328)) (local.get $a)) (then (return (call $fail))))
     (call $log (i32.const 2) (i32.const 32) (i32.const 4))

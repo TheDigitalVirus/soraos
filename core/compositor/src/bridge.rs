@@ -14,12 +14,17 @@ pub enum ToComp {
     Init { apps: Vec<u8> },
     /// Novo cliente (um processo de app); `key` o identifica.
     Connect { key: u32, app: String },
-    /// Nova janela do cliente `key`; o objeto compartilhado com os pixels veio antes.
-    Create { key: u32, window: u32, width: u32, height: u32, title: String },
-    /// O conteúdo da janela mudou (está no objeto compartilhado). `samples` (até 64) pedem ao
+    /// Nova janela do cliente `key`; os `count` objetos compartilhados (um por buffer, pixels
+    /// `0xAARRGGBB`, `width*height` palavras) vieram antes, em ordem.
+    Create { key: u32, window: u32, width: u32, height: u32, title: String, count: u8 },
+    /// O conteúdo da janela mudou: está no buffer `buffer`, que passa a ser do compositor até o
+    /// `Released` correspondente (o kernel não escreve nele nesse intervalo). `samples` (até 64) pedem ao
     /// compositor que, logo depois de desenhar, confira no framebuffer os pixels `(x, y)` do
     /// conteúdo (`x | y << 16`) contra o que está no objeto compartilhado.
-    Commit { key: u32, window: u32, samples: Vec<u32> },
+    Commit { key: u32, window: u32, buffer: u8, samples: Vec<u32> },
+    /// Troca os buffers da janela por `count` objetos novos (enviados antes, como em `Create`): o
+    /// app passou a escrever direto neles (swapchain mapeado). Os buffers antigos são descartados.
+    Rebuffer { key: u32, window: u32, count: u8 },
     Destroy { key: u32, window: u32 },
     /// O processo do cliente terminou.
     Disconnect { key: u32 },
@@ -45,6 +50,8 @@ pub enum FromComp {
     /// Resultado da conferência pedida em `Commit`: pixels que bateram e que divergiram (os que
     /// não dá para ver — janela coberta, canto arredondado, cursor — não contam).
     Verified { key: u32, window: u32, ok: u32, bad: u32 },
+    /// O compositor terminou de ler o buffer `buffer` (release): o kernel pode reescrevê-lo.
+    Released { key: u32, window: u32, buffer: u8 },
 }
 
 /// Uma janela de app como o compositor a vê (retângulos em coordenadas da tela).
@@ -122,11 +129,11 @@ impl ToComp {
             ToComp::Connect { key, app } => {
                 w.u8(2).u32(*key).str(app);
             }
-            ToComp::Create { key, window, width, height, title } => {
-                w.u8(3).u32(*key).u32(*window).u32(*width).u32(*height).str(title);
+            ToComp::Create { key, window, width, height, title, count } => {
+                w.u8(3).u32(*key).u32(*window).u32(*width).u32(*height).str(title).u8(*count);
             }
-            ToComp::Commit { key, window, samples } => {
-                w.u8(4).u32(*key).u32(*window);
+            ToComp::Commit { key, window, buffer, samples } => {
+                w.u8(4).u32(*key).u32(*window).u8(*buffer);
                 let n = samples.len().min(64);
                 w.u8(n as u8);
                 for pos in &samples[..n] {
@@ -141,6 +148,9 @@ impl ToComp {
             }
             ToComp::Quit => {
                 w.u8(7);
+            }
+            ToComp::Rebuffer { key, window, count } => {
+                w.u8(8).u32(*key).u32(*window).u8(*count);
             }
         }
         w.0
@@ -162,18 +172,20 @@ impl ToComp {
                 width: r.u32()?,
                 height: r.u32()?,
                 title: r.str()?,
+                count: r.u8()?,
             },
             4 => {
-                let (key, window, n) = (r.u32()?, r.u32()?, r.u8()? as usize);
+                let (key, window, buffer, n) = (r.u32()?, r.u32()?, r.u8()?, r.u8()? as usize);
                 let mut samples = Vec::with_capacity(n);
                 for _ in 0..n {
                     samples.push(r.u32()?);
                 }
-                ToComp::Commit { key, window, samples }
+                ToComp::Commit { key, window, buffer, samples }
             }
             5 => ToComp::Destroy { key: r.u32()?, window: r.u32()? },
             6 => ToComp::Disconnect { key: r.u32()? },
             7 => ToComp::Quit,
+            8 => ToComp::Rebuffer { key: r.u32()?, window: r.u32()?, count: r.u8()? },
             _ => return None,
         };
         r.done().then_some(m)
@@ -198,6 +210,9 @@ impl FromComp {
             }
             FromComp::Verified { key, window, ok, bad } => {
                 w.u8(6).u32(*key).u32(*window).u32(*ok).u32(*bad);
+            }
+            FromComp::Released { key, window, buffer } => {
+                w.u8(7).u32(*key).u32(*window).u8(*buffer);
             }
             FromComp::Frame { ops, px, py, wins } => {
                 w.u8(5).u32(*ops).i32(*px).i32(*py);
@@ -230,6 +245,7 @@ impl FromComp {
             },
             3 => FromComp::Launch { name: r.str()? },
             4 => FromComp::PowerOff,
+            7 => FromComp::Released { key: r.u32()?, window: r.u32()?, buffer: r.u8()? },
             6 => FromComp::Verified { key: r.u32()?, window: r.u32()?, ok: r.u32()?, bad: r.u32()? },
             5 => {
                 let (ops, px, py) = (r.u32()?, r.i32()?, r.i32()?);
@@ -271,8 +287,9 @@ mod tests {
         let to = [
             ToComp::Init { apps: vec![0, 2, 5] },
             ToComp::Connect { key: 7, app: "paint".to_string() },
-            ToComp::Create { key: 7, window: 3, width: 200, height: 100, title: "Olá".to_string() },
-            ToComp::Commit { key: 7, window: 3, samples: vec![5 | 9 << 16, 1] },
+            ToComp::Create { key: 7, window: 3, width: 200, height: 100, title: "Olá".to_string(), count: 3 },
+            ToComp::Commit { key: 7, window: 3, buffer: 2, samples: vec![5 | 9 << 16, 1] },
+            ToComp::Rebuffer { key: 7, window: 3, count: 3 },
             ToComp::Destroy { key: 7, window: 3 },
             ToComp::Disconnect { key: 7 },
             ToComp::Quit,
@@ -286,6 +303,7 @@ mod tests {
             FromComp::Launch { name: "shell".to_string() },
             FromComp::PowerOff,
             FromComp::Verified { key: 3, window: 1, ok: 12, bad: 0 },
+            FromComp::Released { key: 3, window: 1, buffer: 1 },
             FromComp::Frame {
                 ops: 9,
                 px: -1,

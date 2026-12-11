@@ -104,6 +104,8 @@ struct Proc {
     /// Capabilities do app (o kernel também confere, além do runtime).
     caps: Vec<Capability>,
     surfaces: Surfaces,
+    /// Swapchains com buffers compartilhados (G1): superfície → buffers e último entregue.
+    swaps: alloc::collections::BTreeMap<u32, MappedSwap>,
     events: VecDeque<InputEvent>,
     last_error: String,
     /// Título das janelas do processo (nome do app).
@@ -438,6 +440,7 @@ pub fn spawn_image(name: &'static str, img: &Image, opts: Spawn) -> Result<TaskI
             map_end: USER_MAP_START,
             caps: opts.caps,
             surfaces: Surfaces::default(),
+            swaps: alloc::collections::BTreeMap::new(),
             events: opts.events.into_iter().collect(),
             last_error: String::new(),
             label: if opts.label.is_empty() {
@@ -523,7 +526,17 @@ pub fn wait(id: TaskId, timeout_ticks: u64) -> Option<Finished> {
         let mut procs = PROCS.lock();
         let done = matches!(procs.get(id), Some(Some(p)) if p.exit != Exit::Running);
         if done && !sched::exists(id) {
-            return procs.get_mut(id)?.take().map(|p| Finished {
+            return procs.get_mut(id)?.take().map(|mut p| {
+                // O app escreveu direto na memória compartilhada: o último quadro vem de lá.
+                for (&sid, m) in &p.swaps {
+                    if let Some(last) = m.last
+                        && let Ok(px) = m.objs[last].read(0, m.len)
+                    {
+                        p.surfaces.note_mapped(sid, px, m.commits);
+                    }
+                }
+                p
+            }).map(|p| Finished {
                 exit: p.exit,
                 logs: p.logs,
                 output: p.output,
@@ -589,6 +602,83 @@ fn require(p: &Proc, cap: Capability) -> Result<(), String> {
             cap.as_str()
         ))
     }
+}
+
+/// Buffers de um swapchain compartilhado com o compositor.
+struct MappedSwap {
+    objs: Vec<alloc::sync::Arc<crate::handle::Object>>,
+    /// Bytes úteis de cada buffer (`largura * altura * 4`; o objeto é arredondado a páginas).
+    len: usize,
+    /// Último buffer entregue e quantos já foram.
+    last: Option<usize>,
+    commits: u32,
+}
+
+/// `Err(None)`: não há compositor de ring 3 (o runtime usa buffers próprios).
+type SwapErr = Option<String>;
+
+/// Cria `count` buffers compartilhados (leitura e escrita para o app) para a superfície `id` e
+/// devolve um handle por buffer. O compositor recebe os mesmos objetos só para leitura.
+pub(crate) fn swap_create(id: u32, count: u32) -> Result<Vec<u64>, SwapErr> {
+    use crate::handle::{Object, READ, WRITE};
+    let owner = sched::current();
+    if !(1..=8).contains(&count) || id & sora_host_common::gfx::BORROWED_BIT != 0 {
+        return Err(Some("swapchain inválido".into()));
+    }
+    with_current(|p| {
+        require(p, Capability::Gfx).map_err(Some)?;
+        let (w, h) = p.surfaces.frame(id).map(|f| (f.width, f.height)).ok_or_else(|| Some("superfície inválida".into()))?;
+        if p.swaps.contains_key(&id) {
+            return Err(Some("a superfície já tem swapchain".into()));
+        }
+        if !crate::compd::active() {
+            return Err(None);
+        }
+        let len = w as usize * h as usize * 4;
+        let mut objs = Vec::new();
+        let mut handles = Vec::new();
+        for _ in 0..count {
+            let obj = Object::shared(len).map_err(|e| Some(alloc::format!("memória: {e:?}")))?;
+            let hd = p.handles.insert(obj.clone(), READ | WRITE).map_err(|e| Some(alloc::format!("handle: {e:?}")))?;
+            objs.push(obj);
+            handles.push(hd);
+        }
+        if !crate::gui::swap_rebuffer(owner, id, objs.clone()) {
+            for hd in handles {
+                let _ = p.handles.close(hd);
+            }
+            return Err(None);
+        }
+        p.swaps.insert(id, MappedSwap { objs, len, last: None, commits: 0 });
+        Ok(handles)
+    })
+    .unwrap_or_else(|| Err(Some("sem processo".into())))
+}
+
+/// Entrega o buffer `buffer` da superfície `id` ao compositor.
+pub(crate) fn swap_commit(id: u32, buffer: u32) -> Result<(), String> {
+    let owner = sched::current();
+    with_current(|p| {
+        require(p, Capability::Gfx)?;
+        let m = p.swaps.get_mut(&id).ok_or("superfície sem swapchain compartilhado")?;
+        if buffer as usize >= m.objs.len() {
+            return Err("buffer inexistente".into());
+        }
+        crate::gui::swap_commit(owner, id, buffer).map_err(String::from)?;
+        m.last = Some(buffer as usize);
+        m.commits += 1;
+        Ok(())
+    })
+    .unwrap_or_else(|| Err("sem processo".into()))
+}
+
+/// Próximo buffer devolvido pelo compositor (+1; 0 = nenhum).
+pub(crate) fn swap_poll(id: u32) -> u32 {
+    let owner = sched::current();
+    if with_current(|p| p.swaps.contains_key(&id)) != Some(true) {
+        return 0;
+    }
+    crate::gui::swap_poll(owner, id)
 }
 
 /// `surface.create` do processo atual: valida, registra e abre a janela.

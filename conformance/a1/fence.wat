@@ -2,7 +2,7 @@
 ;; Superfície 2×2, swapchain de 3 buffers. Entrega A (sem fence) → em exibição.
 ;; Entrega B com fence não sinalizado: A NÃO é liberado (poll-release = none) e o
 ;; fence reporta "não sinalizado". Sinaliza o fence: B vira o quadro e A é liberado
-;; (poll-release = A). Registra "fence" e retorna ok. Quadro final: 2 presents.
+;; (poll-release = A; na Core o release é assíncrono, então a espera é um laço limitado). Registra "fence" e retorna ok. Quadro final: 2 presents.
 ;; Layouts:
 ;;   result<option<u32>, string> @ret: disc @0, option disc u8 @4, valor u32 @8
 ;;   result<bool, string>        @ret: disc @0, bool u8 @4
@@ -42,7 +42,7 @@
     (i32.const 512))
 
   (func (export "run") (result i32)
-    (local $id i32) (local $a i32) (local $b i32) (local $f i32)
+    (local $id i32) (local $a i32) (local $b i32) (local $f i32) (local $n i32)
     (call $create (i32.const 16) (i32.const 7) (i32.const 2) (i32.const 2) (i32.const 256))
     (if (i32.load8_u (i32.const 256)) (then (return (call $fail))))
     (local.set $id (i32.load (i32.const 260)))
@@ -76,8 +76,14 @@
     (if (i32.load8_u (i32.const 400)) (then (return (call $fail))))
     (call $signaled (local.get $f) (i32.const 380))
     (if (i32.eqz (i32.load8_u (i32.const 384))) (then (return (call $fail))))
-    (call $poll_release (local.get $id) (i32.const 320))
-    (if (i32.load8_u (i32.const 320)) (then (return (call $fail))))
+    (local.set $n (i32.const 200000))
+    (loop $espera
+      (call $poll_release (local.get $id) (i32.const 320))
+      (if (i32.load8_u (i32.const 320)) (then (return (call $fail))))
+      (if (i32.eqz (i32.load8_u (i32.const 324)))
+        (then
+          (local.set $n (i32.sub (local.get $n) (i32.const 1)))
+          (br_if $espera (i32.gt_s (local.get $n) (i32.const 0))))))
     (if (i32.eqz (i32.load8_u (i32.const 324))) (then (return (call $fail))))
     (if (i32.ne (i32.load (i32.const 328)) (local.get $a)) (then (return (call $fail))))
     (call $log (i32.const 2) (i32.const 32) (i32.const 5))

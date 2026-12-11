@@ -40,12 +40,14 @@ fn now_ms() -> u64 {
     sys::ticks() * 10 // 100 Hz
 }
 
-/// Uma janela de app: o objeto compartilhado mapeado (somente leitura).
+/// Uma janela de app: um objeto compartilhado mapeado (somente leitura) por buffer.
 struct Win {
-    handle: u64,
-    addr: u64,
+    /// `(handle, endereço)` de cada buffer.
+    bufs: Vec<(u64, u64)>,
     w: u32,
     h: u32,
+    /// Buffers escritos direto pelo app (bytes RGBA), em vez de `0xAARRGGBB` do kernel.
+    mapped: bool,
 }
 
 struct Screen {
@@ -103,7 +105,10 @@ struct State {
     clients: BTreeMap<u32, ClientId>,
     wins: BTreeMap<(u32, u32), Win>,
     /// Objeto recebido que espera a mensagem `Create` correspondente.
-    pending: Option<(u64, u64)>,
+    /// Objetos recebidos que esperam a mensagem `Create` correspondente.
+    pending: Vec<(u64, u64)>,
+    /// Cópia com alfa forçado do buffer sendo lido.
+    scratch: Vec<u32>,
     quit: bool,
     /// Operações de janela já tratadas (o kernel confere o que está na tela por esta conta).
     ops: u32,
@@ -127,8 +132,10 @@ impl State {
 
     fn close_win(&mut self, key: u32, window: u32) {
         if let Some(w) = self.wins.remove(&(key, window)) {
-            sys::handle_unmap(w.addr);
-            sys::handle_close(w.handle);
+            for (handle, addr) in w.bufs {
+                sys::handle_unmap(addr);
+                sys::handle_close(handle);
+            }
         }
     }
 
@@ -148,34 +155,78 @@ impl State {
                     self.clients.insert(key, c);
                 }
             }
-            ToComp::Create { key, window, width, height, title } => {
-                let (Some(&c), Some((handle, addr))) = (self.clients.get(&key), self.pending.take())
-                else {
+            ToComp::Create { key, window, width, height, title, count } => {
+                let n = count as usize;
+                if self.pending.len() < n || n == 0 {
+                    self.pending.clear();
+                    return;
+                }
+                let bufs: Vec<(u64, u64)> = self.pending.drain(..n).collect();
+                let Some(&c) = self.clients.get(&key) else {
+                    for (handle, addr) in bufs {
+                        sys::handle_unmap(addr);
+                        sys::handle_close(handle);
+                    }
                     return;
                 };
-                self.wins.insert((key, window), Win { handle, addr, w: width, h: height });
+                self.wins.insert((key, window), Win { bufs, w: width, h: height, mapped: false });
                 self.comp.create_window(now, c, window, &title, width, height);
             }
-            ToComp::Commit { key, window, samples } => {
+            ToComp::Rebuffer { key, window, count } => {
+                let n = count as usize;
+                if self.pending.len() < n || n == 0 {
+                    self.pending.clear();
+                    return;
+                }
+                let bufs: Vec<(u64, u64)> = self.pending.drain(..n).collect();
+                match self.wins.get_mut(&(key, window)) {
+                    Some(w) => {
+                        w.mapped = true;
+                        for (handle, addr) in core::mem::replace(&mut w.bufs, bufs) {
+                            sys::handle_unmap(addr);
+                            sys::handle_close(handle);
+                        }
+                    }
+                    None => {
+                        for (handle, addr) in bufs {
+                            sys::handle_unmap(addr);
+                            sys::handle_close(handle);
+                        }
+                    }
+                }
+            }
+            ToComp::Commit { key, window, buffer, samples } => {
                 self.verify.remove(&(key, window));
                 let (Some(&c), Some(w)) = (self.clients.get(&key), self.wins.get(&(key, window)))
                 else {
                     return;
                 };
-                // SAFETY: o objeto compartilhado tem `w*h` palavras e está mapeado enquanto a janela
-                // existir; o kernel só escreve nele entre `Commit`s.
-                let px = unsafe {
-                    core::slice::from_raw_parts(w.addr as *const u32, (w.w * w.h) as usize)
-                };
-                self.comp.commit(now, c, window, w.w, w.h, px);
-                // Cores esperadas, lidas já (o kernel pode sobrescrever o objeto no quadro seguinte).
+                let Some(&(_, addr)) = w.bufs.get(buffer as usize) else { return };
+                let len = (w.w * w.h) as usize;
+                // SAFETY: o objeto compartilhado tem `w*h` palavras e está mapeado enquanto a
+                // janela existir; o kernel (ou o app) não escreve no buffer entre o `Commit` e o
+                // `Released`, que só mandamos depois de ler.
+                let src = unsafe { core::slice::from_raw_parts(addr as *const u32, len) };
+                self.scratch.clear();
+                if w.mapped {
+                    // Bytes RGBA do app: o `u32` little-endian é `0xAABBGGRR`.
+                    self.scratch.extend(src.iter().map(|p| {
+                        0xFF00_0000 | (p & 0xFF00) | (p & 0xFF) << 16 | (p >> 16) & 0xFF
+                    }));
+                } else {
+                    self.scratch.extend(src.iter().map(|p| p | 0xFF00_0000));
+                }
+                self.comp.commit(now, c, window, w.w, w.h, &self.scratch);
+                // Cores esperadas, lidas já (o buffer volta ao kernel logo abaixo).
                 let expect: Vec<(u32, u32)> = samples
                     .iter()
                     .filter_map(|&pos| {
                         let (lx, ly) = (pos & 0xFFFF, pos >> 16);
-                        (lx < w.w && ly < w.h).then(|| (pos, px[(ly * w.w + lx) as usize]))
+                        (lx < w.w && ly < w.h).then(|| (pos, self.scratch[(ly * w.w + lx) as usize]))
                     })
                     .collect();
+                // Release: o motor já tem a própria cópia.
+                self.send(FromComp::Released { key, window, buffer });
                 if !expect.is_empty() {
                     self.verify.insert((key, window), expect);
                     self.force = true;
@@ -216,7 +267,14 @@ impl State {
                 sys::Recv::ObjectNext => {
                     let Some(h) = sys::ipc_recv_object(self.ch, 0) else { break };
                     match sys::handle_map_ro(h) {
-                        Some(addr) => self.pending = Some((h, addr)),
+                        Some(addr) => {
+                            if self.pending.len() < 8 {
+                                self.pending.push((h, addr));
+                            } else {
+                                sys::handle_unmap(addr);
+                                sys::handle_close(h);
+                            }
+                        }
                         None => sys::handle_close(h),
                     }
                 }
@@ -435,7 +493,8 @@ fn main() -> ! {
         ch,
         clients: BTreeMap::new(),
         wins: BTreeMap::new(),
-        pending: None,
+        pending: Vec::new(),
+        scratch: Vec::new(),
         quit: false,
         ops: 0,
         ops_dirty: false,

@@ -2,6 +2,7 @@
 //! pelas syscalls do kernel. O kernel aplica as mesmas regras
 //! (`host_common::gfx`) e as capabilities.
 
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -23,6 +24,36 @@ fn parse_event(ev: &[u8; 20]) -> Option<InputEvent> {
         x: u(12) as i32,
         y: u(16) as i32,
     })
+}
+
+/// Buffer de swapchain: páginas compartilhadas com o compositor, mapeadas neste processo.
+struct MappedBuf {
+    handle: u64,
+    ptr: *mut u8,
+    len: usize,
+}
+
+// SAFETY: o processo do runtime tem uma só thread; o `Send` é exigido só pelo trait.
+unsafe impl Send for MappedBuf {}
+
+impl sora_host_common::gfx::BufMem for MappedBuf {
+    fn len(&self) -> usize {
+        self.len
+    }
+    fn write(&mut self, offset: usize, data: &[u8]) {
+        if offset.checked_add(data.len()).is_some_and(|e| e <= self.len) {
+            // SAFETY: `[offset, offset + data.len())` está dentro do mapeamento (`len` bytes), que
+            // vale enquanto este objeto existir; `data` é um slice próprio, sem sobreposição.
+            unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), self.ptr.add(offset), data.len()) };
+        }
+    }
+}
+
+impl Drop for MappedBuf {
+    fn drop(&mut self) {
+        sys::handle_unmap(self.ptr);
+        sys::handle_close(self.handle);
+    }
 }
 
 pub struct Syscalls {
@@ -75,6 +106,38 @@ impl Platform for Syscalls {
 
     fn destroy(&mut self, id: u32) {
         sys::gfx_destroy(id);
+    }
+
+    fn create_swapchain_mem(
+        &mut self,
+        id: u32,
+        count: u32,
+        bytes: usize,
+    ) -> Option<Result<Vec<Box<dyn sora_host_common::gfx::BufMem>>, String>> {
+        let handles = match sys::swap_create(id, count) {
+            Ok(h) => h,
+            Err(None) => return None,
+            Err(Some(e)) => return Some(Err(e)),
+        };
+        let mut mems: Vec<Box<dyn sora_host_common::gfx::BufMem>> = Vec::new();
+        for h in handles {
+            match sys::handle_map_rw(h) {
+                Some(ptr) => mems.push(Box::new(MappedBuf { handle: h, ptr, len: bytes })),
+                None => {
+                    sys::handle_close(h);
+                    return Some(Err("não foi possível mapear o buffer do swapchain".into()));
+                }
+            }
+        }
+        Some(Ok(mems))
+    }
+
+    fn present_buffer(&mut self, id: u32, buffer: u32, _damage: &[(u32, u32, u32, u32)]) -> Result<(), String> {
+        sys::swap_commit(id, buffer)
+    }
+
+    fn poll_buffer_release(&mut self, id: u32) -> Option<u32> {
+        sys::swap_poll(id)
     }
 
     fn poll(&mut self) -> Option<InputEvent> {

@@ -558,3 +558,50 @@ pub fn mem_protect(addr: *mut u8, len: usize, prot: u64) -> bool {
 pub fn mem_unmap(addr: *mut u8, len: usize) -> bool {
     syscall5(SYS_MEM_UNMAP, addr as u64, len as u64, 0, 0, 0) == 0
 }
+
+// --- Swapchain com memória compartilhada (G1, degrau 4) -----------------------------
+
+const SYS_HANDLE_CLOSE: u64 = 46;
+const SYS_HANDLE_MAP: u64 = 57;
+const SYS_HANDLE_UNMAP: u64 = 58;
+const SYS_SWAP_CREATE: u64 = 63;
+const SYS_SWAP_COMMIT: u64 = 64;
+const SYS_SWAP_POLL: u64 = 65;
+const ENOSYS: i64 = -38;
+
+/// Cria os buffers do swapchain da superfície `id` e devolve um handle por buffer.
+/// `Err(None)`: este kernel/compositor não tem (o runtime usa buffers próprios).
+pub fn swap_create(id: u32, count: u32) -> Result<Vec<u64>, Option<String>> {
+    let mut out = alloc::vec![0u64; count as usize];
+    let r = syscall5(SYS_SWAP_CREATE, id as u64, count as u64, out.as_mut_ptr() as u64, 0, 0);
+    match r {
+        0 => Ok(out),
+        ENOSYS => Err(None),
+        _ => Err(Some(last_error())),
+    }
+}
+
+/// Mapeia um buffer (leitura e escrita).
+pub fn handle_map_rw(handle: u64) -> Option<*mut u8> {
+    let r = syscall(SYS_HANDLE_MAP, handle, 3);
+    (r > 0).then_some(r as *mut u8)
+}
+
+pub fn handle_unmap(addr: *mut u8) {
+    syscall(SYS_HANDLE_UNMAP, addr as u64, 0);
+}
+
+pub fn handle_close(handle: u64) {
+    syscall(SYS_HANDLE_CLOSE, handle, 0);
+}
+
+/// Entrega o buffer ao compositor.
+pub fn swap_commit(id: u32, buffer: u32) -> Result<(), String> {
+    if syscall(SYS_SWAP_COMMIT, id as u64, buffer as u64) == 0 { Ok(()) } else { Err(last_error()) }
+}
+
+/// Próximo buffer que o compositor terminou de ler.
+pub fn swap_poll(id: u32) -> Option<u32> {
+    let r = syscall(SYS_SWAP_POLL, id as u64, 0);
+    (r > 0).then(|| (r - 1) as u32)
+}

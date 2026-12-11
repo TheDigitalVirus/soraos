@@ -6,6 +6,7 @@
 //! - [`NoPlatform`]: sem gráficos (ex.: conformance A0 em ring 0 no kernel).
 //! - No processo de ring 3, `core/appvm-user` implementa via syscalls.
 
+use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::rc::Rc;
 use core::cell::{Cell, RefCell};
@@ -34,6 +35,25 @@ pub trait Platform: Fs {
         damage: &[(u32, u32, u32, u32)],
     ) -> Result<(), String>;
     fn destroy(&mut self, id: u32);
+
+    /// Memória dos buffers de um swapchain, compartilhada com o compositor (o app escreve direto
+    /// nela). `None` = a plataforma não tem (os buffers ficam no runtime e `present` copia).
+    fn create_swapchain_mem(
+        &mut self,
+        _id: u32,
+        _count: u32,
+        _bytes: usize,
+    ) -> Option<Result<Vec<Box<dyn sora_host_common::gfx::BufMem>>, String>> {
+        None
+    }
+    /// Entrega ao compositor o buffer `buffer` de um swapchain com memória da plataforma.
+    fn present_buffer(&mut self, _id: u32, _buffer: u32, _damage: &[(u32, u32, u32, u32)]) -> Result<(), String> {
+        Err("a plataforma não tem swapchain com memória compartilhada".into())
+    }
+    /// Próximo buffer que o compositor terminou de ler (release), se houver.
+    fn poll_buffer_release(&mut self, _id: u32) -> Option<u32> {
+        None
+    }
     fn poll(&mut self) -> Option<InputEvent>;
     /// Espera até `timeout_ms` por um evento (padrão: igual a `poll`).
     fn wait(&mut self, _timeout_ms: u32) -> Option<InputEvent> {

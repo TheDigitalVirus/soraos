@@ -77,6 +77,7 @@ CPU user isolation
 INPUT translate
 SYS cap check
 CONF a1
+SWAP mapped
 GUI compositor
 GUI gradient
 INPUT inputd
@@ -178,6 +179,7 @@ IPC object
 FB map
 INPUT grab
 COMPD ring3
+COMPD fences
 CONF h1
 CONF h1b
 CONF h1c

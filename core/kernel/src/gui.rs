@@ -334,6 +334,8 @@ struct Gui {
     sh: usize,
     created: u64,
     presents: u64,
+    /// Quadros entregues pelo caminho de swapchain mapeado (sem cópia no kernel).
+    mapped_commits: u64,
     verified: u64,
     mismatches: u64,
     /// Escritas em terminais e pixels de texto ("tinta") desenhados.
@@ -362,6 +364,7 @@ static GUI: Mutex<Gui> = Mutex::new(Gui {
     sh: 0,
     created: 0,
     presents: 0,
+    mapped_commits: 0,
     verified: 0,
     mismatches: 0,
     term_writes: 0,
@@ -592,7 +595,7 @@ fn pump() -> Deliveries {
                         g.mismatches += 1;
                     }
                 }
-                FromComp::Ready { .. } => {}
+                FromComp::Ready { .. } | FromComp::Released { .. } => {}
             }
         }
     });
@@ -613,10 +616,10 @@ fn settle_wait() {
     if !remote() {
         return;
     }
-    let target = without_interrupts(|| GUI.lock().sent_ops);
+    let target = crate::compd::ops_sent();
     for _ in 0..300 {
         settle();
-        if without_interrupts(|| GUI.lock().snap.ops.wrapping_sub(target) as i32 >= 0) {
+        if crate::compd::quiescent() && without_interrupts(|| GUI.lock().snap.ops.wrapping_sub(target) as i32 >= 0) {
             break;
         }
         crate::sched::sleep_ticks(1);
@@ -735,7 +738,7 @@ fn open(g: &mut Gui, owner: TaskId, id: u32, app: &str, title: &str, w: usize, h
         g.sent_ops = g.sent_ops.wrapping_add(1);
         let last_seq = g.sent_ops;
         g.wins.push(Meta { owner, id, wid, app: app.into(), w, h, pixels, grid, last_seq, title: title.into(), commits: 0 });
-        crate::compd::create_window(key, cid(id), w as u32, h as u32, title, &alloc::vec![0xFF00_0000; w * h]);
+        crate::compd::create_window(key, cid(id), w as u32, h as u32, title);
         g.created += 1;
         return;
     }
@@ -968,6 +971,58 @@ pub fn present(owner: TaskId, id: u32, pixels: &[u8]) {
             }
         }
     });
+}
+
+/// A janela `id` de `owner` passa a usar `objs` como buffers que o app escreve direto. `false`
+/// se o desktop não está no compositor de ring 3 ou a janela não existe.
+pub fn swap_rebuffer(owner: TaskId, id: u32, objs: Vec<alloc::sync::Arc<crate::handle::Object>>) -> bool {
+    without_interrupts(|| {
+        let g = GUI.lock();
+        g.remote
+            && find(&g, owner, id).is_some()
+            && !g.desktop.as_ref().is_some_and(|d| d.owner == owner && d.id == id)
+            && crate::compd::rebuffer(owner as u32, cid(id), objs)
+    })
+}
+
+/// O app terminou de escrever o buffer `buffer` da janela: entrega ao compositor, sem cópia.
+pub fn swap_commit(owner: TaskId, id: u32, buffer: u32) -> Result<(), &'static str> {
+    without_interrupts(|| {
+        let mut g = GUI.lock();
+        let g = &mut *g;
+        let Some(i) = find(g, owner, id) else { return Err("janela inexistente") };
+        if !g.remote {
+            return Err("sem compositor de ring 3");
+        }
+        let (w, h) = (g.wins[i].w, g.wins[i].h);
+        let sampled = sample_now(&mut g.wins[i].commits);
+        let samples = if sampled { alloc::vec![(w / 2) as u32 | ((h / 2) as u32) << 16] } else { Vec::new() };
+        if !crate::compd::commit_mapped(owner as u32, cid(id), buffer as u8, samples) {
+            return Err("buffer inválido ou ainda com o compositor");
+        }
+        g.presents += 1;
+        g.mapped_commits += 1;
+        g.sent_ops = g.sent_ops.wrapping_add(1);
+        let seq = g.sent_ops;
+        g.wins[i].last_seq = seq;
+        Ok(())
+    })
+}
+
+/// Próximo buffer que o compositor terminou de ler (soma 1; 0 = nenhum ainda).
+pub fn swap_poll(owner: TaskId, id: u32) -> u32 {
+    without_interrupts(|| {
+        let g = GUI.lock();
+        if find(&g, owner, id).is_none() {
+            return 0;
+        }
+        crate::compd::take_released(owner as u32, cid(id)).map_or(0, |b| b as u32 + 1)
+    })
+}
+
+/// Quadros entregues por swapchain mapeado desde o início.
+pub fn mapped_commits() -> u64 {
+    without_interrupts(|| GUI.lock().mapped_commits)
 }
 
 fn drop_window(g: &mut Gui, owner: TaskId, id: u32) {

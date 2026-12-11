@@ -10,6 +10,7 @@
 //! tocam o IPC. Quem esvazia a caixa e lê as respostas (`flush`, `poll`) roda sem travas (`inputd`,
 //! gates) e jamais segura `BRIDGE`/`OUTBOX` enquanto usa o IPC.
 
+use alloc::collections::VecDeque;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
@@ -21,10 +22,30 @@ use crate::handle::{self, Object};
 use crate::process;
 use crate::sched::TaskId;
 
+/// Buffers de uma janela. Cada buffer é `Livre` (do kernel/app) ou `busy` (do compositor, entre o
+/// `Commit` e o `Released`). Janela de caminho legado: o kernel copia o quadro do app para um
+/// buffer livre; sem buffer livre, guarda só o quadro mais recente (`latest`) e manda quando
+/// chegar um release.
+struct WinBufs {
+    key: u32,
+    window: u32,
+    bufs: Vec<Arc<Object>>,
+    busy: Vec<bool>,
+    /// Quadro mais novo à espera de buffer livre, e as amostras de conferência dele.
+    latest: Option<(Vec<u32>, Vec<u32>)>,
+    /// Swapchain mapeado: o app escreve direto nos buffers e o kernel só repassa `Commit`/`Released`.
+    mapped: bool,
+    /// Buffers antigos (de antes do `Rebuffer`) que o compositor ainda não devolveu: seus
+    /// `Released` chegam antes dos novos e são ignorados.
+    stale: usize,
+    /// Buffers (do swapchain mapeado) que o compositor terminou de ler, ainda não vistos pelo app.
+    released: VecDeque<u8>,
+}
+
 struct Bridge {
     task: TaskId,
     end: u32,
-    wins: Vec<((u32, u32), Arc<Object>)>,
+    wins: Vec<WinBufs>,
     ready: Option<(u32, u32)>,
     out: Vec<FromComp>,
 }
@@ -34,6 +55,9 @@ enum Out {
     Msg(Vec<u8>),
     Obj(Arc<Object>),
 }
+
+/// Operações de janela (`Create`/`Commit`/`Destroy`/`Disconnect`) já enfileiradas para o compositor.
+static OPS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
 static BRIDGE: Mutex<Option<Bridge>> = Mutex::new(None);
 static OUTBOX: Mutex<Vec<Out>> = Mutex::new(Vec::new());
@@ -62,7 +86,32 @@ fn push(items: impl IntoIterator<Item = Out>) {
 }
 
 fn msg(m: ToComp) -> Out {
+    if matches!(
+        m,
+        ToComp::Create { .. } | ToComp::Commit { .. } | ToComp::Destroy { .. } | ToComp::Disconnect { .. }
+    ) {
+        OPS.fetch_add(1, core::sync::atomic::Ordering::SeqCst);
+    }
     Out::Msg(m.encode())
+}
+
+/// Quantas operações de janela já foram enfileiradas (o `Frame` do compositor traz quantas ele
+/// tratou).
+pub fn ops_sent() -> u32 {
+    OPS.load(core::sync::atomic::Ordering::SeqCst)
+}
+
+/// Quantos buffers da janela estão com o compositor (diagnóstico dos gates).
+pub fn in_flight(key: u32, window: u32) -> Option<usize> {
+    with(|b| {
+        b.wins.iter().find(|w| (w.key, w.window) == (key, window)).map(|w| w.busy.iter().filter(|x| **x).count())
+    })
+    .flatten()
+}
+
+/// Não há quadro esperando buffer livre.
+pub fn quiescent() -> bool {
+    with(|b| b.wins.iter().all(|w| w.latest.is_none())).unwrap_or(true)
 }
 
 /// O compositor foi iniciado (e a ponte existe)?
@@ -103,6 +152,7 @@ fn drain() {
         for raw in got {
             match FromComp::decode(&raw) {
                 Some(FromComp::Ready { width, height }) => b.ready = Some((width, height)),
+                Some(FromComp::Released { key, window, buffer }) => released(b, key, window, buffer),
                 Some(m) => b.out.push(m),
                 None => {}
             }
@@ -126,43 +176,164 @@ fn as_bytes(px: &[u32]) -> &[u8] {
     unsafe { core::slice::from_raw_parts(px.as_ptr() as *const u8, px.len() * 4) }
 }
 
-/// Cria a janela `window` do cliente `key` com o conteúdo inicial `pixels` (`w*h`).
-pub fn create_window(key: u32, window: u32, w: u32, h: u32, title: &str, pixels: &[u32]) -> bool {
-    let Ok(obj) = Object::shared(w as usize * h as usize * 4) else { return false };
-    if obj.write(0, as_bytes(pixels)).is_err() {
-        return false;
+/// Quantos buffers tem uma janela do caminho legado.
+const LEGACY_BUFFERS: usize = 2;
+
+/// Cria a janela `window` do cliente `key` (`w`×`h`, preta). Os buffers são do kernel.
+pub fn create_window(key: u32, window: u32, w: u32, h: u32, title: &str) -> bool {
+    let len = w as usize * h as usize * 4;
+    let black = alloc::vec![0xFF00_0000u32; w as usize * h as usize];
+    let mut bufs = Vec::new();
+    for _ in 0..LEGACY_BUFFERS {
+        let Ok(obj) = Object::shared(len) else { return false };
+        if obj.write(0, as_bytes(&black)).is_err() {
+            return false;
+        }
+        bufs.push(obj);
     }
-    let registered = with(|b| b.wins.push(((key, window), obj.clone()))).is_some();
-    if registered {
-        push([
-            Out::Obj(obj),
-            msg(ToComp::Create { key, window, width: w, height: h, title: title.into() }),
-        ]);
-    }
-    registered
+    with(|b| {
+        let mut out: Vec<Out> = bufs.iter().cloned().map(Out::Obj).collect();
+        out.push(msg(ToComp::Create {
+            key,
+            window,
+            width: w,
+            height: h,
+            title: title.into(),
+            count: bufs.len() as u8,
+        }));
+        b.wins.push(WinBufs {
+            key,
+            window,
+            busy: alloc::vec![false; bufs.len()],
+            bufs,
+            latest: None,
+            mapped: false,
+            stale: 0,
+            released: VecDeque::new(),
+        });
+        push(out);
+    })
+    .is_some()
 }
 
-/// Novo conteúdo da janela (`pixels` do tamanho da janela). `samples`: pixels a conferir na tela
-/// (`x | y << 16`).
-pub fn commit(key: u32, window: u32, pixels: &[u32], samples: Vec<u32>) -> bool {
-    let Some(Some(obj)) = with(|b| b.wins.iter().find(|(k, _)| *k == (key, window)).map(|(_, o)| o.clone()))
-    else {
-        return false;
-    };
-    if obj.write(0, as_bytes(pixels)).is_err() {
+/// Escreve `pixels` no buffer `i` da janela `wb` e manda o `Commit`.
+fn send_frame(wb: &mut WinBufs, i: usize, pixels: &[u32], samples: Vec<u32>) -> bool {
+    if wb.bufs[i].write(0, as_bytes(pixels)).is_err() {
         return false;
     }
-    push([msg(ToComp::Commit { key, window, samples })]);
+    wb.busy[i] = true;
+    push([msg(ToComp::Commit { key: wb.key, window: wb.window, buffer: i as u8, samples })]);
     true
 }
 
+/// Novo conteúdo da janela (`pixels` do tamanho da janela). `samples`: pixels a conferir na tela
+/// (`x | y << 16`). Sem buffer livre, o quadro espera (só o mais recente fica).
+pub fn commit(key: u32, window: u32, pixels: &[u32], samples: Vec<u32>) -> bool {
+    with(|b| {
+        let Some(wb) = b.wins.iter_mut().find(|w| (w.key, w.window) == (key, window)) else {
+            return false;
+        };
+        if wb.mapped {
+            return false; // o app escreve direto nos buffers: use `commit_mapped`
+        }
+        match wb.busy.iter().position(|busy| !busy) {
+            Some(i) => {
+                wb.latest = None;
+                send_frame(wb, i, pixels, samples)
+            }
+            None => {
+                wb.latest = Some((pixels.to_vec(), samples));
+                true
+            }
+        }
+    })
+    .unwrap_or(false)
+}
+
+/// O compositor liberou o buffer: volta a ser do kernel; se havia quadro esperando, vai agora.
+fn released(b: &mut Bridge, key: u32, window: u32, buffer: u8) {
+    let Some(wb) = b.wins.iter_mut().find(|w| (w.key, w.window) == (key, window)) else { return };
+    let i = buffer as usize;
+    if i >= wb.busy.len() {
+        return;
+    }
+    if wb.stale > 0 {
+        wb.stale -= 1;
+        return;
+    }
+    wb.busy[i] = false;
+    if wb.mapped {
+        wb.released.push_back(buffer);
+        return;
+    }
+    if let Some((pixels, samples)) = wb.latest.take() {
+        send_frame(wb, i, &pixels, samples);
+    }
+}
+
+/// Passa a janela para buffers que o app escreve direto (`objs`, um por buffer do swapchain).
+/// Vale a partir daqui: o caminho legado (`commit`) é recusado.
+pub fn rebuffer(key: u32, window: u32, objs: Vec<Arc<Object>>) -> bool {
+    with(|b| {
+        let Some(wb) = b.wins.iter_mut().find(|w| (w.key, w.window) == (key, window)) else {
+            return false;
+        };
+        let count = objs.len() as u8;
+        wb.stale = wb.busy.iter().filter(|x| **x).count();
+        wb.busy = alloc::vec![false; objs.len()];
+        wb.bufs = objs.clone();
+        wb.latest = None;
+        wb.mapped = true;
+        wb.released.clear();
+        let mut out: Vec<Out> = objs.into_iter().map(Out::Obj).collect();
+        out.push(msg(ToComp::Rebuffer { key, window, count }));
+        push(out);
+        true
+    })
+    .unwrap_or(false)
+}
+
+/// Entrega ao compositor o buffer `buffer` (já escrito pelo app). `false`: janela sem swapchain
+/// mapeado, buffer inexistente ou ainda com o compositor.
+pub fn commit_mapped(key: u32, window: u32, buffer: u8, samples: Vec<u32>) -> bool {
+    with(|b| {
+        let Some(wb) = b.wins.iter_mut().find(|w| (w.key, w.window) == (key, window) && w.mapped) else {
+            return false;
+        };
+        let i = buffer as usize;
+        if i >= wb.busy.len() || wb.busy[i] {
+            return false;
+        }
+        wb.busy[i] = true;
+        push([msg(ToComp::Commit { key, window, buffer, samples })]);
+        true
+    })
+    .unwrap_or(false)
+}
+
+/// Próximo buffer que o compositor terminou de ler (swapchain mapeado).
+/// Esvazia a caixa de saída e lê as respostas (`Released`...). Sem travas do chamador: as
+/// syscalls de swapchain chamam antes de tomar qualquer trava, para o app não depender do `inputd`.
+pub fn pump() {
+    if active() {
+        flush();
+        drain();
+    }
+}
+
+/// Só olha a fila: quem lê o IPC (`drain`) é o `inputd`, sem travas.
+pub fn take_released(key: u32, window: u32) -> Option<u8> {
+    with(|b| b.wins.iter_mut().find(|w| (w.key, w.window) == (key, window)).and_then(|w| w.released.pop_front()))
+        .flatten()
+}
+
 pub fn destroy_window(key: u32, window: u32) {
-    with(|b| b.wins.retain(|(k, _)| *k != (key, window)));
+    with(|b| b.wins.retain(|w| (w.key, w.window) != (key, window)));
     push([msg(ToComp::Destroy { key, window })]);
 }
 
 pub fn disconnect(key: u32) {
-    with(|b| b.wins.retain(|((k, _), _)| *k != key));
+    with(|b| b.wins.retain(|w| w.key != key));
     push([msg(ToComp::Disconnect { key })]);
 }
 

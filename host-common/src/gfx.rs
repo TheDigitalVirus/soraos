@@ -7,6 +7,7 @@
 //!
 //! Também define [`InputEvent`], a forma neutra dos eventos de `sora:app/input`.
 
+use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::format;
 use alloc::string::String;
@@ -107,6 +108,17 @@ impl Surfaces {
         }
     }
 
+    /// Registra o último quadro de um swapchain mapeado (o app escreveu direto na memória
+    /// compartilhada, então o runtime não tem a cópia): `presents` quadros apresentados.
+    pub fn note_mapped(&mut self, id: u32, pixels: Vec<u8>, presents: u32) {
+        if let Some(f) = (id as usize).checked_sub(1).and_then(|i| self.all.get_mut(i))
+            && pixels.len() == f.pixels.len()
+        {
+            f.pixels = pixels;
+            f.presents = presents;
+        }
+    }
+
     pub fn into_frames(self) -> Vec<Frame> {
         self.all
     }
@@ -156,10 +168,37 @@ struct Pending {
     damage: Vec<Damage>,
 }
 
+/// Memória de um buffer fornecida pela plataforma (Core: páginas compartilhadas com o
+/// compositor, mapeadas no app). O app escreve direto nela; nada é copiado ao apresentar.
+pub trait BufMem: Send {
+    fn len(&self) -> usize;
+    fn write(&mut self, offset: usize, data: &[u8]);
+}
+
+enum Store {
+    Own(Vec<u8>),
+    Ext(Box<dyn BufMem>),
+}
+
+impl Store {
+    fn len(&self) -> usize {
+        match self {
+            Store::Own(v) => v.len(),
+            Store::Ext(m) => m.len(),
+        }
+    }
+}
+
 struct Chain {
     width: u32,
     height: u32,
-    bufs: Vec<(BufState, Vec<u8>)>,
+    bufs: Vec<(BufState, Store)>,
+    /// Memória da plataforma: o `Ready` não carrega pixels (`Swapchains::pump_external`) e o
+    /// release é explícito (`Swapchains::release`).
+    external: bool,
+    /// Buffer em exibição (o último apresentado) e se o compositor já terminou de ler cada um.
+    front: Option<u32>,
+    done: Vec<bool>,
     /// Commits em ordem de chegada; só o primeiro pode ser apresentado.
     queue: VecDeque<Pending>,
     /// Buffers liberados que o app ainda não leu com `poll-release`.
@@ -234,12 +273,58 @@ impl Swapchains {
             Chain {
                 width,
                 height,
-                bufs: (0..count).map(|_| (BufState::Free, vec![0; each])).collect(),
+                bufs: (0..count).map(|_| (BufState::Free, Store::Own(vec![0; each]))).collect(),
+                external: false,
+                front: None,
+                done: vec![false; count as usize],
                 queue: VecDeque::new(),
                 released: VecDeque::new(),
             },
         );
         Ok(())
+    }
+
+    /// Bytes de um buffer da superfície (`largura * altura * 4`).
+    pub fn buffer_bytes(&self, id: u32) -> Option<usize> {
+        self.dims.get(&id).map(|&(w, h)| w as usize * h as usize * 4)
+    }
+
+    /// Como [`Self::create`], com a memória dos buffers fornecida pela plataforma.
+    pub fn create_external(&mut self, id: u32, mems: Vec<Box<dyn BufMem>>) -> Result<(), String> {
+        let count = mems.len() as u32;
+        self.create(id, count)?;
+        let c = self.chain(id)?;
+        let each = c.width as usize * c.height as usize * 4;
+        if mems.iter().any(|m| m.len() != each) {
+            self.chains.remove(&id);
+            return Err("memória de buffer com tamanho errado".into());
+        }
+        let c = self.chain(id)?;
+        c.external = true;
+        for (b, m) in c.bufs.iter_mut().zip(mems) {
+            b.1 = Store::Ext(m);
+        }
+        Ok(())
+    }
+
+    /// A superfície tem swapchain com memória da plataforma?
+    pub fn is_external(&self, id: u32) -> bool {
+        self.chains.get(&id).is_some_and(|c| c.external)
+    }
+
+    /// A plataforma avisa que o compositor terminou de ler o buffer. Ele só volta a ficar livre
+    /// quando também deixou de ser o quadro em exibição.
+    pub fn release(&mut self, id: u32, buffer: u32) {
+        let Some(c) = self.chains.get_mut(&id) else { return };
+        let i = buffer as usize;
+        if i >= c.bufs.len() || !c.external {
+            return;
+        }
+        c.done[i] = true;
+        if c.bufs[i].0 == BufState::Front && c.front != Some(buffer) {
+            c.bufs[i].0 = BufState::Free;
+            c.released.push_back(buffer);
+        }
     }
 
     /// Primeiro buffer livre (passa a `Acquired`), ou `None` se todos estão em uso.
@@ -282,7 +367,10 @@ impl Swapchains {
                 b.1.len()
             ));
         }
-        b.1[offset as usize..offset as usize + data.len()].copy_from_slice(data);
+        match &mut b.1 {
+            Store::Own(v) => v[offset as usize..offset as usize + data.len()].copy_from_slice(data),
+            Store::Ext(m) => m.write(offset as usize, data),
+        }
         Ok(())
     }
 
@@ -358,7 +446,7 @@ impl Swapchains {
     /// quadros para o `present` da plataforma.
     pub fn pump(&mut self) -> Vec<Ready> {
         let mut out = Vec::new();
-        for (&sid, c) in self.chains.iter_mut() {
+        for (&sid, c) in self.chains.iter_mut().filter(|(_, c)| !c.external) {
             while let Some(p) = c.queue.front() {
                 let lost = p.fence.is_some_and(|f| !self.fences.contains_key(&f));
                 let ready = p.fence.is_none_or(|f| self.fences.get(&f) == Some(&true));
@@ -378,7 +466,43 @@ impl Swapchains {
                     }
                 }
                 c.bufs[p.buffer as usize].0 = BufState::Front;
-                out.push((sid, c.bufs[p.buffer as usize].1.clone(), p.damage));
+                if let Store::Own(v) = &c.bufs[p.buffer as usize].1 {
+                    out.push((sid, v.clone(), p.damage));
+                }
+            }
+        }
+        out
+    }
+
+    /// Como [`Self::pump`] para swapchains com memória da plataforma: devolve `(superfície,
+    /// buffer, dano)` dos quadros prontos. O buffer apresentado fica com o compositor até
+    /// [`Self::release`]; o que estava em exibição só é liberado quando também foi lido.
+    pub fn pump_external(&mut self) -> Vec<(u32, u32, Vec<Damage>)> {
+        let mut out = Vec::new();
+        for (&sid, c) in self.chains.iter_mut().filter(|(_, c)| c.external) {
+            while let Some(p) = c.queue.front() {
+                let lost = p.fence.is_some_and(|f| !self.fences.contains_key(&f));
+                let ready = p.fence.is_none_or(|f| self.fences.get(&f) == Some(&true));
+                if !lost && !ready {
+                    break;
+                }
+                let p = c.queue.pop_front().expect("frente da fila");
+                if lost {
+                    c.bufs[p.buffer as usize].0 = BufState::Free;
+                    c.released.push_back(p.buffer);
+                    continue;
+                }
+                let old = c.front.replace(p.buffer);
+                c.bufs[p.buffer as usize].0 = BufState::Front;
+                c.done[p.buffer as usize] = false;
+                if let Some(o) = old
+                    && c.done[o as usize]
+                    && c.bufs[o as usize].0 == BufState::Front
+                {
+                    c.bufs[o as usize].0 = BufState::Free;
+                    c.released.push_back(o);
+                }
+                out.push((sid, p.buffer, p.damage));
             }
         }
         out
@@ -691,5 +815,47 @@ mod borrowed_tests {
         assert_eq!(sc.poll_release(1).unwrap(), Some(b)); // liberado antes, com o `c`
         assert_eq!(sc.poll_release(1).unwrap(), Some(d));
         assert!(sc.acquire_next(1).unwrap().is_some());
+    }
+
+    struct Mem(Vec<u8>);
+    impl BufMem for Mem {
+        fn len(&self) -> usize {
+            self.0.len()
+        }
+        fn write(&mut self, offset: usize, data: &[u8]) {
+            self.0[offset..offset + data.len()].copy_from_slice(data);
+        }
+    }
+
+    #[test]
+    fn external_buffers_release_only_when_replaced_and_read() {
+        let mut s = Swapchains::default();
+        s.note(1, 2, 2);
+        s.create_external(1, vec![Box::new(Mem(vec![0; 16])), Box::new(Mem(vec![0; 16]))]).unwrap();
+        assert!(s.is_external(1));
+        let a = s.acquire_next(1).unwrap().unwrap();
+        s.write(1, a, 0, &[1; 16]).unwrap();
+        s.commit(1, a, &[(0, 0, 2, 2)], None).unwrap();
+        assert!(s.pump().is_empty()); // swapchain externo não gera `Ready` com pixels
+        assert_eq!(s.pump_external().len(), 1);
+        let b = s.acquire_next(1).unwrap().unwrap();
+        assert_ne!(a, b);
+        assert_eq!(s.acquire_next(1).unwrap(), None); // A em exibição, B com o app
+        // O compositor lê A, mas A ainda é o quadro em exibição: não volta.
+        s.release(1, a);
+        assert_eq!(s.poll_release(1).unwrap(), None);
+        s.write(1, b, 0, &[2; 16]).unwrap();
+        s.commit(1, b, &[], None).unwrap();
+        assert_eq!(s.pump_external().len(), 1);
+        // B passou a ser o quadro; A já foi lido: libera na hora.
+        assert_eq!(s.poll_release(1).unwrap(), Some(a));
+        // Agora o contrário: troca de quadro antes de o compositor terminar de ler B.
+        let a2 = s.acquire_next(1).unwrap().unwrap();
+        s.write(1, a2, 0, &[3; 16]).unwrap();
+        s.commit(1, a2, &[], None).unwrap();
+        s.pump_external();
+        assert_eq!(s.poll_release(1).unwrap(), None); // B superado mas não lido
+        s.release(1, b);
+        assert_eq!(s.poll_release(1).unwrap(), Some(b));
     }
 }

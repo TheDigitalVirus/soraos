@@ -237,7 +237,22 @@ fn flush_swaps<P: Platform>(st: &mut State<P>) -> Result<(), String> {
             first = r;
         }
     }
+    for (sid, buffer, dmg) in st.swaps.pump_external() {
+        let r = st.platform.present_buffer(sid, buffer, &dmg);
+        if first.is_ok() {
+            first = r;
+        }
+    }
     first
+}
+
+/// Passa ao `Swapchains` os buffers que o compositor já terminou de ler.
+fn sync_releases<P: Platform>(st: &mut State<P>, id: u32) {
+    if st.swaps.is_external(id) {
+        while let Some(b) = st.platform.poll_buffer_release(id) {
+            st.swaps.release(id, b);
+        }
+    }
 }
 
 /// Grava `result<option<u32>, string>` (option @4, valor @8).
@@ -418,7 +433,16 @@ fn linker<P: Platform + 'static>(engine: &Engine) -> Result<Linker<State<P>>, cr
         "create-swapchain",
         |mut caller: Cx<'_, P>, id: i32, count: i32, ret: i32| -> Result<(), crate::rt::Error> {
             require(&mut caller, Capability::Gfx)?;
-            match caller.data_mut().swaps.create(id as u32, count as u32) {
+            let st = caller.data_mut();
+            let made = match st.swaps.buffer_bytes(id as u32) {
+                Some(bytes) => match st.platform.create_swapchain_mem(id as u32, count as u32, bytes) {
+                    Some(Ok(mems)) => st.swaps.create_external(id as u32, mems),
+                    Some(Err(e)) => Err(e),
+                    None => st.swaps.create(id as u32, count as u32),
+                },
+                None => st.swaps.create(id as u32, count as u32),
+            };
+            match made {
                 Ok(()) => write_result(&mut caller, ret, Ok(&[])),
                 Err(e) => write_result(&mut caller, ret, Err(&e)),
             }
@@ -431,6 +455,7 @@ fn linker<P: Platform + 'static>(engine: &Engine) -> Result<Linker<State<P>>, cr
         "acquire-next",
         |mut caller: Cx<'_, P>, id: i32, ret: i32| -> Result<(), crate::rt::Error> {
             require(&mut caller, Capability::Gfx)?;
+            sync_releases(caller.data_mut(), id as u32);
             let r = caller.data_mut().swaps.acquire_next(id as u32);
             write_option_u32(&mut caller, ret, r)
         },
@@ -498,6 +523,7 @@ fn linker<P: Platform + 'static>(engine: &Engine) -> Result<Linker<State<P>>, cr
         "poll-release",
         |mut caller: Cx<'_, P>, id: i32, ret: i32| -> Result<(), crate::rt::Error> {
             require(&mut caller, Capability::Gfx)?;
+            sync_releases(caller.data_mut(), id as u32);
             let r = caller.data_mut().swaps.poll_release(id as u32);
             write_option_u32(&mut caller, ret, r)
         },

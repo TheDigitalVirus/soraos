@@ -2,6 +2,10 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-11 — ADR-024, degrau 3e: buffer mapeado com fences
+- O app escreve direto em buffers `Shared` compartilhados com o `compd` (syscalls 63–65, `ToComp::Rebuffer`); o kernel só repassa `Commit`/`Released`. Buffer múltiplo entre kernel e `compd` (`Commit{buffer}`/`Released`).
+- `host-common::gfx`: `BufMem`, swapchains externos com release explícito (substituído e lido). `appvm`: hooks no `Platform`. Conformance `swap`/`fence` esperam o release assíncrono. Gates `COMPD fences` e `SWAP mapped` (136). Verificado só na nuvem (`cargo xtask test` EXIT=0).
+
 ## 2026-12-11 — ADR-024, degrau 3d: desktop padrão no compositor de ring 3
 - O desktop padrão agora é desenhado pelo `compd` (ring 3); `gui.rs` virou o lado kernel da ponte (janelas, entrada, consultas de geometria, conferência de pixels feita pelo `compd`). Fallback para o motor do kernel se o `compd` morrer (sem gate).
 - Protocolo: `Frame` (geometria, ponteiro, operações desenhadas) e `Verified` do `compd`; `Commit` com amostras. `input::set_default_sink`, `input::deliver_event`.

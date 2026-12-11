@@ -147,6 +147,10 @@ pub const SYS_IPC_SEND_OBJECT: u64 = 59;
 pub const SYS_IPC_RECV_OBJECT: u64 = 60;
 pub const SYS_FB_MAP: u64 = 61;
 pub const SYS_INPUT_GRAB: u64 = 62;
+/// Swapchain com buffers compartilhados: `(id, count, out_ptr)` → handles; `(id, buffer)`; `(id)`.
+pub const SYS_SWAP_CREATE: u64 = 63;
+pub const SYS_SWAP_COMMIT: u64 = 64;
+pub const SYS_SWAP_POLL: u64 = 65;
 /// Bit de `handle_open`: cria o arquivo vazio se não existir.
 pub const OPEN_CREATE: u64 = 0x100;
 /// `ipc_recv`: nada chegou no prazo.
@@ -315,6 +319,26 @@ pub fn handle(r: &mut Regs) -> i64 {
                 _ => Err("ponteiros de present inválidos".into()),
             };
             fail_or(res, |()| 0)
+        }
+        SYS_SWAP_CREATE => match super::swap_create(r.rdi as u32, r.rsi as u32) {
+            Ok(handles) => {
+                let mut raw = alloc::vec::Vec::new();
+                for h in &handles {
+                    raw.extend_from_slice(&h.to_le_bytes());
+                }
+                if copy_to_user(r.rdx, &raw) { 0 } else { EINVAL }
+            }
+            Err(None) => -38,
+            Err(Some(e)) => fail_or::<()>(Err(e), |()| 0),
+        },
+        SYS_SWAP_COMMIT => {
+            let res = fail_or(super::swap_commit(r.rdi as u32, r.rsi as u32), |()| 0);
+            crate::compd::pump(); // o compositor vê o quadro já (sem travas aqui)
+            res
+        }
+        SYS_SWAP_POLL => {
+            crate::compd::pump();
+            super::swap_poll(r.rdi as u32) as i64
         }
         SYS_GFX_DESTROY => {
             super::gfx_destroy(r.rdi as u32);
