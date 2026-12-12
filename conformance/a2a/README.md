@@ -7,7 +7,7 @@ Componentes em WAT (ABI canônica à mão), mundo `gui-app`. Manifesto de teste:
 |---|---|---|---|
 | `term.wat` | `term` | `["abc", "de"]` | ok; saída `ola\nabc\nde\nfim\n` |
 | `term.wat` | `term` | nenhuma | ok; saída `ola\nfim\n` |
-| `fs.wat` | `log`, `fs` | — | ok; logs `a.txt`, `não existe: nao.txt`, `caminho inválido: Grande.TXT`, `pasta não está vazia: conf`, `fs ok` |
+| `fs.wat` | `log`, `fs` | — | ok; logs `a.txt`, `não existe: nao.txt`, `caminho inválido: Grande?TXT`, `pasta não está vazia: conf`, `fs ok` |
 | `fs.wat` | `log` | — | trap: capability `fs` negada |
 
 Testes: `linux/sorad/tests/conformance_a2a.rs`, `core/appvm/tests/conformance_a2a.rs`

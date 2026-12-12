@@ -18,6 +18,8 @@ pub struct WinInfo {
     pub focused: bool,
 }
 
+pub use sora_host_common::sysinfo::{ProcInfo, Stats, VEntry, Volume};
+
 pub trait Host {
     /// Segundos Unix (UTC).
     fn wall_secs(&self) -> u64;
@@ -66,6 +68,22 @@ pub trait Host {
         Err("sem acesso a arquivos".into())
     }
     /// Janelas abertas (precisa da capability `wm`).
+    /// Árvore do sistema (`/`, `/bin`, `/data/home`...). Somente leitura fora de `/data/home`.
+    fn vfs_list(&self, _path: &str) -> Result<Vec<VEntry>, String> {
+        Err("árvore do sistema indisponível".into())
+    }
+    fn vfs_volume(&self, _path: &str) -> Result<Volume, String> {
+        Err("volumes indisponíveis".into())
+    }
+    fn vfs_rename(&mut self, _from: &str, _to: &str) -> Result<(), String> {
+        Err("renomear indisponível".into())
+    }
+    fn sys_stats(&self) -> Stats {
+        Stats::default()
+    }
+    fn sys_procs(&self) -> Vec<ProcInfo> {
+        Vec::new()
+    }
     fn windows(&self) -> Vec<WinInfo> {
         Vec::new()
     }

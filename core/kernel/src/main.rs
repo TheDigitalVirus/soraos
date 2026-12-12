@@ -28,6 +28,7 @@ mod sched;
 mod selftest;
 mod serial;
 mod settings;
+mod sysinfo;
 mod smp;
 mod storage;
 mod sync;
@@ -269,6 +270,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     selftest::desktop();
     selftest::desktop_apps();
     selftest::settings();
+    selftest::sysinfo();
     selftest::a5();
     selftest::gpu_demo();
     selftest::smp_apps();

@@ -134,7 +134,34 @@ fn vibe_err(e: vibe_fs::Error) -> Error {
     }
 }
 
+/// Relógio de parede (ns desde 1970) para as datas de modificação do vibe-fs.
+fn wall_clock() -> vibe_fs::Clock {
+    alloc::boxed::Box::new(|| {
+        let (s, n) = crate::time::wall();
+        s * 1_000_000_000 + n as u64
+    })
+}
+
 impl DataFs {
+    fn rename(&mut self, from: &str, to: &str) -> Result<(), Error> {
+        match self {
+            DataFs::Fat(_) => Err(Error::ReadOnly),
+            DataFs::Vibe(f) => {
+                f.rename_path(from, to).map_err(vibe_err)?;
+                f.sync().map_err(vibe_err)
+            }
+        }
+    }
+    /// (total, livre) em bytes.
+    fn usage(&mut self) -> (u64, u64) {
+        match self {
+            DataFs::Fat(_) => (0, 0),
+            DataFs::Vibe(f) => {
+                let s = f.statfs();
+                (s.total_blocks * s.block_size as u64, s.avail_blocks * s.block_size as u64)
+            }
+        }
+    }
     fn read_file(&mut self, p: &str) -> Result<Vec<u8>, Error> {
         match self {
             DataFs::Fat(f) => Ok(f.read_file(p)?),
@@ -189,17 +216,19 @@ impl DataFs {
                     name: e.name,
                     is_dir: e.is_dir,
                     size: e.size as u64,
+                    mtime: 0,
                 })
                 .collect()),
             DataFs::Vibe(f) => {
                 let dir = f.resolve(p).map_err(vibe_err)?;
                 let mut out = Vec::new();
                 for e in f.read_dir(dir).map_err(vibe_err)? {
-                    let size = f.stat(e.ino).map_err(vibe_err)?.size;
+                    let st = f.stat(e.ino).map_err(vibe_err)?;
                     out.push(DirEntry {
                         name: e.name().into(),
                         is_dir: e.kind == vibe_fs::Kind::Dir,
-                        size,
+                        size: st.size,
+                        mtime: st.mtime / 1_000_000_000,
                     });
                 }
                 Ok(out)
@@ -248,6 +277,8 @@ pub struct DirEntry {
     pub name: String,
     pub is_dir: bool,
     pub size: u64,
+    /// Segundos desde 1970 (0 = desconhecido).
+    pub mtime: u64,
 }
 
 enum Target<'a> {
@@ -285,6 +316,7 @@ pub fn mount_data() -> Result<(), Error> {
         if matches!(vibe_fs::probe(&vdisk), Ok(vibe_fs::Probe::VibeFs)) {
             let opts = vibe_fs::MountOptions {
                 cache_bytes: 1 << 20,
+                clock: Some(wall_clock()),
                 ..vibe_fs::MountOptions::default()
             };
             if let Ok(fs) = vibe_fs::Fs::mount(vdisk, opts) {
@@ -315,6 +347,7 @@ pub fn mount_ram_data() -> Result<(), Error> {
     vibe_fs::format(&disk, &opts).map_err(vibe_err)?;
     let mount = vibe_fs::MountOptions {
         cache_bytes: 1 << 20,
+        clock: Some(wall_clock()),
         ..vibe_fs::MountOptions::default()
     };
     *DATA.lock() = Some(DataFs::Vibe(
@@ -378,6 +411,19 @@ pub fn exists(path: &str) -> Result<bool, Error> {
     }
 }
 
+/// Renomeia dentro de `/data` (a camada de cima só deixa `/data/home`).
+pub fn rename(from: &str, to: &str) -> Result<(), Error> {
+    match (resolve(from)?, resolve(to)?) {
+        (Target::Data(a), Target::Data(b)) => with_data(|fs| fs.rename(a, b)),
+        _ => Err(Error::ReadOnly),
+    }
+}
+
+/// (total, livre) do volume de dados; `None` se o caminho não é de `/data`.
+pub fn data_usage() -> Option<(u64, u64)> {
+    with_data(|fs| Ok(fs.usage())).ok()
+}
+
 pub fn list(path: &str) -> Result<Vec<DirEntry>, Error> {
     match resolve(path)? {
         Target::Sys(p) => Ok(list_sysimg(p)),
@@ -406,6 +452,7 @@ fn list_sysimg(dir: &str) -> Vec<DirEntry> {
                 name: rest.to_string(),
                 is_dir: false,
                 size: e.len,
+                mtime: 0,
             }),
         }
     }
@@ -413,6 +460,7 @@ fn list_sysimg(dir: &str) -> Vec<DirEntry> {
         name,
         is_dir: true,
         size: 0,
+        mtime: 0,
     }));
     out
 }

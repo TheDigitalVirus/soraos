@@ -6,7 +6,7 @@ struct Files;
 
 impl sora_sdk::App for Files {
     fn run() -> Result<(), String> {
-        run_window(sora_appkit::files::Files::new(), Caps { fs: true, proc: true, settings: true, ..Caps::default() })
+        run_window(sora_appkit::files::Files::new(), Caps { fs: true, proc: true, settings: true, sysinfo: true, ..Caps::default() })
     }
 }
 

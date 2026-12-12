@@ -19,6 +19,7 @@ pub mod keys;
 pub mod manifest;
 pub mod proc;
 pub mod settings;
+pub mod sysinfo;
 pub mod storage;
 pub mod update;
 pub mod wasi;

@@ -157,6 +157,14 @@ pub const SYS_SWAP_POLL: u64 = 65;
 /// `set(key ptr, len, value ptr, len)` → 0, ou -1 com a mensagem em `last_error`.
 pub const SYS_SETTINGS_GET: u64 = 66;
 pub const SYS_SETTINGS_SET: u64 = 67;
+/// Árvore do sistema e estatísticas (`sora:app/sysinfo`, ADR-026): `vfs_list(path ptr, len)` e
+/// `vfs_volume(path ptr, len)` devolvem bytes (lidos com 21), `vfs_rename(from, to)` → 0 ou -1 +
+/// `last_error`, `sys_stats()` e `sys_procs()` devolvem bytes. Formatos em `host_common::sysinfo`.
+pub const SYS_VFS_LIST: u64 = 68;
+pub const SYS_VFS_VOLUME: u64 = 69;
+pub const SYS_VFS_RENAME: u64 = 70;
+pub const SYS_SYS_STATS: u64 = 71;
+pub const SYS_SYS_PROCS: u64 = 72;
 /// Bit de `handle_open`: cria o arquivo vazio se não existir.
 pub const OPEN_CREATE: u64 = 0x100;
 /// `ipc_recv`: nada chegou no prazo.
@@ -559,6 +567,40 @@ pub fn handle(r: &mut Regs) -> i64 {
             let value = key.map(|k| crate::settings::get(&k)).unwrap_or_default();
             let n = value.len() as i64;
             super::set_reply(value.into_bytes());
+            n
+        }
+        SYS_VFS_LIST | SYS_VFS_VOLUME => {
+            let path = copy_from_user(r.rdi, r.rsi, 1024).and_then(|b| String::from_utf8(b).ok());
+            let res = match path {
+                None => Err(String::from("caminho inválido")),
+                Some(p) if r.rax == SYS_VFS_LIST => {
+                    crate::sysinfo::list(&p).map(|v| sora_host_common::sysinfo::encode_entries(&v))
+                }
+                Some(p) => crate::sysinfo::volume(&p).map(|v| sora_host_common::sysinfo::encode_volume(&v)),
+            };
+            fail_or(res, |bytes| {
+                let n = bytes.len() as i64;
+                super::set_reply(bytes);
+                n
+            })
+        }
+        SYS_VFS_RENAME => {
+            let from = copy_from_user(r.rdi, r.rsi, 1024).and_then(|b| String::from_utf8(b).ok());
+            let to = copy_from_user(r.rdx, r.r10, 1024).and_then(|b| String::from_utf8(b).ok());
+            let res = match (from, to) {
+                (Some(f), Some(t)) => crate::sysinfo::rename(&f, &t),
+                _ => Err(String::from("caminho inválido")),
+            };
+            fail_or(res, |()| 0)
+        }
+        SYS_SYS_STATS | SYS_SYS_PROCS => {
+            let bytes = if r.rax == SYS_SYS_STATS {
+                sora_host_common::sysinfo::encode_stats(&crate::sysinfo::stats())
+            } else {
+                sora_host_common::sysinfo::encode_procs(&crate::sysinfo::procs())
+            };
+            let n = bytes.len() as i64;
+            super::set_reply(bytes);
             n
         }
         SYS_SETTINGS_SET => {

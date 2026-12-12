@@ -10,7 +10,7 @@
 //! lock enquanto dorme: as funções bloqueantes travam, verificam e soltam a
 //! cada tick.
 
-mod device;
+pub mod device;
 
 use alloc::vec;
 use alloc::vec::Vec;

@@ -3,7 +3,17 @@
 
 use sora_ui::{Align, Canvas, Color, Fonts, Rect, Theme, Weight};
 
-use crate::files::{join, parent};
+
+/// Junta `dir` e `name` (caminhos relativos à pasta pessoal; `dir` vazio = raiz dela).
+fn join(dir: &str, name: &str) -> String {
+    if dir.is_empty() { name.to_string() } else { format!("{dir}/{name}") }
+}
+
+/// Pasta acima (`a/b` → `a`).
+fn parent(dir: &str) -> String {
+    dir.rsplit_once('/').map_or_else(String::new, |(p, _)| p.to_string())
+}
+
 use crate::host::Host;
 use crate::image::{self, Image};
 use crate::input::{Input, hid};

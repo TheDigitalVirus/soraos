@@ -569,6 +569,11 @@ const SYS_SWAP_COMMIT: u64 = 64;
 const SYS_SWAP_POLL: u64 = 65;
 const SYS_SETTINGS_GET: u64 = 66;
 const SYS_SETTINGS_SET: u64 = 67;
+const SYS_VFS_LIST: u64 = 68;
+const SYS_VFS_VOLUME: u64 = 69;
+const SYS_VFS_RENAME: u64 = 70;
+const SYS_SYS_STATS: u64 = 71;
+const SYS_SYS_PROCS: u64 = 72;
 const ENOSYS: i64 = -38;
 
 /// Cria os buffers do swapchain da superfície `id` e devolve um handle por buffer.
@@ -625,4 +630,37 @@ pub fn settings_set(key: &str, value: &str) -> Result<(), String> {
         0,
     );
     if r == 0 { Ok(()) } else { Err(last_error()) }
+}
+
+/// Bytes de resposta de uma syscall que devolve `n >= 0` ou erro (mensagem em `last_error`).
+fn reply_or_err(n: i64) -> Result<Vec<u8>, String> {
+    if n < 0 { Err(last_error()) } else { Ok(take_reply(n)) }
+}
+
+pub fn vfs_list(path: &str) -> Result<Vec<u8>, String> {
+    reply_or_err(syscall(SYS_VFS_LIST, path.as_ptr() as u64, path.len() as u64))
+}
+
+pub fn vfs_volume(path: &str) -> Result<Vec<u8>, String> {
+    reply_or_err(syscall(SYS_VFS_VOLUME, path.as_ptr() as u64, path.len() as u64))
+}
+
+pub fn vfs_rename(from: &str, to: &str) -> Result<(), String> {
+    let r = syscall5(
+        SYS_VFS_RENAME,
+        from.as_ptr() as u64,
+        from.len() as u64,
+        to.as_ptr() as u64,
+        to.len() as u64,
+        0,
+    );
+    if r == 0 { Ok(()) } else { Err(last_error()) }
+}
+
+pub fn sys_stats() -> Vec<u8> {
+    take_reply(syscall(SYS_SYS_STATS, 0, 0))
+}
+
+pub fn sys_procs() -> Vec<u8> {
+    take_reply(syscall(SYS_SYS_PROCS, 0, 0))
 }

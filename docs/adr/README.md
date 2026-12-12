@@ -382,3 +382,26 @@ o gate deve falhar se o WAV sair vazio. Volume é feito no app (sem mixer do sis
 **Fora de escopo / pendente:** mixagem de vários apps, captura (microfone), MP3/OGG/FLAC no host, sincronia áudio-vídeo,
 áudio USB, hardware real fora do HDA. **Ordem de trabalho:** (a) esta ADR aceita; (b) WIT + conformance + backend nulo
 Linux; (c) driver HDA + syscall + gate; (d) app `music` + gate; (e) lançadores e docs.
+
+## ADR-026 — Nomes longos no `fs` e interface `sysinfo` (árvore, volumes, estatísticas)
+
+- **Status:** aceito.
+- **Contexto:** os apps do desktop (Arquivos, Editor, Monitor) precisam de nomes legíveis
+  (`Documents`, `Relatório final.txt`), de uma árvore única (`/`, `/bin`, `/data`), de datas de
+  modificação, do espaço dos volumes e de números reais de CPU, memória e rede. A regra 8.3 do
+  `fs` (vinda do FAT32 do disco de dados) e a falta dessas informações na ABI impediam isso.
+- **Decisão:**
+  1. `fs` aceita nomes UTF-8 de até 255 bytes (sem `/ \ : * ? " < > |`, sem controles, sem `.`/`..`,
+     sem espaço no início nem espaço/ponto no fim). A pasta pessoal do Core (vibe-fs) e a do Linux
+     já suportam isso; o disco FAT32 antigo continua 8.3 e responde erro.
+  2. Nova interface versionada `sora:app/sysinfo` (capability `sysinfo`): `list(path)` e
+     `volume-info(path)` sobre a árvore do sistema (`/`, `/bin`, `/data`, `/data/home`),
+     `rename(source, target)` (só dentro de `/data/home`), `snapshot()` e `procs()`.
+     Tudo fora de `/data/home` é somente leitura.
+  3. Core: syscalls 68–72 (`vfs_list`, `vfs_volume`, `vfs_rename`, `sys_stats`, `sys_procs`),
+     contabilidade de CPU por tarefa no escalonador (janelas de ≥ 400 ms), `mtime` pelo relógio de
+     parede no `vfs`, contadores de bytes da rede. Linux: `sysinfo_host` (árvore virtual, `statvfs`, `/proc`).
+  4. Conformance `y1` nas duas edições; gates `CONF y1`, `SYS tree`, `SYS stats`.
+- **Consequências:** o app `files` deixa de ser só a pasta pessoal; `monitor` ganha CPU/memória/rede
+  reais; ainda não existe ABI para encerrar processos (botão inativo) nem para maximizar/redimensionar
+  janelas (ADR-024 pendente).

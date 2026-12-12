@@ -2,8 +2,8 @@
 //!
 //! - Tudo acontece dentro da **pasta pessoal** do usuário (Core: `/data/home`;
 //!   Linux: diretório configurável). `/` e `""` são a raiz dela.
-//! - Nomes **8.3 em minúsculas** (`[a-z0-9_-]`, base ≤ 8, extensão ≤ 3), porque o
-//!   FAT32 do Core ainda não tem nomes longos. Nada de `.`/`..`. Profundidade ≤ 8.
+//! - Nomes longos (ADR-026): UTF-8 até 255 bytes, sem `/`, controles nem `\ : * ? " < > |`.
+//!   Nada de `.`/`..`. Profundidade ≤ 8. (O FAT32 antigo do Core continua só 8.3: recusa com erro.)
 //! - Listagens em ordem alfabética, só com nomes válidos.
 //! - [`MemFs`]: implementação em memória com as mesmas regras (testes headless).
 
@@ -59,17 +59,15 @@ pub struct Entry {
 }
 
 fn valid_part(s: &str) -> bool {
-    let ok_chars = |p: &str| {
-        p.bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
-    };
-    let (base, ext) = match s.split_once('.') {
-        Some((b, e)) => (b, Some(e)),
-        None => (s, None),
-    };
-    (1..=8).contains(&base.len())
-        && ok_chars(base)
-        && ext.is_none_or(|e| (1..=3).contains(&e.len()) && ok_chars(e))
+    // Nomes longos (ADR-026): até 255 bytes de UTF-8, sem `/`, controles nem os caracteres que o
+    // Windows recusa; `.` e `..` e espaço/ponto nas pontas ficam de fora.
+    !s.is_empty()
+        && s.len() <= 255
+        && s != "."
+        && s != ".."
+        && !s.starts_with(' ')
+        && !s.ends_with([' ', '.'])
+        && !s.chars().any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
 }
 
 /// Nome válido para um componente de caminho.
@@ -266,14 +264,9 @@ mod tests {
     fn paths() {
         assert_eq!(parse("/a/b.txt").unwrap(), ["a", "b.txt"]);
         assert_eq!(parse("").unwrap(), Vec::<&str>::new());
-        for bad in [
-            "Maiusc",
-            "nome-grande.txt",
-            "a/../b",
-            "x.toolong",
-            ".oculto",
-            "a b",
-        ] {
+        assert_eq!(parse("/Documents/Relatório final.txt").unwrap(), ["Documents", "Relatório final.txt"]);
+        let longo = "x".repeat(256);
+        for bad in ["a/../b", "a/./b", " a", "a ", "a.", "a:b", "a*b", "a\\b", "tab\tx", longo.as_str()] {
             assert!(parse(bad).is_err(), "{bad}");
         }
     }

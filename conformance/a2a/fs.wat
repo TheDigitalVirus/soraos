@@ -1,7 +1,7 @@
 ;; Conformance A2a — fs (capabilities `log` e `fs`). A pasta pessoal não
 ;; precisa estar vazia, mas não pode ter `conf`.
 ;; Espera-se, nas duas edições:
-;;   logs: "a.txt", "não existe: nao.txt", "caminho inválido: Grande.TXT",
+;;   logs: "a.txt", "não existe: nao.txt", "caminho inválido: Grande?TXT",
 ;;         "pasta não está vazia: conf", "fs ok"; run() → ok.
 ;; result<_, string> e result<list<u8>, string>: disc @0, payload @4/@8.
 ;; dir-entry: name (ptr @0, len @4), is-dir @8, size (u64) @16.
@@ -19,7 +19,7 @@
   (data (i32.const 32) "conf/a.txt")    ;; 10
   (data (i32.const 48) "xyz")           ;; 3
   (data (i32.const 64) "nao.txt")       ;; 7
-  (data (i32.const 80) "Grande.TXT")    ;; 10
+  (data (i32.const 80) "Grande?TXT")    ;; 10
   (data (i32.const 96) "fs ok")         ;; 5
   (data (i32.const 112) "falhou")       ;; 6
 

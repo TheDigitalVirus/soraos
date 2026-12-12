@@ -75,8 +75,13 @@ impl phy::Device for VirtioNetDevice {
     }
 }
 
+/// Bytes recebidos/enviados desde o boot (para as estatísticas do sistema).
+pub static RX_BYTES: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+pub static TX_BYTES: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
 impl phy::RxToken for Rx<'_> {
     fn consume<R, F: FnOnce(&[u8]) -> R>(self, f: F) -> R {
+        RX_BYTES.fetch_add(self.buf.packet().len() as u64, core::sync::atomic::Ordering::Relaxed);
         let result = f(self.buf.packet());
         // Devolve o buffer à fila de recepção do dispositivo.
         let _ = self.dev.borrow_mut().recycle_rx_buffer(self.buf);
@@ -86,6 +91,7 @@ impl phy::RxToken for Rx<'_> {
 
 impl phy::TxToken for Tx<'_> {
     fn consume<R, F: FnOnce(&mut [u8]) -> R>(self, len: usize, f: F) -> R {
+        TX_BYTES.fetch_add(len as u64, core::sync::atomic::Ordering::Relaxed);
         let mut dev = self.dev.borrow_mut();
         let mut buf = dev.new_tx_buffer(len);
         let result = f(buf.packet_mut());

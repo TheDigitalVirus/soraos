@@ -505,3 +505,150 @@ mod area_tests {
         assert_eq!(a.cursor, 3);
     }
 }
+
+// --- Glifos desenhados à mão (a fonte de ícones não tem setas, mais, recarregar...) -------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Glyph {
+    Left,
+    Right,
+    Up,
+    Down,
+    Plus,
+    Minus,
+    Refresh,
+    Dots,
+    Check,
+    Lock,
+    Undo,
+    Redo,
+    Menu,
+    NewFile,
+    OpenFolder,
+    Save,
+}
+
+/// Desenha `g` centralizado em `r` (traço de 1,8 px).
+pub fn glyph(cv: &mut Canvas, g: Glyph, r: Rect, c: Color) {
+    let (cx, cy) = (r.x as f32 + r.w as f32 / 2.0, r.y as f32 + r.h as f32 / 2.0);
+    let s = (r.w.min(r.h) as f32 * 0.28).max(4.0);
+    let w = 1.8;
+    let ln = |cv: &mut Canvas, x0: f32, y0: f32, x1: f32, y1: f32| cv.line(cx + x0, cy + y0, cx + x1, cy + y1, w, c);
+    match g {
+        Glyph::Left => {
+            ln(cv, s, 0.0, -s, 0.0);
+            ln(cv, -s, 0.0, -s * 0.2, -s * 0.8);
+            ln(cv, -s, 0.0, -s * 0.2, s * 0.8);
+        }
+        Glyph::Right => {
+            ln(cv, -s, 0.0, s, 0.0);
+            ln(cv, s, 0.0, s * 0.2, -s * 0.8);
+            ln(cv, s, 0.0, s * 0.2, s * 0.8);
+        }
+        Glyph::Up => {
+            ln(cv, 0.0, s, 0.0, -s);
+            ln(cv, 0.0, -s, -s * 0.8, -s * 0.2);
+            ln(cv, 0.0, -s, s * 0.8, -s * 0.2);
+        }
+        Glyph::Down => {
+            ln(cv, 0.0, -s, 0.0, s);
+            ln(cv, 0.0, s, -s * 0.8, s * 0.2);
+            ln(cv, 0.0, s, s * 0.8, s * 0.2);
+        }
+        Glyph::Plus => {
+            ln(cv, -s, 0.0, s, 0.0);
+            ln(cv, 0.0, -s, 0.0, s);
+        }
+        Glyph::Minus => ln(cv, -s, 0.0, s, 0.0),
+        Glyph::Refresh => {
+            // Arco de ~300° com ponta de seta.
+            let rad = s * 1.05;
+            let mut prev: Option<(f32, f32)> = None;
+            for i in 0..=14 {
+                let a = (-60.0 + i as f32 * 21.0).to_radians();
+                let p = (rad * a.cos(), rad * a.sin());
+                if let Some(q) = prev {
+                    ln(cv, q.0, q.1, p.0, p.1);
+                }
+                prev = Some(p);
+            }
+            let end = prev.unwrap_or((0.0, 0.0));
+            ln(cv, end.0, end.1, end.0 + s * 0.2, end.1 - s * 0.7);
+            ln(cv, end.0, end.1, end.0 + s * 0.8, end.1 + s * 0.2);
+        }
+        Glyph::Dots => {
+            for dx in [-s, 0.0, s] {
+                cv.fill_circle(cx + dx, cy, 1.7, c);
+            }
+        }
+        Glyph::Check => {
+            ln(cv, -s, 0.0, -s * 0.3, s * 0.7);
+            ln(cv, -s * 0.3, s * 0.7, s, -s * 0.7);
+        }
+        Glyph::Lock => {
+            cv.stroke_rrect(Rect::new(cx as i32 - 5, cy as i32 - 1, 10, 7), 2, 1, c);
+            ln(cv, -3.0, -1.0, -3.0, -4.0);
+            ln(cv, 3.0, -1.0, 3.0, -4.0);
+            ln(cv, -3.0, -4.0, 3.0, -4.0);
+        }
+        Glyph::Undo | Glyph::Redo => {
+            let k = if g == Glyph::Undo { 1.0 } else { -1.0 };
+            ln(cv, -s * k, -s * 0.2, s * k * 0.6, -s * 0.2);
+            ln(cv, s * k * 0.6, -s * 0.2, s * k, s * 0.5);
+            ln(cv, -s * k, -s * 0.2, -s * k * 0.4, -s * 0.9);
+            ln(cv, -s * k, -s * 0.2, -s * k * 0.4, s * 0.5);
+        }
+        Glyph::Menu => {
+            for dy in [-s * 0.7, 0.0, s * 0.7] {
+                ln(cv, -s, dy, s, dy);
+            }
+        }
+        Glyph::NewFile => {
+            cv.stroke_rrect(Rect::new(cx as i32 - 6, cy as i32 - 8, 12, 16), 2, 1, c);
+        }
+        Glyph::OpenFolder => {
+            cv.stroke_rrect(Rect::new(cx as i32 - 8, cy as i32 - 5, 16, 11), 2, 1, c);
+            ln(cv, -8.0, -5.0, -3.0, -5.0);
+        }
+        Glyph::Save => {
+            ln(cv, 0.0, -s, 0.0, s * 0.5);
+            ln(cv, 0.0, s * 0.5, -s * 0.6, -s * 0.1);
+            ln(cv, 0.0, s * 0.5, s * 0.6, -s * 0.1);
+            ln(cv, -s, s * 0.9, s, s * 0.9);
+        }
+    }
+}
+
+/// Botão quadrado só com ícone (barras de ferramentas). `enabled = false` escurece e ignora hover.
+pub fn icon_button(cv: &mut Canvas, t: &Theme, r: Rect, g: Glyph, hot: bool, enabled: bool) {
+    if hot && enabled {
+        cv.fill_rrect(r, 8, t.surface3);
+    }
+    glyph(cv, g, r, if enabled { t.text } else { t.dim.mix(t.surface, 0.55) });
+}
+
+/// Item de menu suspenso: rótulo à esquerda, atalho à direita, marca opcional.
+#[allow(clippy::too_many_arguments)]
+pub fn menu_item(
+    cv: &mut Canvas,
+    fonts: &mut Fonts,
+    t: &Theme,
+    r: Rect,
+    label: &str,
+    shortcut: &str,
+    checked: Option<bool>,
+    hot: bool,
+    enabled: bool,
+) {
+    if hot && enabled {
+        cv.fill_rrect(r, 8, t.accent_bg);
+    }
+    let fg = if enabled { t.text } else { t.dim.mix(t.surface, 0.5) };
+    if checked == Some(true) {
+        glyph(cv, Glyph::Check, Rect::new(r.x + 6, r.y, 22, r.h), fg);
+    }
+    fonts.draw_in(cv, Rect::new(r.x + 34, r.y, r.w - 40, r.h), Align::Left, Weight::Regular, 14.0, label, fg);
+    if !shortcut.is_empty() {
+        fonts.draw_in(cv, Rect::new(r.x, r.y, r.w - 12, r.h), Align::Right, Weight::Regular, 12.0, shortcut, t.dim);
+    }
+}

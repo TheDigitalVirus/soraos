@@ -2,6 +2,9 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-12 — Arquivos, Editor, Monitor e Gradiente; ADR-026
+- Nomes longos no `fs`; interface `sora:app/sysinfo` (syscalls 68–72, conformance `y1`). Apps `files` (novo), `editor` (novo), `monitor` (abas) e `degrade` (novo) em `sdk/sora-appkit`; gates `CONF y1`, `SYS tree`, `SYS stats`, `APP editor`, `APP degrade` (153). Verificado só na nuvem (`cargo xtask test` EXIT=0).
+
 ## 2026-12-11 — Apps do desktop e Configurações
 - Apps `calc`, `clock`, `monitor`, `notes`, `files`, `photos`, `settings` (`sdk/sora-appkit`), nos dois lançadores. Interface `sora:app/settings` (capability `settings`, conformance `s1`, Core syscalls 66/67, Linux `settings.cfg`); tema, fuso, relógio 24 h e layout ABNT2 aplicados de verdade. `present_texture` espera por tempo. 148 gates. Music fica para depois (ADR de áudio). Verificado só na nuvem.
 

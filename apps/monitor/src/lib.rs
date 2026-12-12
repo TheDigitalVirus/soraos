@@ -7,7 +7,7 @@ struct Monitor;
 
 impl sora_sdk::App for Monitor {
     fn run() -> Result<(), String> {
-        run_window(sora_appkit::monitor::Monitor::new(), Caps { wm: true, proc: true, settings: true, ..Caps::default() })
+        run_window(sora_appkit::monitor::Monitor::new(), Caps { wm: true, proc: true, settings: true, sysinfo: true, ..Caps::default() })
     }
 }
 

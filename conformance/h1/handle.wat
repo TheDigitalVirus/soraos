@@ -1,6 +1,6 @@
 ;; Conformance H1 — sora:app/handle (capabilities `log` e `fs`). A pasta pessoal não pode ter `h6.txt`
 ;; (o caso cria e remove). Espera-se, nas duas edições:
-;;   logs: "sem o direito de gravação", "handle inválido", "caminho inválido: Grande.TXT",
+;;   logs: "sem o direito de gravação", "handle inválido", "caminho inválido: Grande?TXT",
 ;;         "direitos inválidos", "handle ok"; run() → ok.
 ;; result<u32, string>: disc @0, payload @4 (u32) ou string (ptr @4, len @8).
 ;; result<list<u8>, string>: lista (ptr @4, len @8).
@@ -17,7 +17,7 @@
   (global $heap (mut i32) (i32.const 8192))
 
   (data (i32.const 16) "h6.txt")        ;; 6
-  (data (i32.const 32) "Grande.TXT")    ;; 10
+  (data (i32.const 32) "Grande?TXT")    ;; 10
   (data (i32.const 48) "abcd")          ;; 4
   (data (i32.const 64) "handle ok")     ;; 9
   (data (i32.const 80) "falhou")        ;; 6

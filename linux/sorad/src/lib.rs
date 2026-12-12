@@ -27,6 +27,7 @@ mod proc_host;
 mod storage_host;
 mod term_fs;
 mod settings_host;
+mod sysinfo_host;
 mod update_host;
 mod wasi_host;
 mod webgpu_host;

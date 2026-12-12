@@ -47,7 +47,7 @@ fn runtime(test: &str) -> Runtime {
 const LOGS: [&str; 5] = [
     "sem o direito de gravação",
     "handle inválido",
-    "caminho inválido: Grande.TXT",
+    "caminho inválido: Grande?TXT",
     "direitos inválidos",
     "handle ok",
 ];

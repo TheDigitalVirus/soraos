@@ -693,3 +693,35 @@ pub mod settings {
         raw::set(key, value)
     }
 }
+
+/// Árvore do sistema (somente leitura, menos a pasta pessoal `/data/home`), volumes e
+/// estatísticas (`sora:app/sysinfo`, ADR-026). Requer a capability `sysinfo`.
+pub mod sysinfo {
+    use crate::bindings::sora::app::sysinfo as raw;
+
+    pub use raw::{Entry, ProcInfo, Stats, Volume};
+
+    /// Pasta pessoal na árvore do sistema.
+    pub const HOME: &str = "/data/home";
+
+    pub fn list(path: &str) -> Result<Vec<Entry>, String> {
+        raw::list(path)
+    }
+
+    pub fn volume(path: &str) -> Result<Volume, String> {
+        raw::volume_info(path)
+    }
+
+    /// Só dentro de [`HOME`].
+    pub fn rename(from: &str, to: &str) -> Result<(), String> {
+        raw::rename(from, to)
+    }
+
+    pub fn stats() -> Stats {
+        raw::snapshot()
+    }
+
+    pub fn procs() -> Vec<ProcInfo> {
+        raw::procs()
+    }
+}

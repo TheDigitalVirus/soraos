@@ -212,6 +212,28 @@ impl Platform for Syscalls {
         sys::settings_set(key, value)
     }
 
+    fn vfs_list(&mut self, path: &str) -> Result<Vec<sora_host_common::sysinfo::VEntry>, String> {
+        let b = sys::vfs_list(path)?;
+        sora_host_common::sysinfo::decode_entries(&b).ok_or_else(|| String::from("resposta inválida do kernel"))
+    }
+
+    fn vfs_volume(&mut self, path: &str) -> Result<sora_host_common::sysinfo::Volume, String> {
+        let b = sys::vfs_volume(path)?;
+        sora_host_common::sysinfo::decode_volume(&b).ok_or_else(|| String::from("resposta inválida do kernel"))
+    }
+
+    fn vfs_rename(&mut self, from: &str, to: &str) -> Result<(), String> {
+        sys::vfs_rename(from, to)
+    }
+
+    fn sys_stats(&mut self) -> sora_host_common::sysinfo::Stats {
+        sora_host_common::sysinfo::decode_stats(&sys::sys_stats()).unwrap_or_default()
+    }
+
+    fn sys_procs(&mut self) -> Vec<sora_host_common::sysinfo::ProcInfo> {
+        sora_host_common::sysinfo::decode_procs(&sys::sys_procs()).unwrap_or_default()
+    }
+
     fn update_status(&mut self) -> Result<sora_host_common::update::BootStatus, String> {
         sys::update_status()
     }

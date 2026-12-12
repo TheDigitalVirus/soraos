@@ -7,6 +7,8 @@
 //! - No processo de ring 3, `core/appvm-user` implementa via syscalls.
 
 use alloc::boxed::Box;
+use alloc::format;
+use alloc::string::ToString;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::rc::Rc;
 use core::cell::{Cell, RefCell};
@@ -110,6 +112,24 @@ pub trait Platform: Fs {
     /// `settings.set`: altera e grava (erro se a chave/valor for inválido).
     fn settings_set(&mut self, _key: &str, _value: &str) -> Result<(), String> {
         Err(String::from("preferências indisponíveis neste host"))
+    }
+
+    /// `sysinfo.list` (ADR-026): árvore do sistema (somente leitura; a pasta pessoal é `/data/home`).
+    fn vfs_list(&mut self, _path: &str) -> Result<Vec<sora_host_common::sysinfo::VEntry>, String> {
+        Err(String::from("árvore do sistema indisponível neste host"))
+    }
+    fn vfs_volume(&mut self, _path: &str) -> Result<sora_host_common::sysinfo::Volume, String> {
+        Err(String::from("volumes indisponíveis neste host"))
+    }
+    /// Só dentro da pasta pessoal.
+    fn vfs_rename(&mut self, _from: &str, _to: &str) -> Result<(), String> {
+        Err(String::from("renomear indisponível neste host"))
+    }
+    fn sys_stats(&mut self) -> sora_host_common::sysinfo::Stats {
+        sora_host_common::sysinfo::Stats::default()
+    }
+    fn sys_procs(&mut self) -> Vec<sora_host_common::sysinfo::ProcInfo> {
+        Vec::new()
     }
 
     /// `proc.spawn` (A4a): inicia sem esperar, passando as pontas `ends`.
@@ -393,6 +413,78 @@ impl Platform for Headless {
     }
     fn settings_set(&mut self, key: &str, value: &str) -> Result<(), String> {
         self.prefs.set(key, value)
+    }
+    fn vfs_list(&mut self, path: &str) -> Result<Vec<sora_host_common::sysinfo::VEntry>, String> {
+        use sora_host_common::sysinfo::{VEntry, in_home, normalize};
+        let p = normalize(path).ok_or_else(|| format!("caminho inválido: {path}"))?;
+        let dir = |n: &str| VEntry { name: n.into(), is_dir: true, size: 0, mtime: 0 };
+        match p.as_str() {
+            "/" => Ok(vec![dir("bin"), dir("data"), dir("etc")]),
+            "/bin" => Ok(vec![VEntry { name: "hello".into(), is_dir: false, size: 1234, mtime: 0 }]),
+            "/etc" => Ok(Vec::new()),
+            "/data" => Ok(vec![dir("home")]),
+            _ if in_home(&p) => {
+                let rel = p.strip_prefix("/data/home").unwrap_or("");
+                self.fs
+                    .list(rel)
+                    .map(|v| {
+                        v.into_iter()
+                            .map(|e| VEntry { name: e.name, is_dir: e.is_dir, size: e.size, mtime: 1_700_000_000 })
+                            .collect()
+                    })
+                    .map_err(|e| e.to_string())
+            }
+            _ => Err(format!("não existe: {p}")),
+        }
+    }
+    fn vfs_volume(&mut self, path: &str) -> Result<sora_host_common::sysinfo::Volume, String> {
+        use sora_host_common::sysinfo::{Volume, in_home, normalize};
+        let p = normalize(path).ok_or_else(|| format!("caminho inválido: {path}"))?;
+        if in_home(&p) || p == "/data" {
+            Ok(Volume { total: 256 << 20, free: 128 << 20, read_only: false })
+        } else {
+            Ok(Volume { total: 11 << 20, free: 0, read_only: true })
+        }
+    }
+    fn vfs_rename(&mut self, from: &str, to: &str) -> Result<(), String> {
+        use sora_host_common::sysinfo::{in_home, normalize};
+        let (Some(f), Some(t)) = (normalize(from), normalize(to)) else {
+            return Err(String::from("caminho inválido"));
+        };
+        if !in_home(&f) || !in_home(&t) {
+            return Err(String::from("só a pasta pessoal pode ser alterada"));
+        }
+        let (f, t) = (f.trim_start_matches("/data/home"), t.trim_start_matches("/data/home"));
+        let data = self.fs.read(f).map_err(|e| e.to_string())?;
+        if self.fs.list(t).is_ok() || self.fs.read(t).is_ok() {
+            return Err(format!("já existe: {t}"));
+        }
+        self.fs.write(t, &data).map_err(|e| e.to_string())?;
+        self.fs.remove(f).map_err(|e| e.to_string())
+    }
+    fn sys_stats(&mut self) -> sora_host_common::sysinfo::Stats {
+        sora_host_common::sysinfo::Stats {
+            uptime_ms: 4242,
+            mem_total: 512 << 20,
+            mem_apps: 11 << 20,
+            mem_kernel: 1 << 20,
+            mem_free: 500 << 20,
+            net_rx: 1300,
+            net_tx: 684,
+            switches: 31,
+            cpus: 1,
+            cpu_permille: 80,
+        }
+    }
+    fn sys_procs(&mut self) -> Vec<sora_host_common::sysinfo::ProcInfo> {
+        vec![sora_host_common::sysinfo::ProcInfo {
+            pid: 7,
+            name: "init".into(),
+            state: 1,
+            threads: 1,
+            cpu_permille: 0,
+            memory: 56 << 10,
+        }]
     }
     fn create(&mut self, title: &str, width: u32, height: u32) -> Result<u32, String> {
         let id = self.surfaces.create(title.into(), width, height)?;

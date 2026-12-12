@@ -40,6 +40,10 @@ impl BitmapFrameAllocator {
         }
     }
 
+    pub fn total_frames(&self) -> usize {
+        self.frames
+    }
+
     pub fn free_frames(&self) -> usize {
         self.free
     }

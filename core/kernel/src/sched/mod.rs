@@ -76,6 +76,8 @@ struct Task {
     idle: bool,
     /// Recebeu um `wake` enquanto não dormia.
     woken: bool,
+    /// Ticks do timer em que esteve numa CPU (estatísticas).
+    ticks: u64,
 }
 
 struct Scheduler {
@@ -98,6 +100,8 @@ static PREV: [AtomicUsize; MAX_CPUS] = [const { AtomicUsize::new(NONE) }; MAX_CP
 /// Última geração do TLB que cada CPU aplicou.
 static TLB_SEEN: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS];
 
+/// Ticks do timer somados em todas as CPUs.
+static TOTAL_TICKS: AtomicU64 = AtomicU64::new(0);
 static SWITCHES: AtomicU64 = AtomicU64::new(0);
 /// CR3 do kernel (o da tarefa `kmain`), usado por todas as tarefas de kernel.
 static KERNEL_CR3: AtomicU64 = AtomicU64::new(0);
@@ -134,6 +138,7 @@ pub fn init() {
             cpu: None,
             idle: false,
             woken: false,
+            ticks: 0,
         });
         ON_CPU[0].store(true, Ordering::SeqCst);
         CURRENT[0].store(0, Ordering::SeqCst);
@@ -172,6 +177,7 @@ pub fn ap_main(cpu: usize) -> ! {
                 cpu: Some(cpu as u8),
                 idle: true,
                 woken: false,
+            ticks: 0,
             });
             ON_CPU[id].store(true, Ordering::SeqCst);
             CURRENT[cpu].store(id, Ordering::SeqCst);
@@ -277,6 +283,7 @@ fn spawn_inner(name: &'static str, new: New) -> Result<TaskId, &'static str> {
             cpu: new.cpu,
             idle: new.idle,
             woken: false,
+            ticks: 0,
         });
         Some(id)
     })
@@ -432,6 +439,16 @@ pub fn current() -> TaskId {
 /// Chamado pelo handler do timer, depois do EOI, com interrupções desligadas.
 /// Só o tick do BSP acorda quem dorme; todas as CPUs escalonam.
 pub fn on_tick(now: u64, bsp: bool) {
+    // Contabilidade de CPU: este tick pertence à tarefa que está nesta CPU.
+    TOTAL_TICKS.fetch_add(1, Ordering::Relaxed);
+    {
+        let cur = CURRENT[cpu_index()].load(Ordering::Relaxed);
+        if let Some(mut s) = SCHED.try_lock()
+            && let Some(Some(t)) = s.tasks.get_mut(cur)
+        {
+            t.ticks += 1;
+        }
+    }
     if bsp {
         let mut s = SCHED.lock();
         for t in s.tasks.iter_mut().flatten() {
@@ -619,6 +636,38 @@ fn reap() {
 }
 
 // --- Consultas (diagnóstico e gates) -----------------------------------------
+
+/// Tarefa para as estatísticas: (id, nome, executando agora?, ticks, ociosa?).
+pub struct TaskStat {
+    pub id: TaskId,
+    pub name: &'static str,
+    pub running: bool,
+    pub ticks: u64,
+    pub idle: bool,
+}
+
+/// Fotografia das tarefas vivas e do total de ticks (todas as CPUs).
+pub fn task_stats() -> (alloc::vec::Vec<TaskStat>, u64) {
+    without_interrupts(|| {
+        let s = SCHED.lock();
+        let list = s
+            .tasks
+            .iter()
+            .enumerate()
+            .filter_map(|(id, t)| {
+                let t = (*t)?;
+                (!matches!(t.state, State::Dead | State::Reaping)).then_some(TaskStat {
+                    id,
+                    name: t.name,
+                    running: ON_CPU[id].load(Ordering::Relaxed) && !t.idle,
+                    ticks: t.ticks,
+                    idle: t.idle,
+                })
+            })
+            .collect();
+        (list, TOTAL_TICKS.load(Ordering::Relaxed))
+    })
+}
 
 pub fn switches() -> u64 {
     SWITCHES.load(Ordering::Relaxed)

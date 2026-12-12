@@ -6,7 +6,9 @@
 
 pub mod calc;
 pub mod clock;
+pub mod editor;
 pub mod files;
+pub mod gradient;
 pub mod host;
 pub mod image;
 pub mod monitor;

@@ -48,7 +48,7 @@ fn handles_rights_dup_close() {
         [
             "sem o direito de gravação",
             "handle inválido",
-            "caminho inválido: Grande.TXT",
+            "caminho inválido: Grande?TXT",
             "direitos inválidos",
             "handle ok"
         ]

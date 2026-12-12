@@ -550,6 +550,15 @@ pub fn wait(id: TaskId, timeout_ticks: u64) -> Option<Finished> {
     None
 }
 
+/// Nome do app e memória mapeada (heap + mapeamentos) do processo `id`, se for um processo.
+pub(crate) fn proc_summary(id: usize) -> Option<(String, u64)> {
+    let g = PROCS.lock();
+    let p = g.get(id)?.as_ref()?;
+    let mem = p.heap_end.saturating_sub(USER_HEAP_START) + p.map_end.saturating_sub(USER_MAP_START);
+    let name = if p.label.is_empty() { String::from(p.name) } else { p.label.clone() };
+    Some((name, mem))
+}
+
 fn with_current<T>(f: impl FnOnce(&mut Proc) -> T) -> Option<T> {
     let id = sched::current();
     PROCS.lock().get_mut(id)?.as_mut().map(f)

@@ -42,6 +42,8 @@ pub enum Capability {
     Update,
     /// `sora:app/settings` (ler e alterar as preferências do usuário)
     Settings,
+    /// Árvore do sistema (somente leitura), volumes e estatísticas (`sora:app/sysinfo`).
+    Sysinfo,
 }
 
 impl Capability {
@@ -59,6 +61,7 @@ impl Capability {
             "gpu" => Some(Self::Gpu),
             "update" => Some(Self::Update),
             "settings" => Some(Self::Settings),
+            "sysinfo" => Some(Self::Sysinfo),
             _ => None,
         }
     }
@@ -77,6 +80,7 @@ impl Capability {
             Self::Gpu => "gpu",
             Self::Update => "update",
             Self::Settings => "settings",
+            Self::Sysinfo => "sysinfo",
         }
     }
 }

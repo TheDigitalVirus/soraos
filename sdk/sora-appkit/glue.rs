@@ -20,6 +20,7 @@ struct Caps {
     wm: bool,
     proc: bool,
     settings: bool,
+    sysinfo: bool,
 }
 
 /// Preferências lidas de `sora:app/settings`.
@@ -124,6 +125,63 @@ impl Host for SdkHost {
             return Err("sem capability fs".into());
         }
         sora_sdk::fs::remove(path)
+    }
+    fn vfs_list(&self, path: &str) -> Result<Vec<sora_appkit::host::VEntry>, String> {
+        if !self.caps.sysinfo {
+            return Err("sem capability sysinfo".into());
+        }
+        sora_sdk::sysinfo::list(path).map(|v| {
+            v.into_iter()
+                .map(|e| sora_appkit::host::VEntry { name: e.name, is_dir: e.is_dir, size: e.size, mtime: e.mtime })
+                .collect()
+        })
+    }
+    fn vfs_volume(&self, path: &str) -> Result<sora_appkit::host::Volume, String> {
+        if !self.caps.sysinfo {
+            return Err("sem capability sysinfo".into());
+        }
+        sora_sdk::sysinfo::volume(path)
+            .map(|v| sora_appkit::host::Volume { total: v.total, free: v.free, read_only: v.read_only })
+    }
+    fn vfs_rename(&mut self, from: &str, to: &str) -> Result<(), String> {
+        if !self.caps.sysinfo {
+            return Err("sem capability sysinfo".into());
+        }
+        sora_sdk::sysinfo::rename(from, to)
+    }
+    fn sys_stats(&self) -> sora_appkit::host::Stats {
+        if !self.caps.sysinfo {
+            return Default::default();
+        }
+        let s = sora_sdk::sysinfo::stats();
+        sora_appkit::host::Stats {
+            uptime_ms: s.uptime_ms,
+            mem_total: s.mem_total,
+            mem_apps: s.mem_apps,
+            mem_kernel: s.mem_kernel,
+            mem_free: s.mem_free,
+            net_rx: s.net_rx,
+            net_tx: s.net_tx,
+            switches: s.switches,
+            cpus: s.cpus,
+            cpu_permille: s.cpu_permille,
+        }
+    }
+    fn sys_procs(&self) -> Vec<sora_appkit::host::ProcInfo> {
+        if !self.caps.sysinfo {
+            return Vec::new();
+        }
+        sora_sdk::sysinfo::procs()
+            .into_iter()
+            .map(|p| sora_appkit::host::ProcInfo {
+                pid: p.pid,
+                name: p.name,
+                state: p.state,
+                threads: p.threads,
+                cpu_permille: p.cpu_permille,
+                memory: p.memory,
+            })
+            .collect()
     }
     fn windows(&self) -> Vec<WinInfo> {
         if !self.caps.wm {

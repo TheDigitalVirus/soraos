@@ -9,6 +9,7 @@ description = "Runtime de apps do SORAOS Linux Edition (wasmtime + ABI sora:app)
 anyhow.workspace = true
 wasmtime.workspace = true
 getrandom = "0.2"
+libc = "0.2"
 crossterm = "0.29"
 sora-host-common = { path = "../../host-common", features = ["std"] }
 sora-gpu = { path = "../../core/gpu" }

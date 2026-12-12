@@ -56,9 +56,9 @@ impl ClientMemory for Buffers {
 /// Apps que o lançador oferece: (nome, ícone, comando). O kernel manda os índices dos instalados.
 pub const LAUNCHER: &[(&str, Icon, &str)] = &[
     ("Terminal", Icon::Terminal, "shell"),
-    ("Editor", Icon::FileText, "edit"),
+    ("Editor", Icon::FileText, "editor"),
     ("Paint", Icon::Image, "paint"),
-    ("Gradiente", Icon::Image, "gradient"),
+    ("Gradiente", Icon::Image, "degrade"),
     ("Cubo 3D", Icon::Cpu, "cube"),
     ("Discos", Icon::Folder, "disks"),
     ("Sistema", Icon::Info, "sysinfo"),

@@ -1211,8 +1211,8 @@ pub fn a2a() {
             .list("")
             .is_ok_and(|l| l.iter().any(|e| e.name == "selftst.txt" && e.size == 2))
         && fs
-            .read("Ruim.TXT")
-            .is_err_and(|e| e.to_string() == "caminho inválido: Ruim.TXT")
+            .read("Ruim?TXT")
+            .is_err_and(|e| e.to_string() == "caminho inválido: Ruim?TXT")
         && fs.remove("selftst.txt").is_ok()
         && vfs::exists("/data/home/selftst.txt") == Ok(false);
     if home_ok {
@@ -1266,7 +1266,7 @@ pub fn a2a() {
                         == [
                             "a.txt",
                             "não existe: nao.txt",
-                            "caminho inválido: Grande.TXT",
+                            "caminho inválido: Grande?TXT",
                             "pasta não está vazia: conf",
                             "fs ok",
                         ]
@@ -3884,7 +3884,7 @@ pub fn conf_h1() {
                 == [
                     "sem o direito de gravação",
                     "handle inválido",
-                    "caminho inválido: Grande.TXT",
+                    "caminho inválido: Grande?TXT",
                     "direitos inválidos",
                     "handle ok",
                 ]
@@ -4056,7 +4056,7 @@ fn run_app_events(
     use sora_host_common::gfx::{EventKind, InputEvent};
     events.push(InputEvent { kind: EventKind::Close, surface: 1, code: 0, x: 0, y: 0 });
     let (m, w) = crate::apps::load(&alloc::format!("/sys/apps/{name}")).ok()?;
-    let job = crate::apps::spawn_with_events(m, w, 800_000_000, events).ok()?;
+    let job = crate::apps::spawn_with_events(m, w, 3_000_000_000, events).ok()?;
     crate::apps::wait(job, 6000)
 }
 
@@ -4149,7 +4149,8 @@ pub fn desktop_apps() {
     let monitor_ok = counts.is_some_and(|(w, a)| w >= 1 && a >= 10)
         && monitor.as_ref().is_some_and(|f| {
             f.result.as_ref().ok().map(|r| r.status.clone()) == Some(Status::Ok)
-                && frame_looks_drawn(f, 420, 480, 8)
+                && frame_looks_drawn(f, 760, 520, 8)
+                && app_logs(f).get(1).is_some_and(|l| l.starts_with("monitor: ") && l.ends_with(" CPU(s)") && !l.starts_with("monitor: 0 processo"))
         });
     if monitor_ok {
         gate::pass("APP monitor");
@@ -4216,13 +4217,60 @@ pub fn desktop_apps() {
         let logs = files.as_ref().map(app_logs).unwrap_or_default();
         let files_ok = made
             && logs.iter().any(|l| l == "arquivos: criou fotos")
-            && files.as_ref().is_some_and(|f| frame_looks_drawn(f, 600, 440, 8));
+            && logs.iter().any(|l| l.starts_with("arquivos: pasta /data/home ("))
+            && files.as_ref().is_some_and(|f| frame_looks_drawn(f, 760, 500, 8));
         let _ = hfs.remove("fotos");
         if files_ok {
             gate::pass("APP files");
         } else {
-            kprintln!("files: made={made} {logs:?}");
+            kprintln!("files: made={made} {logs:?} {:?}", files.as_ref().map(|f| f.result.as_ref().map(|r| r.status.clone())));
             gate::fail("APP files", "o gerenciador não listou/criou a pasta na pasta pessoal");
+        }
+    }
+
+    // Editor: digita, Ctrl+S abre "Salvar como" (nome padrão), Enter grava na pasta pessoal.
+    {
+        use sora_host_common::fs::Fs;
+        let mut hfs = crate::fs::home::HomeFs;
+        let _ = hfs.remove("sem-titulo.txt");
+        let k = |code: u32, down: bool| sora_host_common::gfx::InputEvent {
+            kind: if down { sora_host_common::gfx::EventKind::KeyDown } else { sora_host_common::gfx::EventKind::KeyUp },
+            surface: 1,
+            code,
+            x: 0,
+            y: 0,
+        };
+        let mut ev = typed("ola\nmundo");
+        ev.extend([k(0xE0, true), k(0x16, true), k(0x16, false), k(0xE0, false)]);
+        ev.extend(typed("\n"));
+        let ed = run_app_events("editor", ev);
+        let saved = hfs.read("sem-titulo.txt").ok();
+        let logs = ed.as_ref().map(app_logs).unwrap_or_default();
+        let ok = saved.as_deref() == Some(&b"ola\nmundo"[..])
+            && logs.iter().any(|l| l.starts_with("editor: salvou sem-titulo.txt"))
+            && ed.as_ref().is_some_and(|f| frame_looks_drawn(f, 800, 540, 8));
+        let _ = hfs.remove("sem-titulo.txt");
+        if ok {
+            gate::pass("APP editor");
+        } else {
+            kprintln!("editor: {saved:?} {logs:?}");
+            gate::fail("APP editor", "o editor não gravou o texto digitado na pasta pessoal");
+        }
+    }
+
+    // Gradiente contínuo: anima até receber Close (o gate manda Close logo no início).
+    {
+        let g = run_app_events("degrade", Vec::new());
+        let ok = g.as_ref().is_some_and(|f| {
+            f.result.as_ref().ok().map(|r| r.status.clone()) == Some(Status::Ok)
+                && app_logs(f).first().map(|s| s.as_str()) == Some("gradiente: animação contínua")
+                && frame_looks_drawn(f, 480, 320, 8)
+        });
+        if ok {
+            gate::pass("APP degrade");
+        } else {
+            kprintln!("degrade: {:?}", g.as_ref().map(app_logs));
+            gate::fail("APP degrade", "o gradiente contínuo não desenhou/encerrou");
         }
     }
 
@@ -4353,4 +4401,111 @@ pub fn settings() {
         gate::fail("SET keyboard layout", "o layout ABNT2 não traduziu as teclas");
     }
     defaults();
+}
+
+/// `sora:app/sysinfo` e nomes longos (ADR-026): conformance Y1 em ring 3, árvore, renomear com
+/// data de modificação e estatísticas reais do kernel.
+pub fn sysinfo() {
+    use sora_host_common::Manifest;
+    use sora_host_common::fs::Fs;
+
+    use crate::{apps, sysinfo};
+
+    // 1. Conformance Y1 (a mesma da Linux Edition).
+    let conf = (|| {
+        let wasm = crate::fs::vfs::read("/sys/conformance/y1/sysinfo.wasm")
+            .inspect_err(|e| kprintln!("y1: leitura: {e:?}"))
+            .ok()?;
+        let m = Manifest::parse(
+            "name = \"conf-y1\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"log\", \"sysinfo\"]",
+        )
+        .ok()?;
+        let f = apps::wait(
+            apps::spawn_opts(m, wasm, 5_000_000, apps::Opts::default())
+                .inspect_err(|e| kprintln!("y1: spawn: {e:?}"))
+                .ok()?,
+            3000,
+        )?;
+        f.result
+            .as_ref()
+            .inspect(|r| kprintln!("y1: status {:?}", r.status))
+            .inspect_err(|e| kprintln!("y1: erro {e:?}"))
+            .ok()
+            .filter(|r| r.status == sora_appvm::Status::Ok)?;
+        Some(app_logs(&f))
+    })();
+    let want = ["raiz ok", "volume ok", "só a pasta pessoal pode ser alterada", "stats ok", "sysinfo ok"];
+    if conf.as_deref() == Some(&want.map(alloc::string::String::from)[..]) {
+        gate::pass("CONF y1");
+    } else {
+        kprintln!("conf y1: {conf:?}");
+        gate::fail("CONF y1", "a conformance Y1 divergiu da Linux Edition");
+    }
+
+    // 2. Nomes longos + renomear + data de modificação, pela árvore do sistema.
+    let mut home = crate::fs::home::HomeFs;
+    let r = (|| -> Result<(), alloc::string::String> {
+        home.mkdir("Documents").map_err(|e| alloc::format!("mkdir: {e}"))?;
+        home.write("Documents/Relatório final.txt", b"ola").map_err(|e| alloc::format!("write: {e}"))?;
+        let l = sysinfo::list("/data/home/Documents")?;
+        if l.len() != 1 || l[0].name != "Relatório final.txt" || l[0].size != 3 {
+            return Err(alloc::format!("listagem: {l:?}"));
+        }
+        sysinfo::rename("/data/home/Documents/Relatório final.txt", "/data/home/Documents/Final.txt")?;
+        let l = sysinfo::list("/data/home/Documents")?;
+        if l.len() != 1 || l[0].name != "Final.txt" {
+            return Err(alloc::format!("depois de renomear: {l:?}"));
+        }
+        if home.read("Documents/Final.txt").map_err(|e| alloc::format!("{e}"))? != b"ola" {
+            return Err("conteúdo mudou".into());
+        }
+        // Fora da pasta pessoal: recusa.
+        if sysinfo::rename("/sys/bin/x", "/sys/bin/y").is_ok() {
+            return Err("renomeou fora da pasta pessoal".into());
+        }
+        let root = sysinfo::list("/")?;
+        if !root.iter().any(|e| e.name == "data" && e.is_dir) || !root.iter().any(|e| e.name == "bin") {
+            return Err(alloc::format!("raiz: {root:?}"));
+        }
+        let v = sysinfo::volume("/data")?;
+        if v.total == 0 || v.free > v.total || v.read_only {
+            return Err(alloc::format!("volume de dados: {v:?}"));
+        }
+        if !sysinfo::volume("/bin")?.read_only {
+            return Err("/bin deveria ser somente leitura".into());
+        }
+        home.remove("Documents/Final.txt").map_err(|e| alloc::format!("{e}"))?;
+        home.remove("Documents").map_err(|e| alloc::format!("{e}"))?;
+        Ok(())
+    })();
+    match r {
+        Ok(()) => gate::pass("SYS tree"),
+        Err(e) => {
+            kprintln!("sys tree: {e}");
+            gate::fail("SYS tree", "árvore/volumes/renomear/nomes longos falharam");
+        }
+    }
+
+    // 3. Estatísticas: memória coerente, tempo andando e a CPU medida de verdade.
+    let a = sysinfo::stats();
+    let t0 = crate::time::monotonic_ns();
+    while crate::time::monotonic_ns() - t0 < 600_000_000 {
+        core::hint::spin_loop();
+    }
+    let b = sysinfo::stats();
+    let procs = sysinfo::procs();
+    let ok = a.mem_total > 0
+        && b.mem_free <= b.mem_total
+        && b.uptime_ms > a.uptime_ms
+        && b.switches >= a.switches
+        && b.cpus >= 1
+        && !procs.is_empty()
+        && procs.iter().any(|p| p.cpu_permille > 0)
+        && b.cpu_permille > 0;
+    if ok {
+        gate::pass("SYS stats");
+    } else {
+        kprintln!("sys stats: {a:?} {b:?} procs {}", procs.len());
+        gate::fail("SYS stats", "estatísticas do sistema inconsistentes");
+    }
 }

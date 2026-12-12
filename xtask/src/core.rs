@@ -21,7 +21,7 @@ const ECHO_PORT: u16 = 47123;
 /// `selftest::UPDATE_PORT` no kernel.
 const UPDATE_PORT: u16 = 47124;
 /// Sem nenhuma linha nova na serial por este tempo = travou.
-const GATE_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
+const GATE_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 /// Teto do boot de verificação inteiro.
 const GATE_TOTAL_TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -232,7 +232,7 @@ pub fn sysimg_files() -> Result<Vec<(String, Vec<u8>)>> {
     // Apps de usuário na sysimg (`/sys/apps/<nome>`), usados pelos gates.
     for app in [
         "sysinfo", "echo", "cat", "ls", "put", "rm", "mkdir", "hexdump", "shell", "edit", "disks",
-        "rescue", "paint", "calc", "clock", "monitor", "notes", "files", "photos", "settings", "cube", "update", "h1e2e", "h1peer",
+        "rescue", "paint", "calc", "clock", "monitor", "notes", "files", "photos", "settings", "editor", "degrade", "cube", "update", "h1e2e", "h1peer",
     ] {
         extra.extend(
             crate::apps::sysimg_files(app).with_context(|| format!("compilando apps/{app}"))?,
@@ -250,6 +250,7 @@ pub fn sysimg_files() -> Result<Vec<(String, Vec<u8>)>> {
     extra.extend(crate::apps::conformance("a3a", &["storage"])?);
     extra.extend(crate::apps::conformance("a5", &["triangle"])?);
     extra.extend(crate::apps::conformance("s1", &["settings"])?);
+    extra.extend(crate::apps::conformance("y1", &["sysinfo"])?);
     extra.push(crate::apps::runtime_elf().context("compilando o runtime de ring 3")?);
     extra.push(crate::apps::compositor_elf().context("compilando o compositor de ring 3")?);
     extra.push(crate::apps::runtime_aot_elf().context("compilando o runtime AOT de ring 3")?);

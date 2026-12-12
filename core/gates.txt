@@ -194,8 +194,14 @@ APP clock
 APP monitor
 APP notes
 APP files
+APP editor
+APP degrade
 APP photos
 # Preferências (settings)
 CONF s1
 APP settings
 SET keyboard layout
+# Sistema de arquivos virtual e estatísticas (sysinfo, ADR-026)
+CONF y1
+SYS tree
+SYS stats

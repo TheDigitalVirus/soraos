@@ -602,6 +602,57 @@ interface update {
     install: func(url: string) -> result<installed, string>;
 }
 
+/// Árvore do sistema, volumes e estatísticas (ADR-026). Requer a capability `sysinfo`.
+///
+/// `list`/`volume` enxergam a árvore **inteira** do sistema (`/`, `/bin`, `/etc`, `/data`,
+/// `/data/home`...) em somente leitura; a única parte gravável é a pasta pessoal
+/// (`/data/home`), que também é a raiz do `fs`. `rename` só vale dentro dela.
+interface sysinfo {
+    record entry {
+        name: string,
+        is-dir: bool,
+        size: u64,
+        /// Segundos desde 1970 (UTC); 0 = desconhecido.
+        mtime: u64,
+    }
+
+    record volume {
+        total: u64,
+        free: u64,
+        read-only: bool,
+    }
+
+    record proc-info {
+        name: string,
+        pid: u32,
+        /// 0 = executando, 1 = dormindo.
+        state: u8,
+        threads: u32,
+        /// CPU na última janela, em décimos de por cento.
+        cpu-permille: u32,
+        memory: u64,
+    }
+
+    record stats {
+        uptime-ms: u64,
+        mem-total: u64,
+        mem-apps: u64,
+        mem-kernel: u64,
+        mem-free: u64,
+        net-rx: u64,
+        net-tx: u64,
+        switches: u64,
+        cpus: u32,
+        cpu-permille: u32,
+    }
+
+    %list: func(path: string) -> result<list<entry>, string>;
+    volume-info: func(path: string) -> result<volume, string>;
+    rename: func(source: string, target: string) -> result<_, string>;
+    snapshot: func() -> stats;
+    procs: func() -> list<proc-info>;
+}
+
 world app {
     import log;
     import host;
@@ -634,4 +685,5 @@ world gui-app {
     import webgpu;
     import update;
     import settings;
+    import sysinfo;
 }

@@ -63,7 +63,7 @@ fn fs_operations_and_errors() {
         [
             "a.txt",
             "não existe: nao.txt",
-            "caminho inválido: Grande.TXT",
+            "caminho inválido: Grande?TXT",
             "pasta não está vazia: conf",
             "fs ok"
         ]

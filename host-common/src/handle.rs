@@ -267,7 +267,7 @@ mod tests {
         assert!(t.open(&mut fs, "nao.txt", READ, false).is_err());
         let h = t.open(&mut fs, "nao.txt", READ | WRITE, true).unwrap();
         assert_eq!(t.size(&mut fs, h).unwrap(), 0);
-        assert!(t.open(&mut fs, "Grande.TXT", READ, true).is_err(), "nome inválido");
+        assert!(t.open(&mut fs, "a:b", READ, true).is_err(), "nome inválido");
         fs.mkdir("d").unwrap();
         assert!(t.open(&mut fs, "d", READ, false).is_err(), "pasta");
         assert!(not_found(&FsError::Message("não existe: x".into())));
