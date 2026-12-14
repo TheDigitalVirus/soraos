@@ -146,6 +146,17 @@ impl proc::Host for AppState {
         })))
     }
 
+    fn wait_code(
+        &mut self,
+        pid: u32,
+        timeout_ms: u32,
+    ) -> wasmtime::Result<Option<proc::ExitStatus>> {
+        Ok(self.wait(pid, timeout_ms)?.map(|r| proc::ExitStatus {
+            code: sora_host_common::proc::exit_code(&r),
+            message: r.err(),
+        }))
+    }
+
     fn list_apps(&mut self) -> wasmtime::Result<Vec<String>> {
         self.require(Capability::Proc, "sora:app/proc")?;
         let mut names = BTreeSet::new();

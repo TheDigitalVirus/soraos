@@ -445,6 +445,16 @@ interface proc {
     /// mensagens de `run`), e o identificador deixa de valer. Identificador
     /// que não é de um filho: `some(err("processo inexistente: N"))`.
     wait: func(pid: u32, timeout-ms: u32) -> option<result<_, string>>;
+
+    /// Como `wait`, mas com o código de saída numérico (ADR-028): 0 = ok;
+    /// `exit-with-code(n)` = n; qualquer outro erro (`err`, trap, capability
+    /// negada) = 1. `message` é o texto de erro de `wait` (`none` com código 0).
+    /// Consome o filho como `wait`.
+    record exit-status {
+        code: u8,
+        message: option<string>,
+    }
+    wait-code: func(pid: u32, timeout-ms: u32) -> option<exit-status>;
 }
 
 /// Gerência de janelas para o desktop shell (A4b). Requer a capability `wm`

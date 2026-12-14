@@ -2,6 +2,9 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-14 — U0b: código de saída (ADR-028)
+- WIT: `proc.wait-code` e o registro `exit-status`. `host-common::proc::exit_code`, `wasi::parse_exit_message`; `appvm`, `sorad` e SDK. Conformance `u0/exitcode` e caso novo no gate `CONF u0`. Verificado só na nuvem.
+
 ## 2026-12-14 — U0a: fluxos padrão (ADR-028)
 - WIT: `wasi:cli/stdin|stdout|stderr` e `wasi:io/streams|error` no mundo `app`. `host-common::stdio`; `appvm` (imports à mão, `Platform::stdio_write`) e `sorad` (traits do `bindgen!`). Conformance `u0` e gate `CONF u0` (157). Verificado só na nuvem.
 

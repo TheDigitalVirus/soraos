@@ -4130,6 +4130,19 @@ pub fn u0() {
             run("\"log\"", Vec::new()).is_some_and(|f| status(&f) == Some(Status::CapabilityDenied("term"))),
         ),
     ];
+    // `proc.wait-code`: o pai confere 0, 3 e 1 dos filhos `conf-*`.
+    let exit_codes = (|| {
+        let wasm = vfs::read("/sys/conformance/u0/exitcode.wasm").ok()?;
+        let m = Manifest::parse(
+            "name = \"conf-u0\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"log\", \"proc\"]",
+        )
+        .ok()?;
+        let r = apps::wait(apps::spawn(m, wasm, 20_000_000).ok()?, 3000)?.result.ok()?;
+        let logs: Vec<&str> = r.logs.iter().map(|(_, m)| m.as_str()).collect();
+        Some(r.status == Status::Ok && logs == ["ok0=0", "exit3=3", "falha=1"])
+    })()
+    .unwrap_or(false);
+    let cases = [cases[0], cases[1], cases[2], ("código de saída", exit_codes)];
     let mut ok = true;
     for (name, passed) in cases {
         kprintln!("conf u0: {name} → {}", if passed { "ok" } else { "DIVERGIU" });

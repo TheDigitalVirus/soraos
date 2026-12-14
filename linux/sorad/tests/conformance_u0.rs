@@ -1,4 +1,4 @@
-//! Conformance A2a (fluxos padrão) na Linux Edition.
+//! Conformance U0 (fluxos padrão e código de saída) na Linux Edition.
 
 use std::path::{Path, PathBuf};
 
@@ -65,4 +65,28 @@ fn stdio_without_capability_traps() {
         .run_bytes(manifest("\"log\""), &component("stdio.wat"))
         .unwrap_err();
     assert!(format!("{err:#}").contains("capability 'term'"), "{err:#}");
+}
+
+#[test]
+fn wait_code_reports_numeric_exit_codes() {
+    let dir = std::env::temp_dir().join(format!("sorad-u0-apps-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for (name, file) in [("conf-ok0", "child_ok0.wat"), ("conf-exit3", "child_exit3.wat"), ("conf-falha", "child_falha.wat")] {
+        let d = dir.join(name);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            d.join("app.toml"),
+            format!("name = \"{name}\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = []\n"),
+        )
+        .unwrap();
+        std::fs::write(d.join(format!("{name}.wasm")), component(file)).unwrap();
+    }
+    let mut rt = runtime("code");
+    rt.apps_dirs = vec![dir];
+    let out = rt
+        .run_bytes(manifest("\"log\", \"proc\""), &component("exitcode.wat"))
+        .unwrap();
+    let logs: Vec<&str> = out.logs.iter().map(|(_, m)| m.as_str()).collect();
+    assert_eq!(out.result, Ok(()), "{logs:?}");
+    assert_eq!(logs, ["ok0=0", "exit3=3", "falha=1"]);
 }

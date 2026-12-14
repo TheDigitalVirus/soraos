@@ -9,3 +9,9 @@ Componentes em WAT (ABI canônica à mão), mundo `gui-app`. Manifesto de teste:
 | `stdio.wat` | `log` | — | trap: capability `term` negada |
 
 Testes: `libs/appvm/tests/conformance_u0.rs`, `linux/sorad/tests/conformance_u0.rs` e o gate `CONF u0` do Core.
+
+## exitcode (`proc.wait-code`)
+
+O pai (`exitcode.wat`, capabilities `log` e `proc`) inicia os apps `conf-ok0` (termina ok),
+`conf-exit3` (`wasi:cli/exit.exit-with-code(3)`) e `conf-falha` (`run` devolve `err`) e confere o
+código de `wait-code`. Esperado nas duas edições: logs `ok0=0`, `exit3=3`, `falha=1`.

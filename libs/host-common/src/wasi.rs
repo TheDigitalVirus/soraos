@@ -16,6 +16,12 @@ pub fn exit_result(code: u8) -> Result<(), alloc::string::String> {
     }
 }
 
+/// Inverso de [`exit_result`]: o código numérico de uma mensagem "o app saiu
+/// com código N". Outra mensagem (erro de `run`, trap...) não tem código.
+pub fn parse_exit_message(msg: &str) -> Option<u8> {
+    msg.strip_prefix("o app saiu com código ")?.parse().ok()
+}
+
 /// Maior pedido aceito em `get-random-bytes` (o app não tem mais memória que isso).
 pub const MAX_RANDOM: u64 = 64 * 1024 * 1024;
 
@@ -47,5 +53,8 @@ mod tests {
     fn exit_codes() {
         assert_eq!(exit_result(0), Ok(()));
         assert_eq!(exit_result(1).unwrap_err(), "o app saiu com código 1");
+        assert_eq!(parse_exit_message(&exit_result(42).unwrap_err()), Some(42));
+        assert_eq!(parse_exit_message("trap: x"), None);
+        assert_eq!(parse_exit_message("o app saiu com código 300"), None);
     }
 }

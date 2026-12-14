@@ -423,7 +423,7 @@ anteriores) cita os caminhos antigos de propósito: `core/kernel` → `kernel`,
 → `assets/`. Pastas `target/` antigas ficam órfãs e podem ser apagadas.
 
 ## ADR-028 — Linha de comando: fluxos e arquivos pelo WASI (U0) — ACEITO
-**Status.** Aceito em 2026-12-14. Implementação: U0a (fluxos padrão com terminal) feita; faltam pipes e `proc.spawn` com E/S, código de saída numérico, arquivos (U0b) e `PERF pipe`.
+**Status.** Aceito em 2026-12-14. Implementação: U0a (fluxos padrão com terminal) feita; U0b (código de saída numérico, `proc.wait-code`) feita; faltam pipes e `proc.spawn` com E/S, arquivos e `PERF pipe`.
 **Contexto.** Os programas da trilha U (`sh`, `grep`, `tar`, `curl`…) precisam de entrada, saída e erro como
 fluxos de bytes, pipes, código de saída, diretório de trabalho e arquivos com diretórios, `stat` e leitura/escrita
 por deslocamento. Hoje só existem `term` (linha ou tecla, sem fluxos nem pipes), `proc.run`/`spawn` (sem E/S) e `fs`

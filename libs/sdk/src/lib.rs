@@ -435,6 +435,12 @@ pub mod proc {
     pub fn wait(pid: u32, timeout_ms: u32) -> Option<Result<(), String>> {
         raw::wait(pid, timeout_ms)
     }
+
+    /// Como [`wait`], com o código de saída (0 = ok; `exit-with-code(n)` = n;
+    /// outro erro = 1) e a mensagem de erro, se houver (ADR-028).
+    pub fn wait_code(pid: u32, timeout_ms: u32) -> Option<(u8, Option<String>)> {
+        raw::wait_code(pid, timeout_ms).map(|s| (s.code, s.message))
+    }
 }
 
 /// Gerência de janelas (A4b): para o desktop shell. Requer

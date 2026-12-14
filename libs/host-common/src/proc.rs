@@ -37,6 +37,19 @@ pub fn trap(msg: &str) -> String {
     format!("trap: {msg}")
 }
 
+/// Código de saída (0–255) de um filho a partir do resultado de `run`/`wait`
+/// (ADR-028): `ok` = 0; "o app saiu com código N" = N; qualquer outro erro
+/// (`err` do app, trap, capability negada, combustível) = 1.
+pub fn exit_code(r: &Result<(), String>) -> u8 {
+    match r {
+        Ok(()) => 0,
+        Err(m) => match crate::wasi::parse_exit_message(m) {
+            Some(c) if c != 0 => c,
+            _ => 1,
+        },
+    }
+}
+
 pub const OUT_OF_FUEL: &str = "o app esgotou o combustível";
 
 /// Argumentos no fio (syscall do Core): `u32 n` + (`u32 len`, bytes)*.
@@ -78,4 +91,13 @@ mod tests {
         assert_eq!(decode_args(&encode_args(&args)).unwrap(), args);
         assert_eq!(decode_args(&[1, 0, 0]), None);
     }
+
+    #[test]
+    fn exit_codes_of_results() {
+        assert_eq!(exit_code(&Ok(())), 0);
+        assert_eq!(exit_code(&Err("o app saiu com código 7".into())), 7);
+        assert_eq!(exit_code(&Err("falhou".into())), 1);
+        assert_eq!(exit_code(&Err(trap("x"))), 1);
+    }
 }
+

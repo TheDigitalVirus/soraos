@@ -193,6 +193,23 @@ pub fn conformance_a0() -> Result<Vec<(String, Vec<u8>)>> {
     conformance("a0", &["hello", "error", "spin"])
 }
 
+/// Conformance U0 para a sysimg: fluxos padrão (`stdio`) e o pai de `exitcode`,
+/// com os filhos instalados como apps `conf-ok0`, `conf-exit3` e `conf-falha`.
+pub fn conformance_u0() -> Result<Vec<(String, Vec<u8>)>> {
+    let mut files = conformance("u0", &["stdio", "exitcode"])?;
+    for app in ["ok0", "exit3", "falha"] {
+        let wat = root().join(format!("conformance/u0/child_{app}.wat"));
+        let module = wat::parse_file(&wat).with_context(|| format!("lendo {}", wat.display()))?;
+        files.push((
+            format!("/apps/conf-{app}/app.toml"),
+            format!("name = \"conf-{app}\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = []\n")
+                .into_bytes(),
+        ));
+        files.push((format!("/apps/conf-{app}/conf-{app}.wasm"), componentize(module)?));
+    }
+    Ok(files)
+}
+
 /// Componentes da conformance A1 (gráficos e entrada) para a sysimg.
 pub fn conformance_a1() -> Result<Vec<(String, Vec<u8>)>> {
     conformance("a1", &["draw", "swap", "fence", "badpresent", "input", "pointer", "swaploop"])
@@ -255,9 +272,6 @@ pub fn conformance_a2a() -> Result<Vec<(String, Vec<u8>)>> {
 }
 
 /// Componentes da conformance U0 (fluxos padrão, ADR-028) para a sysimg.
-pub fn conformance_u0() -> Result<Vec<(String, Vec<u8>)>> {
-    conformance("u0", &["stdio"])
-}
 
 /// Componentes da conformance H1 (`sora:app/handle`) para a sysimg.
 pub fn conformance_h1() -> Result<Vec<(String, Vec<u8>)>> {

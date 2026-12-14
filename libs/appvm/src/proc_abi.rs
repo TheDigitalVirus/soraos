@@ -108,6 +108,27 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
             write_bytes(&mut c, ret, &rec)
         },
     )?;
+    linker.func_wrap(
+        m,
+        "wait-code",
+        |mut c: Cx<'_, P>, pid: i32, timeout: i32, ret: i32| {
+            require(&mut c, Capability::Proc)?;
+            let r = c.data_mut().platform.proc_wait(pid as u32, timeout as u32);
+            // option<exit-status>: tag @0, code @4, option<string> (tag @8, ptr @12, len @16).
+            let mut rec = [0u8; 20];
+            if let Some(res) = r {
+                rec[0] = 1;
+                rec[4] = sora_host_common::proc::exit_code(&res);
+                if let Err(msg) = res {
+                    let (p, l) = write_string(&mut c, &msg)?;
+                    rec[8] = 1;
+                    rec[12..16].copy_from_slice(&p.to_le_bytes());
+                    rec[16..20].copy_from_slice(&l.to_le_bytes());
+                }
+            }
+            write_bytes(&mut c, ret, &rec)
+        },
+    )?;
     linker.func_wrap(m, "list-apps", |mut c: Cx<'_, P>, ret: i32| {
         require(&mut c, Capability::Proc)?;
         let names = c.data_mut().platform.proc_list();

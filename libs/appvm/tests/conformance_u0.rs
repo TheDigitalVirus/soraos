@@ -1,4 +1,4 @@
-//! Conformance A2a (terminal e arquivos) no runtime do Core (headless),
+//! Conformance U0 (fluxos padrão e código de saída) no runtime do Core (headless),
 //! com as mesmas expectativas de `linux/sorad/tests/conformance_u0.rs`.
 
 use std::path::{Path, PathBuf};
@@ -58,4 +58,21 @@ fn stdio_without_input() {
 fn stdio_without_capability_traps() {
     let (r, _) = run("stdio.wat", "\"log\"", Headless::default());
     assert_eq!(r.status, Status::CapabilityDenied("term"));
+}
+
+#[test]
+fn wait_code_reports_numeric_exit_codes() {
+    use std::rc::Rc;
+    let mut p = Headless::default();
+    for (name, file) in [("conf-ok0", "child_ok0.wat"), ("conf-exit3", "child_exit3.wat"), ("conf-falha", "child_falha.wat")] {
+        let m = Manifest::parse(&format!(
+            "name = \"{name}\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = []"
+        ))
+        .unwrap();
+        p.apps.insert(name.into(), (m, Rc::new(component(file))));
+    }
+    let (r, _) = run("exitcode.wat", "\"log\", \"proc\"", p);
+    let logs: Vec<&str> = r.logs.iter().map(|(_, m)| m.as_str()).collect();
+    assert_eq!(r.status, Status::Ok, "{logs:?}");
+    assert_eq!(logs, ["ok0=0", "exit3=3", "falha=1"]);
 }
