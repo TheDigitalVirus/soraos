@@ -1,0 +1,137 @@
+# Linha de comando e programas portáveis (Trilha U)
+
+> **Fase:** U0–U1 (ADR-028, ADR-029)
+> **Status:** parcial — U0a–U0d e cwd herdado ✅; U1a–U1d ✅; falta U0e (resto) e o app `terminal`
+> **Atualizado:** 2026-12-14
+
+---
+
+## Visão geral
+
+O SORAOS roda **componentes WebAssembly** nas duas edições (Core e Linux Edition). Ferramentas de linha de comando usam
+**WASI** (`wasi:cli`, `wasi:io`, `wasi:filesystem`) mais as interfaces `sora:*`; o mesmo `.wasm` roda nas duas edições com o
+mesmo resultado (conformance e gates).
+
+1. **Fluxos padrão** — `stdin`/`stdout`/`stderr` por `wasi:cli`; sem pipe ligado, saída e erro vão ao terminal.
+2. **Arquivos** — `wasi:filesystem` sobre a pasta pessoal, pré-aberta como `/data/home`; caminhos relativos valem a partir do
+   diretório de trabalho do processo.
+3. **Processos** — `sora:app/proc` (`spawn-io`, `run`, `wait`) e canais `sora:app/ipc`; um pipe é um canal entre dois processos.
+4. **Diretório de trabalho** — por processo, herdado do pai (ADR-029).
+
+### Arquitetura
+
+```
+┌───────────────────────────────────────────────┐
+│  sh  ──  ls | grep x | sort > saida.txt        │
+│  (libs/sh: parser + interpretador, Host)       │
+└───────────┬───────────────────────────────────┘
+            │ proc.spawn-io + canais (pipes)
+┌───────────┴───────────────────────────────────┐
+│  Ferramentas (componente por ferramenta)       │
+│  cat ls grep sort wc ...  → sora-coreutils     │
+│  wasi:cli (stdio)  wasi:filesystem (arquivos)  │
+├───────────────────────────────────────────────┤
+│  Runtime: appvm (Core, ring 3) | sorad (Linux) │
+│  cwd por processo · resolve de caminhos        │
+├───────────────────────────────────────────────┤
+│  Core: kernel Rust (syscalls)  |  Linux: host  │
+└───────────────────────────────────────────────┘
+```
+
+---
+
+## Ferramentas
+
+| Ferramenta | Origem | Notas |
+|---|---|---|
+| `cat` `echo` `ls` `mkdir` `rm` `hexdump` `put` | `apps/*` (SDK) | `wasi:cli`; entram em pipes |
+| `env` `head` `tail` `wc` `cut` `tr` `uniq` `sort` `cksum` `true` `false` | `libs/coreutils` | `head`/`tail -n`, `sort -k -n -r`, `cksum` compatível com o do sistema |
+| `grep` | `libs/coreutils` + `libs/text` | ERE (Pike VM, mais à esquerda e mais longa, tempo linear) |
+| `find` | `libs/coreutils` | `-name` com glob, `-type` |
+| `sh` | `libs/sh` + `apps/sh` | ver abaixo |
+| `edit` | `apps/edit` | tela cheia, usa `term` direto (fora de pipes) |
+| `shell` (antigo) | `apps/shell` | continua até o `terminal` assumir o `sh` |
+
+### `sh`
+
+- Sintaxe: listas, `&&`/`||`, `!`, pipes, redirecionamentos (`< > >> n>&m`), `if`/`while`/`until`/`for`/`case`, `{ }`, `( )`,
+  funções, `$var`, `${v:-w}` (`:- := :+`, `${#v}`), `$(..)`, crases, aspas, glob, comentários.
+- Builtins: `: echo exit return break continue export local unset shift set read test [ eval . source cd pwd`.
+- `cd` sem argumento vai para `$HOME` (ou `/`); `cd -` volta para `$OLDPWD`; `PWD` e `OLDPWD` são mantidos.
+- Modos: interativo, `-c "cmd"` e arquivo de roteiro.
+
+---
+
+## Interfaces usadas
+
+| Interface | Estado | Notas |
+|---|---|---|
+| `wasi:cli` (stdin/stdout/stderr, args, env, exit) | ✅ | pipe ou terminal |
+| `wasi:io/streams` | ✅ | divididos com os fluxos de arquivo |
+| `wasi:filesystem/types` + `preopens` | ✅ parcial | `open-at`, leitura/escrita por deslocamento, `stat`, `read-directory`, `create-directory-at`, `remove-directory-at`, `unlink-file-at`, `rename-at` de arquivos, `set-size` |
+| `sora:app/fs` | ✅ | inclui `chdir` e `getcwd` |
+| `sora:app/proc` | ✅ | `spawn-io` liga entrada e saída do filho a canais |
+| `sora:app/ipc` | ✅ | canais |
+
+Links, tempos e hash de metadados respondem `unsupported`.
+
+### Syscalls do Core relacionadas
+
+| # | Syscall | Função |
+|---|---------|--------|
+| 73 | `stdio_write` | escreve no fluxo padrão ligado a um pipe |
+| 74 | `stdio_read` | lê da entrada padrão ligada a um pipe |
+| 75 | `cwd_set` | informa o diretório de trabalho; filhos herdam |
+
+---
+
+## Limitações conhecidas
+
+1. Estágios de um pipeline rodam **em sequência** (a saída de um é guardada para o seguinte).
+2. `sh` sem `&`, `$((..))`, heredoc e `${v#p}`.
+3. `/sys` ainda não é pré-aberto (somente leitura, U0e).
+4. Escrita por deslocamento lê e regrava o arquivo inteiro (O(n) por escrita).
+5. `rename-at` de pastas e mtime no `stat` ainda não existem.
+6. Só programas que usam `wasi:cli` entram em pipes; `edit` fala direto com o terminal.
+7. `wasm32-wasip2` não é o alvo de build na nuvem: os apps usam `wasm32-unknown-unknown` via `sora-sdk` e são componentizados.
+
+---
+
+## Testes e gates
+
+| Gate | O que cobre |
+|---|---|
+| `CONF u0` | fluxos, pipe, saída, arquivos por deslocamento |
+| `CLI text` | ferramentas de texto da U1a/U1b |
+| `SH pipe` | pipelines e redirecionamentos do `sh` |
+| `SH script` | funções, laços, `case`, substituição de comandos, código de saída |
+| `SH cd` | `cd`/`pwd` e herança do diretório pelos filhos |
+| `PERF pipe` | vazão do pipe entre processos de ring 3 |
+
+Testes de unidade e conformance:
+
+```bash
+cargo test -p sora-coreutils -p sora-text -p sora-sh
+cargo test -p sora-appvm --test conformance_u1
+cargo test -p sorad --test conformance_u1
+cargo xtask gates uefi
+```
+
+---
+
+## Módulos
+
+| Caminho | Função |
+|---|---|
+| `libs/coreutils` | ferramentas de texto (`Io`, `run`, macro `app!`) |
+| `libs/text` | regex ERE e glob (`no_std`) |
+| `libs/sh` | parser e interpretador do `sh` (trait `Host`) |
+| `libs/host-common` | `fs::resolve`, `wasifs` (regras do `wasi:filesystem`), `ipc`, `proc` |
+| `libs/appvm` | runtime e plataforma `Headless` de testes; ABI à mão do Core |
+| `linux/sorad` | runtime da Linux Edition (wasmtime) |
+| `user/appvm` | runtime de ring 3 do Core (`Syscalls`) |
+| `kernel/src/process` | processos, syscalls, `cwd` herdado |
+
+---
+
+*Resumo da Trilha U (U0–U1). Decisões: ADR-028 e ADR-029. Plano: `roadmap.md`.*
