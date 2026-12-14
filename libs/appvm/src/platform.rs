@@ -168,6 +168,10 @@ pub trait Platform: Fs {
     fn vfs_rename(&mut self, _from: &str, _to: &str) -> Result<(), String> {
         Err(String::from("renomear indisponível neste host"))
     }
+    /// `sora:app/net` (ADR-032): a rede do host; `None` = sem rede.
+    fn net(&mut self) -> Option<&mut dyn sora_host_common::net::Net> {
+        None
+    }
     fn sys_stats(&mut self) -> sora_host_common::sysinfo::Stats {
         sora_host_common::sysinfo::Stats::default()
     }
@@ -321,6 +325,50 @@ impl Fs for NoPlatform {
 
 /// Superfícies em memória, eventos pré-carregados e relógios/aleatório
 /// determinísticos (testes do host).
+/// Loopback de rede compartilhado entre um `Headless` e seus filhos (mesmo estado, como numa
+/// máquina só).
+#[derive(Clone, Default)]
+pub struct SharedNet(pub Rc<RefCell<sora_host_common::net::Loop>>);
+
+impl sora_host_common::net::Net for SharedNet {
+    fn link(&mut self) -> Result<sora_host_common::net::Link, String> {
+        self.0.borrow_mut().link()
+    }
+    fn resolve(&mut self, name: &str, t: u32) -> Result<String, String> {
+        self.0.borrow_mut().resolve(name, t)
+    }
+    fn ping(&mut self, host: &str, t: u32) -> Result<u32, String> {
+        self.0.borrow_mut().ping(host, t)
+    }
+    fn tcp_connect(&mut self, host: &str, port: u16, t: u32) -> Result<u32, String> {
+        self.0.borrow_mut().tcp_connect(host, port, t)
+    }
+    fn tcp_listen(&mut self, port: u16) -> Result<u32, String> {
+        self.0.borrow_mut().tcp_listen(port)
+    }
+    fn tcp_accept(&mut self, l: u32, t: u32) -> Result<u32, String> {
+        self.0.borrow_mut().tcp_accept(l, t)
+    }
+    fn tcp_send(&mut self, s: u32, d: &[u8]) -> Result<u32, String> {
+        self.0.borrow_mut().tcp_send(s, d)
+    }
+    fn tcp_recv(&mut self, s: u32, max: u32, t: u32) -> Result<Vec<u8>, String> {
+        self.0.borrow_mut().tcp_recv(s, max, t)
+    }
+    fn udp_bind(&mut self, port: u16) -> Result<u32, String> {
+        self.0.borrow_mut().udp_bind(port)
+    }
+    fn udp_send_to(&mut self, s: u32, host: &str, port: u16, d: &[u8]) -> Result<u32, String> {
+        self.0.borrow_mut().udp_send_to(s, host, port, d)
+    }
+    fn udp_recv_from(&mut self, s: u32, max: u32, t: u32) -> Result<sora_host_common::net::Datagram, String> {
+        self.0.borrow_mut().udp_recv_from(s, max, t)
+    }
+    fn close(&mut self, s: u32) {
+        self.0.borrow_mut().close(s)
+    }
+}
+
 pub struct Headless {
     pub surfaces: Surfaces,
     pub events: VecDeque<InputEvent>,
@@ -341,6 +389,8 @@ pub struct Headless {
     pub fs: MemFs,
     /// Preferências (`sora:app/settings`), em memória.
     pub prefs: sora_host_common::settings::Prefs,
+    /// Rede de loopback em memória, compartilhada com os filhos (ADR-032).
+    pub net: SharedNet,
     /// Apps instalados para `proc.run`: nome → (manifesto, componente).
     pub apps: BTreeMap<String, (Manifest, Rc<Vec<u8>>)>,
     /// Diretório de trabalho (herdado pelos filhos).
@@ -394,6 +444,7 @@ impl Default for Headless {
             term_output: String::new(),
             fs: MemFs::default(),
             prefs: sora_host_common::settings::Prefs::default(),
+            net: SharedNet::default(),
             apps: BTreeMap::new(),
             depth: 0,
             child_fuel: 10_000_000,
@@ -464,6 +515,7 @@ impl Headless {
                 pid,
                 next_pid: self.next_pid.clone(),
                 wm: self.wm.clone(),
+                net: self.net.clone(),
                 // A pasta pessoal é uma só: o filho enxerga os arquivos do pai e vice-versa.
                 fs: core::mem::take(&mut self.fs),
                 ..Headless::default()
@@ -481,6 +533,9 @@ impl Headless {
 }
 
 impl Platform for Headless {
+    fn net(&mut self) -> Option<&mut dyn sora_host_common::net::Net> {
+        Some(&mut self.net)
+    }
     fn settings_get(&mut self, key: &str) -> String {
         self.prefs.get(key).unwrap_or_default()
     }
@@ -662,6 +717,7 @@ impl Platform for Headless {
             depth: self.depth + 1,
             child_fuel: self.child_fuel,
             disks: self.disks.clone(),
+            net: self.net.clone(),
             ..Headless::default()
         };
         let (r, child) = crate::run_with(&manifest, &wasm, self.child_fuel, child);

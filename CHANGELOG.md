@@ -2,6 +2,10 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-14 — U4a: ABI de rede `sora:app/net`
+- ADR-032; WIT `net`, capability `net`, `host-common::net` (`Net`, `Loop`), `net_abi.rs` + `Platform::net()`, `sora_sdk::net`, sorad `net_host.rs`.
+- Conformance `u4/net.wat` em appvm e sorad. Verificado só na nuvem; sem gate novo (o Core liga a pilha na U4b).
+
 ## 2026-12-14 — U3: gzip, tar, unzip
 - `libs/flate` e `libs/archive`; apps `gzip`/`gunzip`/`zcat`/`tar`/`unzip`; extração segura (ADR-031); `sora_sdk::fs::rename`; `Io::with_dirs`.
 - Gates `ARC gzip|tar|unzip|unsafe` (169); fuzz `flate`/`tar`/`zip`. Verificado só na nuvem: `gates uefi` 169/169.

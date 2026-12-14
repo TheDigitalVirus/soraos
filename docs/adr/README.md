@@ -527,3 +527,23 @@ direto. O `rename` do app vem do `sora:app/sysinfo` (`sora_sdk::fs::rename`), po
 
 **Consequências.** Sem `-z` de nível, sem `bzip2`/`xz`, sem zip cifrado, sem datas no `tar -c` (o fs do app não dá `mtime`);
 arquivos acima do teto de memória não são suportados até haver leitura incremental.
+
+## ADR-032 — Rede para apps: `sora:app/net` própria no lugar de `wasi:sockets` (U4) — ACEITO
+
+**Contexto.** A D4 previa `wasi:sockets`. Ele depende de `resource`, `pollable` e fluxos assíncronos (`subscribe`,
+`input-stream`), e o runtime do Core liga as interfaces à mão (canonical ABI sem `resource`). Os apps de linha de comando
+(`nc`, `curl`, `ping`, `host`) só precisam de chamadas bloqueantes com prazo.
+
+**Decisão.** (1) Interface própria `sora:app/net`, capability `net`, **síncrona e com prazo** (`timeout-ms`): `link`, `resolve`,
+`ping`, `tcp-connect/listen/accept/send/recv`, `udp-bind/send-to/recv-from`, `close`. Sockets são `u32` do app (como `handle`),
+fechados por `close` ou ao fim do app. Só IPv4. `tcp-recv` com lista vazia = fim do fluxo; prazo vencido = erro
+`tempo esgotado`. (2) Contrato comum em `host-common::net` (trait `Net`, `Loop` em memória para testes e `Headless`); o Core liga
+a pilha smoltcp (U4b) e a Linux Edition usa `std::net` (`ping` mede uma conexão TCP, pois ICMP exige privilégio). (3) Uma
+capability futura `net-admin` cobrirá configuração (`ifconfig` que altera); a U4 só lê. (4) `wasi:sockets` pode vir depois como
+camada sobre esta, se um dia o runtime passar a suportar `resource`.
+
+**Alternativas.** `wasi:sockets` completo (muito mais superfície, `poll` em tudo). Sockets como `resource` WIT próprios (o mundo
+deixaria de ser "plano").
+
+**Consequências.** Servidor com vários clientes usa `tcp-accept` com prazo curto em laço (sem `select`); aceitável para as
+ferramentas da U4/U6. Mudança de nome do campo: `datagram.source` (`from` é palavra reservada do WIT).

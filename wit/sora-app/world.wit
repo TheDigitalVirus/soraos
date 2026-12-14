@@ -686,6 +686,46 @@ interface sysinfo {
     procs: func() -> list<proc-info>;
 }
 
+/// Rede para apps (ADR-032). Requer a capability `net`. Tudo é síncrono e com prazo (`timeout-ms`,
+/// 0 = não esperar); só IPv4. Sockets são números `u32` do app, fechados por `close` (ou ao
+/// terminar o app). Erros são texto em português; `tempo esgotado` é o de prazo.
+interface net {
+    /// Estado da interface de rede.
+    record link-info {
+        up: bool,
+        /// Endereço com prefixo, `10.0.2.15/24`; vazio se não configurado.
+        address: string,
+        gateway: string,
+        dns: string,
+        /// `aa:bb:cc:dd:ee:ff`.
+        mac: string,
+    }
+
+    record datagram {
+        /// Endereço IPv4 de quem enviou.
+        source: string,
+        port: u16,
+        data: list<u8>,
+    }
+
+    link: func() -> result<link-info, string>;
+    /// Nome → endereço IPv4 (`a.b.c.d`). Um endereço literal volta como veio.
+    resolve: func(name: string, timeout-ms: u32) -> result<string, string>;
+    /// Eco ICMP; devolve o tempo de ida e volta em milissegundos.
+    ping: func(host: string, timeout-ms: u32) -> result<u32, string>;
+    tcp-connect: func(host: string, port: u16, timeout-ms: u32) -> result<u32, string>;
+    tcp-listen: func(port: u16) -> result<u32, string>;
+    tcp-accept: func(listener: u32, timeout-ms: u32) -> result<u32, string>;
+    /// Devolve quantos bytes foram aceitos (pode ser menos que `data`).
+    tcp-send: func(sock: u32, data: list<u8>) -> result<u32, string>;
+    /// Lista vazia = o outro lado fechou (fim do fluxo).
+    tcp-recv: func(sock: u32, max: u32, timeout-ms: u32) -> result<list<u8>, string>;
+    udp-bind: func(port: u16) -> result<u32, string>;
+    udp-send-to: func(sock: u32, host: string, port: u16, data: list<u8>) -> result<u32, string>;
+    udp-recv-from: func(sock: u32, max: u32, timeout-ms: u32) -> result<datagram, string>;
+    close: func(sock: u32);
+}
+
 world app {
     import log;
     import host;
@@ -728,4 +768,5 @@ world gui-app {
     import update;
     import settings;
     import sysinfo;
+    import net;
 }

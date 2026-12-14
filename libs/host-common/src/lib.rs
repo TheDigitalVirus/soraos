@@ -17,6 +17,7 @@ pub mod http;
 pub mod ipc;
 pub mod keys;
 pub mod manifest;
+pub mod net;
 pub mod proc;
 pub mod settings;
 pub mod sysinfo;

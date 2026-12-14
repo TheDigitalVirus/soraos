@@ -26,6 +26,7 @@ mod ipc_host;
 mod proc_host;
 mod storage_host;
 mod term_fs;
+mod net_host;
 mod settings_host;
 mod sysinfo_host;
 mod update_host;
@@ -104,6 +105,8 @@ pub struct AppState {
     next_child: u32,
     /// `sora:app/webgpu`: a GPU de software do app (depois do `request-device`).
     gpu: Option<sora_gpu::Device>,
+    /// `sora:app/net` (ADR-032): sockets do app.
+    net: net_host::StdNet,
 }
 
 impl AppState {
@@ -588,6 +591,7 @@ pub(crate) fn run_inner(
             children: std::collections::BTreeMap::new(),
             next_child: 0,
             gpu: None,
+            net: Default::default(),
         },
     );
     if let Err(e) = store.set_fuel(ctx.fuel) {

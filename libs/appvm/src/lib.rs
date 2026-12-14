@@ -29,6 +29,7 @@ mod rt;
 mod storage_abi;
 mod term_fs;
 mod settings_abi;
+mod net_abi;
 mod sysinfo_abi;
 mod update_abi;
 mod wasifs_abi;
@@ -695,6 +696,7 @@ fn linker<P: Platform + 'static>(engine: &Engine) -> Result<Linker<State<P>>, cr
     update_abi::add_to_linker(&mut linker)?;
     settings_abi::add_to_linker(&mut linker)?;
     sysinfo_abi::add_to_linker(&mut linker)?;
+    net_abi::add_to_linker(&mut linker)?;
     #[cfg(feature = "gpu")]
     webgpu_abi::add_to_linker(&mut linker)?;
     Ok(linker)

@@ -44,6 +44,8 @@ pub enum Capability {
     Settings,
     /// Árvore do sistema (somente leitura), volumes e estatísticas (`sora:app/sysinfo`).
     Sysinfo,
+    /// Rede (`sora:app/net`, ADR-032).
+    Net,
 }
 
 impl Capability {
@@ -62,6 +64,7 @@ impl Capability {
             "update" => Some(Self::Update),
             "settings" => Some(Self::Settings),
             "sysinfo" => Some(Self::Sysinfo),
+            "net" => Some(Self::Net),
             _ => None,
         }
     }
@@ -81,6 +84,7 @@ impl Capability {
             Self::Update => "update",
             Self::Settings => "settings",
             Self::Sysinfo => "sysinfo",
+            Self::Net => "net",
         }
     }
 }

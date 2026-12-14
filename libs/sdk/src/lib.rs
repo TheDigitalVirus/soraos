@@ -658,6 +658,112 @@ pub mod update {
     }
 }
 
+/// Rede (`sora:app/net`, ADR-032). Requer `capabilities = ["net"]`. Tudo é síncrono e com prazo
+/// em milissegundos; só IPv4.
+///
+/// ```ignore
+/// use sora_sdk::net;
+/// let mut s = net::Stream::connect("exemplo.com", 80, 5000)?;
+/// s.write_all(b"GET / HTTP/1.0\r\n\r\n")?;
+/// let parte = s.read(4096, 5000)?;   // vazio = o outro lado fechou
+/// ```
+pub mod net {
+    use crate::bindings::sora::app::net as raw;
+    pub use raw::{Datagram, LinkInfo};
+
+    pub fn link() -> Result<LinkInfo, String> {
+        raw::link()
+    }
+
+    pub fn resolve(name: &str, timeout_ms: u32) -> Result<String, String> {
+        raw::resolve(name, timeout_ms)
+    }
+
+    /// Eco; devolve o tempo de ida e volta em ms.
+    pub fn ping(host: &str, timeout_ms: u32) -> Result<u32, String> {
+        raw::ping(host, timeout_ms)
+    }
+
+    /// Conexão TCP; fecha ao ser descartada.
+    pub struct Stream(u32);
+
+    impl Stream {
+        pub fn connect(host: &str, port: u16, timeout_ms: u32) -> Result<Stream, String> {
+            raw::tcp_connect(host, port, timeout_ms).map(Stream)
+        }
+
+        /// Envia uma parte; devolve quantos bytes foram aceitos.
+        pub fn write(&mut self, data: &[u8]) -> Result<usize, String> {
+            raw::tcp_send(self.0, data).map(|n| n as usize)
+        }
+
+        /// Envia tudo (várias chamadas se preciso).
+        pub fn write_all(&mut self, mut data: &[u8]) -> Result<(), String> {
+            while !data.is_empty() {
+                let n = self.write(data)?;
+                if n == 0 {
+                    return Err("conexão encerrada pelo outro lado".into());
+                }
+                data = &data[n..];
+            }
+            Ok(())
+        }
+
+        /// Até `max` bytes; lista vazia = fim do fluxo; `tempo esgotado` = nada chegou a tempo.
+        pub fn read(&mut self, max: usize, timeout_ms: u32) -> Result<Vec<u8>, String> {
+            raw::tcp_recv(self.0, max as u32, timeout_ms)
+        }
+    }
+
+    impl Drop for Stream {
+        fn drop(&mut self) {
+            raw::close(self.0);
+        }
+    }
+
+    /// Socket de escuta TCP.
+    pub struct Listener(u32);
+
+    impl Listener {
+        pub fn bind(port: u16) -> Result<Listener, String> {
+            raw::tcp_listen(port).map(Listener)
+        }
+
+        pub fn accept(&self, timeout_ms: u32) -> Result<Stream, String> {
+            raw::tcp_accept(self.0, timeout_ms).map(Stream)
+        }
+    }
+
+    impl Drop for Listener {
+        fn drop(&mut self) {
+            raw::close(self.0);
+        }
+    }
+
+    /// Socket UDP.
+    pub struct Udp(u32);
+
+    impl Udp {
+        pub fn bind(port: u16) -> Result<Udp, String> {
+            raw::udp_bind(port).map(Udp)
+        }
+
+        pub fn send_to(&self, host: &str, port: u16, data: &[u8]) -> Result<usize, String> {
+            raw::udp_send_to(self.0, host, port, data).map(|n| n as usize)
+        }
+
+        pub fn recv_from(&self, max: usize, timeout_ms: u32) -> Result<Datagram, String> {
+            raw::udp_recv_from(self.0, max as u32, timeout_ms)
+        }
+    }
+
+    impl Drop for Udp {
+        fn drop(&mut self) {
+            raw::close(self.0);
+        }
+    }
+}
+
 /// GPU (A5): subconjunto do WebGPU com shaders WGSL. Requer
 /// `capabilities = ["gpu"]` (e `gfx` para mostrar numa superfície).
 ///

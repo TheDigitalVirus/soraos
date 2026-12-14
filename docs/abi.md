@@ -109,6 +109,17 @@ até terminar. Erros com o motivo (`download: ...`, `hash não confere`,
 `a atualização não é mais nova que o sistema atual`, ...). Na Linux Edition:
 `atualização do sistema só existe no SORAOS Core`. SDK: `sora_sdk::update`.
 
+### Rede (U4, ADR-032)
+`net` (capability `net`; todo o resto é síncrono e com prazo `timeout-ms`, 0 = não esperar; só IPv4; sockets são `u32`):
+`link() -> result<link-info>` (`up`, `address` com prefixo, `gateway`, `dns`, `mac`; vazios se não há);
+`resolve(nome, prazo) -> result<string>` (endereço literal volta igual); `ping(host, prazo) -> result<u32>` (ms);
+`tcp-connect(host, porta, prazo)`, `tcp-listen(porta)`, `tcp-accept(escuta, prazo)` → `result<u32>`;
+`tcp-send(sock, dados) -> result<u32>` (bytes aceitos, pode ser menos); `tcp-recv(sock, max, prazo) -> result<list<u8>>`
+(vazia = o outro lado fechou); `udp-bind(porta)`, `udp-send-to(sock, host, porta, dados)`,
+`udp-recv-from(sock, max, prazo) -> result<datagram>` (`source`, `port`, `data`); `close(sock)`. Erros em português
+(`tempo esgotado`, `conexão recusada`, ...). Sem rede no host: `rede indisponível neste sistema`. SDK: `sora_sdk::net`
+(`Stream`, `Listener`, `Udp`, fecham ao descartar). Conformance: `conformance/u4/net.wat`.
+
 Apps continuam compilando para `wasm32-unknown-unknown` (wit-bindgen com
 `generate_all`); o SDK expõe `env`, `time`, `random`, `process::exit`.
 Regras de `surface` (iguais nas duas edições): dimensões 1..=8192, até 16
