@@ -50,6 +50,8 @@ pub mod hid {
     pub const Y: u32 = 0x1C;
     pub const Z: u32 = 0x1D;
     pub const C: u32 = 0x06;
+    pub const D: u32 = 0x07;
+    pub const U: u32 = 0x18;
     pub const N: u32 = 0x11;
     pub const S: u32 = 0x16;
     pub const V: u32 = 0x19;

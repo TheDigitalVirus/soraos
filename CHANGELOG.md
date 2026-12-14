@@ -2,6 +2,10 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-14 — U1e (terminal de janela)
+- ADR-030; `libs/term` (grade + ANSI), `appkit::terminal`, app `terminal`, `Host::pty_*`, `sh --stdio`.
+- Gate `TERM app` (163). Verificado na nuvem: `gates uefi` 163/163.
+
 ## 2026-12-14 — U1d: apps antigos nos fluxos
 - `cat`, `echo`, `ls`, `mkdir`, `rm`, `hexdump`, `put` sobre `wasi:cli`; macros `out!`/`outln!`/`errln!` no SDK; teste e gate ampliados. Verificado só na nuvem.
 

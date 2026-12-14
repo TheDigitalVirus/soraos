@@ -4040,6 +4040,9 @@ fn typed(text: &str) -> Vec<sora_host_common::gfx::InputEvent> {
             '.' => key(0x37, false),
             '/' => key(0x38, false),
             ' ' => key(0x2C, false),
+            ';' => key(0x33, false),
+            '\'' => key(0x34, false),
+            '|' => key(0x31, true),
             '\n' => key(0x28, false),
             '\x08' => key(0x2A, false),
             _ => {}
@@ -4649,6 +4652,34 @@ pub fn desktop_apps() {
         } else {
             kprintln!("photos: wrote={wrote} {:?}", photos.as_ref().map(|f| (app_logs(f), pixel(f, 314, 222), pixel(f, 326, 222))));
             gate::fail("APP photos", "o Fotos não decodificou/mostrou a imagem esperada");
+        }
+    }
+
+    // Terminal de janela: roda o `sh --stdio` por pipes; o roteiro digita um pipeline e a tela
+    // (grade) sai no log quando o `sh` imprime `fim`.
+    {
+        use sora_host_common::gfx::{EventKind, InputEvent};
+        let mut events = typed("echo oi | cat; echo fi''m\n");
+        events.push(InputEvent { kind: EventKind::Close, surface: 1, code: 0, x: 0, y: 0 });
+        let term = (|| {
+            let (m, w) = crate::apps::load("/sys/apps/terminal").ok()?;
+            let opts = crate::apps::Opts { args: alloc::vec![alloc::string::String::from("--selftest")], events, ..crate::apps::Opts::default() };
+            crate::apps::wait(crate::apps::spawn_opts(m, w, 3_000_000_000, opts).ok()?, 6000)
+        })();
+        let term_ok = term.as_ref().is_some_and(|f| {
+            let logs = app_logs(f);
+            let at = |s: &str| logs.iter().position(|l| l == s);
+            f.result.as_ref().ok().map(|r| r.status.clone()) == Some(Status::Ok)
+                && logs.iter().any(|l| l.starts_with("term: $ echo oi | cat; echo fi''m"))
+                && at("term: oi").is_some()
+                && at("term: fim").is_some_and(|i| i > at("term: oi").unwrap_or(usize::MAX))
+                && frame_looks_drawn(f, 736, 448, 4)
+        });
+        if term_ok {
+            gate::pass("TERM app");
+        } else {
+            kprintln!("terminal: {:?}", term.as_ref().map(app_logs));
+            gate::fail("TERM app", "o terminal de janela não rodou o sh por pipes como esperado");
         }
     }
 }

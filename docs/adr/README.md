@@ -488,3 +488,21 @@ aos filhos. Na Linux Edition o `AppState` carrega o `cwd`.
 paralelo.
 
 **Consequências.** ABI aditiva (0.2.x); mudanças no `appvm`, `sorad`, SDK, runtime de ring 3 e kernel; gate `SH cd`.
+
+## ADR-030 — Terminal de janela: grade ANSI, linha local e `sh --stdio` (U1) — ACEITO
+
+**Contexto.** O terminal do Core é uma janela do kernel (grade 80×25 por processo, `term`), que só serve a programas
+`term`. O `sh` e as ferramentas da Trilha U falam `wasi:cli`; precisam de uma janela comum, igual nas duas edições.
+
+**Decisão.** `terminal` é um app de janela (appkit) que roda `sh --stdio` com `proc.spawn-io` e três canais
+(entrada, saída, erro). Três peças: (1) `libs/term` (`sora-term`, `no_std`): grade de células com atributos, cursor,
+histórico e interpretador de `\n \r \b \t` e CSI (cursor, apagar, SGR 16/256 cores, `?25`); `\n` vale CR+LF. (2) A disciplina de
+linha é do terminal, como num tty canônico: eco na grade, Backspace, Ctrl+U/C/D/L, histórico ↑/↓; só Enter envia a linha. (3) `Host`
+ganha `pty_open/write/read/alive/close_input` (canais do IPC; o glue implementa com o SDK). O `sh --stdio` lê linhas da entrada
+padrão e escreve prompt e saída na padrão. Programas de tela cheia que usam `sora:app/term` direto (`edit`) não aparecem no
+terminal de janela até ganharem um caminho por `wasi:cli` + ANSI.
+
+**Gate.** `TERM app`: `terminal --selftest` segura as teclas até o primeiro prompt, executa um pipeline e registra a grade.
+
+**Consequências.** Mesma janela nas duas edições sem ABI nova; a fonte é a Inter centrada em células de 9 px (não há fonte
+monoespaçada embutida). O terminal do kernel (`shell`) continua até a troca do lançador.

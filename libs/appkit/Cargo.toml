@@ -8,6 +8,7 @@ description = "Lógica e desenho dos apps de área de trabalho do SORAOS (Calcul
 [dependencies]
 sora-ui = { path = "../ui" }
 sora-host-common = { path = "../host-common" }
+sora-term = { path = "../term" }
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 
 [dev-dependencies]

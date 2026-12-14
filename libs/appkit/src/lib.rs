@@ -15,6 +15,7 @@ pub mod monitor;
 pub mod notes;
 pub mod photos;
 pub mod settings;
+pub mod terminal;
 pub mod input;
 pub mod widgets;
 

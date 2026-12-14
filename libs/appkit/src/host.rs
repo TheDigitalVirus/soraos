@@ -103,6 +103,26 @@ pub trait Host {
     fn spawn(&mut self, _app: &str, _args: &[String]) -> Result<(), String> {
         Err("não é possível abrir apps".into())
     }
+
+    /// Inicia `app` com a entrada, a saída e o erro padrão ligados a este host (um pseudoterminal
+    /// sem os atributos de tty): só um por vez. Exige `proc` e `ipc`.
+    fn pty_open(&mut self, _app: &str, _args: &[String]) -> Result<(), String> {
+        Err("sem terminal de processos".into())
+    }
+    /// Escreve na entrada padrão do programa do pseudoterminal.
+    fn pty_write(&mut self, _data: &[u8]) -> Result<(), String> {
+        Err("sem terminal de processos".into())
+    }
+    /// Saída (padrão e erro, na ordem de chegada) ainda não lida; não espera.
+    fn pty_read(&mut self) -> Vec<u8> {
+        Vec::new()
+    }
+    /// O programa ainda pode produzir saída?
+    fn pty_alive(&mut self) -> bool {
+        false
+    }
+    /// Fecha a entrada padrão do programa (fim da entrada, como Ctrl+D).
+    fn pty_close_input(&mut self) {}
 }
 
 /// Data civil (UTC) a partir de segundos Unix: (ano, mês, dia, hora, minuto, segundo, dia da

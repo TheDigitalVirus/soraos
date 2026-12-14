@@ -1,7 +1,7 @@
 # Linha de comando e programas portáveis (Trilha U)
 
 > **Fase:** U0–U1 (ADR-028, ADR-029)
-> **Status:** parcial — U0a–U0d e cwd herdado ✅; U1a–U1d ✅; falta U0e (resto) e o app `terminal`
+> **Status:** parcial — U0a–U0d e cwd herdado ✅; U1a–U1e ✅; falta U0e (resto) e trocar o lançador para o `terminal`
 > **Atualizado:** 2026-12-14
 
 ---
@@ -49,7 +49,8 @@ mesmo resultado (conformance e gates).
 | `grep` | `libs/coreutils` + `libs/text` | ERE (Pike VM, mais à esquerda e mais longa, tempo linear) |
 | `find` | `libs/coreutils` | `-name` com glob, `-type` |
 | `sh` | `libs/sh` + `apps/sh` | ver abaixo |
-| `edit` | `apps/edit` | tela cheia, usa `term` direto (fora de pipes) |
+| `terminal` | `apps/terminal` + `libs/term` + `appkit::terminal` | janela com grade ANSI que roda `sh --stdio` (ADR-030) |
+| `edit` | `apps/edit` | tela cheia, usa `term` direto (fora de pipes e do `terminal`) |
 | `shell` (antigo) | `apps/shell` | continua até o `terminal` assumir o `sh` |
 
 ### `sh`
@@ -58,7 +59,7 @@ mesmo resultado (conformance e gates).
   funções, `$var`, `${v:-w}` (`:- := :+`, `${#v}`), `$(..)`, crases, aspas, glob, comentários.
 - Builtins: `: echo exit return break continue export local unset shift set read test [ eval . source cd pwd`.
 - `cd` sem argumento vai para `$HOME` (ou `/`); `cd -` volta para `$OLDPWD`; `PWD` e `OLDPWD` são mantidos.
-- Modos: interativo, `-c "cmd"` e arquivo de roteiro.
+- Modos: interativo, `--stdio` (interativo sobre a entrada/saída padrão, usado pelo `terminal`), `-c "cmd"` e arquivo de roteiro.
 
 ---
 
@@ -106,6 +107,7 @@ Links, tempos e hash de metadados respondem `unsupported`.
 | `SH pipe` | pipelines e redirecionamentos do `sh` |
 | `SH script` | funções, laços, `case`, substituição de comandos, código de saída |
 | `SH cd` | `cd`/`pwd` e herança do diretório pelos filhos |
+| `TERM app` | `terminal` roda o `sh` por pipes e mostra o resultado na grade |
 | `PERF pipe` | vazão do pipe entre processos de ring 3 |
 
 Testes de unidade e conformance:
@@ -126,6 +128,7 @@ cargo xtask gates uefi
 | `libs/coreutils` | ferramentas de texto (`Io`, `run`, macro `app!`) |
 | `libs/text` | regex ERE e glob (`no_std`) |
 | `libs/sh` | parser e interpretador do `sh` (trait `Host`) |
+| `libs/term` | grade de terminal, histórico e ANSI (`no_std`) |
 | `libs/host-common` | `fs::resolve`, `wasifs` (regras do `wasi:filesystem`), `ipc`, `proc` |
 | `libs/appvm` | runtime e plataforma `Headless` de testes; ABI à mão do Core |
 | `linux/sorad` | runtime da Linux Edition (wasmtime) |

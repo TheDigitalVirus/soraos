@@ -2,11 +2,15 @@
 //! e o `Host` que roda os programas com `proc.spawn-io` e canais.
 //!
 //! Uso: `sh` (interativo), `sh arquivo [args...]`, `sh -c 'comandos' [nome args...]`.
+//! `sh --stdio` é o modo interativo de um terminal de janela: lê linhas da entrada padrão, escreve o
+//! prompt e o resultado na saída padrão (o terminal faz o eco e a edição da linha).
 //!
 //! O diretório de trabalho (`cd`, `pwd`) é do processo e herdado pelos programas que o `sh` inicia.
 //!
 //! Limitações atuais: os estágios de um pipeline rodam em sequência (a saída de um é guardada
 //! para o seguinte) e não há `&`.
+
+use std::cell::{Cell, RefCell};
 
 use sora_sdk::{App, cli, env, fs, ipc, proc, process, term};
 use sora_sh::{Host, ParseError, Run, Shell};
@@ -14,6 +18,42 @@ use sora_sh::{Host, ParseError, Run, Shell};
 struct Sh;
 
 struct AppHost;
+
+thread_local! {
+    /// Modo `--stdio`: `read` e o laço interativo leem linhas da entrada padrão em vez do `term`.
+    static STDIO: Cell<bool> = const { Cell::new(false) };
+    static PENDING: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static EOF: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Próxima linha da entrada padrão (sem o `\n`); `None` = fim da entrada.
+fn stdin_line() -> Option<String> {
+    loop {
+        let hit = PENDING.with(|p| {
+            let mut p = p.borrow_mut();
+            let i = p.iter().position(|&b| b == b'\n')?;
+            let line: Vec<u8> = p.drain(..=i).collect();
+            Some(String::from_utf8_lossy(&line[..i]).into_owned())
+        });
+        if hit.is_some() {
+            return hit;
+        }
+        if EOF.with(Cell::get) {
+            return PENDING.with(|p| {
+                let mut p = p.borrow_mut();
+                (!p.is_empty()).then(|| String::from_utf8_lossy(&std::mem::take(&mut *p)).into_owned())
+            });
+        }
+        match cli::read_chunk() {
+            Some(d) => PENDING.with(|p| p.borrow_mut().extend_from_slice(&d)),
+            None => EOF.with(|e| e.set(true)),
+        }
+    }
+}
+
+fn read_input_line() -> Option<String> {
+    if STDIO.with(Cell::get) { stdin_line() } else { term::read_line() }
+}
 
 /// Quanto esperar por uma mensagem quando nada se mexe (ms).
 const IDLE_MS: u32 = 5;
@@ -155,7 +195,7 @@ impl Host for AppHost {
     }
 
     fn read_line(&mut self) -> Option<String> {
-        term::read_line()
+        read_input_line()
     }
 
     fn builtin(&mut self, argv: &[String], out: &mut dyn FnMut(u8, &[u8])) -> Option<i32> {
@@ -184,14 +224,23 @@ fn run_text(shell: &mut Shell, src: &str) -> i32 {
     shell.run(&mut run, src)
 }
 
+/// Escreve texto de interface (banner, prompt): no terminal do sistema ou, em `--stdio`, na saída padrão.
+fn say(text: &str) {
+    if STDIO.with(Cell::get) {
+        cli::write(1, text.as_bytes());
+    } else {
+        sora_sdk::print!("{text}");
+    }
+}
+
 fn interactive(shell: &mut Shell) -> i32 {
     let edition = env::edition().unwrap_or_else(|| "?".into());
-    sora_sdk::println!("SORAOS sh ({edition}) — digite 'ajuda' para ver os apps.");
+    say(&format!("SORAOS sh ({edition}) — digite 'ajuda' para ver os apps.\n"));
     let mut pending = String::new();
     loop {
-        sora_sdk::print!("{}", if pending.is_empty() { "$ " } else { "> " });
-        let Some(line) = term::read_line() else {
-            sora_sdk::println!();
+        say(if pending.is_empty() { "$ " } else { "> " });
+        let Some(line) = read_input_line() else {
+            say("\n");
             return shell.status;
         };
         pending.push_str(&line);
@@ -215,6 +264,11 @@ impl App for Sh {
         let vars = env::vars();
         let code = match args.get(1).map(String::as_str) {
             None => {
+                let mut sh = Shell::new("sh", Vec::new(), vars);
+                interactive(&mut sh)
+            }
+            Some("--stdio") => {
+                STDIO.with(|s| s.set(true));
                 let mut sh = Shell::new("sh", Vec::new(), vars);
                 interactive(&mut sh)
             }

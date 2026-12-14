@@ -197,6 +197,7 @@ APP files
 APP editor
 APP degrade
 APP photos
+TERM app
 # Preferências (settings)
 CONF s1
 APP settings

@@ -19,6 +19,7 @@ struct Caps {
     fs: bool,
     wm: bool,
     proc: bool,
+    ipc: bool,
     settings: bool,
     sysinfo: bool,
 }
@@ -47,9 +48,17 @@ fn read_prefs() -> Prefs {
     }
 }
 
+/// Programa ligado por pipes ao terminal (`Host::pty_*`).
+struct Pty {
+    stdin: Option<u32>,
+    out: Option<u32>,
+    err: Option<u32>,
+}
+
 struct SdkHost {
     caps: Caps,
     prefs: RefCell<Prefs>,
+    pty: Option<Pty>,
 }
 
 impl SdkHost {
@@ -219,6 +228,63 @@ impl Host for SdkHost {
         let a: Vec<&str> = args.iter().map(String::as_str).collect();
         sora_sdk::proc::spawn(app, &a, &[]).map(|_| ())
     }
+    fn pty_open(&mut self, app: &str, args: &[String]) -> Result<(), String> {
+        use sora_sdk::{ipc, proc};
+        if !self.caps.proc || !self.caps.ipc {
+            return Err("sem capability proc/ipc".into());
+        }
+        if self.pty.is_some() {
+            return Err("já há um programa aberto".into());
+        }
+        let (in_a, in_b) = ipc::channel()?;
+        let (out_a, out_b) = ipc::channel()?;
+        let (err_a, err_b) = ipc::channel()?;
+        let a: Vec<&str> = args.iter().map(String::as_str).collect();
+        if let Err(e) = proc::spawn_io(app, &a, &[], Some(in_b), Some(out_b), Some(err_b)) {
+            for h in [in_a, out_a, err_a] {
+                ipc::close(h);
+            }
+            return Err(e);
+        }
+        self.pty = Some(Pty { stdin: Some(in_a), out: Some(out_a), err: Some(err_a) });
+        Ok(())
+    }
+    fn pty_write(&mut self, data: &[u8]) -> Result<(), String> {
+        let Some(h) = self.pty.as_ref().and_then(|p| p.stdin) else {
+            return Err("entrada fechada".into());
+        };
+        for part in data.chunks(4096) {
+            sora_sdk::ipc::send(h, part)?;
+        }
+        Ok(())
+    }
+    fn pty_read(&mut self) -> Vec<u8> {
+        let mut all = Vec::new();
+        let Some(p) = self.pty.as_mut() else { return all };
+        for slot in [&mut p.out, &mut p.err] {
+            let Some(h) = *slot else { continue };
+            loop {
+                match sora_sdk::ipc::recv(h, 0) {
+                    Ok(Some(d)) => all.extend_from_slice(&d),
+                    Ok(None) => break,
+                    Err(_) => {
+                        sora_sdk::ipc::close(h);
+                        *slot = None;
+                        break;
+                    }
+                }
+            }
+        }
+        all
+    }
+    fn pty_alive(&mut self) -> bool {
+        self.pty.as_ref().is_some_and(|p| p.out.is_some() || p.err.is_some())
+    }
+    fn pty_close_input(&mut self) {
+        if let Some(h) = self.pty.as_mut().and_then(|p| p.stdin.take()) {
+            sora_sdk::ipc::close(h);
+        }
+    }
 }
 
 fn theme_for(dark: bool) -> Theme {
@@ -234,7 +300,7 @@ fn layout_for(code: &str) -> Layout {
 fn run_window<W: Window>(mut win: W, caps: Caps) -> Result<(), String> {
     let (w, h) = win.size();
     let surface = Surface::new(&win.title(), w, h)?;
-    let mut host = SdkHost { caps, prefs: RefCell::new(Prefs::default()) };
+    let mut host = SdkHost { caps, prefs: RefCell::new(Prefs::default()), pty: None };
     host.refresh_prefs();
     let mut fonts = Fonts::new();
     let mut state = InputState::default();
