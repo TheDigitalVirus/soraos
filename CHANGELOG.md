@@ -2,6 +2,10 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-14 — U2: sed, diff, patch
+- `sora-text`: capturas na regex, `diff` (Myers) e `patch`; `Io::with_write`; apps `sed`, `diff`, `patch` (patch atômico, `-R`, `--dry-run`).
+- Gates `CLI sed` e `CLI diff-patch` (165). Verificado só na nuvem: `gates uefi` 165/165.
+
 ## 2026-12-14 — U0e (rename de pastas, mtime no stat)
 - `Fs::rename` nas duas edições (Core: `FS_RENAME` 5); `Entry.mtime` e `Stat.mtime` → `data-modification-timestamp`.
 - Conformance `u0/files`: `mtime=` e `renomeou=e`. Verificado na nuvem: `gates uefi` 163/163.

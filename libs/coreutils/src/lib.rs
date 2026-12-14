@@ -8,11 +8,14 @@
 
 pub mod cksum;
 pub mod cut;
+pub mod diff;
 pub mod env;
 pub mod find;
 pub mod grep;
 pub mod head;
 pub mod opts;
+pub mod patch;
+pub mod sed;
 pub mod sort;
 pub mod tail;
 pub mod tr;
@@ -25,6 +28,12 @@ const FLUSH_AT: usize = 32 * 1024;
 /// Listagem de pasta: (nome, é pasta?).
 pub type ListDir<'a> = dyn FnMut(&str) -> Result<Vec<(String, bool)>, String> + 'a;
 
+/// Grava um arquivo (cria ou substitui).
+pub type WriteFile<'a> = dyn FnMut(&str, &[u8]) -> Result<(), String> + 'a;
+
+/// Apaga um arquivo.
+pub type RemoveFile<'a> = dyn FnMut(&str) -> Result<(), String> + 'a;
+
 /// Entrada e saída de uma execução.
 pub struct Io<'a> {
     /// `args[0]` é o nome da ferramenta.
@@ -34,6 +43,8 @@ pub struct Io<'a> {
     read_file: &'a mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
     /// Lista uma pasta: (nome, é pasta?).
     list_dir: Option<&'a mut ListDir<'a>>,
+    write_file: Option<&'a mut WriteFile<'a>>,
+    remove_file: Option<&'a mut RemoveFile<'a>>,
     /// Entrega bytes: `1` saída, `2` erro.
     sink: &'a mut dyn FnMut(u8, &[u8]),
     out: Vec<u8>,
@@ -48,13 +59,36 @@ impl<'a> Io<'a> {
         read_file: &'a mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
         sink: &'a mut dyn FnMut(u8, &[u8]),
     ) -> Self {
-        Self { args, env, stdin, read_file, list_dir: None, sink, out: Vec::new(), err: Vec::new() }
+        Self { args, env, stdin, read_file, list_dir: None, write_file: None, remove_file: None, sink, out: Vec::new(), err: Vec::new() }
     }
 
     /// Liga a listagem de pastas (`find`, `grep -r`).
     pub fn with_list(mut self, f: &'a mut ListDir<'a>) -> Self {
         self.list_dir = Some(f);
         self
+    }
+
+    /// Liga a escrita e a remoção de arquivos (`sed -i`, `patch`).
+    pub fn with_write(mut self, w: &'a mut WriteFile<'a>, r: &'a mut RemoveFile<'a>) -> Self {
+        self.write_file = Some(w);
+        self.remove_file = Some(r);
+        self
+    }
+
+    /// Grava `data` em `path`.
+    pub fn write_file(&mut self, path: &str, data: &[u8]) -> Result<(), String> {
+        match self.write_file.as_mut() {
+            Some(f) => f(path, data),
+            None => Err("escrita de arquivos indisponível".to_string()),
+        }
+    }
+
+    /// Apaga `path`.
+    pub fn remove_file(&mut self, path: &str) -> Result<(), String> {
+        match self.remove_file.as_mut() {
+            Some(f) => f(path),
+            None => Err("remoção de arquivos indisponível".to_string()),
+        }
     }
 
     /// Conteúdo de uma pasta; erro se o host não oferece listagem.
@@ -171,6 +205,9 @@ pub fn run(io: &mut Io) -> u8 {
         "tail" => tail::main(io),
         "wc" => wc::main(io),
         "cut" => cut::main(io),
+        "diff" => diff::main(io),
+        "patch" => patch::main(io),
+        "sed" => sed::main(io),
         "tr" => tr::main(io),
         "uniq" => uniq::main(io),
         "sort" => sort::main(io),
@@ -208,9 +245,12 @@ macro_rules! app {
                 let mut list_dir = |p: &str| {
                     ::sora_sdk::fs::list(p).map(|v| v.into_iter().map(|e| (e.name, e.is_dir)).collect())
                 };
+                let mut write_file = |p: &str, d: &[u8]| ::sora_sdk::fs::write(p, d);
+                let mut remove_file = |p: &str| ::sora_sdk::fs::remove(p);
                 let mut sink = |fd: u8, b: &[u8]| { ::sora_sdk::cli::write(fd, b); };
                 let mut io = $crate::Io::new(args, env, &mut stdin, &mut read_file, &mut sink)
-                    .with_list(&mut list_dir);
+                    .with_list(&mut list_dir)
+                    .with_write(&mut write_file, &mut remove_file);
                 let code = $crate::run(&mut io);
                 if code != 0 {
                     ::sora_sdk::process::exit(code);
@@ -233,6 +273,8 @@ pub(crate) mod testing {
         pub out: String,
         pub err: String,
         pub code: u8,
+        /// Arquivos gravados (`None` = apagado).
+        pub written: BTreeMap<String, Option<String>>,
     }
 
     pub fn run_with(tool: &str, args: &[&str], stdin: &str, files: &[(&str, &str)]) -> Out {
@@ -255,14 +297,25 @@ pub(crate) mod testing {
             }
             if names.is_empty() && !p.is_empty() { Err("não existe".into()) } else { Ok(names.into_iter().collect()) }
         };
+        let mut written: BTreeMap<String, Option<String>> = BTreeMap::new();
+        let wcell = std::cell::RefCell::new(&mut written);
+        let mut wfile = |p: &str, d: &[u8]| -> Result<(), String> {
+            wcell.borrow_mut().insert(p.to_string(), Some(String::from_utf8_lossy(d).into_owned()));
+            Ok(())
+        };
+        let mut rfile = |p: &str| -> Result<(), String> {
+            wcell.borrow_mut().insert(p.to_string(), None);
+            Ok(())
+        };
         let mut sink = |fd: u8, b: &[u8]| if fd == 1 { out.extend_from_slice(b) } else { err.extend_from_slice(b) };
         let mut full = vec![tool.to_string()];
         full.extend(args.iter().map(|s| s.to_string()));
         let env = vec![("A".to_string(), "1".to_string()), ("B".to_string(), "dois".to_string())];
-        let mut io = Io::new(full, env, &mut stdin_fn, &mut read, &mut sink).with_list(&mut list);
+        let mut io = Io::new(full, env, &mut stdin_fn, &mut read, &mut sink).with_list(&mut list).with_write(&mut wfile, &mut rfile);
         let code = run(&mut io);
         drop(io);
-        Out { out: String::from_utf8_lossy(&out).into_owned(), err: String::from_utf8_lossy(&err).into_owned(), code }
+        drop(wcell);
+        Out { written, out: String::from_utf8_lossy(&out).into_owned(), err: String::from_utf8_lossy(&err).into_owned(), code }
     }
 
     pub fn run1(tool: &str, args: &[&str], stdin: &str) -> String {

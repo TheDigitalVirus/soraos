@@ -104,6 +104,8 @@ Links, tempos e hash de metadados respondem `unsupported`.
 |---|---|
 | `CONF u0` | fluxos, pipe, saída, arquivos por deslocamento |
 | `CLI text` | ferramentas de texto da U1a/U1b |
+| `CLI sed` | `sed`: `s` com grupos/`&`, endereços, `y`, `q`, `-n`, `-E` |
+| `CLI diff-patch` | `diff` → `patch` → `patch -R`; bloco que não casa não grava nada |
 | `SH pipe` | pipelines e redirecionamentos do `sh` |
 | `SH script` | funções, laços, `case`, substituição de comandos, código de saída |
 | `SH cd` | `cd`/`pwd` e herança do diretório pelos filhos |

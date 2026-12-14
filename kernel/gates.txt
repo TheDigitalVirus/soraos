@@ -218,3 +218,6 @@ CLI text
 SH pipe
 SH script
 SH cd
+# sed, diff e patch (U2)
+CLI sed
+CLI diff-patch

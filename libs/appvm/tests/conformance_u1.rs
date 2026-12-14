@@ -131,7 +131,7 @@ fn grep_and_find() {
 fn run_sh(script: &str, files: &[(&str, &str)]) -> (Status, String) {
     use std::rc::Rc;
     let mut p = Headless::default();
-    for t in ["head", "tail", "sort", "uniq", "grep", "wc", "tr", "cut", "cksum", "cat", "ls", "put", "hexdump", "mkdir", "rm"] {
+    for t in ["head", "tail", "sort", "uniq", "grep", "wc", "tr", "cut", "cksum", "cat", "ls", "put", "hexdump", "mkdir", "rm", "sed", "diff", "patch"] {
         let m = Manifest::parse(&format!(
             "name = \"{t}\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"term\", \"fs\"]"
         ))
@@ -238,4 +238,34 @@ fn sh_cd_gate_script() {
     );
     assert_eq!(st, Status::Ok);
     assert_eq!(out, "/cwdg\na.txt                 3\noi\n/\noi\n");
+}
+
+#[test]
+fn sed_cases() {
+    ok("sed", &["s/a/X/g"], &["banana"], &[], "bXnXnX\n");
+    ok("sed", &["s/\\(an\\)/[\\1]/g"], &["banana"], &[], "b[an][an]a\n");
+    ok("sed", &["-E", "s/[0-9]+/<&>/g"], &["a12b345"], &[], "a<12>b<345>\n");
+    ok("sed", &["-n", "2,3p"], &["1", "2", "3", "4"], &[], "2\n3\n");
+    ok("sed", &["2d;$d"], &["1", "2", "3", "4"], &[], "1\n3\n");
+    ok("sed", &["-e", "y/abc/xyz/", "-e", "2q"], &["abc", "cab", "bca"], &[], "xyz\nzxy\n");
+    let (st, _) = run_tool("sed", &["s/a/b"], &["x"], &[]);
+    assert!(matches!(&st, Status::AppError(m) if m.contains("código 1")), "{st:?}");
+}
+
+/// `diff` gera, `patch` aplica, confere e desfaz; bloco que não casa não grava nada (mesmo roteiro do gate).
+#[test]
+fn diff_patch_gate_script() {
+    let (st, out) = run_sh(
+        "echo um > pa; echo dois >> pa; echo tres >> pa; echo um > pb; echo DOIS >> pb; echo tres >> pb; \\
+         diff pa pb > pd.diff; echo rc=$?; patch pa < pd.diff; diff pa pb; echo rc=$?; cat pa; \\
+         patch -R pa < pd.diff; cat pa; echo rc=$?; \\
+         echo x > pa; patch pa < pd.diff; echo rc=$?; cat pa; rm pa pb pd.diff",
+        &[],
+    );
+    assert_eq!(st, Status::Ok);
+    assert_eq!(
+        out,
+        "rc=1\naplicado: pa\nrc=0\num\nDOIS\ntres\naplicado: pa\num\ndois\ntres\nrc=0\n\
+         patch: pa: bloco #1 não casa (perto da linha 1)\npatch: nada foi alterado\nrc=1\nx\n"
+    );
 }

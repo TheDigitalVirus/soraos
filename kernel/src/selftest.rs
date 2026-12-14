@@ -4222,6 +4222,83 @@ pub fn sh() {
     }
 }
 
+/// Gates `CLI sed` e `CLI diff-patch` (U2): `sed`, `diff` e `patch` reais, em ring 3, com as mesmas
+/// expectativas de `libs/appvm/tests/conformance_u1.rs` e da Linux Edition.
+pub fn u2() {
+    use alloc::string::String;
+
+    use sora_appvm::Status;
+
+    use crate::apps;
+
+    let tool = |name: &str, args: &[&str], lines: &[&str]| {
+        let (m, w) = apps::load(&alloc::format!("/sys/apps/{name}")).ok()?;
+        let opts = apps::Opts {
+            args: args.iter().map(|s| String::from(*s)).collect(),
+            term_input: Some(lines.iter().map(|s| String::from(*s)).collect()),
+            ..apps::Opts::default()
+        };
+        let f = apps::wait(apps::spawn_opts(m, w, 200_000_000, opts).ok()?, 3000)?;
+        let st = f.result.ok()?.status;
+        Some((st, f.term_output))
+    };
+    let out = |name: &str, args: &[&str], lines: &[&str], want: &str| {
+        tool(name, args, lines).is_some_and(|(s, o)| s == Status::Ok && o == want)
+    };
+    let cases = [
+        ("s///g", out("sed", &["s/a/X/g"], &["banana"], "bXnXnX\n")),
+        ("grupos", out("sed", &["s/\\(an\\)/[\\1]/g"], &["banana"], "b[an][an]a\n")),
+        ("ERE e &", out("sed", &["-E", "s/[0-9]+/<&>/g"], &["a12b345"], "a<12>b<345>\n")),
+        ("-n endereço", out("sed", &["-n", "2,3p"], &["1", "2", "3", "4"], "2\n3\n")),
+        ("d e $", out("sed", &["2d;$d"], &["1", "2", "3", "4"], "1\n3\n")),
+        ("y e q", out("sed", &["-e", "y/abc/xyz/", "-e", "2q"], &["abc", "cab", "bca"], "xyz\nzxy\n")),
+        (
+            "erro de sintaxe",
+            tool("sed", &["s/a/b"], &["x"]).is_some_and(|(s, _)| s == Status::AppError("o app saiu com código 1".into())),
+        ),
+    ];
+    let mut ok = true;
+    for (name, passed) in cases {
+        kprintln!("cli sed: {name} → {}", if passed { "ok" } else { "DIVERGIU" });
+        ok &= passed;
+    }
+    if ok {
+        gate::pass("CLI sed");
+    } else {
+        gate::fail("CLI sed", "o sed divergiu da Linux Edition");
+    }
+
+    // diff → patch pelo sh: gera o diff, aplica, confere que não há mais diferença e desfaz com -R.
+    let run = |script: &str| {
+        let (m, w) = apps::load("/sys/apps/sh").ok()?;
+        let opts = apps::Opts {
+            args: alloc::vec![String::from("-c"), String::from(script)],
+            term_input: Some(Vec::new()),
+            ..apps::Opts::default()
+        };
+        let f = apps::wait(apps::spawn_opts(m, w, 400_000_000, opts).ok()?, 10_000)?;
+        let st = f.result.ok()?.status;
+        Some((st, f.term_output))
+    };
+    let dp = run(
+        "echo um > pa; echo dois >> pa; echo tres >> pa; echo um > pb; echo DOIS >> pb; echo tres >> pb; \
+         diff pa pb > pd.diff; echo rc=$?; patch pa < pd.diff; diff pa pb; echo rc=$?; cat pa; \
+         patch -R pa < pd.diff; cat pa; echo rc=$?; \
+         echo x > pa; patch pa < pd.diff; echo rc=$?; cat pa; rm pa pb pd.diff",
+    );
+    let dp_ok = dp.is_some_and(|(s, o)| {
+        s == Status::Ok
+            && o == "rc=1\naplicado: pa\nrc=0\num\nDOIS\ntres\naplicado: pa\num\ndois\ntres\nrc=0\n\
+                     patch: pa: bloco #1 não casa (perto da linha 1)\npatch: nada foi alterado\nrc=1\nx\n"
+    });
+    kprintln!("diff-patch → {}", if dp_ok { "ok" } else { "DIVERGIU" });
+    if dp_ok {
+        gate::pass("CLI diff-patch");
+    } else {
+        gate::fail("CLI diff-patch", "diff/patch divergiram da Linux Edition");
+    }
+}
+
 /// Conformance U0 (fluxos padrão, ADR-028) em ring 3, com as mesmas expectativas da Linux Edition.
 pub fn u0() {
     use alloc::string::String;

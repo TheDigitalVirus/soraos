@@ -2,15 +2,17 @@
 //!
 //! Sintaxe ERE: literais, `.`, classes `[a-z]` `[^x]` `[[:alpha:]]`, âncoras `^` `$`, grupos `( )`,
 //! alternância `|`, repetições `* + ? {n} {n,} {n,m}` e escapes (`\.`, `\n`, `\t`, `\d`, `\w`, `\s`
-//! e as versões maiúsculas negadas). Sem referências anteriores (seriam exponenciais). Trabalha
-//! em caracteres Unicode; `^`/`$` valem no começo/fim do texto dado (o `grep` casa linha a linha).
+//! e as versões maiúsculas negadas). Sem referências anteriores no padrão (seriam exponenciais). Trabalha
+//! em caracteres Unicode (grupos `( )` capturam: `captures_at`); `^`/`$` valem no começo/fim do texto dado (o `grep` casa linha a linha).
 //!
 //! A busca devolve o casamento mais à esquerda e, nele, o mais longo.
 
 #![no_std]
 extern crate alloc;
 
+pub mod diff;
 pub mod glob;
+pub mod patch;
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -42,6 +44,8 @@ enum Node {
     Eol,
     Cat(Vec<Node>),
     Alt(Vec<Node>),
+    /// Grupo de captura (índice a partir de 1).
+    Group(alloc::boxed::Box<Node>, usize),
     Repeat(alloc::boxed::Box<Node>, u32, Option<u32>),
 }
 
@@ -52,6 +56,8 @@ enum Inst {
     Class(Vec<(char, char)>, bool),
     Bol,
     Eol,
+    /// Guarda a posição atual no registrador (2·grupo = início, 2·grupo+1 = fim).
+    Save(usize),
     Split(usize, usize),
     Jmp(usize),
     Match,
@@ -60,6 +66,7 @@ enum Inst {
 struct Parser<'a> {
     s: &'a [char],
     i: usize,
+    groups: usize,
 }
 
 impl Parser<'_> {
@@ -135,12 +142,14 @@ impl Parser<'_> {
         self.i += 1;
         Ok(match c {
             '(' => {
+                self.groups += 1;
+                let idx = self.groups;
                 let n = self.alt()?;
                 if self.peek() != Some(')') {
                     return err("parêntese não fechado");
                 }
                 self.i += 1;
-                n
+                Node::Group(alloc::boxed::Box::new(n), idx)
             }
             '.' => Node::Any,
             '^' => Node::Bol,
@@ -252,6 +261,11 @@ fn emit(n: &Node, p: &mut Vec<Inst>) -> Result<(), Error> {
         Node::Class(r, neg) => p.push(Inst::Class(r.clone(), *neg)),
         Node::Bol => p.push(Inst::Bol),
         Node::Eol => p.push(Inst::Eol),
+        Node::Group(x, idx) => {
+            p.push(Inst::Save(2 * idx));
+            emit(x, p)?;
+            p.push(Inst::Save(2 * idx + 1));
+        }
         Node::Cat(v) => {
             for x in v {
                 emit(x, p)?;
@@ -308,11 +322,36 @@ fn emit(n: &Node, p: &mut Vec<Inst>) -> Result<(), Error> {
     Ok(())
 }
 
+/// Trechos casados (em bytes) do casamento inteiro e de cada grupo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Captures {
+    slots: Vec<usize>,
+}
+
+impl Captures {
+    /// Trecho do grupo `i` (0 = casamento inteiro); `None` se o grupo não participou.
+    pub fn get(&self, i: usize) -> Option<(usize, usize)> {
+        let (a, b) = (*self.slots.get(2 * i)?, *self.slots.get(2 * i + 1)?);
+        (a != usize::MAX && b != usize::MAX).then_some((a, b))
+    }
+
+    /// Quantos grupos (contando o 0).
+    pub fn len(&self) -> usize {
+        self.slots.len() / 2
+    }
+
+    pub fn is_empty(&self) -> bool {
+        false
+    }
+}
+
 /// Expressão regular compilada.
 #[derive(Debug, Clone)]
 pub struct Regex {
     prog: Vec<Inst>,
     fold: bool,
+    /// Quantos grupos de captura o padrão tem.
+    groups: usize,
 }
 
 fn lower(c: char) -> char {
@@ -333,12 +372,12 @@ impl Regex {
     pub fn literal(text: &str, icase: bool) -> Self {
         let mut prog: Vec<Inst> = text.chars().map(|c| Inst::Char(if icase { lower(c) } else { c })).collect();
         prog.push(Inst::Match);
-        Regex { prog, fold: icase }
+        Regex { prog, fold: icase, groups: 0 }
     }
 
     fn build(pattern: &str, fold: bool) -> Result<Self, Error> {
         let chars: Vec<char> = pattern.chars().collect();
-        let mut p = Parser { s: &chars, i: 0 };
+        let mut p = Parser { s: &chars, i: 0, groups: 0 };
         let ast = p.alt()?;
         if p.i < chars.len() {
             return err("parêntese fechado sem abrir");
@@ -375,7 +414,7 @@ impl Regex {
                 }
             }
         }
-        Ok(Regex { prog, fold })
+        Ok(Regex { prog, fold, groups: p.groups })
     }
 
     /// Há casamento em algum ponto de `text`?
@@ -439,6 +478,102 @@ impl Regex {
         best
     }
 
+    /// Quantos grupos de captura o padrão tem (sem contar o casamento inteiro).
+    pub fn group_count(&self) -> usize {
+        self.groups
+    }
+
+    /// Como [`find_at`](Self::find_at), com os trechos de cada grupo (`get(0)` = casamento inteiro).
+    /// Entre casamentos de mesmo início e fim vale o de maior prioridade (esquerda primeiro).
+    pub fn captures_at(&self, text: &str, from: usize) -> Option<Captures> {
+        let n = self.prog.len();
+        let slots = 2 * (self.groups + 1);
+        type Th = (usize, usize, Vec<usize>);
+        let mut cur: Vec<Th> = Vec::new();
+        let mut next: Vec<Th> = Vec::new();
+        let mut seen = alloc::vec![usize::MAX; n];
+        let mut generation = 0usize;
+        let mut best: Option<(usize, usize, Vec<usize>)> = None;
+        let mut pos = from;
+        let total = text.len();
+        loop {
+            if best.is_none() {
+                let caps = alloc::vec![usize::MAX; slots];
+                self.add_caps(&mut cur, &mut seen, generation, 0, pos, pos, text, caps);
+            }
+            for (pc, start, caps) in &cur {
+                if matches!(self.prog[*pc], Inst::Match) {
+                    match &best {
+                        Some((s, e, _)) if *start > *s || (*start == *s && pos <= *e) => {}
+                        _ => best = Some((*start, pos, caps.clone())),
+                    }
+                }
+            }
+            if pos >= total || (cur.is_empty() && best.is_some()) {
+                break;
+            }
+            let ch = text[pos..].chars().next().unwrap();
+            let len = ch.len_utf8();
+            let cmp = if self.fold { lower(ch) } else { ch };
+            generation += 1;
+            next.clear();
+            for (pc, start, caps) in &cur {
+                if best.as_ref().is_some_and(|(bs, _, _)| *start > *bs) {
+                    continue;
+                }
+                let ok = match &self.prog[*pc] {
+                    Inst::Char(c) => *c == cmp,
+                    Inst::Any => true,
+                    Inst::Class(r, neg) => r.iter().any(|&(a, b)| ch >= a && ch <= b) != *neg,
+                    _ => false,
+                };
+                if ok {
+                    self.add_caps(&mut next, &mut seen, generation, pc + 1, *start, pos + len, text, caps.clone());
+                }
+            }
+            core::mem::swap(&mut cur, &mut next);
+            pos += len;
+        }
+        best.map(|(s, e, mut caps)| {
+            caps[0] = s;
+            caps[1] = e;
+            Captures { slots: caps }
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn add_caps(&self, list: &mut Vec<(usize, usize, Vec<usize>)>, seen: &mut [usize], generation: usize, pc: usize, start: usize, pos: usize, text: &str, caps: Vec<usize>) {
+        let mut stack = alloc::vec![(pc, caps)];
+        while let Some((pc, mut caps)) = stack.pop() {
+            if seen[pc] == generation {
+                continue;
+            }
+            seen[pc] = generation;
+            match &self.prog[pc] {
+                Inst::Jmp(t) => stack.push((*t, caps)),
+                Inst::Save(k) => {
+                    caps[*k] = pos;
+                    stack.push((pc + 1, caps));
+                }
+                Inst::Split(a, b) => {
+                    stack.push((*b, caps.clone()));
+                    stack.push((*a, caps));
+                }
+                Inst::Bol => {
+                    if pos == 0 {
+                        stack.push((pc + 1, caps));
+                    }
+                }
+                Inst::Eol => {
+                    if pos == text.len() {
+                        stack.push((pc + 1, caps));
+                    }
+                }
+                _ => list.push((pc, start, caps)),
+            }
+        }
+    }
+
     /// Segue `Split`/`Jmp`/âncoras a partir de `pc` e junta as instruções que consomem (ou casam) em `list`.
     #[allow(clippy::too_many_arguments)]
     fn add(&self, list: &mut Vec<(usize, usize)>, seen: &mut [usize], generation: usize, pc: usize, start: usize, pos: usize, text: &str) {
@@ -450,6 +585,7 @@ impl Regex {
             seen[pc] = generation;
             match &self.prog[pc] {
                 Inst::Jmp(t) => stack.push(*t),
+                Inst::Save(_) => stack.push(pc + 1),
                 Inst::Split(a, b) => {
                     stack.push(*b);
                     stack.push(*a);
@@ -557,5 +693,33 @@ mod tests {
     fn find_at_continua() {
         let r = Regex::new("a+").unwrap();
         assert_eq!(r.find_at("aa b aaa", 2), Some((5, 8)));
+    }
+
+    #[test]
+    fn captura_grupos() {
+        let r = Regex::new("(a+)(b*)c").unwrap();
+        let t = "xaabbc";
+        let c = r.captures_at(t, 0).unwrap();
+        assert_eq!(c.get(0), Some((1, 6)));
+        assert_eq!(c.get(1), Some((1, 3)));
+        assert_eq!(c.get(2), Some((3, 5)));
+        assert_eq!(r.group_count(), 2);
+        // grupo que não participou
+        let r = Regex::new("(a)|(b)").unwrap();
+        let c = r.captures_at("b", 0).unwrap();
+        assert_eq!((c.get(1), c.get(2)), (None, Some((0, 1))));
+        // repetição: vale a última volta
+        let r = Regex::new("(ab|c)+").unwrap();
+        let c = r.captures_at("abcab", 0).unwrap();
+        assert_eq!((c.get(0), c.get(1)), (Some((0, 5)), Some((3, 5))));
+        // partindo de `from`
+        let r = Regex::new("(o)").unwrap();
+        assert_eq!(r.captures_at("foo", 2).unwrap().get(1), Some((2, 3)));
+        assert!(r.captures_at("fa", 0).is_none());
+        // casa o mesmo que `find`
+        for (p, t) in [("a*", "baaa"), ("(x|xy)(z?)", "xyz"), ("^(a)", "ba")] {
+            let r = Regex::new(p).unwrap();
+            assert_eq!(r.find(t), r.captures_at(t, 0).and_then(|c| c.get(0)), "{p} {t}");
+        }
     }
 }
