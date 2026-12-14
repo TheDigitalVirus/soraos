@@ -4089,6 +4089,71 @@ fn frame_looks_drawn(f: &crate::apps::Finished, w: u32, h: u32, min_colors: usiz
     false
 }
 
+/// Medidas de partida de tamanho e desempenho (ADR-028): tempo até o primeiro quadro e RAM em uso.
+/// Só registram números no log (`[perf] ...`); os gates só exigem que a medida exista.
+pub fn perf() {
+    const MIB: u64 = 1024 * 1024;
+    // Tempo do primeiro quadro (desde a calibração do TSC, logo depois de o escalonador subir).
+    for _ in 0..50 {
+        if crate::gui::first_frame_ns().is_some() {
+            break;
+        }
+        sched::sleep_ticks(2);
+    }
+    match crate::gui::first_frame_ns() {
+        Some(ns) => {
+            kprintln!("[perf] primeiro quadro do desktop: {} ms (desde a calibração do TSC)", ns / 1_000_000);
+            gate::pass("PERF boot");
+        }
+        None => gate::fail("PERF boot", "o compositor não mandou nenhum quadro desenhado"),
+    }
+
+    let used = |s: &sora_host_common::sysinfo::Stats| (s.mem_total - s.mem_free) / 1024;
+    sched::sleep_ticks(20);
+    let idle = crate::sysinfo::stats();
+    kprintln!(
+        "[perf] RAM em uso, desktop parado: {} KiB ({} MiB) de {} MiB; heap do kernel {} KiB; apps {} KiB",
+        used(&idle),
+        used(&idle) / 1024,
+        idle.mem_total / MIB,
+        idle.mem_kernel / 1024,
+        idle.mem_apps / 1024
+    );
+    gate::pass("PERF mem idle");
+
+    // Terminal (shell), monitor e calculadora abertos ao mesmo tempo.
+    let mut jobs = Vec::new();
+    for name in ["shell", "monitor", "calc"] {
+        let started = crate::apps::load(&alloc::format!("/sys/apps/{name}"))
+            .ok()
+            .and_then(|(m, w)| crate::apps::spawn(m, w, 3_000_000_000).ok());
+        match started {
+            Some(j) => jobs.push(j),
+            None => kprintln!("[perf] não iniciou: {name}"),
+        }
+    }
+    sched::sleep_ticks(100);
+    let busy = crate::sysinfo::stats();
+    kprintln!(
+        "[perf] RAM em uso com terminal, monitor e calculadora abertos: {} KiB ({} MiB); +{} KiB sobre o desktop parado; apps {} KiB",
+        used(&busy),
+        used(&busy) / 1024,
+        used(&busy).saturating_sub(used(&idle)),
+        busy.mem_apps / 1024
+    );
+    for j in &jobs {
+        if let Some(t) = crate::apps::task_of(*j) {
+            crate::process::kill(t);
+        }
+        let _ = crate::apps::wait(*j, 500);
+    }
+    if jobs.len() == 3 {
+        gate::pass("PERF mem apps");
+    } else {
+        gate::fail("PERF mem apps", "algum dos três apps não iniciou");
+    }
+}
+
 /// Apps do lançador (vindos do vibeOS): cada um roda de verdade na sysimg, com teclas roteirizadas.
 pub fn desktop_apps() {
     use sora_appvm::Status;

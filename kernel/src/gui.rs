@@ -22,6 +22,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use core::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use spin::Mutex;
 use x86_64::instructions::interrupts::without_interrupts;
 
@@ -423,6 +424,10 @@ fn start_remote(installed: &[usize]) {
         crate::compd::stop();
         return;
     };
+    // O `compd` desenha o desktop logo depois de avisar que está pronto: este é o "primeiro quadro" do boot.
+    if FIRST_FRAME_NS.load(AtomicOrdering::Relaxed) == 0 {
+        FIRST_FRAME_NS.store(crate::time::monotonic_ns().max(1), AtomicOrdering::Relaxed);
+    }
     fb::suspend_console();
     if let Some(task) = crate::compd::task() {
         crate::input::set_default_sink(task);
@@ -475,6 +480,9 @@ fn activate(g: &mut Gui) {
     }
     fb::suspend_console();
     crate::kprintln!("[gui] compositor ativo (console da tela suspenso; log segue na serial)");
+    if FIRST_FRAME_NS.load(AtomicOrdering::Relaxed) == 0 {
+        FIRST_FRAME_NS.store(crate::time::monotonic_ns().max(1), AtomicOrdering::Relaxed);
+    }
     g.back = alloc::vec![0; sw * sh];
     g.sw = sw;
     g.sh = sh;
@@ -571,6 +579,9 @@ fn pump() -> Deliveries {
         for m in msgs {
             match m {
                 FromComp::Frame { ops, px, py, wins } => {
+                    if FIRST_FRAME_NS.load(AtomicOrdering::Relaxed) == 0 {
+                        FIRST_FRAME_NS.store(crate::time::monotonic_ns().max(1), AtomicOrdering::Relaxed);
+                    }
                     g.snap = Snap { ops, px, py, wins };
                     g.px = px.max(0) as usize;
                     g.py = py.max(0) as usize;
@@ -612,6 +623,17 @@ fn pump() -> Deliveries {
         }
     });
     out
+}
+
+/// Instante (`time::monotonic_ns`) em que o kernel recebeu do `compd` o primeiro quadro desenhado; 0 = ainda não.
+static FIRST_FRAME_NS: AtomicU64 = AtomicU64::new(0);
+
+/// Primeiro quadro entregue a uma janela (um app apresentou, ou o `compd` desenhou), em ns desde a calibração do TSC.
+pub fn first_frame_ns() -> Option<u64> {
+    match FIRST_FRAME_NS.load(AtomicOrdering::Relaxed) {
+        0 => None,
+        n => Some(n),
+    }
 }
 
 /// Entrega já o que o `compd` mandou (para consultas que precisam do estado atual).
@@ -945,6 +967,9 @@ pub fn term_write(owner: TaskId, title: &str, text: &str) {
 
 /// Atualiza o conteúdo de uma janela (pixels já validados: `w * h * 4`).
 pub fn present(owner: TaskId, id: u32, pixels: &[u8]) {
+    if FIRST_FRAME_NS.load(AtomicOrdering::Relaxed) == 0 {
+        FIRST_FRAME_NS.store(crate::time::monotonic_ns().max(1), AtomicOrdering::Relaxed);
+    }
     without_interrupts(|| {
         let mut g = GUI.lock();
         let g = &mut *g;

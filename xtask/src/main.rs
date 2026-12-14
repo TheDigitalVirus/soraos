@@ -73,6 +73,7 @@ fn run(args: &[String]) -> Result<()> {
             true,
             core::Profile::Hardware,
         ),
+        "perf" => core::perf(core::Firmware::parse(arg1.unwrap_or("uefi"))?),
         "gates" => match arg1.unwrap_or("all") {
             "all" => {
                 core::gates(core::Firmware::Uefi)?;

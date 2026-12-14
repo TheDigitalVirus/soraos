@@ -159,6 +159,7 @@ pub fn run(check: bool) -> ! {
     }
 
     kprintln!("SORAOS pronto: abrindo o desktop.");
+    let _ = crate::sched::spawn("perfd", perf_report);
     loop {
         // O desktop (A4b-2); se ele não abrir ou terminar, o shell.
         if !desktop() {
@@ -166,6 +167,35 @@ pub fn run(check: bool) -> ! {
         }
         kprintln!("[desktop] terminou; abrindo de novo (desligue pelo botão do PC)");
     }
+}
+
+/// Medidas do boot real (sem gates): tempo até o primeiro quadro e RAM em uso com o desktop parado.
+/// `cargo xtask perf` lê estas linhas (`[perf] ...`, `PERF done`).
+fn perf_report() {
+    const MIB: u64 = 1024 * 1024;
+    for _ in 0..3000 {
+        crate::gui::poll_compositor();
+        if crate::gui::first_frame_ns().is_some() {
+            break;
+        }
+        crate::sched::sleep_ticks(2);
+    }
+    match crate::gui::first_frame_ns() {
+        Some(ns) => kprintln!("[perf] primeiro quadro do desktop: {} ms", ns / 1_000_000),
+        None => kprintln!("[perf] primeiro quadro do desktop: não apareceu"),
+    }
+    crate::sched::sleep_ticks(500);
+    let s = crate::sysinfo::stats();
+    let used = (s.mem_total - s.mem_free) / 1024;
+    kprintln!(
+        "[perf] RAM em uso, desktop parado: {} KiB ({} MiB) de {} MiB; heap do kernel {} KiB; apps {} KiB",
+        used,
+        used / 1024,
+        s.mem_total / MIB,
+        s.mem_kernel / 1024,
+        s.mem_apps / 1024
+    );
+    kprintln!("PERF done");
 }
 
 /// Roda o desktop até ele terminar; `false` se nem abriu.

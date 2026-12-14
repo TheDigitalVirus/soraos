@@ -269,6 +269,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     selftest::a4b();
     selftest::desktop();
     selftest::desktop_apps();
+    selftest::perf();
     selftest::settings();
     selftest::sysinfo();
     selftest::a5();

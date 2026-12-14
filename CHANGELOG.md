@@ -2,6 +2,9 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-14 — Gates PERF e `cargo xtask perf`
+- Kernel: `gui::first_frame_ns`, `selftest::perf` (`PERF boot`, `PERF mem idle`, `PERF mem apps`, 156 gates) e `hw::perf_report`; xtask: `cargo xtask perf [uefi|bios]`. Medidas de partida no ADR-028. Verificado só na nuvem.
+
 ## 2026-12-14 — Plano v4 (userland e bibliotecas)
 - `docs/roadmap.md`: trilha U (U0–U8: ABI de linha de comando, `sh`/`terminal`/utilitários de texto, `sed`/`diff`/`patch`, compressão e arquivos, rede para apps, HTTPS, `init`/`sshd`, apps novos, melhorias) e trilha B (bibliotecas `abi`, `rt`, `fs`, `term`, `text`, `flate`, `archive`, `net`, `http`, `json`, `crypto`, `tls`, `ssh`, `html`, `agent` e as do toolkit), com as decisões D1–D9 a registrar. Só doc.
 

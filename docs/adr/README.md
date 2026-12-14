@@ -421,3 +421,52 @@ crates (`sora-*`) não mudam.
 anteriores) cita os caminhos antigos de propósito: `core/kernel` → `kernel`,
 `core/*-user` → `user/*`, `core/<lib>` e `sdk/sora-*` → `libs/<lib>`, `core/rootfs|keys`
 → `assets/`. Pastas `target/` antigas ficam órfãs e podem ser apagadas.
+
+## ADR-028 — Linha de comando: fluxos e arquivos pelo WASI (U0) — PROPOSTO
+**Status.** Proposto em 2026-12-14; vira "aceito" quando o usuário aprovar.
+**Contexto.** Os programas da trilha U (`sh`, `grep`, `tar`, `curl`…) precisam de entrada, saída e erro como
+fluxos de bytes, pipes, código de saída, diretório de trabalho e arquivos com diretórios, `stat` e leitura/escrita
+por deslocamento. Hoje só existem `term` (linha ou tecla, sem fluxos nem pipes), `proc.run`/`spawn` (sem E/S) e `fs`
+(por caminho, arquivo inteiro, nomes sem diretórios). Sem isso cada ferramenta precisaria de uma ABI própria.
+**Decisão.**
+1. **Fluxos (D1):** adotar `wasi:cli/stdin`, `stdout`, `stderr`, `exit` (já importamos `exit`) e `wasi:io/streams`.
+   No Core, os fluxos são pontas de canal do IPC (ADR-015); `proc.spawn` ganha a forma de ligar stdin/stdout/stderr
+   do filho a pontas do pai (pipe) ou ao terminal. Sem ligação, `stdout` e `stderr` vão ao terminal do pai, como hoje.
+   Erro e saída são fluxos separados; o `terminal` os mistura na grade. Código de saída numérico (0–255) devolvido
+   por `proc.wait`. Ctrl-C vira o sinal `interrupt` no fluxo de controle do terminal.
+2. **Arquivos (D2):** subconjunto de `wasi:filesystem` (`open-at`, `read-via-stream`, `write-via-stream`, `stat`,
+   `read-directory`, `create-directory-at`, `remove-*`, `rename-at`) sobre a árvore do `sysinfo`: `/sys` somente
+   leitura e `/data/home` gravável; diretório de trabalho herdado, padrão `/data/home`. Escrita por deslocamento sem
+   regravar o arquivo (muda o `vibe-fs`/`host-common::fs`). `sora:app/fs` continua para os apps atuais.
+3. **Capabilities:** `stdio` não precisa de capability; `filesystem` exige `fs`; os caminhos seguem as regras de
+   nomes de `host-common::fs` (ADR-026).
+4. **Alvo:** ferramentas novas compilam para `wasm32-wasip2` com a `std` do Rust; o SDK `sora-sdk` fica para apps de
+   janela. Os utilitários antigos (`cat`, `echo`, `ls`, `mkdir`, `rm`, `hexdump`, `put`, `edit`) migram na U1.
+5. **Linux Edition:** `sorad` liga os mesmos fluxos e o subconjunto de arquivos pelo `wasmtime-wasi` com pasta
+   pré-aberta; a conformance `u0` roda nas duas edições.
+**Alternativas descartadas.** (a) Estender `term`/`fs` com mais funções próprias: cada ferramenta ficaria presa ao
+SDK e nada da `std` funcionaria. (b) WASI completo (`sockets`, `http`, `cli/terminal-*`) já: grande demais; rede
+entra na U4 por decisão própria (D4).
+**Consequência.** Programas portáveis, pipes e redirecionamento do `sh` sem ABI sob medida. Custo: mexer em
+`proc` (E/S dos filhos), no `fs` (diretórios, deslocamento) e no runtime de ring 3; a ABI continua aditiva (0.2.x).
+Riscos: o tamanho dos componentes com a `std` e o tempo de AOT (medir na U1, D3); o desempenho do pipe por canal do IPC.
+
+**Medidas de partida (2026-12-14, nuvem, release; base para o orçamento de tamanho e desempenho).**
+| Medida | Hoje |
+|---|---|
+| Imagem do kernel (ELF `soraos-kernel`) | 5 180 KiB (3 914 KiB carregados: text 3 706 + data 177 + bss 30) |
+| Imagem de sistema (`sysimg`, 63 arquivos, 29 apps em `apps/`, sem CA roots: ainda não há TLS) | 21,3 MiB (22 300 672 B) |
+| Módulo `.wasm` de app atual (`hello`, `cat`, `ls`) | 28–32 KB → `.cwasm` 98–119 KB; `calc`: 276 KB → 1 005 KB |
+| Ferramenta de teste com `std` (tipo `cat`, `grep`, `uniq`; `wasm32-unknown-unknown`) | 14–43 KB → `.cwasm` 88–232 KB, AOT em 30–83 ms |
+| RAM livre no fim do boot dos gates (QEMU `-m 512M`) | 493–499 MiB (heap do kernel 16 → 40 MiB) |
+| Vazão da lógica do `Hub` de IPC (host, sem syscall) | 1,5 GiB/s com 64 B; 15–27 GiB/s com 4–64 KiB |
+| Do TSC calibrado ao primeiro quadro do desktop (`cargo xtask perf`, perfil hardware, QEMU/TCG) | 2,4 s (UEFI e BIOS); não inclui firmware nem bootloader |
+| RAM em uso, desktop parado (perfil hardware, 512 MiB) | 93–102 MiB (heap do kernel 56–60 MiB, um app 65 MiB) |
+| RAM em uso com terminal + monitor + calculadora abertos (gate `PERF mem apps`) | +36 MiB sobre o desktop parado (≈12 MiB por app); total absoluto 251 MiB numa rodada dos gates, que deixa ~130 MiB de heap residual |
+| Vazão real do pipe entre processos de ring 3 | **não medido** (fica para a U0) |
+**Orçamento (proposto).** Gates `PERF` **implementados** (`PERF boot`, `PERF mem idle`, `PERF mem apps`; só registram os números em
+`[perf] ...` e exigem que a medida exista) e `cargo xtask perf [uefi|bios]` (boot real sem gates, sem janela, imprime
+as linhas `[perf]`). Falta `PERF pipe` (16 MiB entre dois processos de ring 3), na U0. Cada
+fase da trilha U roda esses gates e registra os números no STATUS; uma queda além do combinado (a definir depois da
+primeira medição) bloqueia a fase. Mantém-se um componente por ferramenta (D3) enquanto a `sysimg` ficar dentro do
+orçamento; se passar, junta-se numa multichamada.

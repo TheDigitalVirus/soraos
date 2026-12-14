@@ -720,3 +720,47 @@ fn wait_or_kill(child: &mut std::process::Child, grace: Duration) -> Result<Opti
     let _ = child.wait();
     Ok(None)
 }
+
+/// Boot real (perfil hardware, sem gates) sem janela: mostra as linhas `[perf]` do kernel (tempo até o primeiro
+/// quadro do desktop e RAM em uso com o desktop parado) e encerra o QEMU.
+pub fn perf(fw: Firmware) -> Result<()> {
+    let images = build_images()?;
+    let mut cmd = qemu_command(fw, &images, false, Profile::Hardware)?;
+    cmd.args(["-fw_cfg", "name=opt/soraos/mode,string=hardware"]);
+    cmd.stdout(Stdio::piped()).stderr(Stdio::inherit());
+    let mut child = cmd.spawn().context("iniciando qemu-system-x86_64 (está instalado?)")?;
+    let stdout = child.stdout.take().expect("stdout com pipe");
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let started = Instant::now();
+    let mut done = false;
+    while started.elapsed() < Duration::from_secs(300) {
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(line) => {
+                let line = line.trim_end_matches('\r');
+                if line.contains("[perf]") {
+                    println!("{line}");
+                }
+                if line == "PERF done" {
+                    done = true;
+                    break;
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    if !done {
+        bail!("o kernel não terminou as medidas em 300 s");
+    }
+    Ok(())
+}

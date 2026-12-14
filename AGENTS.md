@@ -181,6 +181,7 @@ wgpu/Vulkan vêm nas fases L1–L5 (`docs/linux-edition.md`).
 cargo xtask test                          # tudo: host + gates UEFI/BIOS + hardware + update-test (≈ 20 min)
 cargo xtask gates uefi                    # só os gates do Core em UEFI (≈ 4 min); `all` = UEFI + BIOS
 cargo xtask gates hw                      # modo hardware, conferido por kernel/gates-hw.txt
+cargo xtask perf [uefi|bios]               # tempo até o primeiro quadro e RAM em uso (boot real, sem gates)
 cargo xtask qemu uefi                     # Core com janela; depois dos gates abre o shell
 cargo xtask hw                            # Core como num PC comum (docs/hardware.md)
 cargo xtask app <nome>                    # compila um app
