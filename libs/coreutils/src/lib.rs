@@ -7,6 +7,8 @@
 //! Mensagens em português, no formato `ferramenta: mensagem`.
 
 pub mod cksum;
+pub mod extract;
+pub mod gzip;
 pub mod cut;
 pub mod diff;
 pub mod env;
@@ -18,7 +20,9 @@ pub mod patch;
 pub mod sed;
 pub mod sort;
 pub mod tail;
+pub mod tar;
 pub mod tr;
+pub mod unzip;
 pub mod uniq;
 pub mod wc;
 
@@ -34,6 +38,12 @@ pub type WriteFile<'a> = dyn FnMut(&str, &[u8]) -> Result<(), String> + 'a;
 /// Apaga um arquivo.
 pub type RemoveFile<'a> = dyn FnMut(&str) -> Result<(), String> + 'a;
 
+/// Cria uma pasta (uma só; as de cima têm que existir).
+pub type MakeDir<'a> = dyn FnMut(&str) -> Result<(), String> + 'a;
+
+/// Renomeia (substituindo um arquivo de destino).
+pub type RenameFile<'a> = dyn FnMut(&str, &str) -> Result<(), String> + 'a;
+
 /// Entrada e saída de uma execução.
 pub struct Io<'a> {
     /// `args[0]` é o nome da ferramenta.
@@ -45,6 +55,8 @@ pub struct Io<'a> {
     list_dir: Option<&'a mut ListDir<'a>>,
     write_file: Option<&'a mut WriteFile<'a>>,
     remove_file: Option<&'a mut RemoveFile<'a>>,
+    make_dir: Option<&'a mut MakeDir<'a>>,
+    rename_file: Option<&'a mut RenameFile<'a>>,
     /// Entrega bytes: `1` saída, `2` erro.
     sink: &'a mut dyn FnMut(u8, &[u8]),
     out: Vec<u8>,
@@ -59,7 +71,7 @@ impl<'a> Io<'a> {
         read_file: &'a mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
         sink: &'a mut dyn FnMut(u8, &[u8]),
     ) -> Self {
-        Self { args, env, stdin, read_file, list_dir: None, write_file: None, remove_file: None, sink, out: Vec::new(), err: Vec::new() }
+        Self { args, env, stdin, read_file, list_dir: None, write_file: None, remove_file: None, make_dir: None, rename_file: None, sink, out: Vec::new(), err: Vec::new() }
     }
 
     /// Liga a listagem de pastas (`find`, `grep -r`).
@@ -73,6 +85,29 @@ impl<'a> Io<'a> {
         self.write_file = Some(w);
         self.remove_file = Some(r);
         self
+    }
+
+    /// Liga a criação de pastas e a troca de nome (extração de `tar`/`unzip`).
+    pub fn with_dirs(mut self, m: &'a mut MakeDir<'a>, r: &'a mut RenameFile<'a>) -> Self {
+        self.make_dir = Some(m);
+        self.rename_file = Some(r);
+        self
+    }
+
+    /// Cria a pasta `path`.
+    pub fn make_dir(&mut self, path: &str) -> Result<(), String> {
+        match self.make_dir.as_mut() {
+            Some(f) => f(path),
+            None => Err("criação de pastas indisponível".to_string()),
+        }
+    }
+
+    /// Renomeia `from` para `to`; erro se o host não oferece (quem chama pode cair para gravar direto).
+    pub fn rename_file(&mut self, from: &str, to: &str) -> Result<(), String> {
+        match self.rename_file.as_mut() {
+            Some(f) => f(from, to),
+            None => Err("troca de nome indisponível".to_string()),
+        }
     }
 
     /// Grava `data` em `path`.
@@ -199,6 +234,11 @@ pub fn run(io: &mut Io) -> u8 {
         "true" => 0,
         "false" => 1,
         "env" => env::main(io),
+        "gzip" => gzip::main(io, gzip::Mode::Auto),
+        "gunzip" => gzip::main(io, gzip::Mode::Decompress),
+        "zcat" => gzip::main(io, gzip::Mode::Cat),
+        "tar" => tar::main(io),
+        "unzip" => unzip::main(io),
         "find" => find::main(io),
         "grep" => grep::main(io),
         "head" => head::main(io),
@@ -247,10 +287,13 @@ macro_rules! app {
                 };
                 let mut write_file = |p: &str, d: &[u8]| ::sora_sdk::fs::write(p, d);
                 let mut remove_file = |p: &str| ::sora_sdk::fs::remove(p);
+                let mut make_dir = |p: &str| ::sora_sdk::fs::mkdir(p);
+                let mut rename_file = |a: &str, b: &str| ::sora_sdk::fs::rename(a, b);
                 let mut sink = |fd: u8, b: &[u8]| { ::sora_sdk::cli::write(fd, b); };
                 let mut io = $crate::Io::new(args, env, &mut stdin, &mut read_file, &mut sink)
                     .with_list(&mut list_dir)
-                    .with_write(&mut write_file, &mut remove_file);
+                    .with_write(&mut write_file, &mut remove_file)
+                    .with_dirs(&mut make_dir, &mut rename_file);
                 let code = $crate::run(&mut io);
                 if code != 0 {
                     ::sora_sdk::process::exit(code);
@@ -316,6 +359,127 @@ pub(crate) mod testing {
         drop(io);
         drop(wcell);
         Out { written, out: String::from_utf8_lossy(&out).into_owned(), err: String::from_utf8_lossy(&err).into_owned(), code }
+    }
+
+    /// Resultado de uma execução com sistema de arquivos em memória (binário, com pastas).
+    pub struct FsOut {
+        pub out: Vec<u8>,
+        pub err: String,
+        pub code: u8,
+        pub files: BTreeMap<String, Vec<u8>>,
+        pub dirs: std::collections::BTreeSet<String>,
+    }
+
+    /// Como [`run_with`], mas o disco é de verdade em memória: o que a ferramenta grava, cria ou
+    /// renomeia aparece nas leituras seguintes. Caminhos relativos à raiz, sem `.`/`..`.
+    pub fn run_fs(tool: &str, args: &[&str], stdin: &[u8], files: &[(&str, &[u8])]) -> FsOut {
+        use std::cell::RefCell;
+        use std::collections::BTreeSet;
+        struct Mem {
+            files: BTreeMap<String, Vec<u8>>,
+            dirs: BTreeSet<String>,
+        }
+        impl Mem {
+            fn parent_ok(&self, p: &str) -> bool {
+                match p.rsplit_once('/') {
+                    Some((d, _)) => self.dirs.contains(d),
+                    None => true,
+                }
+            }
+        }
+        let mem = RefCell::new(Mem {
+            files: files.iter().map(|(k, v)| (k.to_string(), v.to_vec())).collect(),
+            dirs: BTreeSet::new(),
+        });
+        // pastas implícitas dos arquivos iniciais
+        {
+            let mut m = mem.borrow_mut();
+            let keys: Vec<String> = m.files.keys().cloned().collect();
+            for k in keys {
+                let mut acc = String::new();
+                let parts: Vec<&str> = k.split('/').collect();
+                for part in &parts[..parts.len() - 1] {
+                    if !acc.is_empty() {
+                        acc.push('/');
+                    }
+                    acc.push_str(part);
+                    m.dirs.insert(acc.clone());
+                }
+            }
+        }
+        let mut input = Some(stdin.to_vec());
+        let mut stdin_fn = || input.take().filter(|d| !d.is_empty());
+        let mut read = |p: &str| mem.borrow().files.get(p).cloned().ok_or_else(|| "não existe".to_string());
+        let mut list = |p: &str| -> Result<Vec<(String, bool)>, String> {
+            let m = mem.borrow();
+            let p = p.trim_end_matches('/');
+            if !p.is_empty() && !m.dirs.contains(p) {
+                return Err("não existe".into());
+            }
+            let pre = if p.is_empty() { String::new() } else { format!("{p}/") };
+            let mut names: BTreeMap<String, bool> = BTreeMap::new();
+            for k in m.files.keys() {
+                if let Some(rest) = k.strip_prefix(&pre) {
+                    if !rest.contains('/') {
+                        names.insert(rest.to_string(), false);
+                    }
+                }
+            }
+            for d in m.dirs.iter() {
+                if let Some(rest) = d.strip_prefix(&pre) {
+                    if !rest.contains('/') && !rest.is_empty() {
+                        names.insert(rest.to_string(), true);
+                    }
+                }
+            }
+            Ok(names.into_iter().collect())
+        };
+        let mut wfile = |p: &str, d: &[u8]| -> Result<(), String> {
+            let mut m = mem.borrow_mut();
+            if !m.parent_ok(p) {
+                return Err("a pasta não existe".into());
+            }
+            if m.dirs.contains(p) {
+                return Err("é uma pasta".into());
+            }
+            m.files.insert(p.to_string(), d.to_vec());
+            Ok(())
+        };
+        let mut rfile = |p: &str| -> Result<(), String> {
+            mem.borrow_mut().files.remove(p).map(|_| ()).ok_or_else(|| "não existe".to_string())
+        };
+        let mut mkdir = |p: &str| -> Result<(), String> {
+            let mut m = mem.borrow_mut();
+            if !m.parent_ok(p) {
+                return Err("a pasta de cima não existe".into());
+            }
+            if m.dirs.contains(p) || m.files.contains_key(p) {
+                return Err("já existe".into());
+            }
+            m.dirs.insert(p.to_string());
+            Ok(())
+        };
+        let mut rename = |a: &str, b: &str| -> Result<(), String> {
+            let mut m = mem.borrow_mut();
+            if m.dirs.contains(b) {
+                return Err("destino é uma pasta".into());
+            }
+            let d = m.files.remove(a).ok_or_else(|| "não existe".to_string())?;
+            m.files.insert(b.to_string(), d);
+            Ok(())
+        };
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let mut sink = |fd: u8, b: &[u8]| if fd == 1 { out.extend_from_slice(b) } else { err.extend_from_slice(b) };
+        let mut full = vec![tool.to_string()];
+        full.extend(args.iter().map(|s| s.to_string()));
+        let mut io = Io::new(full, Vec::new(), &mut stdin_fn, &mut read, &mut sink)
+            .with_list(&mut list)
+            .with_write(&mut wfile, &mut rfile)
+            .with_dirs(&mut mkdir, &mut rename);
+        let code = run(&mut io);
+        drop(io);
+        let m = mem.into_inner();
+        FsOut { out, err: String::from_utf8_lossy(&err).into_owned(), code, files: m.files, dirs: m.dirs }
     }
 
     pub fn run1(tool: &str, args: &[&str], stdin: &str) -> String {

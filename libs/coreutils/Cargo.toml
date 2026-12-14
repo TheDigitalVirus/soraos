@@ -7,3 +7,5 @@ description = "Lógica dos utilitários de linha de comando do SORAOS (U1), test
 
 [dependencies]
 sora-text = { path = "../text" }
+sora-flate = { path = "../flate" }
+sora-archive = { path = "../archive" }

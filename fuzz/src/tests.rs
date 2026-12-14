@@ -57,6 +57,18 @@ fn fuzz_wasm() {
     check(Target::Wasm);
 }
 #[test]
+fn fuzz_flate() {
+    check(Target::Flate);
+}
+#[test]
+fn fuzz_tar() {
+    check(Target::Tar);
+}
+#[test]
+fn fuzz_zip() {
+    check(Target::Zip);
+}
+#[test]
 fn fuzz_keys() {
     check(Target::Keys);
 }

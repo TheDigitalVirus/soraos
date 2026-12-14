@@ -1,0 +1,8 @@
+[package]
+name = "sora-flate"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Inflate/deflate (RFC 1951), gzip (RFC 1952) e CRC32 para os utilitários do SORAOS. no_std + alloc."
+
+[dependencies]

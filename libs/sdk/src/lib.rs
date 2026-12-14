@@ -413,6 +413,17 @@ pub mod fs {
     pub fn remove(path: &str) -> Result<(), String> {
         raw::remove(path)
     }
+
+    /// Renomeia ou move (arquivo ou pasta) dentro da pasta pessoal; um arquivo de destino é
+    /// substituído. Passa pelo `sora:app/sysinfo`, então exige também a capability `sysinfo`.
+    pub fn rename(from: &str, to: &str) -> Result<(), String> {
+        let abs = |p: &str| -> String {
+            let joined = if p.starts_with('/') { p.to_string() } else { format!("{}/{}", getcwd(), p) };
+            let parts: Vec<&str> = joined.split('/').filter(|c| !c.is_empty() && *c != ".").collect();
+            format!("{}/{}", crate::sysinfo::HOME, parts.join("/"))
+        };
+        crate::sysinfo::rename(&abs(from), &abs(to))
+    }
 }
 
 /// Arquivos com handles e direitos (H1). Requer `capabilities = ["fs"]`.

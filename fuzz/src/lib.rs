@@ -450,10 +450,13 @@ pub enum Target {
     Wm,
     Gpu,
     Http,
+    Flate,
+    Tar,
+    Zip,
 }
 
 impl Target {
-    pub const ALL: [Target; 15] = [
+    pub const ALL: [Target; 18] = [
         Target::Fat32,
         Target::Ext4,
         Target::Ext2,
@@ -469,6 +472,9 @@ impl Target {
         Target::Wm,
         Target::Gpu,
         Target::Http,
+        Target::Flate,
+        Target::Tar,
+        Target::Zip,
     ];
 
     pub fn name(self) -> &'static str {
@@ -488,6 +494,9 @@ impl Target {
             Target::Wm => "wm",
             Target::Gpu => "gpu",
             Target::Http => "http",
+            Target::Flate => "flate",
+            Target::Tar => "tar",
+            Target::Zip => "zip",
         }
     }
 
@@ -673,11 +682,12 @@ fn synthetic_elf(relr: bool) -> Vec<u8> {
 fn wire_inputs() -> Vec<Vec<u8>> {
     use sora_appvm::wire::encode_input;
     vec![
-        encode_input("name = \"x\"", 42, &[], b"\0asm\x01\0\0\0"),
+        encode_input("name = \"x\"", 42, &[], "", b"\0asm\x01\0\0\0"),
         encode_input(
             "name = \"cat\"\nabi = \"0.2.0\"",
             1_000_000,
             &["a.txt".into(), "olá".into()],
+            "d/e",
             &core_module(),
         ),
     ]
@@ -1236,6 +1246,139 @@ fn run_http(rng: &mut Rng) {
     }
 }
 
+/// Texto-semente dos alvos de compressão e arquivo: parte repetitiva (gera referências) e parte
+/// variada (gera literais).
+fn archive_payload(rng: &mut Rng) -> Vec<u8> {
+    let mut d = Vec::new();
+    for _ in 0..1 + rng.below(6) {
+        match rng.below(3) {
+            0 => d.extend(std::iter::repeat_n(rng.below(256) as u8, rng.below(600))),
+            1 => d.extend((0..rng.below(300)).map(|_| rng.below(256) as u8)),
+            _ => d.extend(b"o rato roeu a roupa do rei de roma ".repeat(1 + rng.below(20))),
+        }
+    }
+    d
+}
+
+fn run_flate(rng: &mut Rng) {
+    let payload = archive_payload(rng);
+    let raw = sora_flate::deflate(&payload);
+    // o que o próprio compressor produz sempre volta igual
+    assert_eq!(sora_flate::inflate(&raw, payload.len()).as_deref(), Ok(&payload[..]), "ida e volta do deflate");
+    let gz = sora_flate::gzip_compress(&payload, Some("f"), 1);
+    let pick = rng.chance(50);
+    let bytes = small(rng, if pick { &raw } else { &gz });
+    let limit = 1 << 16;
+    if let Ok(out) = sora_flate::inflate(&bytes, limit) {
+        accepted();
+        assert!(out.len() <= limit, "inflate passou do limite");
+    }
+    if let Ok((out, _)) = sora_flate::gzip_decompress(&bytes, limit) {
+        accepted();
+        assert!(out.len() <= limit, "gzip passou do limite");
+    }
+}
+
+/// Aplica a regra de extração segura a todo nome e confere o que sai.
+fn assert_safe_names(names: impl Iterator<Item = String>) {
+    for n in names {
+        if let Ok(c) = sora_archive::safe::clean(&n) {
+            if c.is_empty() {
+                continue; // a raiz: quem extrai ignora
+            }
+            assert!(!c.starts_with('/'), "caminho absoluto passou: {n:?} → {c:?}");
+            assert!(c.split('/').all(|p| p != ".." && p != "." && !p.is_empty()), "componente perigoso passou: {n:?} → {c:?}");
+            assert!(!c.contains('\\') && !c.contains('\0'), "barra invertida ou NUL passou: {n:?}");
+            assert!(!(c.len() >= 2 && c.as_bytes()[1] == b':' && c.as_bytes()[0].is_ascii_alphabetic()), "unidade passou: {n:?}");
+        }
+    }
+}
+
+fn run_tar(rng: &mut Rng) {
+    let mut w = sora_archive::tar::Writer::new();
+    let names = ["a.txt", "d/b.bin", "../x", "/abs", "d/../../y", "C:/z", "pasta/sub/arq", "a\\..\\b"];
+    for _ in 0..1 + rng.below(4) {
+        let n = names[rng.below(names.len())];
+        let p = archive_payload(rng);
+        let cut = rng.below(p.len().min(200) + 1);
+        let _ = w.add_file(n, &p[..cut], 0o644, rng.below(1 << 30) as u64);
+    }
+    let t = w.finish();
+    let bytes = small(rng, &t);
+    if let Ok(es) = sora_archive::tar::read(&bytes) {
+        accepted();
+        assert_safe_names(es.iter().map(|e| e.path.clone()));
+        for e in &es {
+            assert!(e.data.len() as u64 == e.size || e.size == 0, "tamanho incoerente");
+        }
+    }
+}
+
+fn run_zip(rng: &mut Rng) {
+    // zip montado à mão (stored), com nomes bons e maus
+    let names = ["a.txt", "d/b.bin", "../x", "/abs", "C:/z", "ok/dir/"];
+    let mut out = Vec::new();
+    let mut cd = Vec::new();
+    let n = 1 + rng.below(4);
+    for _ in 0..n {
+        let name = names[rng.below(names.len())];
+        let data = archive_payload(rng);
+        let comp = sora_flate::deflate(&data);
+        let off = out.len() as u32;
+        let le16 = |v: &mut Vec<u8>, x: u16| v.extend_from_slice(&x.to_le_bytes());
+        let le32 = |v: &mut Vec<u8>, x: u32| v.extend_from_slice(&x.to_le_bytes());
+        out.extend_from_slice(&[0x50, 0x4B, 3, 4]);
+        le16(&mut out, 20);
+        le16(&mut out, 0);
+        le16(&mut out, 8);
+        le16(&mut out, 0);
+        le16(&mut out, 0x21);
+        le32(&mut out, sora_flate::crc32(&data));
+        le32(&mut out, comp.len() as u32);
+        le32(&mut out, data.len() as u32);
+        le16(&mut out, name.len() as u16);
+        le16(&mut out, 0);
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(&comp);
+        cd.extend_from_slice(&[0x50, 0x4B, 1, 2]);
+        le16(&mut cd, 20);
+        le16(&mut cd, 20);
+        le16(&mut cd, 0);
+        le16(&mut cd, 8);
+        le16(&mut cd, 0);
+        le16(&mut cd, 0x21);
+        le32(&mut cd, sora_flate::crc32(&data));
+        le32(&mut cd, comp.len() as u32);
+        le32(&mut cd, data.len() as u32);
+        le16(&mut cd, name.len() as u16);
+        le16(&mut cd, 0);
+        le16(&mut cd, 0);
+        le16(&mut cd, 0);
+        le16(&mut cd, 0);
+        le32(&mut cd, 0);
+        le32(&mut cd, off);
+        cd.extend_from_slice(name.as_bytes());
+    }
+    let cd_off = out.len() as u32;
+    out.extend_from_slice(&cd);
+    out.extend_from_slice(&[0x50, 0x4B, 5, 6, 0, 0, 0, 0]);
+    out.extend_from_slice(&(n as u16).to_le_bytes());
+    out.extend_from_slice(&(n as u16).to_le_bytes());
+    out.extend_from_slice(&(cd.len() as u32).to_le_bytes());
+    out.extend_from_slice(&cd_off.to_le_bytes());
+    out.extend_from_slice(&[0, 0]);
+    let bytes = small(rng, &out);
+    if let Ok(ar) = sora_archive::zip::Archive::open(&bytes) {
+        accepted();
+        assert_safe_names(ar.entries.iter().map(|e| e.name.clone()));
+        for e in &ar.entries {
+            if let Ok(d) = ar.read(e, 1 << 16) {
+                assert_eq!(d.len() as u64, e.size, "tamanho lido diferente do declarado");
+            }
+        }
+    }
+}
+
 /// Shaders-semente do alvo `gpu` (sem vertex buffer: posições pelo índice).
 const WGSL_SEEDS: [&str; 2] = [
     r#"
@@ -1382,6 +1525,9 @@ pub fn one(target: Target, seeds: &Seeds, seed: u64, iter: u64) {
         Target::Wm => run_wm(&mut rng, seeds),
         Target::Gpu => run_gpu(&mut rng, seeds),
         Target::Http => run_http(&mut rng),
+        Target::Flate => run_flate(&mut rng),
+        Target::Tar => run_tar(&mut rng),
+        Target::Zip => run_zip(&mut rng),
     }
 }
 

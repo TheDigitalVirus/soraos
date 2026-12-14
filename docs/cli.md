@@ -104,6 +104,10 @@ Links, tempos e hash de metadados respondem `unsupported`.
 |---|---|
 | `CONF u0` | fluxos, pipe, saída, arquivos por deslocamento |
 | `CLI text` | ferramentas de texto da U1a/U1b |
+| `ARC gzip` | `gzip -k`, `zcat`, `gunzip`, pipe `gzip \| gunzip` |
+| `ARC tar` | `tar -czf`, `-tf`, `-xf` (passa pelo `rename` do sysinfo) |
+| `ARC unzip` | `unzip -q -d`, `-p` sobre um zip real |
+| `ARC unsafe` | tar com `../`, `/abs`, link: só o seguro é extraído, saída 2 |
 | `CLI sed` | `sed`: `s` com grupos/`&`, endereços, `y`, `q`, `-n`, `-E` |
 | `CLI diff-patch` | `diff` → `patch` → `patch -R`; bloco que não casa não grava nada |
 | `SH pipe` | pipelines e redirecionamentos do `sh` |

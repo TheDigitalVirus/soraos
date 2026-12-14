@@ -104,13 +104,21 @@ fn grep_cases() {
 
 /// Roda `sh -c script` na Linux Edition, com as ferramentas de texto instaladas num diretório de apps.
 fn run_sh(script: &str) -> (Result<(), String>, String) {
+    run_sh_files(script, &[])
+}
+
+fn run_sh_files(script: &str, files: &[(&str, &[u8])]) -> (Result<(), String>, String) {
     let dir = std::env::temp_dir().join(format!("sorad-u1-apps-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    for t in ["head", "tail", "sort", "uniq", "grep", "wc", "tr", "cut", "cksum", "cat", "ls", "put", "hexdump", "mkdir", "rm", "sed", "diff", "patch", "sh"] {
+    for t in ["head", "tail", "sort", "uniq", "grep", "wc", "tr", "cut", "cksum", "cat", "ls", "put", "hexdump", "mkdir", "rm", "sed", "diff", "patch", "gzip", "gunzip", "zcat", "tar", "unzip", "sh"] {
         let d = dir.join(t);
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join(format!("{t}.wasm")), app(t)).unwrap();
-        let caps = if t == "sh" { "\"term\", \"fs\", \"proc\", \"ipc\"" } else { "\"term\", \"fs\"" };
+        let caps = match t {
+            "sh" => "\"term\", \"fs\", \"proc\", \"ipc\"",
+            "tar" | "unzip" => "\"term\", \"fs\", \"sysinfo\"",
+            _ => "\"term\", \"fs\"",
+        };
         std::fs::write(
             d.join("app.toml"),
             format!("name = \"{t}\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [{caps}]\n"),
@@ -124,6 +132,9 @@ fn run_sh(script: &str) -> (Result<(), String>, String) {
     let home = std::env::temp_dir().join(format!("sorad-u1-sh-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&home).unwrap();
+    for (name, data) in files {
+        std::fs::write(home.join(name), data).unwrap();
+    }
     let mut rt = Runtime::new().unwrap();
     rt.echo_logs = false;
     rt.echo_term = false;
@@ -210,4 +221,40 @@ fn diff_patch_gate_script() {
         "rc=1\naplicado: pa\nrc=0\num\nDOIS\ntres\naplicado: pa\num\ndois\ntres\nrc=0\n\
          patch: pa: bloco #1 não casa (perto da linha 1)\npatch: nada foi alterado\nrc=1\nx\n"
     );
+}
+
+const PY_ZIP: &[u8] = include_bytes!("../../../libs/archive/tests/py.zip");
+const UNSAFE_TAR: &[u8] = include_bytes!("../../../libs/archive/tests/unsafe.tar");
+
+/// gzip, tar e unzip reais; mesmo roteiro e mesma saída dos gates `ARC *` do kernel.
+#[test]
+fn arc_gate_scripts() {
+    let cases: [(&str, &str); 4] = [
+        (
+            "echo ola mundo > ga; gzip -k ga; zcat ga.gz; rm ga; gunzip ga.gz; cat ga; echo xyz | gzip | gunzip; rm ga",
+            "ola mundo\nola mundo\nxyz\n",
+        ),
+        (
+            "mkdir td; echo um > td/a; echo dois > td/b; tar -czf t.tgz td; tar -tf t.tgz; rm td/a; rm td/b; rm td; \\
+             tar -xf t.tgz; cat td/a; cat td/b; rm td/a; rm td/b; rm td; rm t.tgz",
+            "td/\ntd/a\ntd/b\num\ndois\n",
+        ),
+        (
+            "unzip -q -d zd z.zip; cat zd/ola.txt; unzip -p z.zip sub/rep.txt | grep -c repete; \\
+             rm zd/ola.txt; rm zd/sub/rep.txt; rm zd/sub; rm zd; rm z.zip",
+            "ola mundo\n1\n",
+        ),
+        (
+            "tar -xf unsafe.tar; echo rc=$?; cat ok.txt; cat evil.txt; cat abs.txt; cat lnk; rm ok.txt; rm unsafe.tar",
+            "tar: '../evil.txt': componente '..' no caminho; entrada ignorada\n\
+             tar: '/abs.txt': caminho absoluto; entrada ignorada\n\
+             tar: 'lnk': link ou arquivo especial não é extraído; entrada ignorada\n\
+             rc=2\nseguro\n\
+             cat: não existe: evil.txt\ncat: não existe: abs.txt\ncat: não existe: lnk\n",
+        ),
+    ];
+    for (script, want) in cases {
+        let (_r, out) = run_sh_files(script, &[("z.zip", PY_ZIP), ("unsafe.tar", UNSAFE_TAR)]);
+        assert_eq!(out, want, "{script}");
+    }
 }

@@ -506,3 +506,24 @@ terminal de janela até ganharem um caminho por `wasi:cli` + ANSI.
 
 **Consequências.** Mesma janela nas duas edições sem ABI nova; a fonte é a Inter centrada em células de 9 px (não há fonte
 monoespaçada embutida). O terminal do kernel (`shell`) continua até a troca do lançador.
+
+## ADR-031 — Arquivos e compressão: `flate`, `archive` e extração segura (U3) — ACEITO
+
+**Contexto.** `gzip`, `tar` e `unzip` leem arquivos de origem não confiável e escrevem na pasta pessoal; os erros clássicos são
+fuga de diretório (`../`, caminho absoluto, link simbólico apontando para fora), bombas de compressão e arquivo meio escrito.
+
+**Decisão.** (1) `libs/flate` (inflate com **limite de saída**, deflate LZ77 + Huffman fixo, gzip multimembro, CRC-32) e `libs/archive`
+(tar ustar/pax/GNU, zip/zip64) são `no_std` e trabalham sobre bytes em memória; quem chama escolhe o teto (256 MiB por arquivo ou
+entrada). (2) Todo nome vindo do arquivo passa por `safe::clean`: recusa `..`, caminho absoluto, letra de unidade, `\` e NUL; links
+simbólicos, físicos e arquivos especiais **nunca** são criados (aviso e saída 2 no `tar`, 1 no `unzip`), logo não existe caminho que
+atravesse um link. (3) Cada arquivo é gravado num temporário vizinho (`.nome.sora-tmp`) e renomeado; sem `rename` no host, grava
+direto. O `rename` do app vem do `sora:app/sysinfo` (`sora_sdk::fs::rename`), por isso `tar` e `unzip` pedem a capability `sysinfo`.
+(4) O CRC (e o tamanho) é conferido antes de gravar; uma entrada ruim não grava nada e as outras seguem. (5) Fuzz: alvos `flate`,
+`tar` e `zip` em `sora-fuzz`, com a propriedade "nenhum nome aceito escapa da pasta" e "a saída respeita o limite".
+
+**Alternativas.** Extrair em fluxo (menos memória, mas exige `read` incremental no fs). Criar links dentro da pasta de destino
+(mais fiel ao GNU, mas abre a porta para fuga por link intermediário). Pedir `fs.rename` na ABI (mudança maior) em vez de usar
+`sysinfo`.
+
+**Consequências.** Sem `-z` de nível, sem `bzip2`/`xz`, sem zip cifrado, sem datas no `tar -c` (o fs do app não dá `mtime`);
+arquivos acima do teto de memória não são suportados até haver leitura incremental.

@@ -4299,6 +4299,76 @@ pub fn u2() {
     }
 }
 
+/// Gates `ARC gzip`, `ARC tar`, `ARC unzip` e `ARC unsafe` (U3): `gzip`, `tar` e `unzip` reais, em
+/// ring 3, pelo `sh`, com as mesmas expectativas de `conformance_u1.rs`. A extração passa pelo
+/// `rename` do `sora:app/sysinfo` (arquivo temporário + troca de nome).
+pub fn u3() {
+    use alloc::string::String;
+
+    use sora_appvm::Status;
+    use sora_host_common::fs::Fs;
+
+    use crate::apps;
+
+    let mut hfs = crate::fs::home::HomeFs;
+    let _ = hfs.write("z.zip", include_bytes!("../../libs/archive/tests/py.zip"));
+    let _ = hfs.write("unsafe.tar", include_bytes!("../../libs/archive/tests/unsafe.tar"));
+    let run = |script: &str| {
+        let (m, w) = apps::load("/sys/apps/sh").ok()?;
+        let opts = apps::Opts {
+            args: alloc::vec![String::from("-c"), String::from(script)],
+            term_input: Some(Vec::new()),
+            ..apps::Opts::default()
+        };
+        let f = apps::wait(apps::spawn_opts(m, w, 600_000_000, opts).ok()?, 20_000)?;
+        let st = f.result.ok()?.status;
+        Some((st, f.term_output))
+    };
+    let check = |gate_name: &'static str, script: &str, want: &str, why: &'static str| {
+        let r = run(script);
+        let passed = r.as_ref().is_some_and(|(s, o)| *s == Status::Ok && o == want);
+        kprintln!("{gate_name} → {}", if passed { "ok" } else { "DIVERGIU" });
+        if !passed {
+            kprintln!("{gate_name}: obtido {:?}", r.map(|(s, o)| (s, o)));
+        }
+        if passed {
+            gate::pass(gate_name);
+        } else {
+            gate::fail(gate_name, why);
+        }
+    };
+    check(
+        "ARC gzip",
+        "echo ola mundo > ga; gzip -k ga; zcat ga.gz; rm ga; gunzip ga.gz; cat ga; echo xyz | gzip | gunzip; rm ga",
+        "ola mundo\nola mundo\nxyz\n",
+        "o gzip divergiu da Linux Edition",
+    );
+    check(
+        "ARC tar",
+        "mkdir td; echo um > td/a; echo dois > td/b; tar -czf t.tgz td; tar -tf t.tgz; rm td/a; rm td/b; rm td; \\
+         tar -xf t.tgz; cat td/a; cat td/b; rm td/a; rm td/b; rm td; rm t.tgz",
+        "td/\ntd/a\ntd/b\num\ndois\n",
+        "o tar divergiu da Linux Edition",
+    );
+    check(
+        "ARC unzip",
+        "unzip -q -d zd z.zip; cat zd/ola.txt; unzip -p z.zip sub/rep.txt | grep -c repete; \\
+         rm zd/ola.txt; rm zd/sub/rep.txt; rm zd/sub; rm zd; rm z.zip",
+        "ola mundo\n1\n",
+        "o unzip divergiu da Linux Edition",
+    );
+    check(
+        "ARC unsafe",
+        "tar -xf unsafe.tar; echo rc=$?; cat ok.txt; cat evil.txt; cat abs.txt; cat lnk; rm ok.txt; rm unsafe.tar",
+        "tar: '../evil.txt': componente '..' no caminho; entrada ignorada\n\
+         tar: '/abs.txt': caminho absoluto; entrada ignorada\n\
+         tar: 'lnk': link ou arquivo especial não é extraído; entrada ignorada\n\
+         rc=2\nseguro\n\
+         cat: não existe: evil.txt\ncat: não existe: abs.txt\ncat: não existe: lnk\n",
+        "o tar extraiu algo inseguro ou deixou de recusar",
+    );
+}
+
 /// Conformance U0 (fluxos padrão, ADR-028) em ring 3, com as mesmas expectativas da Linux Edition.
 pub fn u0() {
     use alloc::string::String;

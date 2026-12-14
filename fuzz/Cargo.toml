@@ -11,6 +11,8 @@ sora-fat32 = { path = "../libs/fat32" }
 sora-ext4 = { path = "../libs/ext4" }
 sora-ntfs = { path = "../libs/ntfs" }
 sora-parts = { path = "../libs/parts" }
+sora-flate = { path = "../libs/flate" }
+sora-archive = { path = "../libs/archive" }
 sora-host-common = { path = "../libs/host-common" }
 sora-appvm = { path = "../libs/appvm" }
 sora-gpu = { path = "../libs/gpu" }

@@ -2,6 +2,10 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-14 — U3: gzip, tar, unzip
+- `libs/flate` e `libs/archive`; apps `gzip`/`gunzip`/`zcat`/`tar`/`unzip`; extração segura (ADR-031); `sora_sdk::fs::rename`; `Io::with_dirs`.
+- Gates `ARC gzip|tar|unzip|unsafe` (169); fuzz `flate`/`tar`/`zip`. Verificado só na nuvem: `gates uefi` 169/169.
+
 ## 2026-12-14 — U2: sed, diff, patch
 - `sora-text`: capturas na regex, `diff` (Myers) e `patch`; `Io::with_write`; apps `sed`, `diff`, `patch` (patch atômico, `-R`, `--dry-run`).
 - Gates `CLI sed` e `CLI diff-patch` (165). Verificado só na nuvem: `gates uefi` 165/165.

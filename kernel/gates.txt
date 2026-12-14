@@ -221,3 +221,8 @@ SH cd
 # sed, diff e patch (U2)
 CLI sed
 CLI diff-patch
+# gzip, tar e unzip (U3)
+ARC gzip
+ARC tar
+ARC unzip
+ARC unsafe

@@ -129,17 +129,23 @@ fn grep_and_find() {
 
 /// Roda `sh -c script` com as ferramentas de texto instaladas como apps; devolve (status, saída).
 fn run_sh(script: &str, files: &[(&str, &str)]) -> (Status, String) {
+    let bytes: Vec<(&str, &[u8])> = files.iter().map(|(k, v)| (*k, v.as_bytes())).collect();
+    run_sh_bytes(script, &bytes)
+}
+
+fn run_sh_bytes(script: &str, files: &[(&str, &[u8])]) -> (Status, String) {
     use std::rc::Rc;
     let mut p = Headless::default();
-    for t in ["head", "tail", "sort", "uniq", "grep", "wc", "tr", "cut", "cksum", "cat", "ls", "put", "hexdump", "mkdir", "rm", "sed", "diff", "patch"] {
+    for t in ["head", "tail", "sort", "uniq", "grep", "wc", "tr", "cut", "cksum", "cat", "ls", "put", "hexdump", "mkdir", "rm", "sed", "diff", "patch", "gzip", "gunzip", "zcat", "tar", "unzip"] {
+        let caps = if t == "tar" || t == "unzip" { "\"term\", \"fs\", \"sysinfo\"" } else { "\"term\", \"fs\"" };
         let m = Manifest::parse(&format!(
-            "name = \"{t}\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"term\", \"fs\"]"
+            "name = \"{t}\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [{caps}]"
         ))
         .unwrap();
         p.apps.insert(t.into(), (m, Rc::new(app(t))));
     }
     for (path, data) in files {
-        p.fs.write(path, data.as_bytes()).unwrap();
+        p.fs.write(path, data).unwrap();
     }
     p.args = vec!["-c".into(), script.into()];
     let manifest = Manifest::parse(
@@ -268,4 +274,41 @@ fn diff_patch_gate_script() {
         "rc=1\naplicado: pa\nrc=0\num\nDOIS\ntres\naplicado: pa\num\ndois\ntres\nrc=0\n\
          patch: pa: bloco #1 não casa (perto da linha 1)\npatch: nada foi alterado\nrc=1\nx\n"
     );
+}
+
+const PY_ZIP: &[u8] = include_bytes!("../../../libs/archive/tests/py.zip");
+const UNSAFE_TAR: &[u8] = include_bytes!("../../../libs/archive/tests/unsafe.tar");
+
+/// gzip, tar e unzip reais; mesmo roteiro e mesma saída dos gates `ARC *` do kernel.
+#[test]
+fn arc_gate_scripts() {
+    let cases: [(&str, &str); 4] = [
+        (
+            "echo ola mundo > ga; gzip -k ga; zcat ga.gz; rm ga; gunzip ga.gz; cat ga; echo xyz | gzip | gunzip; rm ga",
+            "ola mundo\nola mundo\nxyz\n",
+        ),
+        (
+            "mkdir td; echo um > td/a; echo dois > td/b; tar -czf t.tgz td; tar -tf t.tgz; rm td/a; rm td/b; rm td; \\
+             tar -xf t.tgz; cat td/a; cat td/b; rm td/a; rm td/b; rm td; rm t.tgz",
+            "td/\ntd/a\ntd/b\num\ndois\n",
+        ),
+        (
+            "unzip -q -d zd z.zip; cat zd/ola.txt; unzip -p z.zip sub/rep.txt | grep -c repete; \\
+             rm zd/ola.txt; rm zd/sub/rep.txt; rm zd/sub; rm zd; rm z.zip",
+            "ola mundo\n1\n",
+        ),
+        (
+            "tar -xf unsafe.tar; echo rc=$?; cat ok.txt; cat evil.txt; cat abs.txt; cat lnk; rm ok.txt; rm unsafe.tar",
+            "tar: '../evil.txt': componente '..' no caminho; entrada ignorada\n\
+             tar: '/abs.txt': caminho absoluto; entrada ignorada\n\
+             tar: 'lnk': link ou arquivo especial não é extraído; entrada ignorada\n\
+             rc=2\nseguro\n\
+             cat: não existe: evil.txt\ncat: não existe: abs.txt\ncat: não existe: lnk\n",
+        ),
+    ];
+    for (script, want) in cases {
+        let (st, out) = run_sh_bytes(script, &[("z.zip", PY_ZIP), ("unsafe.tar", UNSAFE_TAR)]);
+        assert!(matches!(&st, Status::Ok) || script.contains("unsafe"), "{script}: {st:?}");
+        assert_eq!(out, want, "{script}");
+    }
 }
