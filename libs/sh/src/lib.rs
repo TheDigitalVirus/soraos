@@ -1,0 +1,9 @@
+//! Linguagem do `sh` do SORAOS (U1): [`parse`] (léxico + parser em árvore) e o interpretador
+//! ([`Shell`]) sobre um [`Host`] abstrato (apps, arquivos, terminal).
+
+pub mod ast;
+pub mod interp;
+pub mod parse;
+
+pub use interp::{Host, Run, Shell};
+pub use parse::{ParseError, parse};

@@ -10,6 +10,8 @@
 #![no_std]
 extern crate alloc;
 
+pub mod glob;
+
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;

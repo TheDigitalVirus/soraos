@@ -214,3 +214,5 @@ PERF mem apps
 CONF u0
 # Utilitários de texto (U1)
 CLI text
+SH pipe
+SH script

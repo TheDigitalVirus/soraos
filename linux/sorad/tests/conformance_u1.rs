@@ -101,3 +101,57 @@ fn grep_cases() {
     let (r, _) = run_tool("grep", &["zebra"], &["gato"]);
     assert!(r.unwrap_err().contains("código 1"));
 }
+
+/// Roda `sh -c script` na Linux Edition, com as ferramentas de texto instaladas num diretório de apps.
+fn run_sh(script: &str) -> (Result<(), String>, String) {
+    let dir = std::env::temp_dir().join(format!("sorad-u1-apps-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for t in ["head", "tail", "sort", "uniq", "grep", "wc", "tr", "cut", "cksum", "sh"] {
+        let d = dir.join(t);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join(format!("{t}.wasm")), app(t)).unwrap();
+        let caps = if t == "sh" { "\"term\", \"fs\", \"proc\", \"ipc\"" } else { "\"term\", \"fs\"" };
+        std::fs::write(
+            d.join("app.toml"),
+            format!("name = \"{t}\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [{caps}]\n"),
+        )
+        .unwrap();
+    }
+    let manifest = Manifest::parse(
+        "name = \"sh\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"term\", \"fs\", \"proc\", \"ipc\"]",
+    )
+    .unwrap();
+    let home = std::env::temp_dir().join(format!("sorad-u1-sh-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let mut rt = Runtime::new().unwrap();
+    rt.echo_logs = false;
+    rt.echo_term = false;
+    rt.home = home;
+    rt.apps_dirs = vec![dir];
+    rt.args = vec!["-c".into(), script.into()];
+    rt.term_input = Some(Vec::new());
+    let out = rt.run_bytes(manifest, &app("sh")).unwrap();
+    (out.result, out.term_output)
+}
+
+#[test]
+fn sh_gate_scripts() {
+    let (r, out) = run_sh(
+        "echo banana > lista.txt; echo maca >> lista.txt; echo banana >> lista.txt; echo uva >> lista.txt; \
+         echo banana >> lista.txt; sort lista.txt | uniq -c | sort -nr | head -n 1; \
+         grep -c a lista.txt; tr a-z A-Z < lista.txt | head -n 2",
+    );
+    assert_eq!(r, Ok(()));
+    assert_eq!(out, "      3 banana\n5\nBANANA\nMACA\n");
+    let (r, out) = run_sh(
+        "dobra() { echo $1$1; }; \
+         for w in a b c; do dobra $w; done; \
+         n=a; while [ $n != aaa ]; do n=${n}a; done; echo $n; \
+         x=$(dobra z); echo \"[$x]\"; \
+         case $x in zz) echo caso;; *) echo outro;; esac; \
+         if grep -q nada /sys/nada 2>/dev/null; then echo sim; else echo status=$?; fi; exit 3",
+    );
+    assert!(r.unwrap_err().contains("código 3"));
+    assert_eq!(out, "aa\nbb\ncc\naaa\n[zz]\ncaso\nstatus=2\n");
+}

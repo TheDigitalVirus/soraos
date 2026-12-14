@@ -126,3 +126,75 @@ fn grep_and_find() {
     assert_eq!(r.unwrap().status, Status::Ok);
     assert_eq!(p.term_output, "./a.txt\n./d/b.txt\n");
 }
+
+/// Roda `sh -c script` com as ferramentas de texto instaladas como apps; devolve (status, saída).
+fn run_sh(script: &str, files: &[(&str, &str)]) -> (Status, String) {
+    use std::rc::Rc;
+    let mut p = Headless::default();
+    for t in ["head", "tail", "sort", "uniq", "grep", "wc", "tr", "cut", "cksum"] {
+        let m = Manifest::parse(&format!(
+            "name = \"{t}\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"term\", \"fs\"]"
+        ))
+        .unwrap();
+        p.apps.insert(t.into(), (m, Rc::new(app(t))));
+    }
+    for (path, data) in files {
+        p.fs.write(path, data.as_bytes()).unwrap();
+    }
+    p.args = vec!["-c".into(), script.into()];
+    let manifest = Manifest::parse(
+        "name = \"sh\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"term\", \"fs\", \"proc\", \"ipc\"]",
+    )
+    .unwrap();
+    let (r, p) = run_with(&manifest, &app("sh"), 400_000_000, p);
+    (r.unwrap().status, p.term_output)
+}
+
+#[test]
+fn sh_runs_pipelines_and_redirects() {
+    let f = [("lista.txt", "banana\nmaca\nbanana\nuva\nmaca\nbanana\n")];
+    let (st, out) = run_sh("sort lista.txt | uniq -c | sort -nr | head -n 1", &f);
+    assert_eq!(st, Status::Ok);
+    assert_eq!(out, "      3 banana\n");
+    let (st, out) = run_sh("grep -c a lista.txt; tr a-z A-Z < lista.txt | head -n 2", &f);
+    assert_eq!(st, Status::Ok);
+    assert_eq!(out, "6\nBANANA\nMACA\n");
+}
+
+#[test]
+fn sh_script_control_flow_and_exit_status() {
+    let f = [("lista.txt", "um\ndois\ntres\n")];
+    let script = "n=0; for w in $(cat_ lista.txt 2>/dev/null); do :; done; \
+                  while read l; do n=$l; done < lista.txt; echo $n; \
+                  if grep -q dois lista.txt; then echo achou; else echo faltou; fi; \
+                  grep zebra lista.txt > saida.txt; echo status=$?; wc -l < saida.txt";
+    let (st, out) = run_sh(script, &f);
+    assert_eq!(st, Status::Ok);
+    assert_eq!(out, "tres\nachou\nstatus=1\n0\n");
+    let (st, _) = run_sh("exit 7", &[]);
+    assert!(matches!(&st, Status::AppError(m) if m.contains("código 7")), "{st:?}");
+}
+
+/// Os mesmos roteiros do gate `SH pipe`/`SH script` do Core (`selftest::sh`).
+#[test]
+fn sh_gate_scripts() {
+    let (st, out) = run_sh(
+        "echo banana > lista.txt; echo maca >> lista.txt; echo banana >> lista.txt; echo uva >> lista.txt; \
+         echo banana >> lista.txt; sort lista.txt | uniq -c | sort -nr | head -n 1; \
+         grep -c a lista.txt; tr a-z A-Z < lista.txt | head -n 2",
+        &[],
+    );
+    assert_eq!(st, Status::Ok);
+    assert_eq!(out, "      3 banana\n5\nBANANA\nMACA\n");
+    let (st, out) = run_sh(
+        "dobra() { echo $1$1; }; \
+         for w in a b c; do dobra $w; done; \
+         n=a; while [ $n != aaa ]; do n=${n}a; done; echo $n; \
+         x=$(dobra z); echo \"[$x]\"; \
+         case $x in zz) echo caso;; *) echo outro;; esac; \
+         if grep -q nada /sys/nada 2>/dev/null; then echo sim; else echo status=$?; fi; exit 3",
+        &[],
+    );
+    assert!(matches!(&st, Status::AppError(m) if m.contains("código 3")), "{st:?}");
+    assert_eq!(out, "aa\nbb\ncc\naaa\n[zz]\ncaso\nstatus=2\n");
+}

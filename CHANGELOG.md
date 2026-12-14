@@ -2,6 +2,9 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-14 — U1c: sh
+- `libs/sh` (parser + interpretador), `apps/sh`, `sora_text::glob` (o `find` passa a usá-lo), gates `SH pipe` e `SH script`. Verificado só na nuvem.
+
 ## 2026-12-14 — U1b: grep, find e a lib text
 - `libs/text` (regex linear), `grep` e `find` em `libs/coreutils`, apps `grep`/`find`, casos novos na conformance `CLI text` e no gate. Verificado só na nuvem.
 

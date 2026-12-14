@@ -4148,6 +4148,61 @@ pub fn u1() {
     }
 }
 
+/// Gates `SH pipe` e `SH script` (U1): o `sh` real, em ring 3, ligando programas por pipes
+/// (`proc.spawn-io`) e rodando um roteiro com laços, funções e `$(...)`.
+pub fn sh() {
+    use alloc::string::String;
+
+    use sora_appvm::Status;
+
+    use crate::apps;
+
+    let run = |script: &str| {
+        let (m, w) = apps::load("/sys/apps/sh").ok()?;
+        let opts = apps::Opts {
+            args: alloc::vec![String::from("-c"), String::from(script)],
+            term_input: Some(Vec::new()),
+            ..apps::Opts::default()
+        };
+        let f = apps::wait(apps::spawn_opts(m, w, 400_000_000, opts).ok()?, 10_000)?;
+        let st = f.result.ok()?.status;
+        Some((st, f.term_output))
+    };
+    let pipe = run(
+        "echo banana > lista.txt; echo maca >> lista.txt; echo banana >> lista.txt; echo uva >> lista.txt; \
+         echo banana >> lista.txt; sort lista.txt | uniq -c | sort -nr | head -n 1; \
+         grep -c a lista.txt; tr a-z A-Z < lista.txt | head -n 2; rm lista.txt",
+    );
+    let pipe_ok = pipe.is_some_and(|(s, o)| {
+        s == Status::Ok && o == "      3 banana\n5\nBANANA\nMACA\n"
+    });
+    kprintln!("sh pipe → {}", if pipe_ok { "ok" } else { "DIVERGIU" });
+    if pipe_ok {
+        gate::pass("SH pipe");
+    } else {
+        gate::fail("SH pipe", "o pipeline do sh divergiu da Linux Edition");
+    }
+
+    let script = run(
+        "dobra() { echo $1$1; }; \
+         for w in a b c; do dobra $w; done; \
+         n=a; while [ $n != aaa ]; do n=${n}a; done; echo $n; \
+         x=$(dobra z); echo \"[$x]\"; \
+         case $x in zz) echo caso;; *) echo outro;; esac; \
+         if grep -q nada /sys/nada 2>/dev/null; then echo sim; else echo status=$?; fi; exit 3",
+    );
+    let script_ok = script.is_some_and(|(s, o)| {
+        s == Status::AppError("o app saiu com código 3".into())
+            && o == "aa\nbb\ncc\naaa\n[zz]\ncaso\nstatus=2\n"
+    });
+    kprintln!("sh script → {}", if script_ok { "ok" } else { "DIVERGIU" });
+    if script_ok {
+        gate::pass("SH script");
+    } else {
+        gate::fail("SH script", "o roteiro do sh divergiu da Linux Edition");
+    }
+}
+
 /// Conformance U0 (fluxos padrão, ADR-028) em ring 3, com as mesmas expectativas da Linux Edition.
 pub fn u0() {
     use alloc::string::String;

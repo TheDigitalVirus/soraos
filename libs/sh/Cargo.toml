@@ -1,0 +1,9 @@
+[package]
+name = "sora-sh"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Linguagem do shell `sh` do SORAOS (U1): léxico, parser em árvore e interpretador sobre um Host abstrato. Testável no host."
+
+[dependencies]
+sora-text = { path = "../text" }
