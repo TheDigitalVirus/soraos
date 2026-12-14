@@ -2,6 +2,9 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-14 — U1a: utilitários de texto
+- `libs/coreutils` (`true`, `false`, `env`, `head`, `tail`, `wc`, `cut`, `tr`, `uniq`, `sort`, `cksum`), apps correspondentes, `sora_sdk::cli`, conformance `CLI text` nas duas edições e gate `CLI text`. Verificado só na nuvem.
+
 ## 2026-12-14 — U0d: arquivos pelo WASI (ADR-028)
 - WIT: `wasi:filesystem/types` e `preopens` no mundo `app`. `host-common::wasifs`; `appvm::wasifs_abi` e `sorad` (traits do `bindgen!`); fluxos de arquivo em `wasi:io/streams`. Conformance `u0/files` e caso `arquivos` no gate `CONF u0`. Verificado só na nuvem.
 

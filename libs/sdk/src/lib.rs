@@ -304,6 +304,41 @@ pub mod term {
     }
 }
 
+/// Entrada, saída e erro padrão (`wasi:cli/stdin|stdout|stderr`, ADR-028). Requer
+/// `capabilities = ["term"]`.
+///
+/// Num terminal, a saída vai para a tela e a entrada é a linha digitada; num pipe
+/// (`proc::spawn_io`) ou redirecionamento, são os fluxos ligados pelo pai.
+pub mod cli {
+    use crate::bindings::wasi::cli::{stderr, stdin, stdout};
+    use crate::bindings::wasi::io::streams::StreamError;
+
+    /// Quanto pedir por leitura.
+    const CHUNK: u64 = 4096;
+
+    /// Próximo pedaço da entrada padrão; `None` = fim da entrada.
+    pub fn read_chunk() -> Option<Vec<u8>> {
+        let s = stdin::get_stdin();
+        match s.blocking_read(CHUNK) {
+            Ok(d) if d.is_empty() => None,
+            Ok(d) => Some(d),
+            Err(StreamError::Closed) | Err(StreamError::LastOperationFailed(_)) => None,
+        }
+    }
+
+    /// Escreve `bytes` em `fd`: 1 = saída padrão, outro = erro padrão. Devolve `false`
+    /// se o destino fechou (ex.: `head` já leu o que queria).
+    pub fn write(fd: u8, bytes: &[u8]) -> bool {
+        let out = if fd == 1 { stdout::get_stdout() } else { stderr::get_stderr() };
+        for part in bytes.chunks(4096) {
+            if out.blocking_write_and_flush(part).is_err() {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 /// Escreve no terminal (`sora:app/term`), sem quebra de linha.
 #[macro_export]
 macro_rules! print {

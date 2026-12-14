@@ -1,0 +1,94 @@
+//! Conformance U1 "CLI text" na Linux Edition: os mesmos casos de
+//! `libs/appvm/tests/conformance_u1.rs`, com os apps reais (`apps/<nome>`).
+//! (`env` fica de fora: o ambiente do sorad inclui `SORA_EDITION`.)
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Mutex;
+
+use sora_host_common::Manifest;
+use sorad::Runtime;
+use wit_component::{ComponentEncoder, StringEncoding, embed_component_metadata};
+use wit_parser::Resolve;
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+static BUILD: Mutex<()> = Mutex::new(());
+
+fn app(name: &str) -> Vec<u8> {
+    let _g = BUILD.lock().unwrap_or_else(|e| e.into_inner());
+    let root = repo_root();
+    let target = root.join("target/apps-build");
+    let st = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+        .args(["build", "--release", "--target", "wasm32-unknown-unknown", "--manifest-path"])
+        .arg(root.join("apps").join(name).join("Cargo.toml"))
+        .arg("--target-dir")
+        .arg(&target)
+        .status()
+        .unwrap();
+    assert!(st.success(), "falhou compilar apps/{name}");
+    let mut module = std::fs::read(
+        target.join("wasm32-unknown-unknown/release").join(format!("{}.wasm", name.replace('-', "_"))),
+    )
+    .unwrap();
+    let mut resolve = Resolve::default();
+    let (pkg, _) = resolve.push_dir(root.join("wit/sora-app")).unwrap();
+    let world = resolve.select_world(&[pkg], Some("gui-app")).unwrap();
+    embed_component_metadata(&mut module, &resolve, world, StringEncoding::UTF8, false).unwrap();
+    ComponentEncoder::default().module(&module).unwrap().validate(true).encode().unwrap()
+}
+
+fn run_tool(name: &str, args: &[&str], stdin: &[&str]) -> (Result<(), String>, String) {
+    let manifest = Manifest::parse(&format!(
+        "name = \"{name}\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"term\", \"fs\"]"
+    ))
+    .unwrap();
+    let home = std::env::temp_dir().join(format!("sorad-u1-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let mut rt = Runtime::new().unwrap();
+    rt.echo_logs = false;
+    rt.echo_term = false;
+    rt.home = home;
+    rt.args = args.iter().map(|s| s.to_string()).collect();
+    rt.term_input = Some(stdin.iter().map(|s| s.to_string()).collect());
+    let out = rt.run_bytes(manifest, &app(name)).unwrap();
+    (out.result, out.term_output)
+}
+
+fn ok(name: &str, args: &[&str], stdin: &[&str], want: &str) {
+    let (r, out) = run_tool(name, args, stdin);
+    assert_eq!(r, Ok(()), "{name} {args:?}");
+    assert_eq!(out, want, "{name} {args:?}");
+}
+
+#[test]
+fn exit_codes() {
+    assert_eq!(run_tool("true", &[], &[]).0, Ok(()));
+    let (r, _) = run_tool("false", &[], &[]);
+    assert!(r.unwrap_err().contains("código 1"));
+}
+
+#[test]
+fn head_and_tail() {
+    let t = ["1", "2", "3", "4", "5"];
+    ok("head", &["-n", "2"], &t, "1\n2\n");
+    ok("tail", &["-n", "2"], &t, "4\n5\n");
+}
+
+#[test]
+fn wc_cut_tr() {
+    ok("wc", &[], &["um dois", "tres"], " 2  3 13\n");
+    ok("cut", &["-d:", "-f2"], &["a:b:c", "d:e:f"], "b\ne\n");
+    ok("tr", &["a-z", "A-Z"], &["ola"], "OLA\n");
+}
+
+#[test]
+fn sort_uniq_cksum() {
+    ok("sort", &["-u"], &["b", "a", "b"], "a\nb\n");
+    ok("sort", &["-nr"], &["9", "10", "100"], "100\n10\n9\n");
+    ok("uniq", &["-c"], &["a", "a", "b"], "      2 a\n      1 b\n");
+    ok("cksum", &[], &["123456789"], "1552147931 10\n");
+}

@@ -227,6 +227,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // --- Terminal, arquivos e utilitários (A2a) --------------------------------
     selftest::a2a();
     selftest::u0();
+    selftest::u1();
 
     // --- Um app inicia outro + shell (A2b) --------------------------------------
     selftest::a2b();

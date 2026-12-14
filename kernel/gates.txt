@@ -212,3 +212,5 @@ PERF mem idle
 PERF mem apps
 # Fluxos padrão (U0, ADR-028)
 CONF u0
+# Utilitários de texto (U1)
+CLI text

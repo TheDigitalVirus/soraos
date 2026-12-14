@@ -4089,6 +4089,58 @@ fn frame_looks_drawn(f: &crate::apps::Finished, w: u32, h: u32, min_colors: usiz
     false
 }
 
+/// Gate `CLI text` (U1): os utilitários de texto reais, em ring 3, com as mesmas expectativas de
+/// `libs/appvm/tests/conformance_u1.rs`.
+pub fn u1() {
+    use alloc::string::String;
+
+    use sora_appvm::Status;
+
+    use crate::apps;
+
+    let run = |name: &str, args: &[&str], lines: &[&str]| {
+        let (m, w) = apps::load(&alloc::format!("/sys/apps/{name}")).ok()?;
+        let opts = apps::Opts {
+            args: args.iter().map(|s| String::from(*s)).collect(),
+            term_input: Some(lines.iter().map(|s| String::from(*s)).collect()),
+            ..apps::Opts::default()
+        };
+        let f = apps::wait(apps::spawn_opts(m, w, 200_000_000, opts).ok()?, 3000)?;
+        let st = f.result.ok()?.status;
+        Some((st, f.term_output))
+    };
+    let out = |name: &str, args: &[&str], lines: &[&str], want: &str| {
+        run(name, args, lines).is_some_and(|(s, o)| s == Status::Ok && o == want)
+    };
+    let cases = [
+        ("true", run("true", &[], &[]).is_some_and(|(s, _)| s == Status::Ok)),
+        (
+            "false",
+            run("false", &[], &[])
+                .is_some_and(|(s, _)| s == Status::AppError("o app saiu com código 1".into())),
+        ),
+        ("head", out("head", &["-n", "2"], &["1", "2", "3"], "1\n2\n")),
+        ("tail", out("tail", &["-n", "2"], &["1", "2", "3"], "2\n3\n")),
+        ("wc", out("wc", &[], &["um dois", "tres"], " 2  3 13\n")),
+        ("cut", out("cut", &["-d:", "-f2"], &["a:b:c", "d:e:f"], "b\ne\n")),
+        ("tr", out("tr", &["a-z", "A-Z"], &["ola"], "OLA\n")),
+        ("sort", out("sort", &["-u"], &["b", "a", "b"], "a\nb\n")),
+        ("sort -nr", out("sort", &["-nr"], &["9", "10", "100"], "100\n10\n9\n")),
+        ("uniq", out("uniq", &["-c"], &["a", "a", "b"], "      2 a\n      1 b\n")),
+        ("cksum", out("cksum", &[], &["123456789"], "1552147931 10\n")),
+    ];
+    let mut ok = true;
+    for (name, passed) in cases {
+        kprintln!("cli text: {name} → {}", if passed { "ok" } else { "DIVERGIU" });
+        ok &= passed;
+    }
+    if ok {
+        gate::pass("CLI text");
+    } else {
+        gate::fail("CLI text", "algum utilitário de texto divergiu da Linux Edition");
+    }
+}
+
 /// Conformance U0 (fluxos padrão, ADR-028) em ring 3, com as mesmas expectativas da Linux Edition.
 pub fn u0() {
     use alloc::string::String;

@@ -231,7 +231,7 @@ pub fn sysimg_files() -> Result<Vec<(String, Vec<u8>)>> {
     extra.extend(crate::apps::sysimg_files("gradient").context("compilando apps/gradient")?);
     // Apps de usuário na sysimg (`/sys/apps/<nome>`), usados pelos gates.
     for app in [
-        "sysinfo", "echo", "cat", "ls", "put", "rm", "mkdir", "hexdump", "shell", "edit", "disks",
+        "sysinfo", "echo", "cat", "ls", "put", "rm", "mkdir", "hexdump", "env", "head", "tail", "wc", "cut", "tr", "uniq", "sort", "cksum", "true", "false", "shell", "edit", "disks",
         "rescue", "paint", "calc", "clock", "monitor", "notes", "files", "photos", "settings", "editor", "degrade", "cube", "update", "h1e2e", "h1peer",
     ] {
         extra.extend(

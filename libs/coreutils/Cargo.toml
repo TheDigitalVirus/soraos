@@ -1,0 +1,8 @@
+[package]
+name = "sora-coreutils"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Lógica dos utilitários de linha de comando do SORAOS (U1), testável no host."
+
+[dependencies]

@@ -1,10 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["libs/host-common", "linux/sorad", "xtask", "libs/fat32", "libs/appvm", "libs/parts", "libs/ext4", "libs/ntfs", "libs/gpu", "libs/sysimg", "fuzz", "vendor/vibeos/fs", "vendor/vibeos/gfx", "vendor/vibeos/ui", "vendor/vibeos/proto", "vendor/vibeos/wm", "libs/compositor"]
+members = ["libs/host-common", "linux/sorad", "xtask", "libs/fat32", "libs/appvm", "libs/parts", "libs/ext4", "libs/ntfs", "libs/gpu", "libs/sysimg", "fuzz", "vendor/vibeos/fs", "vendor/vibeos/gfx", "vendor/vibeos/ui", "vendor/vibeos/proto", "vendor/vibeos/wm", "libs/compositor", "libs/coreutils"]
 # Fora do workspace principal, porque compilam para alvos próprios:
 # - kernel  → x86_64-unknown-none
 # - sdk, apps/*  → wasm32-unknown-unknown
-exclude = ["kernel", "user/appvm", "user/compositor", "user/aot", "libs/sdk", "libs/ui", "libs/appkit", "apps/hello", "apps/gradient", "apps/degrade", "apps/editor", "apps/sysinfo", "apps/echo", "apps/cat", "apps/ls", "apps/put", "apps/rm", "apps/mkdir", "apps/hexdump", "apps/shell", "apps/edit", "apps/disks", "apps/rescue", "apps/paint", "apps/calc", "apps/clock", "apps/monitor", "apps/notes", "apps/files", "apps/photos", "apps/settings", "apps/desktop", "apps/cube", "apps/update", "apps/h1e2e", "apps/h1peer"]
+exclude = ["kernel", "user/appvm", "user/compositor", "user/aot", "libs/sdk", "libs/ui", "libs/appkit", "apps/hello", "apps/gradient", "apps/degrade", "apps/editor", "apps/sysinfo", "apps/echo", "apps/cat", "apps/ls", "apps/put", "apps/rm", "apps/mkdir", "apps/hexdump", "apps/shell", "apps/edit", "apps/disks", "apps/rescue", "apps/paint", "apps/calc", "apps/clock", "apps/monitor", "apps/notes", "apps/files", "apps/photos", "apps/settings", "apps/desktop", "apps/cube", "apps/update", "apps/h1e2e", "apps/h1peer", "apps/env", "apps/head", "apps/tail", "apps/wc", "apps/cut", "apps/tr", "apps/uniq", "apps/sort", "apps/cksum", "apps/true", "apps/false"]
 
 [workspace.package]
 version = "0.1.0"
