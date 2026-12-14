@@ -22,6 +22,7 @@ pub mod settings;
 pub mod sysinfo;
 pub mod storage;
 pub mod update;
+pub mod stdio;
 pub mod wasi;
 pub mod wm;
 

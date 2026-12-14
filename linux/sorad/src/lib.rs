@@ -42,7 +42,12 @@ wasmtime::component::bindgen!({
     // Funções importadas podem retornar erro (trap) — usado quando o app
     // chama algo sem ter a capability correspondente.
     imports: { default: trappable },
-    with: { "wasi:io/poll.pollable": crate::wasi_host::Pollable },
+    with: {
+        "wasi:io/poll.pollable": crate::wasi_host::Pollable,
+        "wasi:io/streams.input-stream": crate::wasi_host::InputStream,
+        "wasi:io/streams.output-stream": crate::wasi_host::OutputStream,
+        "wasi:io/error.error": crate::wasi_host::IoError,
+    },
 });
 
 use sora::app::host::{Edition, Info};
@@ -69,6 +74,8 @@ pub struct AppState {
     /// `sora:app/term`: roteiro (testes) ou `None` = terminal de verdade.
     term_input: Option<TermScript>,
     term_output: String,
+    /// Entrada padrão (U0): bytes ainda não lidos.
+    stdin: sora_host_common::stdio::Stdin,
     echo_term: bool,
     /// `sora:app/fs`: pasta pessoal.
     fs: DiskFs,
@@ -553,6 +560,7 @@ pub(crate) fn run_inner(
             events: events.into(),
             term_input,
             term_output: String::new(),
+            stdin: Default::default(),
             echo_term: ctx.echo_term,
             files: sora_host_common::handle::FileHandles::new(),
             fs: DiskFs {

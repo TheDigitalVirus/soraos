@@ -7,6 +7,8 @@
 //! | `wasi:clocks/monotonic-clock` | `now`, `resolution` (`subscribe-*` → trap) |
 //! | `wasi:clocks/wall-clock` | `now`, `resolution` |
 //! | `wasi:random/random` | `get-random-bytes`, `get-random-u64` |
+//! | `wasi:cli/stdin`, `stdout`, `stderr` | handles fixos de `wasi:io/streams` (U0, ADR-028; capability `term`) |
+//! | `wasi:io/streams` | `read`, `blocking-read`, `check-write`, `write`, `blocking-write-and-flush`, `flush`, `blocking-flush`; o resto → trap |
 //! | `wasi:io/poll` | registrado só para recusar (trap), igual à Linux Edition |
 //!
 //! Nada aqui exige capability.
@@ -16,7 +18,9 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use sora_host_common::stdio::{self, Read};
 use sora_host_common::wasi::{MAX_RANDOM, VERSION};
+use sora_host_common::Capability;
 use crate::rt::Linker;
 
 use crate::{Cx, Platform, State, alloc, write_bytes, write_list, write_string};
@@ -195,5 +199,180 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
         "poll",
         |_: Cx<'_, P>, _: i32, _: i32, _: i32| -> Result<(), crate::rt::Error> { Err(no_pollables()) },
     )?;
+
+    add_stdio(linker)?;
+    Ok(())
+}
+
+fn unsupported() -> crate::rt::Error {
+    crate::rt::err(stdio::UNSUPPORTED)
+}
+
+/// `result<_, stream-error>` com `closed` (12 bytes, alinhado a 4).
+const CLOSED_UNIT: [u8; 12] = [1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
+
+fn check_out<P>(c: &mut Cx<'_, P>, handle: i32) -> Result<u8, crate::rt::Error> {
+    crate::require(c, Capability::Term)?;
+    match handle as u32 {
+        stdio::STDOUT => Ok(1),
+        stdio::STDERR => Ok(2),
+        _ => Err(crate::rt::err("handle de output-stream inválido")),
+    }
+}
+
+fn check_in<P>(c: &mut Cx<'_, P>, handle: i32) -> Result<(), crate::rt::Error> {
+    crate::require(c, Capability::Term)?;
+    if handle as u32 == stdio::STDIN {
+        Ok(())
+    } else {
+        Err(crate::rt::err("handle de input-stream inválido"))
+    }
+}
+
+/// Lê (bloqueando ou não) e grava o `result<list<u8>, stream-error>` em `ret` (12 bytes).
+fn do_read<P: Platform + 'static>(
+    c: &mut Cx<'_, P>,
+    handle: i32,
+    len: i64,
+    ret: i32,
+    block: bool,
+) -> Result<(), crate::rt::Error> {
+    check_in(c, handle)?;
+    let len = len as u64;
+    if block && !c.data().stdin.has_data() && !c.data().stdin.at_eof() {
+        let line = c.data_mut().platform.term_read_line();
+        c.data_mut().stdin.feed_line(line);
+    }
+    match c.data_mut().stdin.take(len) {
+        Read::Data(bytes) => {
+            let (ptr, n) = write_list(c, &bytes)?;
+            let mut rec = [0u8; 12];
+            rec[4..8].copy_from_slice(&ptr.to_le_bytes());
+            rec[8..12].copy_from_slice(&n.to_le_bytes());
+            write_bytes(c, ret, &rec)
+        }
+        Read::Closed => write_bytes(c, ret, &CLOSED_UNIT),
+    }
+}
+
+fn add_stdio<P: Platform + 'static>(linker: &mut Linker<State<P>>) -> Result<(), crate::rt::Error> {
+    for (iface, func, handle) in [
+        ("wasi:cli/stdin", "get-stdin", stdio::STDIN),
+        ("wasi:cli/stdout", "get-stdout", stdio::STDOUT),
+        ("wasi:cli/stderr", "get-stderr", stdio::STDERR),
+    ] {
+        linker.func_wrap(
+            &module(iface),
+            func,
+            move |mut c: Cx<'_, P>| -> Result<i32, crate::rt::Error> {
+                crate::require(&mut c, Capability::Term)?;
+                Ok(handle as i32)
+            },
+        )?;
+    }
+
+    // `wasi:io/error`: o `error` nunca é criado (nenhum fluxo falha com `last-operation-failed`).
+    let err = module("wasi:io/error");
+    linker.func_wrap(&err, "[resource-drop]error", |_: Cx<'_, P>, _: i32| {})?;
+    linker.func_wrap(
+        &err,
+        "[method]error.to-debug-string",
+        |_: Cx<'_, P>, _: i32, _: i32| -> Result<(), crate::rt::Error> { Err(unsupported()) },
+    )?;
+
+    let st = module("wasi:io/streams");
+    linker.func_wrap(&st, "[resource-drop]input-stream", |_: Cx<'_, P>, _: i32| {})?;
+    linker.func_wrap(&st, "[resource-drop]output-stream", |_: Cx<'_, P>, _: i32| {})?;
+
+    linker.func_wrap(
+        &st,
+        "[method]input-stream.read",
+        |mut c: Cx<'_, P>, h: i32, len: i64, ret: i32| do_read(&mut c, h, len, ret, false),
+    )?;
+    linker.func_wrap(
+        &st,
+        "[method]input-stream.blocking-read",
+        |mut c: Cx<'_, P>, h: i32, len: i64, ret: i32| do_read(&mut c, h, len, ret, true),
+    )?;
+    linker.func_wrap(
+        &st,
+        "[method]input-stream.skip",
+        |_: Cx<'_, P>, _: i32, _: i64, _: i32| -> Result<(), crate::rt::Error> { Err(unsupported()) },
+    )?;
+    linker.func_wrap(
+        &st,
+        "[method]input-stream.blocking-skip",
+        |_: Cx<'_, P>, _: i32, _: i64, _: i32| -> Result<(), crate::rt::Error> { Err(unsupported()) },
+    )?;
+    linker.func_wrap(
+        &st,
+        "[method]input-stream.subscribe",
+        |_: Cx<'_, P>, _: i32| -> Result<i32, crate::rt::Error> { Err(no_pollables()) },
+    )?;
+
+    // check-write: result<u64, stream-error> = 16 bytes, alinhado a 8.
+    linker.func_wrap(
+        &st,
+        "[method]output-stream.check-write",
+        |mut c: Cx<'_, P>, h: i32, ret: i32| -> Result<(), crate::rt::Error> {
+            check_out(&mut c, h)?;
+            let mut rec = [0u8; 16];
+            rec[8..16].copy_from_slice(&stdio::MAX_WRITE.to_le_bytes());
+            write_bytes(&mut c, ret, &rec)
+        },
+    )?;
+    // write: não bloqueia, no máximo `MAX_WRITE` (o que check-write autorizou); mais que isso é trap.
+    linker.func_wrap(
+        &st,
+        "[method]output-stream.write",
+        |mut c: Cx<'_, P>, h: i32, ptr: i32, len: i32, ret: i32| -> Result<(), crate::rt::Error> {
+            let fd = check_out(&mut c, h)?;
+            if (len as u32 as u64) > stdio::MAX_WRITE {
+                return Err(crate::rt::err("write acima do que check-write autorizou"));
+            }
+            let data = crate::read_bytes(&mut c, ptr, len, stdio::MAX_WRITE as usize)?;
+            c.data_mut().platform.stdio_write(fd, &data);
+            write_bytes(&mut c, ret, &[0u8; 12])
+        },
+    )?;
+    linker.func_wrap(
+        &st,
+        "[method]output-stream.blocking-write-and-flush",
+        |mut c: Cx<'_, P>, h: i32, ptr: i32, len: i32, ret: i32| -> Result<(), crate::rt::Error> {
+            let fd = check_out(&mut c, h)?;
+            let data = crate::read_bytes(&mut c, ptr, len, stdio::MAX_BLOCKING_WRITE)?;
+            c.data_mut().platform.stdio_write(fd, &data);
+            write_bytes(&mut c, ret, &[0u8; 12])
+        },
+    )?;
+    for f in ["flush", "blocking-flush"] {
+        linker.func_wrap(
+            &st,
+            &format!("[method]output-stream.{f}"),
+            |mut c: Cx<'_, P>, h: i32, ret: i32| -> Result<(), crate::rt::Error> {
+                check_out(&mut c, h)?;
+                write_bytes(&mut c, ret, &[0u8; 12])
+            },
+        )?;
+    }
+    linker.func_wrap(
+        &st,
+        "[method]output-stream.subscribe",
+        |_: Cx<'_, P>, _: i32| -> Result<i32, crate::rt::Error> { Err(no_pollables()) },
+    )?;
+    for f in ["write-zeroes", "blocking-write-zeroes-and-flush"] {
+        linker.func_wrap(
+            &st,
+            &format!("[method]output-stream.{f}"),
+            |_: Cx<'_, P>, _: i32, _: i64, _: i32| -> Result<(), crate::rt::Error> { Err(unsupported()) },
+        )?;
+    }
+    for f in ["splice", "blocking-splice"] {
+        linker.func_wrap(
+            &st,
+            &format!("[method]output-stream.{f}"),
+            |_: Cx<'_, P>, _: i32, _: i32, _: i64, _: i32| -> Result<(), crate::rt::Error> { Err(unsupported()) },
+        )?;
+    }
     Ok(())
 }

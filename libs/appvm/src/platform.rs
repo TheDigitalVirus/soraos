@@ -76,6 +76,11 @@ pub trait Platform: Fs {
     /// Preenche `buf` com bytes aleatórios criptograficamente seguros.
     fn random(&mut self, buf: &mut [u8]) -> Result<(), String>;
 
+    /// Saída padrão (`fd` 1) ou erro (`fd` 2) do app (U0, ADR-028). Sem ligação, vai ao terminal.
+    fn stdio_write(&mut self, _fd: u8, data: &[u8]) {
+        self.term_write(&String::from_utf8_lossy(data));
+    }
+
     /// `sora:app/term`
     fn term_write(&mut self, text: &str);
     fn term_size(&mut self) -> (u32, u32);

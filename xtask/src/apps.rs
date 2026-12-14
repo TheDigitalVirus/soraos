@@ -254,6 +254,11 @@ pub fn conformance_a2a() -> Result<Vec<(String, Vec<u8>)>> {
     conformance("a2a", &["term", "fs"])
 }
 
+/// Componentes da conformance U0 (fluxos padrão, ADR-028) para a sysimg.
+pub fn conformance_u0() -> Result<Vec<(String, Vec<u8>)>> {
+    conformance("u0", &["stdio"])
+}
+
 /// Componentes da conformance H1 (`sora:app/handle`) para a sysimg.
 pub fn conformance_h1() -> Result<Vec<(String, Vec<u8>)>> {
     let mut files = conformance("h1", &["handle", "transfer", "xfer_parent", "surf_parent"])?;

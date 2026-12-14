@@ -143,6 +143,8 @@ struct State<P> {
     swaps: sora_host_common::gfx::Swapchains,
     /// Código de `wasi:cli/exit` (o app encerra por trap).
     exit_code: Option<u8>,
+    /// Entrada padrão (U0): bytes ainda não lidos.
+    stdin: sora_host_common::stdio::Stdin,
     /// `sora:app/webgpu`: a GPU de software do app (depois do `request-device`).
     #[cfg(feature = "gpu")]
     gpu: Option<sora_gpu::Device>,
@@ -734,6 +736,7 @@ fn execute<P: Platform + 'static>(
         platform,
         swaps: Default::default(),
         exit_code: None,
+        stdin: Default::default(),
         #[cfg(feature = "gpu")]
         gpu: None,
     };

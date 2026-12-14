@@ -7,13 +7,16 @@
 
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use sora_host_common::Capability;
+use sora_host_common::stdio::{self, Read};
 use sora_host_common::wasi::MAX_RANDOM;
 use wasmtime::component::Resource;
 
 use crate::AppState;
-use crate::wasi::cli::{environment, exit};
+use crate::sora::app::term::Host as _;
+use crate::wasi::cli::{environment, exit, stderr, stdin, stdout};
 use crate::wasi::clocks::{monotonic_clock, wall_clock};
-use crate::wasi::io::poll;
+use crate::wasi::io::{error, poll, streams};
 use crate::wasi::random::random;
 
 /// Tipo do resource `wasi:io/poll.pollable`. Nunca é criado por este host.
@@ -131,6 +134,190 @@ impl poll::HostPollable for AppState {
         no_pollables()
     }
     fn drop(&mut self, _rep: Resource<Pollable>) -> wasmtime::Result<()> {
+        Ok(())
+    }
+}
+
+/// Tipos dos resources `wasi:io/streams` e `wasi:io/error` (U0, ADR-028). O número do handle (`rep`) é o fixo de
+/// `sora_host_common::stdio`; o `error` nunca é criado.
+pub struct InputStream;
+pub struct OutputStream;
+pub struct IoError;
+
+fn unsupported<T>() -> wasmtime::Result<T> {
+    wasmtime::bail!("{}", stdio::UNSUPPORTED)
+}
+
+impl AppState {
+    fn out_fd(&mut self, r: &Resource<OutputStream>) -> wasmtime::Result<u8> {
+        self.require(Capability::Term, "wasi:io/streams")?;
+        match r.rep() {
+            stdio::STDOUT => Ok(1),
+            stdio::STDERR => Ok(2),
+            _ => wasmtime::bail!("handle de output-stream inválido"),
+        }
+    }
+
+    fn write_out(&mut self, fd: u8, data: &[u8]) -> wasmtime::Result<()> {
+        let _ = fd; // sem ligação, erro e saída vão ao terminal
+        self.write(String::from_utf8_lossy(data).into_owned())
+    }
+
+    fn read_in(
+        &mut self,
+        r: &Resource<InputStream>,
+        len: u64,
+        block: bool,
+    ) -> wasmtime::Result<Result<Vec<u8>, streams::StreamError>> {
+        self.require(Capability::Term, "wasi:io/streams")?;
+        if r.rep() != stdio::STDIN {
+            wasmtime::bail!("handle de input-stream inválido");
+        }
+        if block && !self.stdin.has_data() && !self.stdin.at_eof() {
+            let line = self.read_line()?;
+            self.stdin.feed_line(line);
+        }
+        Ok(match self.stdin.take(len) {
+            Read::Data(d) => Ok(d),
+            Read::Closed => Err(streams::StreamError::Closed),
+        })
+    }
+}
+
+impl stdin::Host for AppState {
+    fn get_stdin(&mut self) -> wasmtime::Result<Resource<InputStream>> {
+        self.require(Capability::Term, "wasi:cli/stdin")?;
+        Ok(Resource::new_own(stdio::STDIN))
+    }
+}
+
+impl stdout::Host for AppState {
+    fn get_stdout(&mut self) -> wasmtime::Result<Resource<OutputStream>> {
+        self.require(Capability::Term, "wasi:cli/stdout")?;
+        Ok(Resource::new_own(stdio::STDOUT))
+    }
+}
+
+impl stderr::Host for AppState {
+    fn get_stderr(&mut self) -> wasmtime::Result<Resource<OutputStream>> {
+        self.require(Capability::Term, "wasi:cli/stderr")?;
+        Ok(Resource::new_own(stdio::STDERR))
+    }
+}
+
+impl error::Host for AppState {}
+
+impl error::HostError for AppState {
+    fn to_debug_string(&mut self, _e: Resource<IoError>) -> wasmtime::Result<String> {
+        unsupported()
+    }
+    fn drop(&mut self, _rep: Resource<IoError>) -> wasmtime::Result<()> {
+        Ok(())
+    }
+}
+
+impl streams::Host for AppState {}
+
+impl streams::HostInputStream for AppState {
+    fn read(&mut self, s: Resource<InputStream>, len: u64) -> wasmtime::Result<Result<Vec<u8>, streams::StreamError>> {
+        self.read_in(&s, len, false)
+    }
+    fn blocking_read(
+        &mut self,
+        s: Resource<InputStream>,
+        len: u64,
+    ) -> wasmtime::Result<Result<Vec<u8>, streams::StreamError>> {
+        self.read_in(&s, len, true)
+    }
+    fn skip(&mut self, _s: Resource<InputStream>, _len: u64) -> wasmtime::Result<Result<u64, streams::StreamError>> {
+        unsupported()
+    }
+    fn blocking_skip(
+        &mut self,
+        _s: Resource<InputStream>,
+        _len: u64,
+    ) -> wasmtime::Result<Result<u64, streams::StreamError>> {
+        unsupported()
+    }
+    fn subscribe(&mut self, _s: Resource<InputStream>) -> wasmtime::Result<Resource<Pollable>> {
+        no_pollables()
+    }
+    fn drop(&mut self, _rep: Resource<InputStream>) -> wasmtime::Result<()> {
+        Ok(())
+    }
+}
+
+impl streams::HostOutputStream for AppState {
+    fn check_write(&mut self, s: Resource<OutputStream>) -> wasmtime::Result<Result<u64, streams::StreamError>> {
+        self.out_fd(&s)?;
+        Ok(Ok(stdio::MAX_WRITE))
+    }
+    fn write(
+        &mut self,
+        s: Resource<OutputStream>,
+        contents: Vec<u8>,
+    ) -> wasmtime::Result<Result<(), streams::StreamError>> {
+        let fd = self.out_fd(&s)?;
+        if contents.len() as u64 > stdio::MAX_WRITE {
+            wasmtime::bail!("write acima do que check-write autorizou");
+        }
+        self.write_out(fd, &contents)?;
+        Ok(Ok(()))
+    }
+    fn blocking_write_and_flush(
+        &mut self,
+        s: Resource<OutputStream>,
+        contents: Vec<u8>,
+    ) -> wasmtime::Result<Result<(), streams::StreamError>> {
+        let fd = self.out_fd(&s)?;
+        if contents.len() > stdio::MAX_BLOCKING_WRITE {
+            wasmtime::bail!("dados grandes demais");
+        }
+        self.write_out(fd, &contents)?;
+        Ok(Ok(()))
+    }
+    fn flush(&mut self, s: Resource<OutputStream>) -> wasmtime::Result<Result<(), streams::StreamError>> {
+        self.out_fd(&s)?;
+        Ok(Ok(()))
+    }
+    fn blocking_flush(&mut self, s: Resource<OutputStream>) -> wasmtime::Result<Result<(), streams::StreamError>> {
+        self.out_fd(&s)?;
+        Ok(Ok(()))
+    }
+    fn subscribe(&mut self, _s: Resource<OutputStream>) -> wasmtime::Result<Resource<Pollable>> {
+        no_pollables()
+    }
+    fn write_zeroes(
+        &mut self,
+        _s: Resource<OutputStream>,
+        _len: u64,
+    ) -> wasmtime::Result<Result<(), streams::StreamError>> {
+        unsupported()
+    }
+    fn blocking_write_zeroes_and_flush(
+        &mut self,
+        _s: Resource<OutputStream>,
+        _len: u64,
+    ) -> wasmtime::Result<Result<(), streams::StreamError>> {
+        unsupported()
+    }
+    fn splice(
+        &mut self,
+        _s: Resource<OutputStream>,
+        _src: Resource<InputStream>,
+        _len: u64,
+    ) -> wasmtime::Result<Result<u64, streams::StreamError>> {
+        unsupported()
+    }
+    fn blocking_splice(
+        &mut self,
+        _s: Resource<OutputStream>,
+        _src: Resource<InputStream>,
+        _len: u64,
+    ) -> wasmtime::Result<Result<u64, streams::StreamError>> {
+        unsupported()
+    }
+    fn drop(&mut self, _rep: Resource<OutputStream>) -> wasmtime::Result<()> {
         Ok(())
     }
 }

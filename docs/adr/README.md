@@ -422,8 +422,8 @@ anteriores) cita os caminhos antigos de propósito: `core/kernel` → `kernel`,
 `core/*-user` → `user/*`, `core/<lib>` e `sdk/sora-*` → `libs/<lib>`, `core/rootfs|keys`
 → `assets/`. Pastas `target/` antigas ficam órfãs e podem ser apagadas.
 
-## ADR-028 — Linha de comando: fluxos e arquivos pelo WASI (U0) — PROPOSTO
-**Status.** Proposto em 2026-12-14; vira "aceito" quando o usuário aprovar.
+## ADR-028 — Linha de comando: fluxos e arquivos pelo WASI (U0) — ACEITO
+**Status.** Aceito em 2026-12-14. Implementação: U0a (fluxos padrão com terminal) feita; faltam pipes e `proc.spawn` com E/S, código de saída numérico, arquivos (U0b) e `PERF pipe`.
 **Contexto.** Os programas da trilha U (`sh`, `grep`, `tar`, `curl`…) precisam de entrada, saída e erro como
 fluxos de bytes, pipes, código de saída, diretório de trabalho e arquivos com diretórios, `stat` e leitura/escrita
 por deslocamento. Hoje só existem `term` (linha ou tecla, sem fluxos nem pipes), `proc.run`/`spawn` (sem E/S) e `fs`
@@ -438,7 +438,7 @@ por deslocamento. Hoje só existem `term` (linha ou tecla, sem fluxos nem pipes)
    `read-directory`, `create-directory-at`, `remove-*`, `rename-at`) sobre a árvore do `sysinfo`: `/sys` somente
    leitura e `/data/home` gravável; diretório de trabalho herdado, padrão `/data/home`. Escrita por deslocamento sem
    regravar o arquivo (muda o `vibe-fs`/`host-common::fs`). `sora:app/fs` continua para os apps atuais.
-3. **Capabilities:** `stdio` não precisa de capability; `filesystem` exige `fs`; os caminhos seguem as regras de
+3. **Capabilities:** os fluxos padrão exigem a capability `term` (o kernel já a confere nas syscalls do terminal, e o fluxo é o terminal); `filesystem` exige `fs`; os caminhos seguem as regras de
    nomes de `host-common::fs` (ADR-026).
 4. **Alvo:** ferramentas novas compilam para `wasm32-wasip2` com a `std` do Rust; o SDK `sora-sdk` fica para apps de
    janela. Os utilitários antigos (`cat`, `echo`, `ls`, `mkdir`, `rm`, `hexdump`, `put`, `edit`) migram na U1.

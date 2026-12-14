@@ -4089,6 +4089,59 @@ fn frame_looks_drawn(f: &crate::apps::Finished, w: u32, h: u32, min_colors: usiz
     false
 }
 
+/// Conformance U0 (fluxos padrão, ADR-028) em ring 3, com as mesmas expectativas da Linux Edition.
+pub fn u0() {
+    use alloc::string::String;
+
+    use sora_appvm::Status;
+    use sora_host_common::Manifest;
+
+    use crate::apps;
+    use crate::fs::vfs;
+
+    let run = |caps: &str, lines: Vec<&str>| {
+        let manifest = Manifest::parse(&alloc::format!(
+            "name = \"conf-u0\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [{caps}]"
+        ))
+        .expect("manifesto de teste válido");
+        let wasm = vfs::read("/sys/conformance/u0/stdio.wasm").ok()?;
+        let opts = apps::Opts {
+            term_input: Some(lines.into_iter().map(String::from).collect()),
+            ..apps::Opts::default()
+        };
+        let job = apps::spawn_opts(manifest, wasm, 20_000_000, opts).ok()?;
+        apps::wait(job, 3000)
+    };
+    let status = |f: &apps::Finished| f.result.as_ref().ok().map(|r| r.status.clone());
+    let cases = [
+        (
+            "entrada até closed",
+            run("\"term\"", alloc::vec!["abc", "de"]).is_some_and(|f| {
+                status(&f) == Some(Status::Ok) && f.term_output == "ola\nfalha\nabc\nde\nfim\n"
+            }),
+        ),
+        (
+            "sem entrada",
+            run("\"term\"", Vec::new())
+                .is_some_and(|f| status(&f) == Some(Status::Ok) && f.term_output == "ola\nfalha\nfim\n"),
+        ),
+        (
+            "sem capability",
+            run("\"log\"", Vec::new()).is_some_and(|f| status(&f) == Some(Status::CapabilityDenied("term"))),
+        ),
+    ];
+    let mut ok = true;
+    for (name, passed) in cases {
+        kprintln!("conf u0: {name} → {}", if passed { "ok" } else { "DIVERGIU" });
+        ok &= passed;
+    }
+    if ok {
+        gate::pass("CONF u0");
+    } else {
+        gate::fail("CONF u0", "algum caso da conformance U0 divergiu da Linux Edition");
+    }
+}
+
 /// Medidas de partida de tamanho e desempenho (ADR-028): tempo até o primeiro quadro e RAM em uso.
 /// Só registram números no log (`[perf] ...`); os gates só exigem que a medida exista.
 pub fn perf() {

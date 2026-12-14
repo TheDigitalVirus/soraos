@@ -2,6 +2,9 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-14 — U0a: fluxos padrão (ADR-028)
+- WIT: `wasi:cli/stdin|stdout|stderr` e `wasi:io/streams|error` no mundo `app`. `host-common::stdio`; `appvm` (imports à mão, `Platform::stdio_write`) e `sorad` (traits do `bindgen!`). Conformance `u0` e gate `CONF u0` (157). Verificado só na nuvem.
+
 ## 2026-12-14 — Gates PERF e `cargo xtask perf`
 - Kernel: `gui::first_frame_ns`, `selftest::perf` (`PERF boot`, `PERF mem idle`, `PERF mem apps`, 156 gates) e `hw::perf_report`; xtask: `cargo xtask perf [uefi|bios]`. Medidas de partida no ADR-028. Correção: o modo hardware abre o desktop (shell do vibe-wm + terminal) em vez de procurar o app `desktop`, que já não existe. Verificado só na nuvem.
 
