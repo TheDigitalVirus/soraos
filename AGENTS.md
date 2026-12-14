@@ -88,19 +88,48 @@ Doc por área: `abi.md` (ABI, manifesto, como adicionar interface) · `kernel.md
 
 ## Arquitetura do Core
 
-- **Kernel** monolítico pequeno com política no espaço do usuário. SMEP, SMAP e W^X ligados. SMP com
-  escalonador por CPU. Ordem de locks em `docs/kernel.md`.
-- **Processos em ring 3**: o runtime de apps (`appvm` com wasmi; `appvm-aot` com wasmtime para `.cwasm`
-  da sysimg) e o compositor (`compd`). Combustível limita cada app; trap, capability negada ou combustível
-  esgotado derrubam só o app.
-- **Syscalls**: tabela em `kernel/src/process/syscall.rs` (hoje até 72; a próxima livre é a 73).
-  Wrappers de ring 3 em `user/appvm/src/sys.rs`.
-- **Handles** (H1): número opaco por processo com direitos `READ`, `WRITE`, `DUP`, `TRANSFER`;
-  `handle_dup` só reduz direitos.
-- **Armazenamento**: raiz imutável na sysimg assinada (boot A/B com rollback, atualização por `http://`
-  conferida pela assinatura); `/data` em vibe-fs com a pasta pessoal em `/data/home` (nomes UTF-8 longos,
-  ADR-026). Árvore vista pelos apps via `sysinfo`: `/`, `/bin`, `/data`, `/data/home` (só esta gravável).
-- **Rede**: virtio-net com pilha própria (`docs/network.md`).
+Kernel monolítico pequeno (drivers no kernel; política no espaço do usuário). Detalhes e histórico por fase em
+`docs/kernel.md`, `docs/drivers.md`, `docs/storage.md` e `docs/network.md`.
+
+- **Memória**: páginas de 4 KiB. Metade alta: kernel, pilha, memória física e framebuffer (o `bootloader` decide;
+  `dynamic_range_start = 0xFFFF_8000_0000_0000`). Metade baixa: regiões fixas do kernel (heap `0x4444_0000_0000`,
+  MMIO `0x5555_0000_0000`, pilhas de tarefas `0x6666_0000_0000`) e, por processo, a entrada P4 1
+  (`0x80_0000_0000..0x100_0000_0000`) privada. Frames por bitmap (`mm/frame.rs`); heap global crescente (16 MiB
+  iniciais, até 1 GiB). **W^X em tudo** (`mm/wx.rs`: `EFER.NXE` + `CR0.WP`; NX em toda folha gravável; ELF com página
+  gravável e executável é recusado). **SMEP/SMAP** ligados; acesso a memória de usuário só dentro de
+  `arch::cpu::user_access` (`copy_from_user`/`copy_to_user`).
+- **Escalonamento**: preemptivo, por CPU (SMP: BSP + APs da MADT), uma tarefa atual por CPU sob o lock `SCHED`
+  (sempre com IF=0). Round-robin com afinidade; só o tick do BSP avança `apic::ticks` e acorda quem dorme; IRQs vão
+  para o BSP. Estado SSE/FPU salvo por tarefa (o kernel segue soft-float). Pilhas de kernel com guard page.
+  Invariantes (`ON_CPU`, `woken`, `tlb_gen`) em `docs/kernel.md`.
+- **Locks**: tudo que tarefas e syscalls dividem é `sync::IrqMutex` (desliga interrupções enquanto preso). Ordem:
+  heap → `MAPPER` → `FRAMES`; quem segura `MAPPER`/`FRAMES` não aloca no heap. Locks segurados durante uma espera
+  (disco, USB, `/data`) usam `try_lock` + `sched::yield_now`. O handler do timer não aloca nem mapeia memória.
+- **Processos em ring 3**: ELF64 PIE estático (`process/elf.rs`), espaço de endereçamento próprio, heap pelo
+  `mem_grow`, `mem_map`/`mem_protect`/`mem_unmap` para o AOT (W e X juntos são recusados). Falha em ring 3
+  (#PF/#GP/#UD) derruba só o processo. Programas: o runtime de apps (`appvm` com wasmi; `appvm-aot` com wasmtime
+  para `.cwasm` da sysimg) e o compositor (`compd`). Combustível limita cada app; trap, capability negada ou
+  combustível esgotado derrubam só o app.
+- **Objetos e handles** (H1): número opaco por processo (`época << 32 | índice + 1`) com direitos `READ`, `WRITE`,
+  `DUP`, `TRANSFER`; `handle_dup` só reduz direitos; fechar invalida o número para sempre. Objetos: `Blob` (teste),
+  `File` (pasta pessoal) e as pontas de canal do IPC (`process::IPC`, regras de `host_common::ipc`; as pontas de um
+  processo fecham em `set_exit`).
+- **Syscalls**: `int 0x80`, número em `rax`, argumentos em `rdi/rsi/rdx/r10/r8`, resultado em `rax` (negativo = erro;
+  a mensagem fica em `last_error`). Tabela em `kernel/src/process/syscall.rs` (hoje até 72; a próxima livre é a 73);
+  wrappers de ring 3 em `user/appvm/src/sys.rs`. Ponteiros validados página a página antes de copiar. O kernel
+  guarda as capabilities do manifesto e as confere em cada syscall, mesmo que o runtime falhe (gate `SYS cap check`).
+- **Armazenamento**: raiz `/sys` imutável na sysimg assinada (ed25519, boot A/B com rollback; atualização por
+  `http://` conferida pela assinatura); `/data` em vibe-fs/FAT32 (`sora-fat32`), pasta pessoal em `/data/home`
+  (nomes UTF-8 longos, ADR-026). Árvore vista pelos apps via `sysinfo`: `/`, `/bin`, `/data`, `/data/home` (só esta
+  gravável). O kernel **só escreve em discos autorizados**; discos reais são lidos por `sora:app/storage`, somente
+  leitura, e o resgate (`rescue`) monta FAT32, ext4 e NTFS dentro do app.
+- **Rede** (`kernel/src/net/`): virtio-net + smoltcp (IPv4, DHCP, TCP, UDP, DNS, ICMP), sob um `Mutex`; tarefa `netd`
+  acordada pela IRQ ou pelo prazo do smoltcp. `http_get` só `http://` (sem TLS, sem chunked); a confiança da
+  atualização vem da assinatura. Funções bloqueantes nunca dormem com o lock.
+- **Tempo e aleatório**: TSC calibrado no boot (sem TSC utilizável, ticks de 10 ms); relógio de parede = RTC (UTC)
+  + monotônico. `rng.rs`: semente RDRAND + TSC + RTC, SHA-256 em modo contador com troca de chave a cada pedido.
+- **Drivers** (`kernel/src/drivers/`): serial, framebuffer do firmware, PS/2, virtio (blk, net, input), AHCI, NVMe,
+  xHCI (teclado, pendrive, hubs). Numeração única de discos em `drivers/block.rs`; DMA em `drivers/dma.rs`.
 
 ## Apps e ABI
 
@@ -116,11 +145,30 @@ Doc por área: `abi.md` (ABI, manifesto, como adicionar interface) · `kernel.md
 
 ## Gráficos e UI
 
-- Pixels BGRA8 sem preenchimento de linha; `present(damage)` só com os retângulos que mudaram. Regras
-  (limites, validação) em `libs/host-common/src/gfx.rs`, iguais nas duas edições.
-- O shell gráfico (janelas, barra, lançador) é app WASM ou processo de ring 3, nunca código do kernel.
-- Backend por software é **permanente**: resgate precisa funcionar em qualquer máquina. Vulkan nunca é
-  exposto a apps (ADR-003).
+- Formato de pixel: BGRA8 sem preenchimento de linha; `present(damage)` só com os retângulos que mudaram. Regras
+  (limites `MAX_SURFACES` 16 e `MAX_DIM` 8192, validação) em `libs/host-common/src/gfx.rs`, iguais nas duas edições.
+- Caminho de um quadro no Core: app → `appvm` (ring 3) → syscall `gfx_present` → o kernel copia e valida
+  (`host_common::gfx::Surfaces`, por processo) → compositor (`compd`, processo de ring 3) → framebuffer. O compositor
+  trabalha por dano: só os retângulos alterados são recompostos e enviados.
+- O shell gráfico (janelas, barra, lançador, `apps/desktop`) é app WASM ou processo de ring 3, nunca código do
+  kernel. As janelas são geridas por `wm_*` (syscalls 35–38: janelas, foco, tela, área de trabalho).
+- `libs/ui` e `libs/appkit` são computação pura (sem syscalls, sem globais): testadas e medidas no host; o
+  desenho dos apps de janela vive em `libs/appkit`, o compositor em `libs/compositor`.
+- Entrada: PS/2, virtio-input e teclado USB viram usos HID (`host_common::keys`); a tarefa `inputd` entrega ao
+  processo da janela em foco (fila de até 256 eventos). Layouts US e ABNT2 (com teclas mortas) no terminal e nos apps.
+- GPU: `wasi:webgpu` é a interface dos apps; o backend por software (`libs/gpu`: WGSL via naga, interpretador,
+  rasterizador) é **permanente** (resgate precisa funcionar em qualquer máquina); Vulkan nunca é exposto a
+  apps (ADR-003).
+
+## Terminal e linha de comando
+
+- O terminal é uma janela com grade 80×25 por processo, aberta na primeira escrita; redesenha só as linhas sujas e
+  interpreta ANSI (`ESC[2J`, `ESC[H`, `ESC[l;cH`, `ESC[K`, `ESC[7m`/`ESC[0m`, `ESC[?25l/h`).
+- Syscalls de terminal (17–19, 24): `term_write`, `term_read_line` (bloqueia dormindo; `-2` = fim), `term_size`,
+  `term_read_key`. Exigem a capability `term`.
+- Filhos de `proc.run`/`proc.spawn` escrevem no terminal do pai (`term_owner`); profundidade ≤ 4; apps em
+  `/sys/apps/<nome>`.
+- Boot interativo (`cargo xtask qemu`): depois dos gates o kernel abre o desktop e desliga o QEMU quando ele termina.
 
 ## Linux Edition
 
@@ -153,6 +201,9 @@ Toolchain: nightly fixado em `rust-toolchain.toml` (o crate `bootloader` exige),
 ## Convenções
 
 - Documentação, comentários e mensagens ao usuário em **português**; identificadores em inglês.
+- Rust 2024, `rustfmt` com os padrões, `cargo clippy` limpo. Módulos pequenos, com o nome do que possuem.
+- Log do kernel por `kprint!`/`kprintln!` (serial + framebuffer) e marcadores de teste por `gate`; nunca escrever
+  direto na COM1 fora de `serial.rs`. Nas libs `no_std` puras não há log: devolva o erro.
 - Commits: `<área>: <o quê>` (ex.: `kernel/mm: alocador de frames por bitmap`).
 - Lógica do Core que não depende de hardware vai em crate `no_std` separado e testável no host.
 - Crates do kernel: poucas dependências; `x86_64` **sem** a feature `nightly`, com `instructions` +
