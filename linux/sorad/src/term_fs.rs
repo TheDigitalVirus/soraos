@@ -256,19 +256,29 @@ impl term::Host for AppState {
     }
 }
 
+impl AppState {
+    /// Aplica o diretório de trabalho a um caminho dado pelo app.
+    fn rpath(&self, path: &str) -> String {
+        sora_host_common::fs::resolve(&self.cwd, path)
+    }
+}
+
 impl abi_fs::Host for AppState {
     fn read(&mut self, path: String) -> wasmtime::Result<Result<Vec<u8>, String>> {
         self.require(Capability::Fs, "sora:app/fs")?;
+        let path = self.rpath(&path);
         Ok(self.fs.read(&path).map_err(|e| e.to_string()))
     }
 
     fn write(&mut self, path: String, data: Vec<u8>) -> wasmtime::Result<Result<(), String>> {
         self.require(Capability::Fs, "sora:app/fs")?;
+        let path = self.rpath(&path);
         Ok(self.fs.write(&path, &data).map_err(|e| e.to_string()))
     }
 
     fn list_dir(&mut self, path: String) -> wasmtime::Result<Result<Vec<DirEntry>, String>> {
         self.require(Capability::Fs, "sora:app/fs")?;
+        let path = self.rpath(&path);
         Ok(self
             .fs
             .list(&path)
@@ -286,11 +296,31 @@ impl abi_fs::Host for AppState {
 
     fn mkdir(&mut self, path: String) -> wasmtime::Result<Result<(), String>> {
         self.require(Capability::Fs, "sora:app/fs")?;
+        let path = self.rpath(&path);
         Ok(self.fs.mkdir(&path).map_err(|e| e.to_string()))
+    }
+
+    fn chdir(&mut self, path: String) -> wasmtime::Result<Result<(), String>> {
+        self.require(Capability::Fs, "sora:app/fs")?;
+        let path = self.rpath(&path);
+        Ok(match self.fs.list(&path) {
+            Ok(_) => {
+                self.wasi_files.set_cwd(&path);
+                self.cwd = path;
+                Ok(())
+            }
+            Err(e) => Err(e.to_string()),
+        })
+    }
+
+    fn getcwd(&mut self) -> wasmtime::Result<String> {
+        self.require(Capability::Fs, "sora:app/fs")?;
+        Ok(format!("/{}", self.cwd))
     }
 
     fn remove(&mut self, path: String) -> wasmtime::Result<Result<(), String>> {
         self.require(Capability::Fs, "sora:app/fs")?;
+        let path = self.rpath(&path);
         Ok(self.fs.remove(&path).map_err(|e| e.to_string()))
     }
 }
@@ -298,6 +328,7 @@ impl abi_fs::Host for AppState {
 impl abi_handle::Host for AppState {
     fn open(&mut self, path: String, rights: u32, create: bool) -> wasmtime::Result<Result<u32, String>> {
         self.require(Capability::Fs, "sora:app/handle")?;
+        let path = self.rpath(&path);
         Ok(self.files.open(&mut self.fs, &path, rights, create))
     }
 

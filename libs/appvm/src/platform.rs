@@ -62,6 +62,14 @@ pub trait Platform: Fs {
         self.poll()
     }
 
+    /// Diretório de trabalho inicial (herdado de quem iniciou o app), relativo à raiz da pasta
+    /// pessoal; `""` = raiz.
+    fn initial_cwd(&mut self) -> String {
+        String::new()
+    }
+    /// O app mudou de diretório de trabalho (`fs.chdir`); a plataforma guarda para os filhos.
+    fn cwd_changed(&mut self, _cwd: &str) {}
+
     /// Argumentos do app **depois** do nome (o runtime põe o nome na frente).
     fn args(&mut self) -> Vec<String>;
     /// Ambiente (`wasi:cli/environment.get-environment`). Deve conter
@@ -335,6 +343,8 @@ pub struct Headless {
     pub prefs: sora_host_common::settings::Prefs,
     /// Apps instalados para `proc.run`: nome → (manifesto, componente).
     pub apps: BTreeMap<String, (Manifest, Rc<Vec<u8>>)>,
+    /// Diretório de trabalho (herdado pelos filhos).
+    pub cwd: String,
     /// Nível deste app (0 = o primeiro).
     pub depth: usize,
     /// Combustível de cada app filho.
@@ -374,6 +384,7 @@ impl Default for Headless {
             surfaces: Surfaces::default(),
             events: VecDeque::new(),
             args: Vec::new(),
+            cwd: String::new(),
             env: vec![(EDITION_VAR.into(), "core".into())],
             clock_ns: 0,
             wall: (1_767_225_600, 0),
@@ -445,6 +456,7 @@ impl Headless {
                 args: job.args,
                 env: self.env.clone(),
                 apps: self.apps.clone(),
+                cwd: self.cwd.clone(),
                 depth: self.depth,
                 child_fuel: self.child_fuel,
                 disks: self.disks.clone(),
@@ -584,6 +596,12 @@ impl Platform for Headless {
     }
     fn poll(&mut self) -> Option<InputEvent> {
         self.events.pop_front()
+    }
+    fn initial_cwd(&mut self) -> String {
+        self.cwd.clone()
+    }
+    fn cwd_changed(&mut self, cwd: &str) {
+        self.cwd = cwd.to_string();
     }
     fn args(&mut self) -> Vec<String> {
         self.args.clone()

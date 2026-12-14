@@ -78,12 +78,13 @@ impl AppState {
         };
         let ctx = self.ctx.clone();
         let depth = self.depth;
+        let cwd = self.cwd.clone();
         let child_name = name.clone();
         let thread = std::thread::Builder::new()
             .name(format!("app-{name}"))
             .spawn(move || {
                 let (r, _) =
-                    run_inner(&ctx, manifest, &wasm, Vec::new(), &args, None, depth, moved, mask);
+                    run_inner(&ctx, manifest, &wasm, Vec::new(), &args, None, depth, moved, mask, cwd);
                 match r {
                     Ok(out) => out.result,
                     Err(f) => Err(f.message()),
@@ -122,6 +123,7 @@ impl proc::Host for AppState {
             self.depth + 1,
             Vec::new(),
             0,
+            self.cwd.clone(),
         );
         self.term_input = input;
         Ok(match r {

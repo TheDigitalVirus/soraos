@@ -46,7 +46,7 @@ entrada externa entram no `fuzz/`.
 ### Fases da trilha U
 | Fase | Entrega | Bibliotecas | Gates | Situação |
 |---|---|---|---|---|
-| U0 | ABI de linha de comando (D1, D2): fluxos, pipes, código de saída, diretório de trabalho, arquivos por deslocamento, `proc.spawn` com E/S; conformance nas duas edições | `abi`, `rt`, `fs` | `CONF u0` (fluxos, pipe, saída, arquivo por deslocamento), `CLI pipe`, `PERF pipe` | parcial: U0a–U0d ✅ (falta U0e: `/sys`, escrita por deslocamento) |
+| U0 | ABI de linha de comando (D1, D2): fluxos, pipes, código de saída, diretório de trabalho, arquivos por deslocamento, `proc.spawn` com E/S; conformance nas duas edições | `abi`, `rt`, `fs` | `CONF u0` (fluxos, pipe, saída, arquivo por deslocamento), `CLI pipe`, `PERF pipe` | parcial: U0a–U0d ✅, cwd herdado ✅ (falta U0e: `/sys`, escrita por deslocamento, `rename-at` de pastas, mtime) |
 | U1 | `sh` (reescreve `apps/shell`: parser em árvore, pipes, redirecionamentos, `if`/`for`/`while`/`case`, funções, `$(...)`), `terminal` (app de janela com grade, rolagem e ANSI) e utilitários de texto: `true`, `false`, `env`, `head`, `tail`, `wc`, `cut`, `tr`, `uniq`, `sort`, `find`, `grep`, `cksum` | `term`, `text` (regex linear) | `SH script`, `SH pipe`, `TERM app`, `CLI text` (roteiro com saída esperada) | — |
 | U2 | `sed`, `diff` (unificado), `patch` (atômico por arquivo) | `text` (diff) | `CLI sed`, `CLI diff-patch` | — |
 | U3 | `gzip`, `gunzip`, `zcat`, `tar` (ustar/pax/GNU, `-z`), `unzip` (stored/deflate, zip64); extração segura (sem `..`, sem caminhos absolutos, sem links, arquivo temporário + rename) | `flate`, `archive` | `ARC gzip`, `ARC tar`, `ARC unzip`, `ARC unsafe` + fuzz | — |

@@ -216,3 +216,4 @@ CONF u0
 CLI text
 SH pipe
 SH script
+SH cd

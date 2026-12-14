@@ -77,6 +77,8 @@ pub struct Opts {
     pub depth: usize,
     /// O processo fica parado até `process::start` (ver `process::Spawn`).
     pub paused: bool,
+    /// Diretório de trabalho inicial (herdado de quem iniciou o app).
+    pub cwd: String,
 }
 
 /// Usado por tarefas e por syscalls (`proc.spawn`): lock que desliga as
@@ -164,7 +166,7 @@ pub fn spawn_opts(
         runtime_elf()?
     };
     let image = process::elf::load(runtime, RUNTIME_STACK)?;
-    let input = wire::encode_input(&manifest.to_toml(), fuel, &opts.args, &wasm);
+    let input = wire::encode_input(&manifest.to_toml(), fuel, &opts.args, &opts.cwd, &wasm);
     drop(wasm);
 
     let mut jobs = JOBS.lock();
@@ -186,6 +188,7 @@ pub fn spawn_opts(
         depth: opts.depth,
         paused: opts.paused,
         display: false,
+        cwd: opts.cwd,
     };
     let task = process::spawn_image("app", &image, opts)?;
     jobs[id] = Some(Job {

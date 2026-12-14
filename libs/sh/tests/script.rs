@@ -11,6 +11,7 @@ struct Mock {
     term_lines: Vec<String>,
     calls: Vec<Vec<String>>,
     last_env: Vec<(String, String)>,
+    cwd: String,
 }
 
 impl Host for Mock {
@@ -107,6 +108,20 @@ impl Host for Mock {
             }
         }
         Ok(names.into_iter().collect())
+    }
+
+    fn chdir(&mut self, path: &str) -> Result<(), String> {
+        let target = if path == ".." { String::new() } else { path.trim_matches('/').to_string() };
+        if target.is_empty() || self.dirs.contains(&target) {
+            self.cwd = target;
+            Ok(())
+        } else {
+            Err("não existe".into())
+        }
+    }
+
+    fn getcwd(&mut self) -> String {
+        format!("/{}", self.cwd)
     }
 
     fn read_line(&mut self) -> Option<String> {
@@ -318,4 +333,14 @@ fn echo_interno_e_dev_null() {
     assert_eq!(out("echo -n a; echo b"), "ab\n");
     let r = run_in(&mut Mock::default(), "warn >/dev/null 2>/dev/null; echo $?; cat < /dev/null");
     assert_eq!((r.out.as_str(), r.err.as_str()), ("0\n", ""));
+}
+
+#[test]
+fn cd_e_pwd() {
+    let mut h = Mock::default();
+    h.dirs.push("d".into());
+    let r = run_in(&mut h, "pwd; cd d; pwd; echo $PWD $OLDPWD; cd ..; pwd; cd -; cd nada");
+    assert_eq!(r.out, "/\n/d\n/d /\n/\n/d\n");
+    assert_eq!(r.status, 1);
+    assert!(r.err.contains("cd: nada: não existe"), "{}", r.err);
 }

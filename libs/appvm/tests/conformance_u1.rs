@@ -213,3 +213,29 @@ fn sh_with_migrated_apps() {
         "outro\n2\n00000000  6f 69 0a                                        |oi.|\nd/\ncat: não existe: nada\n"
     );
 }
+
+/// `cd` muda o diretório de trabalho do `sh` e dos programas que ele inicia (U0e).
+#[test]
+fn sh_cd_is_inherited() {
+    let (st, out) = run_sh(
+        "mkdir d; cd d; pwd; echo oi > a.txt; ls; cat a.txt; cd ..; pwd; ls d; cat d/a.txt; \
+         cd d; echo $PWD; cd /; pwd; cat nada.txt",
+        &[],
+    );
+    assert!(matches!(&st, Status::AppError(m) if m.contains("código 1")), "{st:?}");
+    assert_eq!(
+        out,
+        "/d\na.txt                 3\noi\n/\na.txt                 3\noi\n/d\n/\ncat: não existe: nada.txt\n"
+    );
+}
+
+#[test]
+fn sh_cd_gate_script() {
+    let (st, out) = run_sh(
+        "mkdir cwdg; cd cwdg; pwd; echo oi > a.txt; ls; cat a.txt; cd ..; pwd; cat cwdg/a.txt; \\
+         rm cwdg/a.txt; rm cwdg",
+        &[],
+    );
+    assert_eq!(st, Status::Ok);
+    assert_eq!(out, "/cwdg\na.txt                 3\noi\n/\noi\n");
+}

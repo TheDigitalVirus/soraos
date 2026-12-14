@@ -59,6 +59,8 @@ impl Drop for MappedBuf {
 pub struct Syscalls {
     /// Argumentos do app (depois do nome), vindos do kernel.
     pub args: Vec<String>,
+    /// Diretório de trabalho (herdado do kernel; muda com `fs.chdir`).
+    pub cwd: String,
 }
 
 fn fs_call(op: u64, path: &str, data: &[u8]) -> Result<Vec<u8>, FsError> {
@@ -146,6 +148,15 @@ impl Platform for Syscalls {
 
     fn wait(&mut self, timeout_ms: u32) -> Option<InputEvent> {
         parse_event(&sys::input_wait(timeout_ms)?)
+    }
+
+    fn initial_cwd(&mut self) -> String {
+        self.cwd.clone()
+    }
+
+    fn cwd_changed(&mut self, cwd: &str) {
+        self.cwd = String::from(cwd);
+        sys::cwd_set(cwd);
     }
 
     fn args(&mut self) -> Vec<String> {

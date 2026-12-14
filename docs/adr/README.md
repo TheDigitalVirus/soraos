@@ -470,3 +470,21 @@ as linhas `[perf]`). `PERF pipe` (16 MiB entre dois processos de ring 3) impleme
 fase da trilha U roda esses gates e registra os números no STATUS; uma queda além do combinado (a definir depois da
 primeira medição) bloqueia a fase. Mantém-se um componente por ferramenta (D3) enquanto a `sysimg` ficar dentro do
 orçamento; se passar, junta-se numa multichamada.
+
+## ADR-029 — Diretório de trabalho por processo, herdado (U0e) — ACEITO
+
+**Contexto.** O ADR-028 ligou arquivos ao WASI, mas só com a pré-abertura `/data/home` e caminhos relativos a ela. O `sh`
+precisa de `cd`/`pwd` e de programas que enxerguem o mesmo diretório.
+
+**Decisão.** Cada processo tem um diretório de trabalho (`cwd`), relativo à raiz da pasta pessoal, herdado do pai em
+`proc.spawn`/`proc.run` e copiado no nascimento. `sora:app/fs` ganha `chdir(path) -> result<_, string>` (confere que o
+diretório existe) e `getcwd() -> string` (`/` + cwd). O runtime resolve caminhos relativos (léxico, `.` e `..`, nunca sai da
+raiz) em `fs` e `handle`, e o descritor raiz do `wasi:filesystem` passa a apontar para o `cwd`, então programas WASI também
+veem o diretório certo. Um `chdir` só afeta o próprio processo e os filhos criados depois. No Core, o runtime de ring 3 avisa o
+kernel por `SYS_CWD_SET` (75) e recebe o `cwd` inicial na entrada (`wire::Input.cwd`); o kernel guarda no processo e entrega
+aos filhos. Na Linux Edition o `AppState` carrega o `cwd`.
+
+**Alternativas.** `cwd` só no `sh` (sem herança): programas não veem o `cd`. Global por sessão: um `cd` mudaria processos em
+paralelo.
+
+**Consequências.** ABI aditiva (0.2.x); mudanças no `appvm`, `sorad`, SDK, runtime de ring 3 e kernel; gate `SH cd`.

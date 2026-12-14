@@ -38,7 +38,7 @@ fn main() -> ! {
     let result = match wire::decode_input(&input) {
         Some(inp) => match Manifest::parse(inp.manifest_toml) {
             Ok(manifest) => {
-                let platform = platform::Syscalls { args: inp.args };
+                let platform = platform::Syscalls { args: inp.args, cwd: inp.cwd };
                 sora_appvm::run_with(&manifest, inp.wasm, inp.fuel, platform).0
             }
             Err(_) => Err(LoadError::Invalid("manifesto inválido".into())),

@@ -170,6 +170,9 @@ pub const SYS_SYS_PROCS: u64 = 72;
 /// (o runtime usa o terminal).
 pub const SYS_STDIO_WRITE: u64 = 73;
 pub const SYS_STDIO_READ: u64 = 74;
+/// Registra o diretório de trabalho do processo (UTF-8, até `MAX_CWD`); os filhos herdam.
+pub const SYS_CWD_SET: u64 = 75;
+const MAX_CWD: u64 = 1024;
 /// O fluxo padrão não está ligado a um pipe.
 const STDIO_UNBOUND: i64 = -4;
 /// Bit de `handle_open`: cria o arquivo vazio se não existir.
@@ -529,6 +532,13 @@ pub fn handle(r: &mut Regs) -> i64 {
             Ok(Some(None)) => EOF,
             Ok(None) => STDIO_UNBOUND,
             Err(e) => fail_or::<()>(Err(e), |()| 0),
+        },
+        SYS_CWD_SET => match copy_from_user(r.rdi, r.rsi, MAX_CWD).and_then(|b| String::from_utf8(b).ok()) {
+            Some(cwd) => {
+                super::set_cwd(cwd);
+                0
+            }
+            None => EINVAL,
         },
         SYS_IPC_CHANNEL => fail_or(super::ipc_channel(), |(a, b)| ((a as i64) << 32) | b as i64),
         SYS_IPC_SEND => {

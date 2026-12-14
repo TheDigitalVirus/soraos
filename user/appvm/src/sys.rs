@@ -576,6 +576,7 @@ const SYS_SYS_STATS: u64 = 71;
 const SYS_SYS_PROCS: u64 = 72;
 const SYS_STDIO_WRITE: u64 = 73;
 const SYS_STDIO_READ: u64 = 74;
+const SYS_CWD_SET: u64 = 75;
 /// O fluxo padrão não está ligado a um pipe (o runtime usa o terminal).
 const STDIO_UNBOUND: i64 = -4;
 const EOF: i64 = -2;
@@ -682,6 +683,11 @@ pub fn stdio_write(fd: u8, data: &[u8]) -> Result<bool, String> {
         first = false;
     }
     Ok(true)
+}
+
+/// Informa ao kernel o diretório de trabalho do processo (os filhos herdam).
+pub fn cwd_set(cwd: &str) {
+    syscall(SYS_CWD_SET, cwd.as_ptr() as u64, cwd.len() as u64);
 }
 
 /// Lê da entrada padrão ligada a um pipe: `Ok(None)` = sem pipe; `Ok(Some(None))` = fim.

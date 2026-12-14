@@ -148,6 +148,8 @@ struct State<P> {
     stdin: sora_host_common::stdio::Stdin,
     /// Descriptors e fluxos de `wasi:filesystem` (U0d).
     wasi_files: sora_host_common::wasifs::Files,
+    /// Diretório de trabalho (relativo à raiz da pasta pessoal).
+    cwd: String,
     /// `sora:app/webgpu`: a GPU de software do app (depois do `request-device`).
     #[cfg(feature = "gpu")]
     gpu: Option<sora_gpu::Device>,
@@ -729,6 +731,9 @@ fn execute<P: Platform + 'static>(
     slot: &mut Option<Store<State<P>>>,
 ) -> Result<Report, LoadError> {
     platform.started(&manifest.name);
+    let cwd = platform.initial_cwd();
+    let mut wasi_files = sora_host_common::wasifs::Files::default();
+    wasi_files.set_cwd(&cwd);
     let engine = rt::engine().map_err(|e| LoadError::Invalid(e.to_string()))?;
     let state = State {
         app_name: manifest.name.clone(),
@@ -741,7 +746,8 @@ fn execute<P: Platform + 'static>(
         swaps: Default::default(),
         exit_code: None,
         stdin: Default::default(),
-        wasi_files: Default::default(),
+        wasi_files,
+        cwd,
         #[cfg(feature = "gpu")]
         gpu: None,
     };

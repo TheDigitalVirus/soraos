@@ -80,7 +80,7 @@ impl<'a> R<'a> {
 
 // --- entrada ----------------------------------------------------------------
 
-pub fn encode_input(manifest_toml: &str, fuel: u64, args: &[String], wasm: &[u8]) -> Vec<u8> {
+pub fn encode_input(manifest_toml: &str, fuel: u64, args: &[String], cwd: &str, wasm: &[u8]) -> Vec<u8> {
     let mut w = W(Vec::with_capacity(wasm.len() + manifest_toml.len() + 16));
     w.bytes(manifest_toml.as_bytes());
     w.u64(fuel);
@@ -88,6 +88,7 @@ pub fn encode_input(manifest_toml: &str, fuel: u64, args: &[String], wasm: &[u8]
     for a in args {
         w.bytes(a.as_bytes());
     }
+    w.bytes(cwd.as_bytes());
     w.bytes(wasm);
     w.0
 }
@@ -98,6 +99,8 @@ pub struct Input<'a> {
     pub manifest_toml: &'a str,
     pub fuel: u64,
     pub args: Vec<String>,
+    /// Diretório de trabalho inicial (relativo à raiz da pasta pessoal).
+    pub cwd: String,
     pub wasm: &'a [u8],
 }
 
@@ -113,11 +116,13 @@ pub fn decode_input(buf: &[u8]) -> Option<Input<'_>> {
     for _ in 0..n {
         args.push(String::from(core::str::from_utf8(r.bytes()?).ok()?));
     }
+    let cwd = String::from(core::str::from_utf8(r.bytes()?).ok()?);
     let wasm = r.bytes()?;
     r.0.is_empty().then_some(Input {
         manifest_toml,
         fuel,
         args,
+        cwd,
         wasm,
     })
 }
@@ -256,13 +261,14 @@ mod tests {
     #[test]
     fn input_roundtrip() {
         let args = alloc::vec![String::from("a.txt"), String::from("olá")];
-        let buf = encode_input("name = \"x\"", 42, &args, b"\0asm");
+        let buf = encode_input("name = \"x\"", 42, &args, "d/e", b"\0asm");
         assert_eq!(
             decode_input(&buf),
             Some(Input {
                 manifest_toml: "name = \"x\"",
                 fuel: 42,
                 args,
+                cwd: String::from("d/e"),
                 wasm: &b"\0asm"[..],
             })
         );

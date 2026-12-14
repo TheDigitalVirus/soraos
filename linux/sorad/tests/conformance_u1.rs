@@ -169,3 +169,16 @@ fn sh_with_migrated_apps() {
         "outro\n2\n00000000  6f 69 0a                                        |oi.|\nd/\ncat: não existe: nada\n"
     );
 }
+
+#[test]
+fn sh_cd_is_inherited() {
+    let (r, out) = run_sh(
+        "mkdir d; cd d; pwd; echo oi > a.txt; ls; cat a.txt; cd ..; pwd; ls d; cat d/a.txt; \
+         cd d; echo $PWD; cd /; pwd; cat nada.txt",
+    );
+    assert!(r.unwrap_err().contains("código 1"));
+    assert_eq!(
+        out,
+        "/d\na.txt                 3\noi\n/\na.txt                 3\noi\n/d\n/\ncat: não existe: nada.txt\n"
+    );
+}

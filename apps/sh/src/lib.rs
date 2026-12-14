@@ -3,8 +3,10 @@
 //!
 //! Uso: `sh` (interativo), `sh arquivo [args...]`, `sh -c 'comandos' [nome args...]`.
 //!
+//! O diretório de trabalho (`cd`, `pwd`) é do processo e herdado pelos programas que o `sh` inicia.
+//!
 //! Limitações atuais: os estágios de um pipeline rodam em sequência (a saída de um é guardada
-//! para o seguinte), não há `cd` (o diretório de trabalho herdado é a U0e), nem `&`.
+//! para o seguinte) e não há `&`.
 
 use sora_sdk::{App, cli, env, fs, ipc, proc, process, term};
 use sora_sh::{Host, ParseError, Run, Shell};
@@ -142,6 +144,14 @@ impl Host for AppHost {
 
     fn list_dir(&mut self, path: &str) -> Result<Vec<(String, bool)>, String> {
         fs::list(path).map(|v| v.into_iter().map(|e| (e.name, e.is_dir)).collect())
+    }
+
+    fn chdir(&mut self, path: &str) -> Result<(), String> {
+        fs::chdir(path)
+    }
+
+    fn getcwd(&mut self) -> String {
+        fs::getcwd()
     }
 
     fn read_line(&mut self) -> Option<String> {

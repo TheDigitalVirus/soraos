@@ -84,6 +84,26 @@ pub fn parse(path: &str) -> Result<Vec<&str>, FsError> {
     Ok(parts)
 }
 
+/// Aplica o diretório de trabalho `cwd` a `path` (ambos relativos à raiz da pasta pessoal): um
+/// caminho que começa com `/` ignora o `cwd`; `.` e `..` são resolvidos pelo texto (`..` na raiz
+/// fica na raiz). O resultado não tem `/` no começo (`""` = raiz) e ainda precisa passar por [`parse`].
+pub fn resolve(cwd: &str, path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    if !path.starts_with('/') {
+        parts.extend(cwd.split('/').filter(|p| !p.is_empty()));
+    }
+    for p in path.split('/') {
+        match p {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            p => parts.push(p),
+        }
+    }
+    parts.join("/")
+}
+
 /// Forma canônica (`a/b.txt`), usada nas mensagens de erro.
 pub fn canonical(parts: &[&str]) -> String {
     parts.join("/")
@@ -317,5 +337,24 @@ mod tests {
             },
         ];
         assert_eq!(decode_list(&encode_list(&e)).unwrap(), e);
+    }
+}
+
+#[cfg(test)]
+mod resolve_tests {
+    use super::resolve;
+
+    #[test]
+    fn resolve_paths() {
+        assert_eq!(resolve("", "a/b"), "a/b");
+        assert_eq!(resolve("d", "a"), "d/a");
+        assert_eq!(resolve("d/e", "../a"), "d/a");
+        assert_eq!(resolve("d", "/a"), "a");
+        assert_eq!(resolve("d", ""), "d");
+        assert_eq!(resolve("d", "."), "d");
+        assert_eq!(resolve("d", ".."), "");
+        assert_eq!(resolve("", "../.."), "");
+        assert_eq!(resolve("d", "./x/./y/"), "d/x/y");
+        assert_eq!(resolve("d/e", "/"), "");
     }
 }

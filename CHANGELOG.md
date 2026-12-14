@@ -174,6 +174,12 @@ Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
   `vibe-wm`/`vibe-gfx`/`vibe-proto` na G1; a H1 segue o modelo da `vibe-abi`. Regra 4 do `AGENTS.md`
   ganha essa exceção; `docs/references.md` lista o vibeOS.
 
+## 2026-12-14 — U0e (diretório de trabalho herdado)
+- ADR-029: `cwd` por processo, herdado em `proc.spawn`/`run`; `sora:app/fs` `chdir`/`getcwd`.
+- `host-common`: `fs::resolve`, `Files::set_cwd`; `appvm`/`sorad`/SDK resolvem caminhos relativos ao `cwd`.
+- Core: `SYS_CWD_SET` (75), `wire::Input.cwd`, `cwd` no processo do kernel; `sh` com `cd` e `pwd`.
+- Gate `SH cd` (162). Verificado na nuvem: `gates uefi` 162/162.
+
 ## 2026-12-07 — C9b (atualização pela rede)
 - `host-common`: `http` (URL `http://`, pedido GET, cabeçalho da resposta,
   fim do corpo; sem chunked) e `update` (formato no fio); capability

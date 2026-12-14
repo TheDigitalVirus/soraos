@@ -154,6 +154,14 @@ fn split(path: &str) -> (&str, &str) {
 }
 
 impl Files {
+    /// Muda o diretório de trabalho: o pré-aberto (`ROOT`) passa a apontar para `cwd` (relativo à
+    /// raiz da pasta pessoal), então caminhos relativos a ele partem de lá.
+    pub fn set_cwd(&mut self, cwd: &str) {
+        if let Some(d) = self.descs.get_mut(&ROOT) {
+            d.path = cwd.trim_matches('/').to_string();
+        }
+    }
+
     fn total(&self) -> usize {
         self.descs.len() + self.ins.len() + self.outs.len() + self.dirs.len()
     }

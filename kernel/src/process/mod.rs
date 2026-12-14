@@ -94,6 +94,8 @@ pub enum Exit {
 
 struct Proc {
     name: &'static str,
+    /// Diretório de trabalho (informado pelo runtime; os filhos herdam).
+    cwd: String,
     exit: Exit,
     logs: Vec<String>,
     input: Option<Vec<u8>>,
@@ -179,6 +181,8 @@ pub struct Spawn {
     /// Processo de exibição (o compositor): pode mapear o framebuffer (`fb_map`) e assumir a
     /// entrada (`input_grab`). Só o kernel concede; o manifesto não tem como pedir.
     pub display: bool,
+    /// Diretório de trabalho inicial (relativo à raiz da pasta pessoal).
+    pub cwd: String,
 }
 
 /// Mais eventos pendentes por processo (o excesso é descartado).
@@ -432,6 +436,7 @@ pub fn spawn_image(name: &'static str, img: &Image, opts: Spawn) -> Result<TaskI
         }
         procs[id] = Some(Proc {
             name,
+            cwd: opts.cwd,
             exit: Exit::Running,
             logs: Vec::new(),
             input: opts.input,
@@ -985,6 +990,7 @@ pub(crate) fn proc_run(name: &str, args: Vec<String>) -> Result<(), String> {
         args,
         term_owner: Some(owner),
         depth: depth + 1,
+        cwd: with_current(|p| p.cwd.clone()).unwrap_or_default(),
         ..crate::apps::Opts::default()
     };
     let job = crate::apps::spawn_opts(manifest, wasm, sora_appvm::DEFAULT_FUEL, opts)
@@ -1565,12 +1571,12 @@ pub(crate) fn proc_spawn(
 ) -> Result<u32, String> {
     use sora_host_common::proc::{MAX_ARGS, not_found, valid_name};
     let id = sched::current();
-    let (depth, children) = with_current(|p| {
+    let (depth, children, cwd) = with_current(|p| {
         require(p, Capability::Proc)?;
         if !ends.is_empty() {
             require(p, Capability::Ipc)?;
         }
-        Ok::<_, String>((p.depth, p.children.len()))
+        Ok::<_, String>((p.depth, p.children.len(), p.cwd.clone()))
     })
     .unwrap_or_else(|| Err("sem processo".into()))?;
     if args.len() > MAX_ARGS {
@@ -1591,6 +1597,7 @@ pub(crate) fn proc_spawn(
         args,
         depth,
         paused: true,
+        cwd,
         ..crate::apps::Opts::default()
     };
     let job = match crate::apps::spawn_opts(manifest, wasm, sora_appvm::DEFAULT_FUEL, opts) {
@@ -1606,6 +1613,11 @@ pub(crate) fn proc_spawn(
     }
     with_current(|p| p.children.push(job));
     Ok(job as u32)
+}
+
+/// Diretório de trabalho do processo atual, informado pelo runtime (`fs.chdir`).
+pub(crate) fn set_cwd(cwd: String) {
+    with_current(|p| p.cwd = cwd);
 }
 
 /// `proc.wait`: `Ok(None)` = ainda rodando.

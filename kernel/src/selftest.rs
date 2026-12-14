@@ -4202,6 +4202,21 @@ pub fn sh() {
     } else {
         gate::fail("SH script", "o roteiro do sh divergiu da Linux Edition");
     }
+
+    // cwd por processo, herdado pelos programas que o sh inicia (ADR-029).
+    let cd = run(
+        "mkdir cwdg; cd cwdg; pwd; echo oi > a.txt; ls; cat a.txt; cd ..; pwd; cat cwdg/a.txt; \
+         rm cwdg/a.txt; rm cwdg",
+    );
+    let cd_ok = cd.is_some_and(|(s, o)| {
+        s == Status::Ok && o == "/cwdg\na.txt                 3\noi\n/\noi\n"
+    });
+    kprintln!("sh cd → {}", if cd_ok { "ok" } else { "DIVERGIU" });
+    if cd_ok {
+        gate::pass("SH cd");
+    } else {
+        gate::fail("SH cd", "o cwd herdado do sh divergiu da Linux Edition");
+    }
 }
 
 /// Conformance U0 (fluxos padrão, ADR-028) em ring 3, com as mesmas expectativas da Linux Edition.

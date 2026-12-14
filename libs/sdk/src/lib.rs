@@ -396,6 +396,16 @@ pub mod fs {
         raw::list_dir(path)
     }
 
+    /// Muda o diretório de trabalho (herdado pelos apps que este iniciar).
+    pub fn chdir(path: &str) -> Result<(), String> {
+        raw::chdir(path)
+    }
+
+    /// Diretório de trabalho atual (`/` = raiz da pasta pessoal).
+    pub fn getcwd() -> String {
+        raw::getcwd()
+    }
+
     pub fn mkdir(path: &str) -> Result<(), String> {
         raw::mkdir(path)
     }

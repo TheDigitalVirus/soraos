@@ -377,6 +377,14 @@ interface fs {
         size: u64,
     }
 
+    /// Muda o diretório de trabalho: caminhos relativos passam a partir dele (`.` e `..` valem;
+    /// `..` na raiz fica na raiz; um caminho que começa com `/` parte da raiz da pasta pessoal).
+    /// Quem o app inicia (`proc.spawn`, `proc.run`) herda o diretório. Erro se não for uma pasta.
+    chdir: func(path: string) -> result<_, string>;
+
+    /// Diretório de trabalho atual, como caminho absoluto a partir da raiz (`/` = raiz).
+    getcwd: func() -> string;
+
     /// Conteúdo do arquivo (até 16 MiB).
     read: func(path: string) -> result<list<u8>, string>;
 

@@ -77,6 +77,7 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
         |mut c: Cx<'_, P>, ptr: i32, len: i32, ret: i32| {
             require(&mut c, Capability::Fs)?;
             let path = read_string(&mut c, ptr, len)?;
+            let path = sora_host_common::fs::resolve(&c.data().cwd, &path);
             match c.data_mut().platform.read(&path) {
                 Ok(data) => {
                     let (p, l) = write_list(&mut c, &data)?;
@@ -92,6 +93,7 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
         |mut c: Cx<'_, P>, ptr: i32, len: i32, dptr: i32, dlen: i32, ret: i32| {
             require(&mut c, Capability::Fs)?;
             let path = read_string(&mut c, ptr, len)?;
+            let path = sora_host_common::fs::resolve(&c.data().cwd, &path);
             let r = match read_bytes(&mut c, dptr, dlen, MAX_FILE) {
                 Ok(data) => c
                     .data_mut()
@@ -113,6 +115,7 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
         |mut c: Cx<'_, P>, ptr: i32, len: i32, ret: i32| {
             require(&mut c, Capability::Fs)?;
             let path = read_string(&mut c, ptr, len)?;
+            let path = sora_host_common::fs::resolve(&c.data().cwd, &path);
             match c.data_mut().platform.list(&path) {
                 Ok(entries) => {
                     let mut rec = Vec::with_capacity(entries.len() * 24);
@@ -139,6 +142,7 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
             move |mut c: Cx<'_, P>, ptr: i32, len: i32, ret: i32| {
                 require(&mut c, Capability::Fs)?;
                 let path = read_string(&mut c, ptr, len)?;
+            let path = sora_host_common::fs::resolve(&c.data().cwd, &path);
                 let p = &mut c.data_mut().platform;
                 let r = if op == 0 {
                     p.mkdir(&path)
@@ -155,6 +159,31 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
         )?;
     }
 
+    // Diretório de trabalho (U0e): `chdir` confere que é uma pasta; os filhos herdam.
+    linker.func_wrap(
+        &fs,
+        "chdir",
+        |mut c: Cx<'_, P>, ptr: i32, len: i32, ret: i32| {
+            require(&mut c, Capability::Fs)?;
+            let path = read_string(&mut c, ptr, len)?;
+            let path = sora_host_common::fs::resolve(&c.data().cwd, &path);
+            let r = c.data_mut().platform.list(&path).map_err(|e| e.to_string());
+            if r.is_ok() {
+                let st = c.data_mut();
+                st.cwd = path.clone();
+                st.wasi_files.set_cwd(&path);
+                st.platform.cwd_changed(&path);
+            }
+            write_result(&mut c, ret, r.as_ref().map(|_| &[][..]).map_err(|e| e.as_str()))
+        },
+    )?;
+    linker.func_wrap(&fs, "getcwd", |mut c: Cx<'_, P>, ret: i32| {
+        require(&mut c, Capability::Fs)?;
+        let cwd = format!("/{}", c.data().cwd);
+        let (p, l) = write_string(&mut c, &cwd)?;
+        write_bytes(&mut c, ret, &pair(p, l))
+    })?;
+
     // sora:app/handle (H1): handles de arquivo com direitos, sobre a pasta pessoal.
     let hd = module("handle");
     linker.func_wrap(
@@ -163,6 +192,7 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
         |mut c: Cx<'_, P>, ptr: i32, len: i32, rights: i32, create: i32, ret: i32| {
             require(&mut c, Capability::Fs)?;
             let path = read_string(&mut c, ptr, len)?;
+            let path = sora_host_common::fs::resolve(&c.data().cwd, &path);
             let st = c.data_mut();
             let r = st
                 .files

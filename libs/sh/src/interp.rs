@@ -28,6 +28,14 @@ pub trait Host {
     fn list_dir(&mut self, path: &str) -> Result<Vec<(String, bool)>, String>;
     /// Próxima linha do terminal (sem `\n`); `None` = fim da entrada.
     fn read_line(&mut self) -> Option<String>;
+    /// Muda o diretório de trabalho (herdado pelos programas iniciados depois).
+    fn chdir(&mut self, _path: &str) -> Result<(), String> {
+        Err("diretório de trabalho não suportado".to_string())
+    }
+    /// Diretório de trabalho atual (`/` = raiz).
+    fn getcwd(&mut self) -> String {
+        "/".to_string()
+    }
     /// Comandos próprios do ambiente (ex.: `ajuda`); `None` = não é um deles.
     fn builtin(&mut self, _argv: &[String], _out: &mut dyn FnMut(u8, &[u8])) -> Option<i32> {
         None
@@ -550,6 +558,34 @@ impl Shell {
         let args = &argv[1..];
         match argv[0].as_str() {
             ":" => self.status = 0,
+            "cd" => {
+                let target = match args.first().map(String::as_str) {
+                    None => self.vars.get("HOME").cloned().unwrap_or_else(|| "/".to_string()),
+                    Some("-") => self.vars.get("OLDPWD").cloned().unwrap_or_else(|| "/".to_string()),
+                    Some(p) => p.to_string(),
+                };
+                let before = run.host.getcwd();
+                match run.host.chdir(&target) {
+                    Ok(()) => {
+                        let now = run.host.getcwd();
+                        self.vars.insert("OLDPWD".into(), before);
+                        self.vars.insert("PWD".into(), now.clone());
+                        if args.first().map(String::as_str) == Some("-") {
+                            io.out.write(run.console, format!("{now}\n").as_bytes());
+                        }
+                        self.status = 0;
+                    }
+                    Err(e) => {
+                        self.err(run, io, &format!("cd: {target}: {e}"));
+                        self.status = 1;
+                    }
+                }
+            }
+            "pwd" => {
+                let cwd = run.host.getcwd();
+                io.out.write(run.console, format!("{cwd}\n").as_bytes());
+                self.status = 0;
+            }
             "echo" => {
                 let (nl, rest) = match args.first().map(String::as_str) {
                     Some("-n") => (false, &args[1..]),
