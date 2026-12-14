@@ -2,6 +2,9 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-14 — Plano v4 (userland e bibliotecas)
+- `docs/roadmap.md`: trilha U (U0–U8: ABI de linha de comando, `sh`/`terminal`/utilitários de texto, `sed`/`diff`/`patch`, compressão e arquivos, rede para apps, HTTPS, `init`/`sshd`, apps novos, melhorias) e trilha B (bibliotecas `abi`, `rt`, `fs`, `term`, `text`, `flate`, `archive`, `net`, `http`, `json`, `crypto`, `tls`, `ssh`, `html`, `agent` e as do toolkit), com as decisões D1–D9 a registrar. Só doc.
+
 ## 2026-12-14 — Reestruturação de pastas por papel (ADR-027)
 - Só mudança de lugar, nomes dos crates intactos: `core/kernel` → `kernel/` (com `gates.txt` e `gates-hw.txt`); `core/*-user` → `user/{appvm,compositor,aot}`; bibliotecas puras (`appvm`, `compositor`, `aotcfg`, `fat32`, `ext4`, `ntfs`, `parts`, `gpu`, `sysimg`, `host-common`, `sdk/sora-sdk`, `sdk/sora-ui`, `sdk/sora-appkit`) → `libs/` (`sdk`, `ui`, `appkit`); `core/rootfs` e `core/keys` → `assets/`. `apps/`, `conformance/`, `linux/`, `wit/`, `fuzz/`, `xtask/`, `vendor/`, `docs/` ficam. Caminhos atualizados em Cargo.toml, `include!`, `#[path]`, xtask e docs; histórico (CHANGELOG, ADRs antigos) mantém os nomes velhos. Script: `restructure.py`.
 - Verificado só na nuvem: `cargo xtask gates uefi` 153/153 EXIT=0, `cargo test` das libs e do `sorad`, clippy do kernel; na máquina do usuário ainda não.

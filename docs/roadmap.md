@@ -19,8 +19,89 @@ Bibliotecas puras do vibeOS (MIT) entram inteiras, com os testes delas, em `vend
 | V1 | Testes ponta a ponta: QMP (captura de tela + mouse/teclado injetados), `cargo xtask e2e` | `E2E desktop`, `E2E terminal`, `E2E paint` | — |
 | G1 | Compositor fora do kernel: processo em ring 3 (app WASM AOT; nativo se a W1 falhar) **com o `vibe-wm` (motor do compositor), o `vibe-gfx` (2D + TrueType) e o `vibe-proto` (protocolo)**; superfícies `Vmo` compartilhadas e damage; kernel só expõe `Display` e `InputQueue` | `GUI damage`, `GUI crash` + todos os `GUI`/`CONF`/`E2E` | — |
 
-Depois da v3 (ordem a decidir): N1 (rede para apps: `Socket` + `wasi:sockets`, app `fetch`), HTTPS,
-C8b (Venus, em pausa), Linux Edition L1–L5.
+Depois da v3: o **Plano v4** abaixo (a antiga N1 virou a U4 e o HTTPS a U5), C8b (Venus, em pausa) e a Linux
+Edition L1–L5.
+
+## Plano v4 (dez/2026) — userland, utilitários e bibliotecas
+
+Depois da v3. Duas trilhas novas: **U** (programas) e **B** (bibliotecas). Os programas seguem a tese do projeto:
+**todo programa é um componente WASM** (`apps/<nome>/` + `app.toml`, AOT na sysimg, mesma conformance nas duas
+edições). A única exceção é o `init`, que é processo nativo de ring 3 da sysimg assinada, como o `compd` (regra 8).
+Bibliotecas novas são `no_std` + `alloc`, puras (sem syscalls) e testadas no host, em `libs/<nome>/`; parsers de
+entrada externa entram no `fuzz/`.
+
+### Decisões a registrar (ADR-028 em diante)
+| # | Decisão | Recomendação |
+|---|---|---|
+| D1 | E/S de linha de comando: entrada, saída e erro como fluxos de bytes, pipes entre programas, código de saída numérico | adotar `wasi:cli/stdin`, `stdout`, `stderr` + `wasi:io/streams`; no Core os fluxos são canais do IPC; o `sorad` ganha quase de graça pelo `wasmtime-wasi` |
+| D2 | Arquivos para programas de linha de comando: diretórios, `stat` (tipo, tamanho, mtime), leitura e escrita por deslocamento sem regravar o arquivo, diretório de trabalho | subconjunto de `wasi:filesystem` sobre a árvore do `sysinfo` (`/sys` RO, `/data/home` RW), mantendo `sora:app/fs` para os apps atuais; com D1 + D2 os apps podem usar o alvo `wasm32-wasip2` e a `std` do Rust |
+| D3 | Um componente por ferramenta ou um binário multichamada | um por ferramenta, com as libs em comum; medir tamanho da sysimg e tempo de AOT na U1 e juntar num `box` só se passar do limite |
+| D4 | Rede para apps | `wasi:sockets` (TCP, UDP, `ip-name-lookup`) com a capability `net`; interface própria `sora:app/net` para o que o WASI não tem (estado da interface, configuração com a capability `net-admin`, eco ICMP do `ping`) |
+| D5 | Criptografia e TLS | TLS 1.3 só como cliente, no espaço do usuário (lib dentro do app); escolher entre `rustls` (`no_std` + provedor próprio) e implementação própria no estilo do `vibe-tls`; raízes geradas pelo `xtask` a partir do bundle do host, nunca commitadas |
+| D6 | Aleatório | o kernel **falha fechado** para criptografia: sem RDRAND/RDSEED nem virtio-rng, `random` dá erro (hoje cai para TSC/RTC, fraco); driver virtio-rng |
+| D7 | Segredos (chave da API do `agent`, chaves do `sshd`) | cofre no kernel em `/data/.secrets`, inalcançável por caminho; interface `sora:app/secret` com capability própria (modelo do vibeOS) |
+| D8 | `fdt` | fora do escopo: o Core é x86_64 e descobre hardware por ACPI; só entra se surgir uma porta ARM |
+| D9 | `web` | navegador simples (HTML + imagens básicas, sem JS); não reabre o Servo, que continua fora do escopo |
+
+### Fases da trilha U
+| Fase | Entrega | Bibliotecas | Gates | Situação |
+|---|---|---|---|---|
+| U0 | ABI de linha de comando (D1, D2): fluxos, pipes, código de saída, diretório de trabalho, arquivos por deslocamento, `proc.spawn` com E/S; conformance nas duas edições | `abi`, `rt`, `fs` | `CONF u0` (fluxos, pipe, saída, arquivo por deslocamento), `CLI pipe` | — |
+| U1 | `sh` (reescreve `apps/shell`: parser em árvore, pipes, redirecionamentos, `if`/`for`/`while`/`case`, funções, `$(...)`), `terminal` (app de janela com grade, rolagem e ANSI) e utilitários de texto: `true`, `false`, `env`, `head`, `tail`, `wc`, `cut`, `tr`, `uniq`, `sort`, `find`, `grep`, `cksum` | `term`, `text` (regex linear) | `SH script`, `SH pipe`, `TERM app`, `CLI text` (roteiro com saída esperada) | — |
+| U2 | `sed`, `diff` (unificado), `patch` (atômico por arquivo) | `text` (diff) | `CLI sed`, `CLI diff-patch` | — |
+| U3 | `gzip`, `gunzip`, `zcat`, `tar` (ustar/pax/GNU, `-z`), `unzip` (stored/deflate, zip64); extração segura (sem `..`, sem caminhos absolutos, sem links, arquivo temporário + rename) | `flate`, `archive` | `ARC gzip`, `ARC tar`, `ARC unzip`, `ARC unsafe` + fuzz | — |
+| U4 | Rede para apps (D4; era a N1): `Socket` no kernel, smoltcp por processo, configuração em `/data/etc/net.conf`; `ping`, `host`, `ifconfig`, `nc`, `curl` e `wget` em `http://` | `net`, `http`, `json` | `NET sock tcp`, `NET sock udp`, `CLI ping`, `CLI host`, `CLI nc`, `CLI curl` (servidores de teste no `xtask`) | — |
+| U5 | HTTPS (D5, D6): virtio-rng, aleatório que falha fechado, raízes em `/etc/ssl/roots.bin`; `curl`/`wget` em `https://` | `crypto`, `tls` | `RNG closed`, `TLS ok`, `TLS reject` (servidor HTTPS do `xtask` com CA própria) + fuzz de X.509 | — |
+| U6 | Serviços e acesso remoto: `init` (gerente de serviços nativo: inicia e reinicia `compd` e `sshd`, recarrega por canal com capability), cofre de segredos (D7), `sshd` (só chave pública ed25519, uma suíte, pty pelo `term`), página Acesso remoto em Configurações | `ssh`, `crypto`, `term` | `INIT services`, `SECRET store`, `SSH login` e `SSH reject` (OpenSSH do host pelo `xtask`) | — |
+| U7 | Apps de janela novos: `about` (versão, geração da sysimg, hardware), `widgets` (galeria do toolkit), `gfxdemo` (2D + GPU, junta as demos atuais), `tests` (executor de testes dentro do sistema), `web` (D9), `agent` (cliente de LLM: conversa, ferramentas, chave no cofre) | `ui`, `app`, `gfx`, `html`, `http`, `tls`, `json`, `agent` | `APP about`, `APP widgets`, `APP gfxdemo`, `TESTS run`, `APP web`, `APP agent` (servidor falso no `xtask`) | — |
+| U8 | Melhorias nos apps existentes (em paralelo, a qualquer momento): `monitor` (encerrar processo, pede `proc.kill`), `editor` (fonte monoespaçada, seleção, abrir pelo `files`), `files` (copiar, mover, apagar, abrir com), `settings` (Rede, Acesso remoto, escala da interface), `calc` (histórico, modo científico), `compositor` (redimensionar, maximizar, `wm_focus` real, escala da interface) | `ui`, `wm`, `gfx`, `app` | gates `APP` existentes ampliados + `GUI resize` | — |
+
+Ordem: **U0 → U1 → U2**; **U3** e **U4** podem andar em paralelo depois da U1; **U5 → U6** depois da U4; **U7**:
+`about`, `widgets`, `gfxdemo` e `tests` podem vir antes (não dependem da U0), `web` depois da U5 e `agent`
+depois da U6. Os utilitários `cat`, `echo`, `ls`, `mkdir`, `rm`, `hexdump`, `put` e `edit` que já existem migram para
+os fluxos da U0 na própria U1.
+
+### Programas (o que já existe e o que é novo)
+| Programa | Tipo | Fase | Situação |
+|---|---|---|---|
+| `true`, `false`, `env`, `head`, `tail`, `wc`, `cut`, `tr`, `uniq`, `sort`, `find`, `grep`, `cksum` | linha de comando | U1 | novo |
+| `sh` | linha de comando | U1 | reescrever `apps/shell` |
+| `terminal` | janela | U1 | novo (hoje a grade é do kernel/compositor) |
+| `sed`, `diff`, `patch` | linha de comando | U2 | novo |
+| `gzip`, `gunzip`, `zcat`, `tar`, `unzip` | linha de comando | U3 | novo |
+| `ping`, `host`, `ifconfig`, `nc`, `curl`, `wget` | linha de comando | U4/U5 | novo |
+| `init` | serviço nativo (ring 3) | U6 | novo |
+| `sshd` | serviço WASM | U6 | novo |
+| `about`, `widgets`, `gfxdemo`, `tests`, `web`, `agent` | janela | U7 | novo (`gfxdemo` junta `cube`/`degrade`/`gradient`) |
+| `monitor`, `editor`, `files`, `settings`, `calc`, `compositor` | janela / ring 3 | U8 | melhorar |
+
+### Trilha B — bibliotecas
+| Biblioteca | Onde | Para quê | Fase |
+|---|---|---|---|
+| `abi` | `libs/abi` (novo) | números de syscall, structs e códigos de erro num só lugar, usados pelo kernel e por `user/*` (hoje duplicados em `process/syscall.rs` e `user/appvm/src/sys.rs`) | U0 |
+| `rt` | `libs/sdk` (crescer) | runtime dos apps: fluxos, arquivos por deslocamento, env, processos com E/S, sockets, segredos; com D1/D2, camada fina sobre a `std` do `wasm32-wasip2` | U0, U4, U6 |
+| `fs` | `vendor/vibeos/fs` + `host-common::fs` | diretórios, `stat`/mtime, escrita por deslocamento sem regravar, rename atômico entre pastas | U0 |
+| `term` | `libs/term` (novo) | parser VT/ANSI, grade com rolagem e atributos, tamanho da janela, Ctrl-C; usado pelo `terminal`, pelo `sh` e pelo pty do `sshd` | U1 |
+| `text` | `libs/text` (novo) | regex linear (sem retrocesso, mais à esquerda e mais longo), diff, utilitários UTF-8; base de `grep`/`sed`/`diff`/`patch` e da busca do `editor` | U1, U2 |
+| `flate` | `libs/flate` (novo) | inflate/deflate, gzip, CRC32 (o de `libs/parts` passa a vir daqui) | U3 |
+| `archive` | `libs/archive` (novo) | tar (ustar/pax/GNU) e zip (zip64), com as regras de extração segura | U3 |
+| `net` | `libs/net` (novo) | resolvedor DNS, `/etc/hosts`, endereços, formato de `net.conf` | U4 |
+| `http` | `libs/http` (sai de `host-common::http`) | cliente HTTP/1.1: URL, cabeçalhos, chunked, redirecionamentos (sem levar credenciais a outro host), keep-alive; o `update` do kernel continua usando | U4 |
+| `json` | `libs/json` (novo) | leitura e escrita de JSON `no_std`, com limites de profundidade e tamanho | U4 |
+| `crypto` | `libs/crypto` (novo) | SHA-2, HMAC, HKDF, ChaCha20-Poly1305, AES-GCM, x25519, ed25519, verificação ECDSA P-256/P-384 e RSA, CSPRNG; preferir crates RustCrypto `no_std` auditados, embrulhados (a `sysimg` já usa `sha2` e `ed25519-compact`) | U5 |
+| `tls` | `libs/tls` (novo) | cliente TLS 1.3 e validação X.509 (D5) | U5 |
+| `ssh` | `libs/ssh` (novo) | servidor SSH puro: `curve25519-sha256`, `ssh-ed25519`, `chacha20-poly1305@openssh.com`, KEX estrito, `authorized_keys`; documento de ameaças junto | U6 |
+| `html` | `libs/html` (novo) | tokenizador HTML, árvore simplificada e layout de texto/links/imagens para o `web` | U7 |
+| `agent` | `libs/agent` (novo) | cliente da API do agente: mensagens, ferramentas, streaming (SSE) sobre `http` + `tls` + `json` | U7 |
+| `app` | `libs/appkit` | widgets, fonte monoespaçada, seleção de texto, escala da interface | U7, U8 |
+| `ui` | `libs/ui` + `vendor/vibeos/ui` | juntar os dois toolkits em um só (hoje há dois) | U8 |
+| `wm` | `vendor/vibeos/wm` | redimensionar, maximizar, foco por API, layouts de teclado | U8 |
+| `gfx` | `vendor/vibeos/gfx` | escala da interface (100–200 %), fonte monoespaçada | U8 |
+| `proto` | `vendor/vibeos/proto` | decidir entre manter o protocolo próprio do `compd` (`bridge.rs`) e adotar o `vibe-proto` inteiro | U8 |
+| `fdt` | — | fora do escopo (D8) | — |
+
+Cada interface nova da ABI segue a regra 1 (WIT, `host-common`, `appvm`, `sorad`, SDK, conformance nas duas
+edições, ADR). A ABI segue aditiva em 0.2.x enquanto nada for removido.
 
 ## Trilha A — ABI e apps
 | Marco | Entrega | Status |
