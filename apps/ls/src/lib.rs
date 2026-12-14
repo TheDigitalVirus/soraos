@@ -1,6 +1,6 @@
 //! `ls [pasta]` — lista uma pasta da pasta pessoal (pastas terminam em `/`).
 
-use sora_sdk::{App, env, fs, println, process};
+use sora_sdk::{App, env, errln, fs, process};
 
 struct Ls;
 
@@ -10,17 +10,19 @@ impl App for Ls {
         let path = args.get(1).map(String::as_str).unwrap_or("");
         match fs::list(path) {
             Ok(entries) => {
+                let mut text = String::new();
                 for e in entries {
                     if e.is_dir {
-                        println!("{}/", e.name);
+                        text.push_str(&format!("{}/\n", e.name));
                     } else {
-                        println!("{:<13}{:>10}", e.name, e.size);
+                        text.push_str(&format!("{:<13}{:>10}\n", e.name, e.size));
                     }
                 }
+                sora_sdk::cli::write(1, text.as_bytes());
                 Ok(())
             }
             Err(e) => {
-                println!("ls: {e}");
+                errln!("ls: {e}");
                 process::exit(1)
             }
         }

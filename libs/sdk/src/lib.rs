@@ -339,6 +339,26 @@ pub mod cli {
     }
 }
 
+/// Escreve na saída padrão (`wasi:cli/stdout`), sem quebra de linha. Num terminal é a tela;
+/// num pipe ou redirecionamento, o fluxo ligado pelo pai.
+#[macro_export]
+macro_rules! out {
+    ($($t:tt)*) => { { $crate::cli::write(1, ::std::format!($($t)*).as_bytes()); } };
+}
+
+/// Escreve uma linha na saída padrão.
+#[macro_export]
+macro_rules! outln {
+    () => { { $crate::cli::write(1, b"\n"); } };
+    ($($t:tt)*) => { { $crate::cli::write(1, ::std::format!("{}\n", ::std::format_args!($($t)*)).as_bytes()); } };
+}
+
+/// Escreve uma linha no erro padrão (`wasi:cli/stderr`).
+#[macro_export]
+macro_rules! errln {
+    ($($t:tt)*) => { { $crate::cli::write(2, ::std::format!("{}\n", ::std::format_args!($($t)*)).as_bytes()); } };
+}
+
 /// Escreve no terminal (`sora:app/term`), sem quebra de linha.
 #[macro_export]
 macro_rules! print {

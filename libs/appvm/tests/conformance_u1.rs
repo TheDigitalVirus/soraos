@@ -131,7 +131,7 @@ fn grep_and_find() {
 fn run_sh(script: &str, files: &[(&str, &str)]) -> (Status, String) {
     use std::rc::Rc;
     let mut p = Headless::default();
-    for t in ["head", "tail", "sort", "uniq", "grep", "wc", "tr", "cut", "cksum"] {
+    for t in ["head", "tail", "sort", "uniq", "grep", "wc", "tr", "cut", "cksum", "cat", "ls", "put", "hexdump", "mkdir", "rm"] {
         let m = Manifest::parse(&format!(
             "name = \"{t}\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"term\", \"fs\"]"
         ))
@@ -197,4 +197,19 @@ fn sh_gate_scripts() {
     );
     assert!(matches!(&st, Status::AppError(m) if m.contains("código 3")), "{st:?}");
     assert_eq!(out, "aa\nbb\ncc\naaa\n[zz]\ncaso\nstatus=2\n");
+}
+
+/// Os apps antigos (`cat`, `ls`, `put`, `hexdump`...) agora usam os fluxos padrão e entram em pipes.
+#[test]
+fn sh_with_migrated_apps() {
+    let (st, out) = run_sh(
+        "echo conteudo | put p.txt; echo outro | put q.txt; cat p.txt q.txt | sort -r | head -n 1; \
+         ls | grep -c txt; echo oi | cat | hexdump; mkdir d; ls | grep d; rm d; cat nada",
+        &[],
+    );
+    assert!(matches!(&st, Status::AppError(m) if m.contains("código 1")), "{st:?}");
+    assert_eq!(
+        out,
+        "outro\n2\n00000000  6f 69 0a                                        |oi.|\nd/\ncat: não existe: nada\n"
+    );
 }

@@ -1,6 +1,6 @@
 //! `mkdir pasta...` — cria pastas na pasta pessoal.
 
-use sora_sdk::{App, env, fs, println, process};
+use sora_sdk::{App, env, errln, fs, process};
 
 struct Mkdir;
 
@@ -9,7 +9,7 @@ impl App for Mkdir {
         let mut failed = false;
         for path in &env::args()[1..] {
             if let Err(e) = fs::mkdir(path) {
-                println!("mkdir: {e}");
+                errln!("mkdir: {e}");
                 failed = true;
             }
         }

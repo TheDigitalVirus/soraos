@@ -4171,10 +4171,11 @@ pub fn sh() {
     let pipe = run(
         "echo banana > lista.txt; echo maca >> lista.txt; echo banana >> lista.txt; echo uva >> lista.txt; \
          echo banana >> lista.txt; sort lista.txt | uniq -c | sort -nr | head -n 1; \
-         grep -c a lista.txt; tr a-z A-Z < lista.txt | head -n 2; rm lista.txt",
+         grep -c a lista.txt; tr a-z A-Z < lista.txt | head -n 2; \
+         cat lista.txt | wc -l; echo oi | cat | hexdump; rm lista.txt",
     );
     let pipe_ok = pipe.is_some_and(|(s, o)| {
-        s == Status::Ok && o == "      3 banana\n5\nBANANA\nMACA\n"
+        s == Status::Ok && o == "      3 banana\n5\nBANANA\nMACA\n5\n00000000  6f 69 0a                                        |oi.|\n"
     });
     kprintln!("sh pipe → {}", if pipe_ok { "ok" } else { "DIVERGIU" });
     if pipe_ok {

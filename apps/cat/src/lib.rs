@@ -1,17 +1,30 @@
-//! `cat arquivo...` — mostra arquivos da pasta pessoal no terminal.
+//! `cat [arquivo...]` — escreve arquivos na saída padrão; sem argumentos (ou com `-`), copia a entrada.
 
-use sora_sdk::{App, env, fs, print, println, process};
+use sora_sdk::{App, cli, env, errln, fs, process};
 
 struct Cat;
 
 impl App for Cat {
     fn run() -> Result<(), String> {
+        let args = env::args();
         let mut failed = false;
-        for path in &env::args()[1..] {
+        if args.len() < 2 {
+            copy_stdin();
+            return Ok(());
+        }
+        for path in &args[1..] {
+            if path == "-" {
+                copy_stdin();
+                continue;
+            }
             match fs::read(path) {
-                Ok(data) => print!("{}", String::from_utf8_lossy(&data)),
+                Ok(data) => {
+                    if !cli::write(1, &data) {
+                        break; // quem lê fechou o pipe
+                    }
+                }
                 Err(e) => {
-                    println!("cat: {e}");
+                    errln!("cat: {e}");
                     failed = true;
                 }
             }
@@ -20,6 +33,14 @@ impl App for Cat {
             process::exit(1);
         }
         Ok(())
+    }
+}
+
+fn copy_stdin() {
+    while let Some(chunk) = cli::read_chunk() {
+        if !cli::write(1, &chunk) {
+            break;
+        }
     }
 }
 

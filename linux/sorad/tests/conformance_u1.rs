@@ -106,7 +106,7 @@ fn grep_cases() {
 fn run_sh(script: &str) -> (Result<(), String>, String) {
     let dir = std::env::temp_dir().join(format!("sorad-u1-apps-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    for t in ["head", "tail", "sort", "uniq", "grep", "wc", "tr", "cut", "cksum", "sh"] {
+    for t in ["head", "tail", "sort", "uniq", "grep", "wc", "tr", "cut", "cksum", "cat", "ls", "put", "hexdump", "mkdir", "rm", "sh"] {
         let d = dir.join(t);
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join(format!("{t}.wasm")), app(t)).unwrap();
@@ -154,4 +154,18 @@ fn sh_gate_scripts() {
     );
     assert!(r.unwrap_err().contains("código 3"));
     assert_eq!(out, "aa\nbb\ncc\naaa\n[zz]\ncaso\nstatus=2\n");
+}
+
+/// Os apps antigos (`cat`, `ls`, `put`, `hexdump`...) agora usam os fluxos padrão e entram em pipes.
+#[test]
+fn sh_with_migrated_apps() {
+    let (r, out) = run_sh(
+        "echo conteudo | put p.txt; echo outro | put q.txt; cat p.txt q.txt | sort -r | head -n 1; \
+         ls | grep -c txt; echo oi | cat | hexdump; mkdir d; ls | grep d; rm d; cat nada",
+    );
+    assert!(r.unwrap_err().contains("código 1"));
+    assert_eq!(
+        out,
+        "outro\n2\n00000000  6f 69 0a                                        |oi.|\nd/\ncat: não existe: nada\n"
+    );
 }

@@ -2,6 +2,9 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-14 — U1d: apps antigos nos fluxos
+- `cat`, `echo`, `ls`, `mkdir`, `rm`, `hexdump`, `put` sobre `wasi:cli`; macros `out!`/`outln!`/`errln!` no SDK; teste e gate ampliados. Verificado só na nuvem.
+
 ## 2026-12-14 — U1c: sh
 - `libs/sh` (parser + interpretador), `apps/sh`, `sora_text::glob` (o `find` passa a usá-lo), gates `SH pipe` e `SH script`. Verificado só na nuvem.
 

@@ -1,6 +1,6 @@
 //! `rm caminho...` — remove arquivos ou pastas vazias da pasta pessoal.
 
-use sora_sdk::{App, env, fs, println, process};
+use sora_sdk::{App, env, errln, fs, process};
 
 struct Rm;
 
@@ -9,7 +9,7 @@ impl App for Rm {
         let mut failed = false;
         for path in &env::args()[1..] {
             if let Err(e) = fs::remove(path) {
-                println!("rm: {e}");
+                errln!("rm: {e}");
                 failed = true;
             }
         }
