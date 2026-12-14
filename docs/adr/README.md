@@ -460,8 +460,8 @@ Riscos: o tamanho dos componentes com a `std` e o tempo de AOT (medir na U1, D3)
 | Ferramenta de teste com `std` (tipo `cat`, `grep`, `uniq`; `wasm32-unknown-unknown`) | 14–43 KB → `.cwasm` 88–232 KB, AOT em 30–83 ms |
 | RAM livre no fim do boot dos gates (QEMU `-m 512M`) | 493–499 MiB (heap do kernel 16 → 40 MiB) |
 | Vazão da lógica do `Hub` de IPC (host, sem syscall) | 1,5 GiB/s com 64 B; 15–27 GiB/s com 4–64 KiB |
-| Do TSC calibrado ao primeiro quadro do desktop (`cargo xtask perf`, perfil hardware, QEMU/TCG) | 2,4 s (UEFI e BIOS); não inclui firmware nem bootloader |
-| RAM em uso, desktop parado (perfil hardware, 512 MiB) | 93–102 MiB (heap do kernel 56–60 MiB, um app 65 MiB) |
+| Do TSC calibrado ao primeiro quadro do desktop (`cargo xtask perf`, perfil hardware, QEMU/TCG) | 1,2 s (UEFI); não inclui firmware nem bootloader |
+| RAM em uso, desktop com um terminal aberto (perfil hardware, 512 MiB) | 113 MiB (heap do kernel 56 MiB, terminal 83 MiB) |
 | RAM em uso com terminal + monitor + calculadora abertos (gate `PERF mem apps`) | +36 MiB sobre o desktop parado (≈12 MiB por app); total absoluto 251 MiB numa rodada dos gates, que deixa ~130 MiB de heap residual |
 | Vazão real do pipe entre processos de ring 3 | **não medido** (fica para a U0) |
 **Orçamento (proposto).** Gates `PERF` **implementados** (`PERF boot`, `PERF mem idle`, `PERF mem apps`; só registram os números em

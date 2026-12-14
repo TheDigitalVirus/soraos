@@ -198,9 +198,15 @@ fn perf_report() {
     kprintln!("PERF done");
 }
 
-/// Roda o desktop até ele terminar; `false` se nem abriu.
+/// Abre o desktop (o shell do `vibe-wm` com um terminal no teclado) e espera o terminal terminar; `false` se
+/// o terminal nem abriu.
 fn desktop() -> bool {
-    match apps::load("/sys/apps/desktop").and_then(|(m, w)| apps::spawn(m, w, u64::MAX / 4)) {
+    crate::gui::start();
+    let opts = apps::Opts {
+        term_input: None, // teclado
+        ..apps::Opts::default()
+    };
+    match apps::load("/sys/apps/shell").and_then(|(m, w)| apps::spawn_opts(m, w, u64::MAX / 4, opts)) {
         Ok(job) => {
             let done = apps::wait(job, 1 << 40);
             kprintln!("[desktop] {:?}", done.map(|f| f.result.map(|r| r.status)));
@@ -213,7 +219,6 @@ fn desktop() -> bool {
     }
 }
 
-/// Roda o shell (no teclado, ou com um roteiro). Devolve a saída do terminal.
 fn shell(script: Option<Vec<String>>) -> Option<String> {
     let started = apps::load("/sys/apps/shell").and_then(|(m, w)| {
         let opts = apps::Opts {
