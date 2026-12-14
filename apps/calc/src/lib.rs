@@ -1,6 +1,6 @@
 //! `calc` — calculadora (teclado e mouse). Lógica e desenho em `sora-appkit::calc`.
 
-include!("../../../sdk/sora-appkit/glue.rs");
+include!("../../../libs/appkit/glue.rs");
 
 struct Calc;
 

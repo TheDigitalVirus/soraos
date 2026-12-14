@@ -1,6 +1,6 @@
 //! `settings` — tema, fuso/relógio e layout do teclado. Lógica e desenho em `sora-appkit::settings`.
 
-include!("../../../sdk/sora-appkit/glue.rs");
+include!("../../../libs/appkit/glue.rs");
 
 struct Settings;
 

@@ -1,7 +1,7 @@
 //! `degrade` — degradê animado em laço contínuo (o `gradient` original, de 8 quadros, é a amostra
 //! de conformidade). Lógica e desenho em `sora-appkit::gradient`.
 
-include!("../../../sdk/sora-appkit/glue.rs");
+include!("../../../libs/appkit/glue.rs");
 
 struct Degrade;
 

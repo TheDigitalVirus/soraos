@@ -405,3 +405,19 @@ Linux; (c) driver HDA + syscall + gate; (d) app `music` + gate; (e) lançadores 
 - **Consequências:** o app `files` deixa de ser só a pasta pessoal; `monitor` ganha CPU/memória/rede
   reais; ainda não existe ABI para encerrar processos (botão inativo) nem para maximizar/redimensionar
   janelas (ADR-024 pendente).
+
+## ADR-027 — Pastas por papel: `kernel/`, `libs/`, `user/`, `assets/`
+**Contexto.** O layout antigo misturava papéis: `core/` guardava o kernel, bibliotecas
+puras, processos de ring 3 e dados da imagem; `sdk/` guardava bibliotecas usadas pelos
+apps e pelo kernel. Achar "onde mora X" exigia conhecer o histórico.
+**Decisão.** Reorganizar por papel, mantendo as duas edições: `kernel/` (o kernel e seus
+gates); `libs/` (bibliotecas testáveis no host: `host-common`, `appvm`, `compositor`,
+`gpu`, `sysimg`, `aotcfg`, `fat32`, `ext4`, `ntfs`, `parts`, e as do SDK: `sdk`, `ui`,
+`appkit`); `user/` (processos de ring 3: `appvm`, `compositor`, `aot`); `assets/`
+(`rootfs`, `keys`). Ficam onde estavam `apps/`, `conformance/`, `linux/`, `wit/`,
+`fuzz/`, `xtask/`, `vendor/` (ADR-021) e `docs/`. **Só mudam pastas**: os nomes dos
+crates (`sora-*`) não mudam.
+**Consequência.** Nenhum comportamento mudou (153/153 gates). Histórico (CHANGELOG, ADRs
+anteriores) cita os caminhos antigos de propósito: `core/kernel` → `kernel`,
+`core/*-user` → `user/*`, `core/<lib>` e `sdk/sora-*` → `libs/<lib>`, `core/rootfs|keys`
+→ `assets/`. Pastas `target/` antigas ficam órfãs e podem ser apagadas.

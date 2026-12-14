@@ -68,7 +68,7 @@ C8b (Venus, em pausa), Linux Edition L1–L5.
 | C5e | heap do kernel crescente + SMEP/SMAP | ✅ |
 | C6 | compositor sw (`CONF a1`) | ✅ |
 | C6b | mouse: `virtio-tablet`, cursor, foco/arrasto/fechar por clique, `input.wait`, app `paint` (`INPUT pointer`, `GUI cursor`, `CONF pointer`, `GUI pointer route`) | ✅ |
-| C7 | GPU por software `core/gpu`: naga (WGSL) + interpretador + rasterizador, no runtime de ring 3 (`GPU sw-triangle`) | ✅ |
+| C7 | GPU por software `libs/gpu`: naga (WGSL) + interpretador + rasterizador, no runtime de ring 3 (`GPU sw-triangle`) | ✅ |
 | C8 | spike Venus → serviço de GPU. C8a: sonda (`cargo xtask venus-probe`: virtio-gpu 3D, capsets, contexto Venus) | C8a ✅ (WSL2: QEMU 10.2 + lavapipe; Windows nativo sem Venus) |
 | C9 | `sysimg` v2 assinada (ed25519) + disco A/B com rollback (`UPD signature/slots/install`, `cargo xtask update-test` → `UPD rollback`; ADR-018) | ✅ |
 | C9b | atualização pela rede: `http_get` no kernel, interface `sora:app/update` (capability `update`), app `update`; gates `UPD net`, `UPD app` (ADR-019) | ✅ |
@@ -81,7 +81,7 @@ C8b (Venus, em pausa), Linux Edition L1–L5.
 | C10b | NVMe somente leitura; disco de conformance do QEMU passa a ser NVMe (`NVME init`, `NVME identify`, `NVME read`) | ✅ |
 | C10c-1 | USB: controladora xHCI + enumeração; pendrive de teste no QEMU (`XHCI init`, `USB enum`) | ✅ |
 | C10c-2 | USB mass storage: bulk-only + SCSI (`READ(10)`), na camada de blocos (`USB storage`, `USB read`) | ✅ |
-| C11a | Boot em PC de verdade: sysimg no ramdisk, modo hardware sem gates, `/data` na memória, perfil `hw` no QEMU (`FS sysimg ramdisk`, `core/gates-hw.txt`) | ✅ |
+| C11a | Boot em PC de verdade: sysimg no ramdisk, modo hardware sem gates, `/data` na memória, perfil `hw` no QEMU (`FS sysimg ramdisk`, `kernel/gates-hw.txt`) | ✅ |
 | C11b | Teclado USB (HID boot protocol), repetição no `inputd`; tecla de verdade pelo monitor do QEMU (`USB keyboard`, `HW usb keyboard`) | ✅ |
 | C11c | Hubs USB 2/1.1 (teclados/pendrives atrás de hub); teclado do QEMU atrás de um `usb-hub` (`USB hub`) | ✅ |
 

@@ -1,7 +1,7 @@
 //! `monitor` — janelas abertas, apps instalados e informações do sistema.
 //! Lógica e desenho em `sora-appkit::monitor`.
 
-include!("../../../sdk/sora-appkit/glue.rs");
+include!("../../../libs/appkit/glue.rs");
 
 struct Monitor;
 

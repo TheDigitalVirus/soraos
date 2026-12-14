@@ -12,5 +12,5 @@ Componentes em WAT, mundo `gui-app`. `child.wat` é instalado como o app
 | `list-apps()` | contém `child` |
 | saída total | `oi\nfim\n`; logs: as duas mensagens + `achou child` |
 
-Testes: `linux/sorad/tests/conformance_a2b.rs`, `core/appvm/tests/conformance_a2b.rs`
+Testes: `linux/sorad/tests/conformance_a2b.rs`, `libs/appvm/tests/conformance_a2b.rs`
 e o gate `CONF a2b` (Core, ring 3, app `child` em `/sys/apps/child`).

@@ -1,0 +1,10 @@
+[package]
+name = "sora-gpu"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "GPU por software do SORAOS (C7): subconjunto do WebGPU com shaders WGSL (naga) interpretados e rasterizador de triângulos. no_std + alloc, o mesmo código no Core e na Linux Edition."
+
+[dependencies]
+naga = { version = "31", default-features = false, features = ["wgsl-in"] }
+libm = "0.2"

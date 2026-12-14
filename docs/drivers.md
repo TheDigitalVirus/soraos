@@ -1,6 +1,6 @@
 # Drivers
 
-## Core (`core/kernel/src/drivers/`)
+## Core (`kernel/src/drivers/`)
 | Driver | Arquivo | Fase | Estado |
 |---|---|---|---|
 | Serial COM1 (16550) | `serial.rs` (raiz) | C0 | ✅ |

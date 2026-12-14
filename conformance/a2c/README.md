@@ -10,5 +10,5 @@
 Roteiros usam `host_common::keys::parse_script`. A interpretação do ANSI na
 grade do Core é conferida pelo gate `TERM ansi`.
 
-Testes: `linux/sorad/tests/conformance_a2c.rs`, `core/appvm/tests/conformance_a2c.rs`
+Testes: `linux/sorad/tests/conformance_a2c.rs`, `libs/appvm/tests/conformance_a2c.rs`
 e o gate `CONF a2c` (Core, ring 3).

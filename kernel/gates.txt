@@ -1,0 +1,207 @@
+# Gates que o boot padrão do SORAOS Core precisa emitir.
+# Uma linha por gate. Verificado por `cargo xtask gates [uefi|bios|all]`.
+# Ao adicionar um gate, registre também em docs/testing.md e docs/STATUS.md.
+
+# C0 — boot
+BOOT entry
+SERIAL hello
+BOOT phys-offset
+BOOT memory-map
+
+# C1 — núcleo
+FB console
+GDT load
+INT breakpoint
+MM frames
+MM heap
+ACPI madt
+APIC init
+KBD ps2
+APIC timer
+
+# C2 — tarefas e preempção
+APIC calibrated
+SCHED init
+SCHED sleep
+STACK guard
+SCHED preempt
+SCHED reap
+WQ drain
+
+# C3a — dispositivos e sysimg
+PCI enum
+VIRTIO blk
+NET virtio
+INPUT virtio
+BLK rw
+FS sysimg mount
+FS sysimg verify
+
+# C3b — VFS + FAT32
+VFS sys
+FS data mount
+FS data rw
+FS data persist
+
+# C4 — runtime WASM (prova da tese: mesmo app nas duas edições)
+CONF a0
+WASM hello
+
+# C5 — rede
+NET up
+NET dhcp
+NET tcp echo
+
+# C5b — interrupções do virtio
+VIRTIO irq
+NET irq
+
+# C5c — apps em tarefas próprias
+APP task
+APP concurrent
+
+# C5d-1 — processos em ring 3
+USER ring3
+USER fault
+USER preempt
+USER cleanup
+
+# C5d-2 — runtime de apps como processo de ring 3
+APP ring3
+
+# C5e — heap crescente e proteções da CPU
+MM heap grow
+CPU smep smap
+CPU user isolation
+# C6 — compositor, entrada e conformance A1 em ring 3
+INPUT translate
+SYS cap check
+CONF a1
+SWAP mapped
+GUI compositor
+GUI gradient
+INPUT inputd
+# A1c — WASI básico (relógios, aleatório, exit)
+TIME clock
+RNG seed
+CONF a1c
+WASM sysinfo
+# A2a — terminal, arquivos e utilitários
+TERM keys
+FS home
+CONF a2a
+GUI terminal
+UTIL coreutils
+# A2b — um app inicia outro + shell
+CONF a2b
+SHELL script
+# A2c — teclas cruas, ANSI e editor
+TERM ansi
+CONF a2c
+EDIT script
+# A3a — leitura de discos e partições
+PARTS gpt
+CONF a3a
+DISKS app
+# A3b — resgate de arquivos (FAT32 com nomes longos)
+FAT32 lfn
+RESCUE fat32
+# A3c — resgate de arquivos ext2/3/4
+EXT4 read
+RESCUE ext4
+# A3d — resgate de arquivos NTFS
+NTFS read
+RESCUE ntfs
+# C6b — mouse (cursor, clique, foco, fechar)
+INPUT pointer
+GUI cursor
+CONF pointer
+GUI pointer route
+# C10a — discos SATA (AHCI, somente leitura)
+AHCI init
+AHCI identify
+AHCI read
+# C10b — discos NVMe (somente leitura)
+NVME init
+NVME identify
+NVME read
+# C10c-1 — USB: controladora xHCI e enumeração
+XHCI init
+USB enum
+# C10c-2 — USB mass storage (somente leitura)
+USB storage
+USB read
+# C11a — sysimg no ramdisk (boot em PC de verdade; ver também kernel/gates-hw.txt)
+FS sysimg ramdisk
+# C11b — teclado USB (a tecla de verdade: HW usb keyboard, em kernel/gates-hw.txt)
+USB keyboard
+# C11c — hub USB (o teclado do QEMU fica atrás dele)
+USB hub
+# A4a — canais entre apps + proc.spawn/wait
+CONF a4a
+# A4b-1 — gerência de janelas (wm) para o desktop shell
+CONF a4b
+# A4b-2 — app desktop (área de trabalho, lançador, barra de tarefas)
+DESKTOP shell
+# C10d — W^X (nenhuma página gravável e executável)
+MM wx
+USER wx
+# C10e-1 — SMP: acordar as outras CPUs
+SMP boot
+# C10e-2 — escalonador por CPU (tarefas e processos nas APs)
+SMP sched
+SMP apps
+# C7 + A5 — GPU de software (WebGPU/WGSL) e demo 3D
+GPU mapped
+GPU sw-triangle
+CONF a5
+GPU demo
+# C9 — sysimg assinada (ed25519) e boot A/B (o UPD rollback roda no cargo xtask update-test)
+UPD signature
+UPD slots
+UPD install
+UPD net
+UPD app
+W1 aot
+W1 traps
+AOT load
+AOT reject
+AOT perf
+FS powercut
+HANDLE rights
+HANDLE dup
+HANDLE close
+HANDLE ring3
+HANDLE file
+HANDLE open cap
+SHARED map
+SHARED frames
+IPC object
+FB map
+INPUT grab
+COMPD ring3
+COMPD fences
+COMPD fallback
+COMPD fallback mapped
+CONF h1
+CONF h1b
+CONF h1c
+CONF h1d
+CONF h1e
+GUI vibe-wm
+APP calc
+APP clock
+APP monitor
+APP notes
+APP files
+APP editor
+APP degrade
+APP photos
+# Preferências (settings)
+CONF s1
+APP settings
+SET keyboard layout
+# Sistema de arquivos virtual e estatísticas (sysinfo, ADR-026)
+CONF y1
+SYS tree
+SYS stats

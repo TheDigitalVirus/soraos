@@ -38,7 +38,7 @@ pub use sora_sysimg::index as sysimg_index;
 /// Carregador ELF dos processos (o mesmo arquivo do kernel). Usa
 /// `super::{Image, USER_CODE, USER_HEAP_START}`, definidos abaixo com os
 /// mesmos valores do kernel (conferidos no teste `kernel_constants`).
-#[path = "../../core/kernel/src/process/elf.rs"]
+#[path = "../../kernel/src/process/elf.rs"]
 pub mod elf;
 
 pub const USER_CODE: u64 = 0x0000_0080_0000_0000;
@@ -536,9 +536,9 @@ pub struct Seeds {
 impl Seeds {
     pub fn new() -> Self {
         let fat32 = sora_fat32::testimg::rescue_image();
-        let ext4 = gunzip(include_bytes!("../../core/ext4/fixtures/ext4.img.gz"));
-        let ext2 = gunzip(include_bytes!("../../core/ext4/fixtures/ext2.img.gz"));
-        let ntfs = gunzip(include_bytes!("../../core/ntfs/fixtures/ntfs.img.gz"));
+        let ext4 = gunzip(include_bytes!("../../libs/ext4/fixtures/ext4.img.gz"));
+        let ext2 = gunzip(include_bytes!("../../libs/ext4/fixtures/ext2.img.gz"));
+        let ntfs = gunzip(include_bytes!("../../libs/ntfs/fixtures/ntfs.img.gz"));
         let parts = sora_parts::conformance_image();
         let mut elf = vec![synthetic_elf(false), synthetic_elf(true)];
         if let Some(real) = std::env::var_os("SORA_FUZZ_ELF").and_then(|p| std::fs::read(p).ok()) {

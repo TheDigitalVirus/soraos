@@ -2,6 +2,13 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-14 — Reestruturação de pastas por papel (ADR-027)
+- Só mudança de lugar, nomes dos crates intactos: `core/kernel` → `kernel/` (com `gates.txt` e `gates-hw.txt`); `core/*-user` → `user/{appvm,compositor,aot}`; bibliotecas puras (`appvm`, `compositor`, `aotcfg`, `fat32`, `ext4`, `ntfs`, `parts`, `gpu`, `sysimg`, `host-common`, `sdk/sora-sdk`, `sdk/sora-ui`, `sdk/sora-appkit`) → `libs/` (`sdk`, `ui`, `appkit`); `core/rootfs` e `core/keys` → `assets/`. `apps/`, `conformance/`, `linux/`, `wit/`, `fuzz/`, `xtask/`, `vendor/`, `docs/` ficam. Caminhos atualizados em Cargo.toml, `include!`, `#[path]`, xtask e docs; histórico (CHANGELOG, ADRs antigos) mantém os nomes velhos. Script: `restructure.py`.
+- Verificado só na nuvem: `cargo xtask gates uefi` 153/153 EXIT=0, `cargo test` das libs e do `sorad`, clippy do kernel; na máquina do usuário ainda não.
+
+## 2026-12-14 — CLAUDE.md e AGENTS.md reorganizados
+- `AGENTS.md` virou o guia completo (regras de ouro inalteradas, layout, plataforma, arquitetura do Core, apps e ABI, gráficos, comandos, convenções, como trabalhar como agente); `CLAUDE.md` ficou só com o específico do Claude.
+
 ## 2026-12-12 — Arquivos, Editor, Monitor e Gradiente; ADR-026
 - Nomes longos no `fs`; interface `sora:app/sysinfo` (syscalls 68–72, conformance `y1`). Apps `files` (novo), `editor` (novo), `monitor` (abas) e `degrade` (novo) em `sdk/sora-appkit`; gates `CONF y1`, `SYS tree`, `SYS stats`, `APP editor`, `APP degrade` (153). Verificado só na nuvem (`cargo xtask test` EXIT=0).
 

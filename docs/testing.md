@@ -8,25 +8,25 @@ O kernel imprime na serial `GATE <nome> ok` / `GATE <nome> FAIL: <motivo>` e,
 ao fim, `GATES DONE`; depois sai do QEMU via `isa-debug-exit` (33 = sucesso).
 `cargo xtask gates [uefi|bios|all]`:
 - builda kernel + imagens, sobe o QEMU sem janela (`-m 512M`);
-- compara com `core/gates.txt`; falha se faltar gate, houver `FAIL`, não houver
+- compara com `kernel/gates.txt`; falha se faltar gate, houver `FAIL`, não houver
   `GATES DONE` em 60 s, ou o código de saída não for 33.
 
-Adicionar gate: chamar `gate::pass/fail` no kernel + linha em `core/gates.txt`
+Adicionar gate: chamar `gate::pass/fail` no kernel + linha em `kernel/gates.txt`
 + linha em `docs/STATUS.md`.
 
 ## Conformance (ABI)
 `conformance/<marco>/` contém apps de teste (hoje em WAT, canonical ABI à mão)
 que **toda edição** precisa executar igual.
 - Linux Edition: `linux/sorad/tests/conformance_a0.rs` (`cargo test -p sorad`).
-- Core (host): `core/appvm/tests/conformance_a0.rs` (`cargo test -p sora-appvm`).
+- Core (host): `libs/appvm/tests/conformance_a0.rs` (`cargo test -p sora-appvm`).
 - Core (QEMU): gate `CONF a0` — o `xtask` coloca os componentes em
   `/sys/conformance/a0/` e o kernel confere as mesmas expectativas.
 
 | Marco | Casos | Linux | Core |
 |---|---|---|---|
 | A0 | hello (log + get-info), hello sem capability (trap), error (`err("boom")`), spin (fuel) | ✅ | ✅ (`CONF a0`) |
-| A1 | draw (pixels exatos), draw sem `gfx` (trap), badpresent (`err`), input com evento, input sem evento | ✅ | ✅ headless (`core/appvm/tests`) + ring 3 (`CONF a1`) |
-| A1c | wasi (args/env/relógios/aleatório), exit(ok), exit-with-code(3), pollable (trap), args extras | ✅ | headless (`core/appvm/tests`) + ring 3 (`CONF a1c`, 4 casos) |
+| A1 | draw (pixels exatos), draw sem `gfx` (trap), badpresent (`err`), input com evento, input sem evento | ✅ | ✅ headless (`libs/appvm/tests`) + ring 3 (`CONF a1`) |
+| A1c | wasi (args/env/relógios/aleatório), exit(ok), exit-with-code(3), pollable (trap), args extras | ✅ | headless (`libs/appvm/tests`) + ring 3 (`CONF a1c`, 4 casos) |
 | A2a | term com/sem entrada, fs (operações + 3 mensagens de erro), fs sem capability | ✅ | headless + ring 3 (`CONF a2a`, `/data/home` real) |
 | C10e-1 | (sem ABI nova) | `SMP boot`: todas as CPUs da MADT sobem (QEMU `-smp 4`), APIC ids distintos | gates |
 | C9 | (sem ABI nova) `sora-sysimg`: 4 testes (imagem assinada, adulterações — cabeçalho, índice, arquivo, outra chave, assinatura, v1, truncada —, controle com checksum, A/B com atualização, falhas e rollback); `xtask`: a imagem e o disco gerados verificam com a chave de teste; fuzz `sysimg` (imagem v2 e bloco de controle) | `UPD signature` (slot montado verificado; cabeçalho alterado, chave estranha e v1 recusados), `UPD slots` (lógica A/B e escolha do disco), `UPD install` (geração seguinte instalada no slot B, relida e escolhida para o próximo boot; mesma geração e arquivo alterado recusados); `cargo xtask update-test`: 11 boots no mesmo disco → `UPD rollback` | host + gates + update-test |
@@ -68,8 +68,8 @@ em qualquer máquina.
 | Alvo | Entrada | O que roda |
 |------|---------|-----------|
 | `fat32` | disco de resgate (`testimg`) | montar, percorrer, ler; escrever/criar/apagar no volume corrompido |
-| `ext4`, `ext2` | fixtures de `core/ext4` | montar, percorrer, ler arquivos e links |
-| `ntfs` | fixture de `core/ntfs` | montar, percorrer (`list`, `file_names`), ler |
+| `ext4`, `ext2` | fixtures de `libs/ext4` | montar, percorrer, ler arquivos e links |
+| `ntfs` | fixture de `libs/ntfs` | montar, percorrer (`list`, `file_names`), ler |
 | `parts` | imagem GPT da conformance | `read_table` (MBR/GPT), tamanho de disco também corrompido |
 | `sysimg` | índice como o `xtask` gera | `parse_index` do kernel (`#[path]`), `count` corrompido |
 | `elf` | ELF PIE sintético (RELA e RELR) + `/bin/appvm` real no `xtask fuzz` | `process::elf::load` do kernel (`#[path]`) |

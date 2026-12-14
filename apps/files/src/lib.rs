@@ -1,6 +1,6 @@
 //! `files` — navega pela pasta pessoal. Lógica e desenho em `sora-appkit::files`.
 
-include!("../../../sdk/sora-appkit/glue.rs");
+include!("../../../libs/appkit/glue.rs");
 
 struct Files;
 

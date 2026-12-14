@@ -1,0 +1,9 @@
+[package]
+name = "sora-aotcfg"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Configuração única do wasmtime (W1): o xtask compila o .cwasm e o runtime de ring 3 o carrega com esta mesma configuração."
+
+[dependencies]
+wasmtime = { version = "51.0.1", default-features = false }

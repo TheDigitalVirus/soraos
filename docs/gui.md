@@ -2,8 +2,8 @@
 
 Estado: **A1b/C6** — ABI `surface`/`input` (0.2.0, ADR-009) nas duas edições.
 Linux Edition: **headless** (L1 trará Smithay + Vulkan). Core: compositor por
-software no framebuffer (`core/kernel/src/gui.rs`) e teclado via `inputd`.
-As regras (limites, validação de `present`) ficam em `host-common/src/gfx.rs`,
+software no framebuffer (`kernel/src/gui.rs`) e teclado via `inputd`.
+As regras (limites, validação de `present`) ficam em `libs/host-common/src/gfx.rs`,
 iguais nas duas edições.
 
 ## Decisões

@@ -1,6 +1,6 @@
 //! `photos` — visualizador de BMP, PNG e PPM/PGM. Lógica e desenho em `sora-appkit::photos`.
 
-include!("../../../sdk/sora-appkit/glue.rs");
+include!("../../../libs/appkit/glue.rs");
 
 struct Photos;
 

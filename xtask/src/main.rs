@@ -21,8 +21,8 @@ Core (kernel próprio):
   image                  gera as imagens UEFI/BIOS, a sysimg e o disco de rascunho
   qemu [uefi|bios]       executa no QEMU com janela (padrão: uefi)
   hw [uefi|bios]         QEMU como um PC comum (sem virtio): o caminho de um PC de verdade
-  gates [uefi|bios|all|hw]  executa no QEMU sem janela e verifica core/gates.txt
-                         (hw: perfil hardware, core/gates-hw.txt)
+  gates [uefi|bios|all|hw]  executa no QEMU sem janela e verifica kernel/gates.txt
+                         (hw: perfil hardware, kernel/gates-hw.txt)
   reset-data             recria (apaga!) o disco de dados FAT32 de /data
 
 Apps / Linux Edition:
@@ -39,7 +39,7 @@ Geral:
   venus-probe [uefi|bios]
                          C8: boot com virtio-gpu-gl-pci,venus=true (abre janela; tenta várias
                          telas GL, ou só SORA_VENUS_DISPLAY) — diz se este QEMU dá Venus
-  sysimg-key <semente>   grava core/keys/release-sysimg.pub (o kernel passa a aceitar só ela)
+  sysimg-key <semente>   grava assets/keys/release-sysimg.pub (o kernel passa a aceitar só ela)
   fuzz [alvo|all] [n] [semente]
                          fuzzing dos parsers (C10f): n iterações por alvo (padrão 20000);
                          alvos: fat32 ext4 ext2 ntfs parts sysimg elf manifest wire wasm http
@@ -143,7 +143,7 @@ fn run(args: &[String]) -> Result<()> {
                 bail!("uso: cargo xtask sysimg-key <arquivo-da-semente>");
             };
             let seed = sysimg::seed_from(std::path::Path::new(path))?;
-            let out = root().join("core/keys/release-sysimg.pub");
+            let out = root().join("assets/keys/release-sysimg.pub");
             std::fs::write(&out, sora_sysimg::public_key(&seed))?;
             eprintln!(
                 "xtask: chave pública de release em {} — o kernel passa a aceitar só ela; assine com SORA_SYSIMG_SEED={path}",

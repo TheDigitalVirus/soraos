@@ -1,6 +1,6 @@
 # Rede
 
-## Core (`core/kernel/src/net/`, fase C5)
+## Core (`kernel/src/net/`, fase C5)
 - **smoltcp 0.14** (`alloc`, Ethernet, IPv4, DHCPv4, DNS, TCP, UDP, ICMP com
   resposta automática a ping). Sem IPv6 por enquanto.
 - `net::device::VirtioNetDevice`: adaptador virtio-net → `smoltcp::phy::Device`

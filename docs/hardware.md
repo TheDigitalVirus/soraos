@@ -34,7 +34,7 @@ memória, discos SATA/NVMe/USB somente leitura, shell no teclado USB ou PS/2.
   boot (com o ramdisk), SATA (`resc`), NVMe (`conf`), USB (`usb`) e teclado
   PS/2. É exatamente o caminho de um PC de verdade, com janela.
 - `cargo xtask gates hw` — o mesmo, sem janela, verificado pelos gates de
-  `core/gates-hw.txt` (`HW boot`, `HW sysimg`, `HW data`, `HW disks`,
+  `kernel/gates-hw.txt` (`HW boot`, `HW sysimg`, `HW data`, `HW disks`,
   `HW usb keyboard` — o xtask aperta uma tecla pelo monitor do QEMU —, `HW
   shell`). Faz parte do `cargo xtask test`.
 - Nos dois perfis há um teclado USB (`usb-kbd`) atrás de um hub (`usb-hub`);

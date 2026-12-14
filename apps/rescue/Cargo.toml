@@ -8,11 +8,11 @@ license = "MIT"
 crate-type = ["cdylib"]
 
 [dependencies]
-sora-sdk = { path = "../../sdk/sora-sdk" }
-sora-parts = { path = "../../core/parts" }
-sora-fat32 = { path = "../../core/fat32" }
-sora-ext4 = { path = "../../core/ext4" }
-sora-ntfs = { path = "../../core/ntfs" }
+sora-sdk = { path = "../../libs/sdk" }
+sora-parts = { path = "../../libs/parts" }
+sora-fat32 = { path = "../../libs/fat32" }
+sora-ext4 = { path = "../../libs/ext4" }
+sora-ntfs = { path = "../../libs/ntfs" }
 
 [profile.release]
 opt-level = "s"

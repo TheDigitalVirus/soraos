@@ -28,10 +28,10 @@ fn collect(dir: &Path, base: &Path, out: &mut Vec<(String, PathBuf)>) -> Result<
     Ok(())
 }
 
-/// Arquivos da imagem: `core/rootfs/` + `extra` (caminho, conteúdo),
+/// Arquivos da imagem: `assets/rootfs/` + `extra` (caminho, conteúdo),
 /// ordenados por caminho.
 pub fn files(extra: Vec<(String, Vec<u8>)>) -> Result<Vec<(String, Vec<u8>)>> {
-    let base = root().join("core/rootfs");
+    let base = root().join("assets/rootfs");
     let mut on_disk = Vec::new();
     collect(&base, &base, &mut on_disk)?;
     let mut entries: Vec<(String, Vec<u8>)> = on_disk
@@ -64,11 +64,11 @@ fn parse_seed(hex: &str) -> Result<[u8; 32]> {
 }
 
 /// Semente que assina as imagens: `SORA_SYSIMG_SEED` (caminho de um arquivo
-/// com 64 dígitos hex) ou a chave de teste do repositório (`core/keys`).
+/// com 64 dígitos hex) ou a chave de teste do repositório (`assets/keys`).
 pub fn seed() -> Result<[u8; 32]> {
     let path = std::env::var_os("SORA_SYSIMG_SEED")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root().join("core/keys/test-sysimg.seed"));
+        .unwrap_or_else(|| root().join("assets/keys/test-sysimg.seed"));
     seed_from(&path)
 }
 
@@ -160,7 +160,7 @@ mod tests {
         let files = files(vec![("/apps/x/y.bin".to_string(), b"extra".to_vec())]).unwrap();
         let seed = seed().unwrap();
         let img = image(&files, 7, &seed);
-        let key: [u8; 32] = std::fs::read(root().join("core/keys/test-sysimg.pub"))
+        let key: [u8; 32] = std::fs::read(root().join("assets/keys/test-sysimg.pub"))
             .unwrap()
             .try_into()
             .unwrap();

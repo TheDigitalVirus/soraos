@@ -10,13 +10,13 @@
 
 ## Discos para apps (A3a, ADR-014)
 - `sora:app/storage` (capability `storage`): `disks()` e `read(disco, lba, n)`,
-  setores de 512 B, n ≤ 256, **somente leitura**. Core: `core/kernel/src/storage.rs`
+  setores de 512 B, n ≤ 256, **somente leitura**. Core: `kernel/src/storage.rs`
   (syscalls 25–26), pela camada `drivers/block.rs` (discos virtio, depois os
   SATA/AHCI desde a C10a, os NVMe desde a C10b e os pendrives USB desde a
   C10c-2; nomes `vdN`/`sdN`/`nvN`/`ubN`
   quando não há marcador conhecido);
   Linux: `sorad --disk IMG` (pode repetir).
-- Partições: crate `core/parts` (`sora-parts`, `no_std`): MBR, GPT com CRC32 do
+- Partições: crate `libs/parts` (`sora-parts`, `no_std`): MBR, GPT com CRC32 do
   cabeçalho e das entradas, nomes de tipos comuns; `build_gpt` e
   `conformance_image()` (4 MiB, `SORACONF`, GPT `SORA-EFI` + `SORA-DADOS`).
 - O xtask grava `target/soraos/conf.img` e o liga ao QEMU como disco NVMe
@@ -34,40 +34,40 @@
 - Disco de teste `resc` (5º disco virtio, somente leitura), montado pelo xtask
   em `target/soraos/resc.img`: partição 1 FAT32 `SORARESC`
   (`sora_fat32::testimg::rescue_image`, nomes longos, arquivo de 70 KB),
-  partição 2 ext4 (`core/ext4/fixtures/ext4.img.gz`, tipo 0x83) e partição 3
-  NTFS (`core/ntfs/fixtures/ntfs.img.gz`, tipo 0x07). Total: 64 MiB.
+  partição 2 ext4 (`libs/ext4/fixtures/ext4.img.gz`, tipo 0x83) e partição 3
+  NTFS (`libs/ntfs/fixtures/ntfs.img.gz`, tipo 0x07). Total: 64 MiB.
 
 ## ext2/3/4 (A3c)
-- Crate `core/ext4` (`sora-ext4`, `no_std`, **somente leitura**): blocos de
+- Crate `libs/ext4` (`sora-ext4`, `no_std`, **somente leitura**): blocos de
   1–64 KiB, descritores de 32/64 bits, `flex_bg`, extents (inclusive não
   inicializados), blocos indiretos até o triplo, diretórios com htree (lidos
   linearmente), links simbólicos. Recusa `meta_bg`, `inline_data`, criptografia,
   compressão e journal externo. Não aplica o journal (avisa se precisava) e não
   confere checksums.
-- Imagens de teste reais em `core/ext4/fixtures/` (geradas por `make.sh` com
+- Imagens de teste reais em `libs/ext4/fixtures/` (geradas por `make.sh` com
   `mke2fs -d` + `e2fsck -fD`): ext4 moderna (64bit, metadata_csum, pasta de 300
   arquivos com htree, link) e ext2 com blocos de 1 KiB (indireto duplo).
 - `rescue` tenta FAT32, ext4 e NTFS automaticamente; `ls` mostra links como
   `nome -> destino`.
 
 ## NTFS (A3d)
-- Crate `core/ntfs` (`sora-ntfs`, `no_std`, **somente leitura**): MFT (inclusive
+- Crate `libs/ntfs` (`sora-ntfs`, `no_std`, **somente leitura**): MFT (inclusive
   fragmentada), fixups, atributos residentes/não residentes, runlists com
   buracos (esparsos), `$ATTRIBUTE_LIST` (atributos em registros de extensão),
   índices `$I30` em árvore B, nomes Win32/POSIX (DOS ignorados), hard links,
   rótulo. Recusa arquivos comprimidos e criptografados. Nomes sem diferença de
   maiúsculas (aproximação da `$UpCase`). Não lê o `$LogFile`; esconde os
   registros do sistema (0–23).
-- Imagem de teste real em `core/ntfs/fixtures/` (gerada por `make.sh` com
+- Imagem de teste real em `libs/ntfs/fixtures/` (gerada por `make.sh` com
   `mkntfs` + `ntfs-3g` via FUSE): pasta de 300 arquivos (índice em árvore B),
   arquivo esparso de 1 MiB, acentos, e 30 hard links de nome longo que forçam um
   `$ATTRIBUTE_LIST`.
 
 ## sysimg v2: assinada, com boot A/B (C9, ADR-018)
-Formato e regras em `core/sysimg` (crate `sora-sysimg`, `no_std`, o mesmo no
-kernel, no xtask e no fuzzer). Gerada pelo xtask a partir de `core/rootfs/` +
+Formato e regras em `libs/sysimg` (crate `sora-sysimg`, `no_std`, o mesmo no
+kernel, no xtask e no fuzzer). Gerada pelo xtask a partir de `assets/rootfs/` +
 apps + conformance + runtime de ring 3 → `target/soraos/sysimg.img`, assinada
-com a chave de `core/keys` (ver `core/keys/README.md`) e com
+com a chave de `assets/keys` (ver `assets/keys/README.md`) e com
 `/etc/generation`.
 
 ```
@@ -86,7 +86,7 @@ setor 0 (512 B; os bytes 0..128 são assinados)
 dados : cada arquivo alinhado a 512 B
 ```
 - Cadeia de confiança: chave embutida no kernel (`build.rs`: a de release se
-  `core/keys/release-sysimg.pub` existir, senão a de teste) → assinatura do
+  `assets/keys/release-sysimg.pub` existir, senão a de teste) → assinatura do
   cabeçalho → hash do índice → hash de cada arquivo (a cada leitura).
   `SORAIMG1` (sem assinatura) é recusada.
 - **Disco do sistema A/B** (`target/soraos/sys-ab.img`): setor 0 = bloco de
@@ -125,7 +125,7 @@ então ao retornar o dado já está durável. Blocos de 4 KiB sobre setores de 5
 senão FAT32 `SORADATA`. Gate `FS powercut`: 40 cortes de energia sobre 39 gravações, `fsck` limpo e estado em um dos commits;
 mais os testes do próprio vibe-fs no host (`cargo test -p vibe-fs`, corte em cada fronteira de gravação).
 
-## FAT32 (`core/fat32`, crate `sora-fat32`)
+## FAT32 (`libs/fat32`, crate `sora-fat32`)
 - `no_std` + `alloc`, `#![forbid(unsafe_code)]`, testado no host (`cargo test -p sora-fat32`).
 - Trait `BlockDevice` (setores de 512 B): kernel usa `VirtioDisk`, xtask usa `FileDisk`.
 - Suporta: montar, `read_file`, `write_file` (cria/substitui), `list`, `mkdir`,
@@ -135,7 +135,7 @@ mais os testes do próprio vibe-fs no host (`cargo test -p vibe-fs`, corte em ca
 - `write_file` grava os dados novos antes de trocar a entrada e só então libera
   a cadeia antiga; falta de espaço desfaz a alocação.
 
-## VFS (`core/kernel/src/fs/vfs.rs`)
+## VFS (`kernel/src/fs/vfs.rs`)
 | Ponto | Sistema | Escrita |
 |---|---|---|
 | `/sys` | sysimg (diretórios implícitos pelos caminhos) | não (`ReadOnly`) |

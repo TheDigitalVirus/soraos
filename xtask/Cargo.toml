@@ -9,17 +9,17 @@ publish = false
 anyhow.workspace = true
 bootloader = "0.11.17"
 ovmf-prebuilt = "0.2"
-sora-fat32 = { path = "../core/fat32" }
+sora-fat32 = { path = "../libs/fat32" }
 vibe-fs = { path = "../vendor/vibeos/fs", features = ["std"] }
-sora-sysimg = { path = "../core/sysimg", features = ["sign"] }
-sora-parts = { path = "../core/parts" }
+sora-sysimg = { path = "../libs/sysimg", features = ["sign"] }
+sora-parts = { path = "../libs/parts" }
 flate2 = "1"
 wit-component.workspace = true
 wat.workspace = true
 wasmtime.workspace = true
-sora-aotcfg = { path = "../core/aotcfg" }
-sora-appvm = { path = "../core/appvm", default-features = false }
+sora-aotcfg = { path = "../libs/aotcfg" }
+sora-appvm = { path = "../libs/appvm", default-features = false }
 wit-parser = "0.264"
 
 [dev-dependencies]
-sora-host-common = { path = "../host-common" }
+sora-host-common = { path = "../libs/host-common" }

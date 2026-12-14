@@ -1,7 +1,7 @@
 //! `editor` — editor de texto em janela (pasta pessoal). Lógica e desenho em `sora-appkit::editor`.
 //! O editor de terminal continua sendo o app `edit`.
 
-include!("../../../sdk/sora-appkit/glue.rs");
+include!("../../../libs/appkit/glue.rs");
 
 struct Editor;
 

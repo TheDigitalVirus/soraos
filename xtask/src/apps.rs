@@ -64,10 +64,10 @@ pub fn componentize(mut module: Vec<u8>) -> Result<Vec<u8>> {
         .context("gerando componente")
 }
 
-/// Compila o runtime de apps de ring 3 (`core/appvm-user`, ELF PIE para
+/// Compila o runtime de apps de ring 3 (`user/appvm`, ELF PIE para
 /// `x86_64-unknown-none`) e devolve o arquivo para a sysimg (`/bin/appvm`).
 pub fn runtime_elf() -> Result<(String, Vec<u8>)> {
-    let manifest = root().join("core/appvm-user/Cargo.toml");
+    let manifest = root().join("user/appvm/Cargo.toml");
     let target_dir = root().join("target/appvm-user");
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     status(
@@ -90,10 +90,10 @@ pub fn runtime_elf() -> Result<(String, Vec<u8>)> {
     Ok(("/bin/appvm".to_string(), bytes))
 }
 
-/// Compila o compositor de ring 3 (`core/compositor-user`, ELF para `x86_64-unknown-none`) e
+/// Compila o compositor de ring 3 (`user/compositor`, ELF para `x86_64-unknown-none`) e
 /// devolve o arquivo para a sysimg (`/bin/compd`).
 pub fn compositor_elf() -> Result<(String, Vec<u8>)> {
-    let manifest = root().join("core/compositor-user/Cargo.toml");
+    let manifest = root().join("user/compositor/Cargo.toml");
     let target_dir = root().join("target/compositor-user");
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     status(
@@ -120,7 +120,7 @@ pub fn compositor_elf() -> Result<(String, Vec<u8>)> {
 /// reconhecer o triplo. Devolve o ELF.
 fn build_aot_ring3(manifest: &str, target_dir: &str, bin: &str, features: &[&str]) -> Result<Vec<u8>> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-    let spec = root().join("core/aot-user/target-spec/x86_64-unknown-none.json");
+    let spec = root().join("user/aot/target-spec/x86_64-unknown-none.json");
     let target_dir = root().join(target_dir);
     let mut cmd = Command::new(cargo);
     cmd.args(["build", "--release", "-Zjson-target-spec"])
@@ -169,14 +169,14 @@ pub fn aot_compile(component: &[u8]) -> Result<Vec<u8>> {
 
 /// Runtime de apps de ring 3 com wasmtime (`/bin/appvm-aot`): carrega os `.cwasm` da sysimg.
 pub fn runtime_aot_elf() -> Result<(String, Vec<u8>)> {
-    let bytes = build_aot_ring3("core/appvm-user/Cargo.toml", "target/appvm-aot", "appvm", &["aot"])?;
+    let bytes = build_aot_ring3("user/appvm/Cargo.toml", "target/appvm-aot", "appvm", &["aot"])?;
     Ok(("/bin/appvm-aot".to_string(), bytes))
 }
 
-/// Compila a sonda da W1 (`core/aot-user`) e o `.cwasm` dela (wasmtime/Cranelift, AOT) para a sysimg:
+/// Compila a sonda da W1 (`user/aot`) e o `.cwasm` dela (wasmtime/Cranelift, AOT) para a sysimg:
 /// `/bin/aotprobe` e `/w1/probe.cwasm`.
 pub fn w1_files() -> Result<Vec<(String, Vec<u8>)>> {
-    let bytes = build_aot_ring3("core/aot-user/Cargo.toml", "target/aot-user", "aotprobe", &[])?;
+    let bytes = build_aot_ring3("user/aot/Cargo.toml", "target/aot-user", "aotprobe", &[])?;
     let wat = root().join("conformance/w1/probe.wat");
     let wasm = wat::parse_file(&wat).with_context(|| format!("lendo {}", wat.display()))?;
     let cwasm = aot_engine()?

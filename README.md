@@ -14,13 +14,13 @@ O mesmo `.wasm` roda nas duas. A suíte em `conformance/` garante isso.
 
 ```
 wit/sora-app/     ABI de apps (WIT) — sora:app@0.2.0
-host-common/      lógica de host no_std (manifesto, capabilities) — usada pelas duas edições
-sdk/sora-sdk/     SDK para escrever apps em Rust
+libs/host-common/      lógica de host no_std (manifesto, capabilities) — usada pelas duas edições
+libs/sdk/     SDK para escrever apps em Rust
 apps/hello/       primeiro app
 conformance/a0/   apps de teste da ABI A0
 linux/sorad/      runtime da Linux Edition (wasmtime)
-core/kernel/      kernel do SORAOS Core
-core/gates.txt    gates esperados no boot do Core
+kernel/      kernel do SORAOS Core
+kernel/gates.txt    gates esperados no boot do Core
 xtask/            automação (build, imagens, QEMU, gates, apps)
 docs/adr/         decisões de arquitetura
 ```

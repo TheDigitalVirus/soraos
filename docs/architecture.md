@@ -10,7 +10,7 @@
 │  sora:input, sora:ipc, sora:storage, wasi:webgpu          │
 ├───────────────────────────┬──────────────────────────────┤
 │  Host Linux (std)         │  Host Core (no_std)          │
-│  linux/sorad: wasmtime    │  core/appvm: wasmi (C4)      │
+│  linux/sorad: wasmtime    │  libs/appvm: wasmi (C4)      │
 │  compositor Smithay (L1)  │  compositor sw (C6)          │
 │  wgpu/Vulkan-Mesa (L4)    │  WebGPU sw (C7) → Venus (C8) │
 ├───────────────────────────┴──────────────────────────────┤
@@ -28,7 +28,7 @@
   (ex.: futuro serviço de GPU do Core).
 - **Raiz imutável + atualizações A/B** nas duas edições (ADR-006).
 - **GPU:** apps → `sora:app/webgpu` (subconjunto do WebGPU, WGSL; ADR-017) →
-  backend. Hoje: GPU por software `core/gpu` nas duas edições (no Core,
+  backend. Hoje: GPU por software `libs/gpu` nas duas edições (no Core,
   dentro do runtime de ring 3). Depois: wgpu/Vulkan no Linux (L4), Venus no
   Core (C8). Vulkan nunca é exposto a apps (ADR-003).
 

@@ -144,7 +144,7 @@ fn seeds_are_valid() {
 /// Os valores copiados para o ELF batem com os do kernel.
 #[test]
 fn kernel_constants() {
-    let src = include_str!("../../core/kernel/src/process/mod.rs");
+    let src = include_str!("../../kernel/src/process/mod.rs");
     assert!(src.contains("pub const USER_START: u64 = 0x0000_0080_0000_0000;"));
     assert!(src.contains("pub const USER_CODE: u64 = USER_START;"));
     assert!(src.contains("pub const USER_HEAP_START: u64 = 0x0000_00A0_0000_0000;"));

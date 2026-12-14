@@ -1,0 +1,29 @@
+[package]
+name = "sora-appvm"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Runtime de apps SORAOS para o Core: wasmi + ABI canônica de sora:app, no_std. Testável no host."
+
+[features]
+# `sora:app/webgpu` (A5) com a GPU de software. O runtime de ring 3 e os
+# testes usam; o kernel desliga (os apps rodam no runtime, não no kernel).
+default = ["gpu"]
+gpu = ["dep:sora-gpu"]
+# W1b: wasmtime (código nativo compilado antes, `.cwasm`) no lugar do wasmi. Só o runtime de ring 3 usa.
+aot = ["dep:wasmtime", "dep:sora-aotcfg"]
+
+[dependencies]
+wasmi = { version = "2.0.5", default-features = false, features = ["libm", "validate", "portable-dispatch"] }
+# portable-dispatch: despacho em laço. O padrão sem `auto-dispatch` usa tail
+# calls, que estouram a pilha sem otimização — inaceitável no kernel.
+wasmtime = { version = "51.0.1", default-features = false, optional = true }
+sora-aotcfg = { path = "../aotcfg", optional = true }
+sora-host-common = { path = "../host-common" }
+sora-gpu = { path = "../gpu", optional = true }
+
+[dev-dependencies]
+wat = "1.264"
+wit-component = "0.264"
+wit-parser = "0.264"
+sora-parts = { path = "../parts" }

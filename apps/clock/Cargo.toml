@@ -8,8 +8,8 @@ license = "MIT"
 crate-type = ["cdylib"]
 
 [dependencies]
-sora-sdk = { path = "../../sdk/sora-sdk" }
-sora-appkit = { path = "../../sdk/sora-appkit" }
+sora-sdk = { path = "../../libs/sdk" }
+sora-appkit = { path = "../../libs/appkit" }
 
 [profile.release]
 opt-level = "s"

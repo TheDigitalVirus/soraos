@@ -1,6 +1,6 @@
 //! `notes` — notas na pasta pessoal (`notas/`). Lógica e desenho em `sora-appkit::notes`.
 
-include!("../../../sdk/sora-appkit/glue.rs");
+include!("../../../libs/appkit/glue.rs");
 
 struct Notes;
 

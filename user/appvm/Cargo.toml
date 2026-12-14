@@ -1,0 +1,41 @@
+[package]
+name = "sora-appvm-user"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Runtime de apps do SORAOS Core como processo de ring 3 (C5d-2)."
+
+[[bin]]
+name = "appvm"
+path = "src/main.rs"
+test = false
+bench = false
+
+[features]
+# W1b: runtime com wasmtime (carrega `.cwasm` compilado antes) em vez do wasmi. Exige o alvo próprio
+# com float em hardware (`user/aot/target-spec`) e `-Zbuild-std`; ver `xtask/src/apps.rs`.
+aot = ["sora-appvm/aot", "dep:wasmtime"]
+
+[dependencies]
+wasmtime = { version = "51.0.1", default-features = false, features = ["runtime", "custom-virtual-memory", "custom-sync-primitives"], optional = true }
+sora-appvm = { path = "../../libs/appvm" }
+sora-host-common = { path = "../../libs/host-common" }
+linked_list_allocator = { version = "0.10", default-features = false }
+spin = "0.9"
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
+
+# A GPU de software (A5) interpreta shaders por pixel: otimizada para
+# velocidade, mesmo com o resto do runtime otimizado para tamanho.
+[profile.release.package.sora-gpu]
+opt-level = 3
+
+[profile.release.package.naga]
+opt-level = 3

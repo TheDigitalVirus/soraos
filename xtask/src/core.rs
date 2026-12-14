@@ -81,14 +81,14 @@ fn usb_image() -> Vec<u8> {
 }
 
 /// Disco de resgate de teste: partição 1 FAT32 (`sora_fat32::testimg`),
-/// partição 2 ext4 (`core/ext4/fixtures/ext4.img.gz`, tipo 0x83) e partição 3
-/// NTFS (`core/ntfs/fixtures/ntfs.img.gz`, tipo 0x07), uma depois da outra.
+/// partição 2 ext4 (`libs/ext4/fixtures/ext4.img.gz`, tipo 0x83) e partição 3
+/// NTFS (`libs/ntfs/fixtures/ntfs.img.gz`, tipo 0x07), uma depois da outra.
 fn resc_image() -> Result<Vec<u8>> {
     use std::io::Read;
     let mut img = sora_fat32::testimg::rescue_image();
     let parts: [(&[u8], u8); 2] = [
-        (include_bytes!("../../core/ext4/fixtures/ext4.img.gz"), 0x83),
-        (include_bytes!("../../core/ntfs/fixtures/ntfs.img.gz"), 0x07),
+        (include_bytes!("../../libs/ext4/fixtures/ext4.img.gz"), 0x83),
+        (include_bytes!("../../libs/ntfs/fixtures/ntfs.img.gz"), 0x07),
     ];
     for (slot, (gz, kind)) in parts.into_iter().enumerate() {
         let mut fs = Vec::new();
@@ -115,7 +115,7 @@ fn out_dir() -> PathBuf {
 /// Compila o kernel e retorna o caminho do ELF.
 pub fn build_kernel() -> Result<PathBuf> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-    let manifest = root().join("core/kernel/Cargo.toml");
+    let manifest = root().join("kernel/Cargo.toml");
     let target_dir = root().join("target/kernel");
     status(
         Command::new(cargo)
@@ -223,7 +223,7 @@ pub fn build_images() -> Result<Images> {
 /// Geração da sysimg dos gates (a atualização de teste é a seguinte).
 pub const GENERATION: u64 = 1;
 
-/// Arquivos da sysimg: `core/rootfs` + apps compilados + conformance +
+/// Arquivos da sysimg: `assets/rootfs` + apps compilados + conformance +
 /// runtime de ring 3.
 pub fn sysimg_files() -> Result<Vec<(String, Vec<u8>)>> {
     // Conteúdo extra da sysimg: apps compilados + componentes de conformance.
@@ -580,8 +580,8 @@ pub fn qemu(fw: Firmware, gui: bool, profile: Profile) -> Result<()> {
 
 fn expected_gates(profile: Profile) -> Result<BTreeSet<String>> {
     let file = match profile {
-        Profile::Full => "core/gates.txt",
-        Profile::Hardware => "core/gates-hw.txt",
+        Profile::Full => "kernel/gates.txt",
+        Profile::Hardware => "kernel/gates-hw.txt",
     };
     let src = std::fs::read_to_string(root().join(file))?;
     Ok(src
@@ -597,7 +597,7 @@ pub fn gates(fw: Firmware) -> Result<()> {
     run_gates(fw, Profile::Full)
 }
 
-/// Gates do perfil hardware (`core/gates-hw.txt`): boot sem virtio, `/sys` do
+/// Gates do perfil hardware (`kernel/gates-hw.txt`): boot sem virtio, `/sys` do
 /// ramdisk, `/data` na memória, shell roteirizado.
 pub fn gates_hw(fw: Firmware) -> Result<()> {
     run_gates(fw, Profile::Hardware)

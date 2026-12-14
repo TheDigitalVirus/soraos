@@ -1,6 +1,6 @@
 # Kernel do SORAOS Core
 
-`core/kernel/` — Rust `no_std`, alvo `x86_64-unknown-none`, boot por
+`kernel/` — Rust `no_std`, alvo `x86_64-unknown-none`, boot por
 `bootloader 0.11.17` (UEFI e BIOS). Feature nightly usada: `abi_x86_interrupt`.
 
 ## Ordem de inicialização (`main.rs`)
@@ -164,7 +164,7 @@ a metade baixa. Novas regiões fixas do kernel vão na metade baixa.
   interrupções desligadas.
 
 ### Runtime de apps em ring 3 (C5d-2)
-`core/appvm-user` (binário `appvm`, `no_std`, ELF PIE de `x86_64-unknown-none`)
+`user/appvm` (binário `appvm`, `no_std`, ELF PIE de `x86_64-unknown-none`)
 embute o `sora-appvm`, com heap que cresce via `mem_grow`. O `xtask` compila e
 coloca em `/sys/bin/appvm`. `apps::spawn` serializa manifesto (`to_toml`) +
 fuel + `.wasm` (`sora_appvm::wire`) como entrada do processo; `apps::wait`

@@ -16,8 +16,8 @@ Arquivo: `wit/sora-app/world.wit`. Mundos: `app` (mínimo) e `gui-app` (completo
 | `input` | `poll() -> option<event { kind, surface, code, x, y }>`, `wait(timeout-ms) -> option<event>` (C6b); ponteiro: `code` 1 esquerdo, 2 direito, 3 meio | `input` |
 | `term` | `write(text)`, `size() -> tuple<u32, u32>`, `read-line() -> option<string>`, `read-key() -> option<key>` | `term` |
 | `fs` | `read`, `write`, `list-dir -> list<dir-entry>`, `mkdir`, `remove` (todos `result<_, string>`) | `fs` |
-| `handle` (H1) | `open(path, rights, create) -> u32`, `read(h, offset, len)`, `write(h, offset, data) -> u32`, `size`, `dup(h, rights)`, `close`. Direitos `read`=1, `write`=2, `dup`=4, `transfer`=8; `dup` só diminui e exige `dup`; handle fechado nunca volta a valer; até 64 abertos. Regras em `host-common/src/handle.rs` (iguais nas duas edições); no Core o arquivo é o da pasta pessoal pelo `fs` do kernel. SDK: `sora_sdk::file::File` | `fs` |
-| `ipc` +`send-handle`/`recv-handle` (H1) | `send-handle(end, h, rights)` passa um handle de arquivo pela fila do canal (exige `transfer` em `h`; o destinatário fica com `h & rights`, nunca mais; o remetente mantém o seu); `recv-handle(end, timeout-ms) -> option<u32>`. Mensagem de handle é de outro tipo que bytes: `recv` com handle na frente e `recv-handle` com bytes na frente dão erro e a mensagem fica. Regras em `host-common/src/{ipc,handle}.rs`; Core: syscalls 52–53 | `ipc` + `fs` |
+| `handle` (H1) | `open(path, rights, create) -> u32`, `read(h, offset, len)`, `write(h, offset, data) -> u32`, `size`, `dup(h, rights)`, `close`. Direitos `read`=1, `write`=2, `dup`=4, `transfer`=8; `dup` só diminui e exige `dup`; handle fechado nunca volta a valer; até 64 abertos. Regras em `libs/host-common/src/handle.rs` (iguais nas duas edições); no Core o arquivo é o da pasta pessoal pelo `fs` do kernel. SDK: `sora_sdk::file::File` | `fs` |
+| `ipc` +`send-handle`/`recv-handle` (H1) | `send-handle(end, h, rights)` passa um handle de arquivo pela fila do canal (exige `transfer` em `h`; o destinatário fica com `h & rights`, nunca mais; o remetente mantém o seu); `recv-handle(end, timeout-ms) -> option<u32>`. Mensagem de handle é de outro tipo que bytes: `recv` com handle na frente e `recv-handle` com bytes na frente dão erro e a mensagem fica. Regras em `libs/host-common/src/{ipc,handle}.rs`; Core: syscalls 52–53 | `ipc` + `fs` |
 | `ipc` +`send-surface`/`recv-surface` (H1) | `send-surface(end, surface, rights)` passa uma superfície; `rights` = `present` 1, `destroy` 2, `transfer` 4; o destinatário fica com `direitos & rights` (nunca mais) e recebe um id local emprestado (bit 31) que vale em `surface.present`/`destroy`; sem `destroy`, `destroy` só solta o id; a janela e a entrada continuam do dono. O dono passa qualquer superfície sua; quem recebeu só passa adiante com `transfer`. `recv-surface(end, timeout-ms) -> option<u32>`; até 16 emprestadas. **Só no Core** (Linux Edition: "indisponível nesta edição") | `ipc` + `gfx` |
 | `proc` | `run(name, args: list<string>) -> result<_, string>`, `list-apps() -> list<string>` | `proc` |
 | `storage` | `disks() -> list<disk-info>`, `read(disk, lba, count) -> result<list<u8>, string>` (somente leitura) | `storage` |
@@ -68,7 +68,7 @@ usa as capabilities do próprio manifesto; até 4 níveis. Erros:
   o outro lado recebe o que restou e depois `canal fechado`. Outros erros:
   `ponta inválida: N`, `fila cheia (máximo 64 mensagens)`,
   `mensagem grande demais (máximo 65536 bytes)`, `pontas demais (máximo 64)`.
-  Regras em `host-common/src/ipc.rs` (o mesmo código nas duas edições).
+  Regras em `libs/host-common/src/ipc.rs` (o mesmo código nas duas edições).
 
 ### Gerência de janelas (A4b, ADR-016)
 `wm` (capability `wm`, só para o desktop shell): `windows()` lista as janelas
@@ -77,7 +77,7 @@ de todos os apps de trás para a frente (`id` global, `app`, `title`,
 `janela inexistente: N`); `screen-size()`; `desktop()` cria a área de trabalho
 (superfície do tamanho da tela, sem moldura, atrás de tudo, recebe os cliques
 fora das janelas e o teclado quando não há janelas; uma por vez:
-`a área de trabalho já existe`). Regras em `host-common/src/wm.rs`. Linux
+`a área de trabalho já existe`). Regras em `libs/host-common/src/wm.rs`. Linux
 (sem compositor até a L1): registro compartilhado, tela fixa de 1280×800.
 
 ### GPU (A5, ADR-017)
@@ -93,7 +93,7 @@ vs, fs, buffers, state)`, `create-bind-group(pipeline, group, entries)`
 `set-pipeline` / `set-bind-group` / `set-vertex-buffer` / `set-index-buffer` /
 `draw` / `draw-indexed` / `end-render-pass`, `submit` (erros de gravação
 voltam aqui, como no WebGPU), `read-texture`, `present(texture, surface)` e
-`destroy`. Implementação única em `core/gpu` (naga + interpretador +
+`destroy`. Implementação única em `libs/gpu` (naga + interpretador +
 rasterizador), no runtime de ring 3 do Core e no `sorad`. Limites: textura
 ≤ 4096², buffer ≤ 16 MiB, 96 MiB por app, 2^20 vértices por draw, 200 mil
 passos por invocação de shader. SDK: `sora_sdk::gpu` (com `RenderPass`).
@@ -123,14 +123,14 @@ abi = "0.2.0"          # major.minor precisa bater com o host (fase 0.x)
 capabilities = ["log", "gfx", "input"]   # conforme o que o app usa
 capabilities = ["log"]
 ```
-Parser em `host-common/src/manifest.rs` (subconjunto de TOML, sem deps, `no_std`).
+Parser em `libs/host-common/src/manifest.rs` (subconjunto de TOML, sem deps, `no_std`).
 Campo desconhecido ou capability desconhecida = erro.
 
 ## Implementações da ABI
 | Edição | Onde | Como |
 |---|---|---|
 | Linux | `linux/sorad` | wasmtime + `bindgen!` do mundo `gui-app`; gráficos headless (A1a) |
-| Core | `core/appvm` (crate `sora-appvm`, `no_std`) | wasmi; extrai o módulo principal do componente e implementa a ABI canônica à mão (ADR-008). `log`, `host`, `surface`, `input` e o subconjunto WASI (`wasi.rs`); gráficos, entrada, relógios e aleatório via trait `Platform` (`Syscalls` no ring 3, `Headless` nos testes) |
+| Core | `libs/appvm` (crate `sora-appvm`, `no_std`) | wasmi; extrai o módulo principal do componente e implementa a ABI canônica à mão (ADR-008). `log`, `host`, `surface`, `input` e o subconjunto WASI (`wasi.rs`); gráficos, entrada, relógios e aleatório via trait `Platform` (`Syscalls` no ring 3, `Headless` nos testes) |
 
 ABI canônica usada pelo `appvm` (A0):
 - `log(level: i32, ptr: i32, len: i32)`
@@ -146,7 +146,7 @@ ABI canônica usada pelo `appvm` (A0):
 1. WIT em `wit/` (nova interface ou nova versão do pacote).
 2. Variante em `host-common::Capability` (+ `parse`/`as_str`).
 3. Apps de teste em `conformance/<marco>/` + teste no `sorad`.
-4. Implementar no `sorad` **e** no `core/appvm` (ABI canônica à mão), com o
+4. Implementar no `sorad` **e** no `libs/appvm` (ABI canônica à mão), com o
    mesmo caso de conformance nos testes dos dois e no gate `CONF <marco>`.
 5. Wrappers no `sora-sdk`.
 

@@ -8,5 +8,5 @@ O caso começa e termina com o tema `dark` (o padrão) e não muda mais nada.
 | `settings.wat` | `log`, `settings` | ok; logs `theme=dark`, `theme=light`, `layout=us`, `tema inválido: azul (use dark ou light)`, `preferência desconhecida: zoom`, `vazio`, `settings ok` |
 | `settings.wat` | `log` | trap: capability `settings` negada |
 
-Testes: `linux/sorad/tests/conformance_s1.rs`, `core/appvm/tests/conformance_s1.rs` e o gate
+Testes: `linux/sorad/tests/conformance_s1.rs`, `libs/appvm/tests/conformance_s1.rs` e o gate
 `CONF s1` do Core (ring 3, preferências reais do kernel).

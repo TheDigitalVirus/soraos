@@ -1,6 +1,6 @@
 //! `clock` — relógio, cronômetro e temporizador. Lógica e desenho em `sora-appkit::clock`.
 
-include!("../../../sdk/sora-appkit/glue.rs");
+include!("../../../libs/appkit/glue.rs");
 
 struct Clock;
 
