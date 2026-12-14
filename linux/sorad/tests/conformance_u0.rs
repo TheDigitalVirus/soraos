@@ -137,3 +137,31 @@ fn sixteen_mib_flow_through_a_pipe() {
     assert_eq!(out.result, Ok(()), "{logs:?}");
     assert_eq!(logs, ["pipe=16777216"]);
 }
+
+#[test]
+fn wasi_filesystem_over_home() {
+    let out = runtime("files")
+        .run_bytes(manifest("\"log\", \"fs\""), &component("files.wat"))
+        .unwrap();
+    let logs: Vec<&str> = out.logs.iter().map(|(_, m)| m.as_str()).collect();
+    assert_eq!(out.result, Ok(()), "{logs:?}");
+    assert_eq!(
+        logs,
+        [
+            "preopen=/data/home",
+            "arquivo=olamundo",
+            "tamanho=8",
+            "listagem=d",
+            "sem-arquivo",
+            "fora=proibido"
+        ]
+    );
+}
+
+#[test]
+fn wasi_filesystem_without_capability_traps() {
+    let err = runtime("filescap")
+        .run_bytes(manifest("\"log\""), &component("files.wat"))
+        .unwrap_err();
+    assert!(format!("{err:#}").contains("capability 'fs'"), "{err:#}");
+}

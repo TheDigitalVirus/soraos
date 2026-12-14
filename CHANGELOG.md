@@ -2,6 +2,9 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-14 — U0d: arquivos pelo WASI (ADR-028)
+- WIT: `wasi:filesystem/types` e `preopens` no mundo `app`. `host-common::wasifs`; `appvm::wasifs_abi` e `sorad` (traits do `bindgen!`); fluxos de arquivo em `wasi:io/streams`. Conformance `u0/files` e caso `arquivos` no gate `CONF u0`. Verificado só na nuvem.
+
 ## 2026-12-14 — U0c: pipes (ADR-028)
 - WIT: `proc.spawn-io` e `stdio-ends`. `Hub::add_process_io`/`stdio_end`; `appvm` (`Platform::proc_spawn_io`, `stdio_read`, `stdio_write` com pipe), `sorad`, kernel (`proc_spawn` com bits dos fluxos, syscalls `stdio_write`/`stdio_read`) e SDK (`proc::spawn_io`). Conformance `u0/pipe` e `u0/pipe_perf`; gate `PERF pipe` (70 MiB/s na primeira medição). Verificado só na nuvem.
 

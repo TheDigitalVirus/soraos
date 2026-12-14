@@ -16,7 +16,9 @@ use crate::AppState;
 use crate::sora::app::term::Host as _;
 use crate::wasi::cli::{environment, exit, stderr, stdin, stdout};
 use crate::wasi::clocks::{monotonic_clock, wall_clock};
+use crate::wasi::filesystem::{preopens, types as fst};
 use crate::wasi::io::{error, poll, streams};
+use sora_host_common::wasifs;
 use crate::wasi::random::random;
 
 /// Tipo do resource `wasi:io/poll.pollable`. Nunca é criado por este host.
@@ -141,6 +143,15 @@ impl poll::HostPollable for AppState {
 /// Tipos dos resources `wasi:io/streams` e `wasi:io/error` (U0, ADR-028). O número do handle (`rep`) é o fixo de
 /// `sora_host_common::stdio`; o `error` nunca é criado.
 pub struct InputStream;
+/// Tipos dos resources `wasi:filesystem/types` (U0d): o número é o do `Files` do app.
+pub struct Descriptor;
+pub struct DirStream;
+
+/// Destino de um `output-stream`: fluxo padrão ou arquivo.
+pub enum Out {
+    Std(u8),
+    File(u32),
+}
 pub struct OutputStream;
 pub struct IoError;
 
@@ -149,12 +160,27 @@ fn unsupported<T>() -> wasmtime::Result<T> {
 }
 
 impl AppState {
-    fn out_fd(&mut self, r: &Resource<OutputStream>) -> wasmtime::Result<u8> {
+    fn out_fd(&mut self, r: &Resource<OutputStream>) -> wasmtime::Result<Out> {
+        if self.wasi_files.is_out(r.rep()) {
+            self.require(Capability::Fs, "wasi:io/streams")?;
+            return Ok(Out::File(r.rep()));
+        }
         self.require(Capability::Term, "wasi:io/streams")?;
         match r.rep() {
-            stdio::STDOUT => Ok(1),
-            stdio::STDERR => Ok(2),
+            stdio::STDOUT => Ok(Out::Std(1)),
+            stdio::STDERR => Ok(Out::Std(2)),
             _ => wasmtime::bail!("handle de output-stream inválido"),
+        }
+    }
+
+    /// `Ok(false)` = o fluxo de arquivo falhou (`stream-error::closed`).
+    fn put_out(&mut self, out: &Out, data: &[u8]) -> wasmtime::Result<bool> {
+        match out {
+            Out::Std(fd) => self.write_out(*fd, data).map(|()| true),
+            Out::File(sid) => {
+                let (files, fs) = (&mut self.wasi_files, &mut self.fs);
+                Ok(files.stream_write(fs, *sid, data).is_ok())
+            }
         }
     }
 
@@ -189,6 +215,13 @@ impl AppState {
         len: u64,
         block: bool,
     ) -> wasmtime::Result<Result<Vec<u8>, streams::StreamError>> {
+        if self.wasi_files.is_in(r.rep()) {
+            self.require(Capability::Fs, "wasi:io/streams")?;
+            let (files, fs) = (&mut self.wasi_files, &mut self.fs);
+            return Ok(files
+                .stream_read(fs, r.rep(), len.min(stdio::MAX_READ))
+                .map_err(|_| streams::StreamError::Closed));
+        }
         self.require(Capability::Term, "wasi:io/streams")?;
         if r.rep() != stdio::STDIN {
             wasmtime::bail!("handle de input-stream inválido");
@@ -280,7 +313,8 @@ impl streams::HostInputStream for AppState {
     fn subscribe(&mut self, _s: Resource<InputStream>) -> wasmtime::Result<Resource<Pollable>> {
         no_pollables()
     }
-    fn drop(&mut self, _rep: Resource<InputStream>) -> wasmtime::Result<()> {
+    fn drop(&mut self, rep: Resource<InputStream>) -> wasmtime::Result<()> {
+        self.wasi_files.drop_resource(rep.rep());
         Ok(())
     }
 }
@@ -295,24 +329,22 @@ impl streams::HostOutputStream for AppState {
         s: Resource<OutputStream>,
         contents: Vec<u8>,
     ) -> wasmtime::Result<Result<(), streams::StreamError>> {
-        let fd = self.out_fd(&s)?;
+        let out = self.out_fd(&s)?;
         if contents.len() as u64 > stdio::MAX_WRITE {
             wasmtime::bail!("write acima do que check-write autorizou");
         }
-        self.write_out(fd, &contents)?;
-        Ok(Ok(()))
+        Ok(if self.put_out(&out, &contents)? { Ok(()) } else { Err(streams::StreamError::Closed) })
     }
     fn blocking_write_and_flush(
         &mut self,
         s: Resource<OutputStream>,
         contents: Vec<u8>,
     ) -> wasmtime::Result<Result<(), streams::StreamError>> {
-        let fd = self.out_fd(&s)?;
+        let out = self.out_fd(&s)?;
         if contents.len() > stdio::MAX_BLOCKING_WRITE {
             wasmtime::bail!("dados grandes demais");
         }
-        self.write_out(fd, &contents)?;
-        Ok(Ok(()))
+        Ok(if self.put_out(&out, &contents)? { Ok(()) } else { Err(streams::StreamError::Closed) })
     }
     fn flush(&mut self, s: Resource<OutputStream>) -> wasmtime::Result<Result<(), streams::StreamError>> {
         self.out_fd(&s)?;
@@ -355,7 +387,275 @@ impl streams::HostOutputStream for AppState {
     ) -> wasmtime::Result<Result<u64, streams::StreamError>> {
         unsupported()
     }
-    fn drop(&mut self, _rep: Resource<OutputStream>) -> wasmtime::Result<()> {
+    fn drop(&mut self, rep: Resource<OutputStream>) -> wasmtime::Result<()> {
+        self.wasi_files.drop_resource(rep.rep());
+        Ok(())
+    }
+}
+
+// --- `wasi:filesystem` (U0d, ADR-028) --------------------------------------------------------
+
+type FsRes<T> = wasmtime::Result<Result<T, fst::ErrorCode>>;
+
+fn ec(code: u8) -> fst::ErrorCode {
+    use fst::ErrorCode as E;
+    match code {
+        wasifs::ACCESS => E::Access,
+        wasifs::BAD_DESCRIPTOR => E::BadDescriptor,
+        wasifs::EXIST => E::Exist,
+        wasifs::FILE_TOO_LARGE => E::FileTooLarge,
+        wasifs::INVALID => E::Invalid,
+        wasifs::IS_DIRECTORY => E::IsDirectory,
+        wasifs::NAME_TOO_LONG => E::NameTooLong,
+        wasifs::NO_ENTRY => E::NoEntry,
+        wasifs::INSUFFICIENT_SPACE => E::InsufficientSpace,
+        wasifs::NOT_DIRECTORY => E::NotDirectory,
+        wasifs::NOT_EMPTY => E::NotEmpty,
+        wasifs::UNSUPPORTED => E::Unsupported,
+        wasifs::NOT_PERMITTED => E::NotPermitted,
+        _ => E::Io,
+    }
+}
+
+fn dtype(kind: u8) -> fst::DescriptorType {
+    if kind == wasifs::TYPE_DIRECTORY {
+        fst::DescriptorType::Directory
+    } else {
+        fst::DescriptorType::RegularFile
+    }
+}
+
+fn stat_of(st: wasifs::Stat) -> fst::DescriptorStat {
+    fst::DescriptorStat {
+        type_: dtype(st.kind),
+        link_count: 1,
+        size: st.size,
+        data_access_timestamp: None,
+        data_modification_timestamp: None,
+        status_change_timestamp: None,
+    }
+}
+
+impl AppState {
+    fn need_fs(&mut self) -> wasmtime::Result<()> {
+        self.require(Capability::Fs, "wasi:filesystem")
+    }
+}
+
+impl fst::Host for AppState {
+    fn filesystem_error_code(&mut self, _e: Resource<IoError>) -> wasmtime::Result<Option<fst::ErrorCode>> {
+        Ok(None)
+    }
+}
+
+impl preopens::Host for AppState {
+    fn get_directories(&mut self) -> wasmtime::Result<Vec<(Resource<Descriptor>, String)>> {
+        self.need_fs()?;
+        Ok(vec![(Resource::new_own(wasifs::ROOT), wasifs::ROOT_NAME.to_string())])
+    }
+}
+
+impl fst::HostDirectoryEntryStream for AppState {
+    fn read_directory_entry(&mut self, s: Resource<DirStream>) -> FsRes<Option<fst::DirectoryEntry>> {
+        self.need_fs()?;
+        Ok(self
+            .wasi_files
+            .next_entry(s.rep())
+            .map(|e| e.map(|(kind, name)| fst::DirectoryEntry { type_: dtype(kind), name }))
+            .map_err(ec))
+    }
+    fn drop(&mut self, rep: Resource<DirStream>) -> wasmtime::Result<()> {
+        self.wasi_files.drop_resource(rep.rep());
+        Ok(())
+    }
+}
+
+impl fst::HostDescriptor for AppState {
+    fn read_via_stream(&mut self, d: Resource<Descriptor>, offset: u64) -> FsRes<Resource<InputStream>> {
+        self.need_fs()?;
+        Ok(self.wasi_files.read_via_stream(d.rep(), offset).map(Resource::new_own).map_err(ec))
+    }
+    fn write_via_stream(&mut self, d: Resource<Descriptor>, offset: u64) -> FsRes<Resource<OutputStream>> {
+        self.need_fs()?;
+        Ok(self.wasi_files.write_via_stream(d.rep(), Some(offset)).map(Resource::new_own).map_err(ec))
+    }
+    fn append_via_stream(&mut self, d: Resource<Descriptor>) -> FsRes<Resource<OutputStream>> {
+        self.need_fs()?;
+        Ok(self.wasi_files.write_via_stream(d.rep(), None).map(Resource::new_own).map_err(ec))
+    }
+    fn advise(&mut self, d: Resource<Descriptor>, _o: u64, _l: u64, _a: fst::Advice) -> FsRes<()> {
+        self.need_fs()?;
+        Ok(self.wasi_files.get_type(d.rep()).map(|_| ()).map_err(ec))
+    }
+    fn sync_data(&mut self, d: Resource<Descriptor>) -> FsRes<()> {
+        self.need_fs()?;
+        Ok(self.wasi_files.get_type(d.rep()).map(|_| ()).map_err(ec))
+    }
+    fn get_flags(&mut self, d: Resource<Descriptor>) -> FsRes<fst::DescriptorFlags> {
+        self.need_fs()?;
+        Ok(self.wasi_files.get_flags(d.rep()).map_err(ec).map(|f| {
+            let mut flags = fst::DescriptorFlags::empty();
+            if f & wasifs::FLAG_READ != 0 {
+                flags |= fst::DescriptorFlags::READ;
+            }
+            if f & wasifs::FLAG_WRITE != 0 {
+                flags |= fst::DescriptorFlags::WRITE;
+            }
+            flags
+        }))
+    }
+    fn get_type(&mut self, d: Resource<Descriptor>) -> FsRes<fst::DescriptorType> {
+        self.need_fs()?;
+        Ok(self.wasi_files.get_type(d.rep()).map(dtype).map_err(ec))
+    }
+    fn set_size(&mut self, d: Resource<Descriptor>, size: u64) -> FsRes<()> {
+        self.need_fs()?;
+        let (files, fs) = (&mut self.wasi_files, &mut self.fs);
+        Ok(files.set_size(fs, d.rep(), size).map_err(ec))
+    }
+    fn set_times(
+        &mut self,
+        _d: Resource<Descriptor>,
+        _a: fst::NewTimestamp,
+        _m: fst::NewTimestamp,
+    ) -> FsRes<()> {
+        self.need_fs()?;
+        Ok(Err(fst::ErrorCode::Unsupported))
+    }
+    fn read(&mut self, d: Resource<Descriptor>, len: u64, offset: u64) -> FsRes<(Vec<u8>, bool)> {
+        self.need_fs()?;
+        let (files, fs) = (&mut self.wasi_files, &mut self.fs);
+        Ok(files.read(fs, d.rep(), len.min(sora_host_common::fs::MAX_FILE as u64), offset).map_err(ec))
+    }
+    fn write(&mut self, d: Resource<Descriptor>, buf: Vec<u8>, offset: u64) -> FsRes<u64> {
+        self.need_fs()?;
+        let (files, fs) = (&mut self.wasi_files, &mut self.fs);
+        Ok(files.write(fs, d.rep(), &buf, offset).map_err(ec))
+    }
+    fn read_directory(&mut self, d: Resource<Descriptor>) -> FsRes<Resource<DirStream>> {
+        self.need_fs()?;
+        let (files, fs) = (&mut self.wasi_files, &mut self.fs);
+        Ok(files.read_directory(fs, d.rep()).map(Resource::new_own).map_err(ec))
+    }
+    fn sync(&mut self, d: Resource<Descriptor>) -> FsRes<()> {
+        self.need_fs()?;
+        Ok(self.wasi_files.get_type(d.rep()).map(|_| ()).map_err(ec))
+    }
+    fn create_directory_at(&mut self, d: Resource<Descriptor>, path: String) -> FsRes<()> {
+        self.need_fs()?;
+        let (files, fs) = (&mut self.wasi_files, &mut self.fs);
+        Ok(files.create_directory_at(fs, d.rep(), &path).map_err(ec))
+    }
+    fn stat(&mut self, d: Resource<Descriptor>) -> FsRes<fst::DescriptorStat> {
+        self.need_fs()?;
+        let (files, fs) = (&mut self.wasi_files, &mut self.fs);
+        Ok(files.stat(fs, d.rep()).map(stat_of).map_err(ec))
+    }
+    fn stat_at(&mut self, d: Resource<Descriptor>, _f: fst::PathFlags, path: String) -> FsRes<fst::DescriptorStat> {
+        self.need_fs()?;
+        let (files, fs) = (&mut self.wasi_files, &mut self.fs);
+        Ok(files.stat_at(fs, d.rep(), &path).map(stat_of).map_err(ec))
+    }
+    fn set_times_at(
+        &mut self,
+        _d: Resource<Descriptor>,
+        _f: fst::PathFlags,
+        _p: String,
+        _a: fst::NewTimestamp,
+        _m: fst::NewTimestamp,
+    ) -> FsRes<()> {
+        self.need_fs()?;
+        Ok(Err(fst::ErrorCode::Unsupported))
+    }
+    fn link_at(
+        &mut self,
+        _d: Resource<Descriptor>,
+        _f: fst::PathFlags,
+        _p: String,
+        _n: Resource<Descriptor>,
+        _np: String,
+    ) -> FsRes<()> {
+        self.need_fs()?;
+        Ok(Err(fst::ErrorCode::Unsupported))
+    }
+    fn open_at(
+        &mut self,
+        d: Resource<Descriptor>,
+        _pf: fst::PathFlags,
+        path: String,
+        of: fst::OpenFlags,
+        df: fst::DescriptorFlags,
+    ) -> FsRes<Resource<Descriptor>> {
+        self.need_fs()?;
+        let mut o = 0;
+        for (flag, bit) in [
+            (fst::OpenFlags::CREATE, wasifs::O_CREATE),
+            (fst::OpenFlags::DIRECTORY, wasifs::O_DIRECTORY),
+            (fst::OpenFlags::EXCLUSIVE, wasifs::O_EXCLUSIVE),
+            (fst::OpenFlags::TRUNCATE, wasifs::O_TRUNCATE),
+        ] {
+            if of.contains(flag) {
+                o |= bit;
+            }
+        }
+        let mut f = 0;
+        if df.contains(fst::DescriptorFlags::READ) {
+            f |= wasifs::FLAG_READ;
+        }
+        if df.contains(fst::DescriptorFlags::WRITE) {
+            f |= wasifs::FLAG_WRITE;
+        }
+        let (files, fs) = (&mut self.wasi_files, &mut self.fs);
+        Ok(files.open_at(fs, d.rep(), &path, o, f).map(Resource::new_own).map_err(ec))
+    }
+    fn readlink_at(&mut self, _d: Resource<Descriptor>, _p: String) -> FsRes<String> {
+        self.need_fs()?;
+        Ok(Err(fst::ErrorCode::Unsupported))
+    }
+    fn remove_directory_at(&mut self, d: Resource<Descriptor>, path: String) -> FsRes<()> {
+        self.need_fs()?;
+        let (files, fs) = (&mut self.wasi_files, &mut self.fs);
+        Ok(files.remove_directory_at(fs, d.rep(), &path).map_err(ec))
+    }
+    fn rename_at(
+        &mut self,
+        d: Resource<Descriptor>,
+        old: String,
+        n: Resource<Descriptor>,
+        new: String,
+    ) -> FsRes<()> {
+        self.need_fs()?;
+        let (files, fs) = (&mut self.wasi_files, &mut self.fs);
+        Ok(files.rename_at(fs, d.rep(), &old, n.rep(), &new).map_err(ec))
+    }
+    fn symlink_at(&mut self, _d: Resource<Descriptor>, _o: String, _n: String) -> FsRes<()> {
+        self.need_fs()?;
+        Ok(Err(fst::ErrorCode::Unsupported))
+    }
+    fn unlink_file_at(&mut self, d: Resource<Descriptor>, path: String) -> FsRes<()> {
+        self.need_fs()?;
+        let (files, fs) = (&mut self.wasi_files, &mut self.fs);
+        Ok(files.unlink_file_at(fs, d.rep(), &path).map_err(ec))
+    }
+    fn is_same_object(&mut self, a: Resource<Descriptor>, b: Resource<Descriptor>) -> wasmtime::Result<bool> {
+        self.need_fs()?;
+        Ok(self.wasi_files.same(a.rep(), b.rep()))
+    }
+    fn metadata_hash(&mut self, _d: Resource<Descriptor>) -> FsRes<fst::MetadataHashValue> {
+        self.need_fs()?;
+        Ok(Err(fst::ErrorCode::Unsupported))
+    }
+    fn metadata_hash_at(
+        &mut self,
+        _d: Resource<Descriptor>,
+        _f: fst::PathFlags,
+        _p: String,
+    ) -> FsRes<fst::MetadataHashValue> {
+        self.need_fs()?;
+        Ok(Err(fst::ErrorCode::Unsupported))
+    }
+    fn drop(&mut self, rep: Resource<Descriptor>) -> wasmtime::Result<()> {
+        self.wasi_files.drop_resource(rep.rep());
         Ok(())
     }
 }

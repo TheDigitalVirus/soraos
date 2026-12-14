@@ -28,3 +28,11 @@ nada vaza para o terminal do pai.
 `pipe_perf.wat` lança `conf-flood` (`flood.wat`, 256 escritas de 64 KiB na saída padrão) e esvazia o
 canal: log `pipe=16777216`. Só nas edições com threads (`sorad` e Core); o `Headless` roda o filho
 até o fim antes de o pai ler, então a fila de 64 mensagens não comporta 16 MiB.
+
+## files (`wasi:filesystem`)
+
+`files.wat` (capabilities `log`, `fs`) usa o pré-aberto `/data/home` (a pasta pessoal): cria `n.txt`,
+grava por `write` e por `write-via-stream`, lê por `read-via-stream`, confere o `stat`, cria e lista
+uma pasta, remove tudo e confere os erros `no-entry` e `not-permitted` (`../x`). Esperado nas duas
+edições: logs `preopen=/data/home`, `arquivo=olamundo`, `tamanho=8`, `listagem=d`, `sem-arquivo`,
+`fora=proibido`; sem a capability `fs`, trap.

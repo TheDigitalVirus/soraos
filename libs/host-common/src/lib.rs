@@ -24,6 +24,7 @@ pub mod storage;
 pub mod update;
 pub mod stdio;
 pub mod wasi;
+pub mod wasifs;
 pub mod wm;
 
 pub use manifest::{Capability, Manifest, ManifestError};

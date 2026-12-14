@@ -31,6 +31,7 @@ mod term_fs;
 mod settings_abi;
 mod sysinfo_abi;
 mod update_abi;
+mod wasifs_abi;
 mod wasi;
 #[cfg(feature = "gpu")]
 mod webgpu_abi;
@@ -145,6 +146,8 @@ struct State<P> {
     exit_code: Option<u8>,
     /// Entrada padrão (U0): bytes ainda não lidos.
     stdin: sora_host_common::stdio::Stdin,
+    /// Descriptors e fluxos de `wasi:filesystem` (U0d).
+    wasi_files: sora_host_common::wasifs::Files,
     /// `sora:app/webgpu`: a GPU de software do app (depois do `request-device`).
     #[cfg(feature = "gpu")]
     gpu: Option<sora_gpu::Device>,
@@ -681,6 +684,7 @@ fn linker<P: Platform + 'static>(engine: &Engine) -> Result<Linker<State<P>>, cr
     )?;
 
     wasi::add_to_linker(&mut linker)?;
+    wasifs_abi::add_to_linker(&mut linker)?;
     term_fs::add_to_linker(&mut linker)?;
     proc_abi::add_to_linker(&mut linker)?;
     storage_abi::add_to_linker(&mut linker)?;
@@ -737,6 +741,7 @@ fn execute<P: Platform + 'static>(
         swaps: Default::default(),
         exit_code: None,
         stdin: Default::default(),
+        wasi_files: Default::default(),
         #[cfg(feature = "gpu")]
         gpu: None,
     };

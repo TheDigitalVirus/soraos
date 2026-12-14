@@ -11,7 +11,7 @@
 //! | `wasi:io/streams` | `read`, `blocking-read`, `check-write`, `write`, `blocking-write-and-flush`, `flush`, `blocking-flush`; o resto → trap |
 //! | `wasi:io/poll` | registrado só para recusar (trap), igual à Linux Edition |
 //!
-//! Nada aqui exige capability.
+//! Os fluxos padrão exigem `term`; os de arquivo (`wasi:filesystem`, ver `wasifs_abi`) exigem `fs`.
 
 use alloc::format;
 use alloc::string::String;
@@ -211,19 +211,48 @@ fn unsupported() -> crate::rt::Error {
 /// `result<_, stream-error>` com `closed` (12 bytes, alinhado a 4).
 const CLOSED_UNIT: [u8; 12] = [1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
 
-fn check_out<P>(c: &mut Cx<'_, P>, handle: i32) -> Result<u8, crate::rt::Error> {
+/// Para onde vai um `output-stream`: fluxo padrão (1 saída, 2 erro) ou arquivo.
+enum Out {
+    Std(u8),
+    File(u32),
+}
+
+fn check_out<P>(c: &mut Cx<'_, P>, handle: i32) -> Result<Out, crate::rt::Error> {
+    if c.data().wasi_files.is_out(handle as u32) {
+        crate::require(c, Capability::Fs)?;
+        return Ok(Out::File(handle as u32));
+    }
     crate::require(c, Capability::Term)?;
     match handle as u32 {
-        stdio::STDOUT => Ok(1),
-        stdio::STDERR => Ok(2),
+        stdio::STDOUT => Ok(Out::Std(1)),
+        stdio::STDERR => Ok(Out::Std(2)),
         _ => Err(crate::rt::err("handle de output-stream inválido")),
     }
 }
 
-fn check_in<P>(c: &mut Cx<'_, P>, handle: i32) -> Result<(), crate::rt::Error> {
+/// Grava no destino; `false` = o fluxo de arquivo falhou (`stream-error::closed`).
+fn put_out<P: Platform>(c: &mut Cx<'_, P>, out: &Out, data: &[u8]) -> bool {
+    match out {
+        Out::Std(fd) => {
+            c.data_mut().platform.stdio_write(*fd, data);
+            true
+        }
+        Out::File(sid) => {
+            let st = c.data_mut();
+            st.wasi_files.stream_write(&mut st.platform, *sid, data).is_ok()
+        }
+    }
+}
+
+/// `Ok(true)` = fluxo de arquivo; `Ok(false)` = a entrada padrão.
+fn check_in<P>(c: &mut Cx<'_, P>, handle: i32) -> Result<bool, crate::rt::Error> {
+    if c.data().wasi_files.is_in(handle as u32) {
+        crate::require(c, Capability::Fs)?;
+        return Ok(true);
+    }
     crate::require(c, Capability::Term)?;
     if handle as u32 == stdio::STDIN {
-        Ok(())
+        Ok(false)
     } else {
         Err(crate::rt::err("handle de input-stream inválido"))
     }
@@ -237,8 +266,21 @@ fn do_read<P: Platform + 'static>(
     ret: i32,
     block: bool,
 ) -> Result<(), crate::rt::Error> {
-    check_in(c, handle)?;
+    let file = check_in(c, handle)?;
     let len = len as u64;
+    if file {
+        let st = c.data_mut();
+        return match st.wasi_files.stream_read(&mut st.platform, handle as u32, len.min(stdio::MAX_READ)) {
+            Ok(bytes) => {
+                let (ptr, n) = write_list(c, &bytes)?;
+                let mut rec = [0u8; 12];
+                rec[4..8].copy_from_slice(&ptr.to_le_bytes());
+                rec[8..12].copy_from_slice(&n.to_le_bytes());
+                write_bytes(c, ret, &rec)
+            }
+            Err(_) => write_bytes(c, ret, &CLOSED_UNIT),
+        };
+    }
     if !c.data().stdin.has_data() && !c.data().stdin.at_eof() {
         match c.data_mut().platform.stdio_read(block) {
             Some(bytes) => c.data_mut().stdin.feed(&bytes, false),
@@ -283,8 +325,12 @@ fn add_stdio<P: Platform + 'static>(linker: &mut Linker<State<P>>) -> Result<(),
     )?;
 
     let st = module("wasi:io/streams");
-    linker.func_wrap(&st, "[resource-drop]input-stream", |_: Cx<'_, P>, _: i32| {})?;
-    linker.func_wrap(&st, "[resource-drop]output-stream", |_: Cx<'_, P>, _: i32| {})?;
+    linker.func_wrap(&st, "[resource-drop]input-stream", |mut c: Cx<'_, P>, h: i32| {
+        c.data_mut().wasi_files.drop_resource(h as u32);
+    })?;
+    linker.func_wrap(&st, "[resource-drop]output-stream", |mut c: Cx<'_, P>, h: i32| {
+        c.data_mut().wasi_files.drop_resource(h as u32);
+    })?;
 
     linker.func_wrap(
         &st,
@@ -328,23 +374,23 @@ fn add_stdio<P: Platform + 'static>(linker: &mut Linker<State<P>>) -> Result<(),
         &st,
         "[method]output-stream.write",
         |mut c: Cx<'_, P>, h: i32, ptr: i32, len: i32, ret: i32| -> Result<(), crate::rt::Error> {
-            let fd = check_out(&mut c, h)?;
+            let out = check_out(&mut c, h)?;
             if (len as u32 as u64) > stdio::MAX_WRITE {
                 return Err(crate::rt::err("write acima do que check-write autorizou"));
             }
             let data = crate::read_bytes(&mut c, ptr, len, stdio::MAX_WRITE as usize)?;
-            c.data_mut().platform.stdio_write(fd, &data);
-            write_bytes(&mut c, ret, &[0u8; 12])
+            let ok = put_out(&mut c, &out, &data);
+            write_bytes(&mut c, ret, if ok { &[0u8; 12] } else { &CLOSED_UNIT })
         },
     )?;
     linker.func_wrap(
         &st,
         "[method]output-stream.blocking-write-and-flush",
         |mut c: Cx<'_, P>, h: i32, ptr: i32, len: i32, ret: i32| -> Result<(), crate::rt::Error> {
-            let fd = check_out(&mut c, h)?;
+            let out = check_out(&mut c, h)?;
             let data = crate::read_bytes(&mut c, ptr, len, stdio::MAX_BLOCKING_WRITE)?;
-            c.data_mut().platform.stdio_write(fd, &data);
-            write_bytes(&mut c, ret, &[0u8; 12])
+            let ok = put_out(&mut c, &out, &data);
+            write_bytes(&mut c, ret, if ok { &[0u8; 12] } else { &CLOSED_UNIT })
         },
     )?;
     for f in ["flush", "blocking-flush"] {

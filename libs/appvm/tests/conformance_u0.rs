@@ -92,3 +92,26 @@ fn spawn_io_wires_child_stdio_to_pipes() {
     assert_eq!(logs, ["stdout=ola\nabc\nde\nfim\n", "stderr=falha\n", "codigo=0"]);
     assert_eq!(p.term_output, "", "nada vaza para o terminal do pai");
 }
+
+const FILES_LOGS: [&str; 6] = [
+    "preopen=/data/home",
+    "arquivo=olamundo",
+    "tamanho=8",
+    "listagem=d",
+    "sem-arquivo",
+    "fora=proibido",
+];
+
+#[test]
+fn wasi_filesystem_over_home() {
+    let (r, _) = run("files.wat", "\"log\", \"fs\"", Headless::default());
+    let logs: Vec<&str> = r.logs.iter().map(|(_, m)| m.as_str()).collect();
+    assert_eq!(r.status, Status::Ok, "{logs:?}");
+    assert_eq!(logs, FILES_LOGS);
+}
+
+#[test]
+fn wasi_filesystem_without_capability_traps() {
+    let (r, _) = run("files.wat", "\"log\"", Headless::default());
+    assert_eq!(r.status, Status::CapabilityDenied("fs"));
+}

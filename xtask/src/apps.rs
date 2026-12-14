@@ -196,7 +196,7 @@ pub fn conformance_a0() -> Result<Vec<(String, Vec<u8>)>> {
 /// Conformance U0 para a sysimg: fluxos padrão (`stdio`) e o pai de `exitcode`,
 /// com os filhos instalados como apps `conf-ok0`, `conf-exit3` e `conf-falha`.
 pub fn conformance_u0() -> Result<Vec<(String, Vec<u8>)>> {
-    let mut files = conformance("u0", &["stdio", "exitcode", "pipe", "pipe_perf"])?;
+    let mut files = conformance("u0", &["stdio", "exitcode", "pipe", "pipe_perf", "files"])?;
     for app in ["ok0", "exit3", "falha"] {
         let wat = root().join(format!("conformance/u0/child_{app}.wat"));
         let module = wat::parse_file(&wat).with_context(|| format!("lendo {}", wat.display()))?;

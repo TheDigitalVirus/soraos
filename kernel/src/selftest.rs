@@ -4159,7 +4159,35 @@ pub fn u0() {
         )
     })()
     .unwrap_or(false);
-    let cases = [cases[0], cases[1], cases[2], ("código de saída", exit_codes), ("pipe", pipe)];
+    // `wasi:filesystem` sobre a pasta pessoal (`/data/home`), com e sem a capability `fs`.
+    let files = |caps: &str| {
+        let wasm = vfs::read("/sys/conformance/u0/files.wasm").ok()?;
+        let m = Manifest::parse(&alloc::format!(
+            "name = \"conf-u0\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [{caps}]"
+        ))
+        .ok()?;
+        apps::wait(apps::spawn(m, wasm, 20_000_000).ok()?, 3000)?.result.ok()
+    };
+    let files_ok = files("\"log\", \"fs\"").is_some_and(|r| {
+        r.status == Status::Ok
+            && r.logs.iter().map(|(_, m)| m.as_str()).collect::<Vec<_>>()
+                == [
+                    "preopen=/data/home",
+                    "arquivo=olamundo",
+                    "tamanho=8",
+                    "listagem=d",
+                    "sem-arquivo",
+                    "fora=proibido",
+                ]
+    }) && files("\"log\"").is_some_and(|r| r.status == Status::CapabilityDenied("fs"));
+    let cases = [
+        cases[0],
+        cases[1],
+        cases[2],
+        ("código de saída", exit_codes),
+        ("pipe", pipe),
+        ("arquivos", files_ok),
+    ];
     let mut ok = true;
     for (name, passed) in cases {
         kprintln!("conf u0: {name} → {}", if passed { "ok" } else { "DIVERGIU" });

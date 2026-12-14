@@ -47,6 +47,8 @@ wasmtime::component::bindgen!({
         "wasi:io/streams.input-stream": crate::wasi_host::InputStream,
         "wasi:io/streams.output-stream": crate::wasi_host::OutputStream,
         "wasi:io/error.error": crate::wasi_host::IoError,
+        "wasi:filesystem/types.descriptor": crate::wasi_host::Descriptor,
+        "wasi:filesystem/types.directory-entry-stream": crate::wasi_host::DirStream,
     },
 });
 
@@ -76,6 +78,7 @@ pub struct AppState {
     term_output: String,
     /// Entrada padrão (U0): bytes ainda não lidos.
     stdin: sora_host_common::stdio::Stdin,
+    wasi_files: sora_host_common::wasifs::Files,
     echo_term: bool,
     /// `sora:app/fs`: pasta pessoal.
     fs: DiskFs,
@@ -563,6 +566,7 @@ pub(crate) fn run_inner(
             term_input,
             term_output: String::new(),
             stdin: Default::default(),
+            wasi_files: Default::default(),
             echo_term: ctx.echo_term,
             files: sora_host_common::handle::FileHandles::new(),
             fs: DiskFs {
