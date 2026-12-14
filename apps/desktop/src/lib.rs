@@ -19,7 +19,7 @@ struct Desktop;
 
 /// (rótulo, app, ícone, cor). Só os instalados aparecem; a ordem vale para as teclas 1–9.
 const LAUNCH: &[(&str, &str, Icon, u32)] = &[
-    ("Terminal", "shell", Icon::Terminal, 0xf0a44c),
+    ("Terminal", "terminal", Icon::Terminal, 0xf0a44c),
     ("Editor", "editor", Icon::Pencil, 0x8fd86c),
     ("Paint", "paint", Icon::Image, 0xa58cf0),
     ("Gradiente", "degrade", Icon::Sun, 0xf06c8c),
