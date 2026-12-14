@@ -2,6 +2,9 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-14 — U1b: grep, find e a lib text
+- `libs/text` (regex linear), `grep` e `find` em `libs/coreutils`, apps `grep`/`find`, casos novos na conformance `CLI text` e no gate. Verificado só na nuvem.
+
 ## 2026-12-14 — U1a: utilitários de texto
 - `libs/coreutils` (`true`, `false`, `env`, `head`, `tail`, `wc`, `cut`, `tr`, `uniq`, `sort`, `cksum`), apps correspondentes, `sora_sdk::cli`, conformance `CLI text` nas duas edições e gate `CLI text`. Verificado só na nuvem.
 

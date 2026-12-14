@@ -9,6 +9,8 @@
 pub mod cksum;
 pub mod cut;
 pub mod env;
+pub mod find;
+pub mod grep;
 pub mod head;
 pub mod opts;
 pub mod sort;
@@ -20,6 +22,9 @@ pub mod wc;
 /// Quanto de saída acumula antes de entregar ao destino.
 const FLUSH_AT: usize = 32 * 1024;
 
+/// Listagem de pasta: (nome, é pasta?).
+pub type ListDir<'a> = dyn FnMut(&str) -> Result<Vec<(String, bool)>, String> + 'a;
+
 /// Entrada e saída de uma execução.
 pub struct Io<'a> {
     /// `args[0]` é o nome da ferramenta.
@@ -27,6 +32,8 @@ pub struct Io<'a> {
     pub env: Vec<(String, String)>,
     stdin: &'a mut dyn FnMut() -> Option<Vec<u8>>,
     read_file: &'a mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
+    /// Lista uma pasta: (nome, é pasta?).
+    list_dir: Option<&'a mut ListDir<'a>>,
     /// Entrega bytes: `1` saída, `2` erro.
     sink: &'a mut dyn FnMut(u8, &[u8]),
     out: Vec<u8>,
@@ -41,7 +48,21 @@ impl<'a> Io<'a> {
         read_file: &'a mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
         sink: &'a mut dyn FnMut(u8, &[u8]),
     ) -> Self {
-        Self { args, env, stdin, read_file, sink, out: Vec::new(), err: Vec::new() }
+        Self { args, env, stdin, read_file, list_dir: None, sink, out: Vec::new(), err: Vec::new() }
+    }
+
+    /// Liga a listagem de pastas (`find`, `grep -r`).
+    pub fn with_list(mut self, f: &'a mut ListDir<'a>) -> Self {
+        self.list_dir = Some(f);
+        self
+    }
+
+    /// Conteúdo de uma pasta; erro se o host não oferece listagem.
+    pub fn list(&mut self, path: &str) -> Result<Vec<(String, bool)>, String> {
+        match self.list_dir.as_mut() {
+            Some(f) => f(path),
+            None => Err("listagem de pastas indisponível".to_string()),
+        }
     }
 
     /// Nome da ferramenta (`args[0]`).
@@ -144,6 +165,8 @@ pub fn run(io: &mut Io) -> u8 {
         "true" => 0,
         "false" => 1,
         "env" => env::main(io),
+        "find" => find::main(io),
+        "grep" => grep::main(io),
         "head" => head::main(io),
         "tail" => tail::main(io),
         "wc" => wc::main(io),
@@ -182,8 +205,12 @@ macro_rules! app {
                 let env = ::sora_sdk::env::vars();
                 let mut stdin = || ::sora_sdk::cli::read_chunk();
                 let mut read_file = |p: &str| ::sora_sdk::fs::read(p);
+                let mut list_dir = |p: &str| {
+                    ::sora_sdk::fs::list(p).map(|v| v.into_iter().map(|e| (e.name, e.is_dir)).collect())
+                };
                 let mut sink = |fd: u8, b: &[u8]| { ::sora_sdk::cli::write(fd, b); };
-                let mut io = $crate::Io::new(args, env, &mut stdin, &mut read_file, &mut sink);
+                let mut io = $crate::Io::new(args, env, &mut stdin, &mut read_file, &mut sink)
+                    .with_list(&mut list_dir);
                 let code = $crate::run(&mut io);
                 if code != 0 {
                     ::sora_sdk::process::exit(code);
@@ -215,11 +242,24 @@ pub(crate) mod testing {
         let mut stdin_fn = || input.take().filter(|d| !d.is_empty());
         let mut read = |p: &str| files.get(p).cloned().ok_or_else(|| "não existe".to_string());
         let (mut out, mut err) = (Vec::new(), Vec::new());
+        let mut list = |p: &str| -> Result<Vec<(String, bool)>, String> {
+            let pre = if p.is_empty() { String::new() } else { format!("{}/", p.trim_end_matches('/')) };
+            let mut names: BTreeMap<String, bool> = BTreeMap::new();
+            for k in files.keys() {
+                if let Some(rest) = k.strip_prefix(&pre) {
+                    match rest.split_once('/') {
+                        Some((d, _)) => { names.insert(d.to_string(), true); }
+                        None => { names.insert(rest.to_string(), false); }
+                    }
+                }
+            }
+            if names.is_empty() && !p.is_empty() { Err("não existe".into()) } else { Ok(names.into_iter().collect()) }
+        };
         let mut sink = |fd: u8, b: &[u8]| if fd == 1 { out.extend_from_slice(b) } else { err.extend_from_slice(b) };
         let mut full = vec![tool.to_string()];
         full.extend(args.iter().map(|s| s.to_string()));
         let env = vec![("A".to_string(), "1".to_string()), ("B".to_string(), "dois".to_string())];
-        let mut io = Io::new(full, env, &mut stdin_fn, &mut read, &mut sink);
+        let mut io = Io::new(full, env, &mut stdin_fn, &mut read, &mut sink).with_list(&mut list);
         let code = run(&mut io);
         drop(io);
         Out { out: String::from_utf8_lossy(&out).into_owned(), err: String::from_utf8_lossy(&err).into_owned(), code }

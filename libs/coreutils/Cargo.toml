@@ -6,3 +6,4 @@ license = "MIT"
 description = "Lógica dos utilitários de linha de comando do SORAOS (U1), testável no host."
 
 [dependencies]
+sora-text = { path = "../text" }

@@ -102,3 +102,27 @@ fn sort_uniq_cksum() {
     ok("uniq", &["-c"], &["a", "a", "b"], &[], "      2 a\n      1 b\n");
     ok("cksum", &[], &["123456789"], &[], "1552147931 10\n"); // inclui o \n da linha
 }
+
+#[test]
+fn grep_and_find() {
+    ok("grep", &["-n", "gato"], &["um gato", "dois cães", "gatos"], &[], "1:um gato\n3:gatos\n");
+    ok("grep", &["-c", "-E", "^(a|b)"], &["ab", "ca", "b"], &[], "2\n");
+    ok("grep", &["-o", "[0-9]+"], &["a 12 b 345"], &[], "12\n345\n");
+    let (st, _) = run_tool("grep", &["zebra"], &["gato"], &[]);
+    assert!(matches!(&st, Status::AppError(m) if m.contains("código 1")), "{st:?}");
+    let (_, out) = run_tool("grep", &["busca", "a.txt"], &[], &[("a.txt", "x\nbusca\n")]);
+    assert_eq!(out, "busca\n");
+    let mut p = Headless::default();
+    p.fs.mkdir("d").unwrap();
+    p.fs.write("a.txt", b"").unwrap();
+    p.fs.write("d/b.txt", b"").unwrap();
+    p.fs.write("d/c.md", b"").unwrap();
+    p.args = vec![".".into(), "-name".into(), "*.txt".into()];
+    let manifest = Manifest::parse(
+        "name = \"find\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"term\", \"fs\"]",
+    )
+    .unwrap();
+    let (r, p) = run_with(&manifest, &app("find"), 200_000_000, p);
+    assert_eq!(r.unwrap().status, Status::Ok);
+    assert_eq!(p.term_output, "./a.txt\n./d/b.txt\n");
+}

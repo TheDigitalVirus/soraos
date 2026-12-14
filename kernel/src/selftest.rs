@@ -4128,6 +4128,13 @@ pub fn u1() {
         ("sort -nr", out("sort", &["-nr"], &["9", "10", "100"], "100\n10\n9\n")),
         ("uniq", out("uniq", &["-c"], &["a", "a", "b"], "      2 a\n      1 b\n")),
         ("cksum", out("cksum", &[], &["123456789"], "1552147931 10\n")),
+        ("grep", out("grep", &["-n", "gato"], &["um gato", "dois cães", "gatos"], "1:um gato\n3:gatos\n")),
+        ("grep -o", out("grep", &["-o", "[0-9]+"], &["a 12 b 345"], "12\n345\n")),
+        (
+            "grep sem casamento",
+            run("grep", &["zebra"], &["gato"])
+                .is_some_and(|(s, _)| s == Status::AppError("o app saiu com código 1".into())),
+        ),
     ];
     let mut ok = true;
     for (name, passed) in cases {

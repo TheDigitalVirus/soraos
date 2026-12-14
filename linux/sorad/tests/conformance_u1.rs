@@ -92,3 +92,12 @@ fn sort_uniq_cksum() {
     ok("uniq", &["-c"], &["a", "a", "b"], "      2 a\n      1 b\n");
     ok("cksum", &[], &["123456789"], "1552147931 10\n");
 }
+
+#[test]
+fn grep_cases() {
+    ok("grep", &["-n", "gato"], &["um gato", "dois cães", "gatos"], "1:um gato\n3:gatos\n");
+    ok("grep", &["-c", "-E", "^(a|b)"], &["ab", "ca", "b"], "2\n");
+    ok("grep", &["-o", "[0-9]+"], &["a 12 b 345"], "12\n345\n");
+    let (r, _) = run_tool("grep", &["zebra"], &["gato"]);
+    assert!(r.unwrap_err().contains("código 1"));
+}
