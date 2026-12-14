@@ -798,4 +798,7 @@ impl Fs for Headless {
     fn remove(&mut self, p: &str) -> Result<(), FsError> {
         self.fs.remove(p)
     }
+    fn rename(&mut self, from: &str, to: &str) -> Result<(), FsError> {
+        self.fs.rename(from, to)
+    }
 }

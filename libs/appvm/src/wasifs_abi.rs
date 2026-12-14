@@ -63,6 +63,11 @@ fn put_stat<P>(c: &mut Cx<'_, P>, ret: i32, r: Result<wasifs::Stat, u8>) -> Res 
             rec[8] = st.kind;
             rec[16..24].copy_from_slice(&1u64.to_le_bytes());
             rec[24..32].copy_from_slice(&st.size.to_le_bytes());
+            if st.mtime > 0 {
+                // data-modification-timestamp: option<datetime> @56 (tag), segundos @64, ns @72.
+                rec[56] = 1;
+                rec[64..72].copy_from_slice(&st.mtime.to_le_bytes());
+            }
         }
         Err(e) => {
             rec[0] = 1;

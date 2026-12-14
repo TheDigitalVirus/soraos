@@ -1065,6 +1065,8 @@ pub mod fs_op {
     pub const LIST: u64 = 2;
     pub const MKDIR: u64 = 3;
     pub const REMOVE: u64 = 4;
+    /// `path` = origem; `data` = destino (UTF-8).
+    pub const RENAME: u64 = 5;
 }
 
 /// `sora:app/fs` do processo atual. A operação roda **sem** `PROCS` (o
@@ -1079,6 +1081,10 @@ pub(crate) fn fs_call(op: u64, path: &str, data: &[u8]) -> Result<usize, String>
         fs_op::LIST => home.list(path).map(|e| encode_list(&e)),
         fs_op::MKDIR => home.mkdir(path).map(|()| Vec::new()),
         fs_op::REMOVE => home.remove(path).map(|()| Vec::new()),
+        fs_op::RENAME => match core::str::from_utf8(data) {
+            Ok(to) => home.rename(path, to).map(|()| Vec::new()),
+            Err(_) => Err(sora_host_common::fs::FsError::InvalidPath("destino inválido".into())),
+        },
         _ => return Err("operação de arquivo desconhecida".into()),
     }
     .map_err(|e| alloc::string::ToString::to_string(&e))?;

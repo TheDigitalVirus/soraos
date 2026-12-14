@@ -72,6 +72,8 @@ pub fn code_of(e: &FsError) -> u8 {
 pub struct Stat {
     pub kind: u8,
     pub size: u64,
+    /// Modificação em segundos Unix; 0 = desconhecida (a ABI devolve `none`).
+    pub mtime: u64,
 }
 
 struct Desc {
@@ -198,7 +200,7 @@ impl Files {
 
     fn stat_path<F: Fs + ?Sized>(fs: &mut F, full: &str) -> Result<Stat, u8> {
         if full.is_empty() {
-            return Ok(Stat { kind: TYPE_DIRECTORY, size: 0 });
+            return Ok(Stat { kind: TYPE_DIRECTORY, size: 0, mtime: 0 });
         }
         let (parent, name) = split(full);
         let list = fs.list(parent).map_err(|e| code_of(&e))?;
@@ -206,6 +208,7 @@ impl Files {
         Ok(Stat {
             kind: if e.is_dir { TYPE_DIRECTORY } else { TYPE_REGULAR },
             size: if e.is_dir { 0 } else { e.size },
+            mtime: e.mtime,
         })
     }
 
@@ -325,7 +328,8 @@ impl Files {
         }
     }
 
-    /// `descriptor.rename-at`: só arquivos (pastas dão `unsupported`); o destino é substituído.
+    /// `descriptor.rename-at`: arquivos e pastas (com o conteúdo); um arquivo de destino é substituído,
+    /// uma pasta de destino dá `is-directory`.
     pub fn rename_at<F: Fs + ?Sized>(
         &self,
         fs: &mut F,
@@ -336,20 +340,19 @@ impl Files {
     ) -> Result<(), u8> {
         let from = join(self.dir_path(id)?, old)?;
         let to = join(self.dir_path(new_id)?, new)?;
-        if Self::stat_path(fs, &from)?.kind == TYPE_DIRECTORY {
-            return Err(UNSUPPORTED);
-        }
+        let src = Self::stat_path(fs, &from)?;
         if from == to {
             return Ok(());
         }
-        if let Ok(st) = Self::stat_path(fs, &to)
-            && st.kind == TYPE_DIRECTORY
-        {
-            return Err(IS_DIRECTORY);
+        if let Ok(st) = Self::stat_path(fs, &to) {
+            if st.kind == TYPE_DIRECTORY {
+                return Err(IS_DIRECTORY);
+            }
+            if src.kind == TYPE_DIRECTORY {
+                return Err(NOT_DIRECTORY);
+            }
         }
-        let data = fs.read(&from).map_err(|e| code_of(&e))?;
-        fs.write(&to, &data).map_err(|e| code_of(&e))?;
-        fs.remove(&from).map_err(|e| code_of(&e))
+        fs.rename(&from, &to).map_err(|e| code_of(&e))
     }
 
     fn read_at<F: Fs + ?Sized>(fs: &mut F, path: &str, off: u64, len: u64) -> Result<(Vec<u8>, bool), u8> {
@@ -493,7 +496,9 @@ mod tests {
         assert_eq!(f.write(&mut fs, h, b"MU", 4), Ok(2));
         assert_eq!(f.read(&mut fs, h, 100, 0), Ok((b"ola MUndo".to_vec(), true)));
         assert_eq!(f.read(&mut fs, h, 3, 4), Ok((b"MUn".to_vec(), false)));
-        assert_eq!(f.stat(&mut fs, h), Ok(Stat { kind: TYPE_REGULAR, size: 9 }));
+        let st = f.stat(&mut fs, h).unwrap();
+        assert_eq!((st.kind, st.size), (TYPE_REGULAR, 9));
+        assert!(st.mtime > 0);
         assert_eq!(f.stat_at(&mut fs, ROOT, "./a.txt").unwrap().size, 9);
         f.set_size(&mut fs, h, 3).unwrap();
         assert_eq!(f.read(&mut fs, h, 10, 0).unwrap().0, b"ola");
@@ -555,8 +560,18 @@ mod tests {
         f.rename_at(&mut fs, ROOT, "a", ROOT, "b").unwrap();
         assert_eq!(f.stat_at(&mut fs, ROOT, "a"), Err(NO_ENTRY));
         assert_eq!(f.stat_at(&mut fs, ROOT, "b").unwrap().size, 1);
+        assert!(f.stat_at(&mut fs, ROOT, "b").unwrap().mtime > 0, "o MemFs carimba as alterações");
         f.create_directory_at(&mut fs, ROOT, "d").unwrap();
-        assert_eq!(f.rename_at(&mut fs, ROOT, "d", ROOT, "e"), Err(UNSUPPORTED));
+        let h = f.open_at(&mut fs, ROOT, "d/f", O_CREATE, FLAG_WRITE).unwrap();
+        f.write(&mut fs, h, b"yy", 0).unwrap();
+        f.rename_at(&mut fs, ROOT, "d", ROOT, "e").unwrap();
+        assert_eq!(f.stat_at(&mut fs, ROOT, "d"), Err(NO_ENTRY));
+        assert_eq!(f.stat_at(&mut fs, ROOT, "e").unwrap().kind, TYPE_DIRECTORY);
+        assert_eq!(f.stat_at(&mut fs, ROOT, "e/f").unwrap().size, 2);
+        // pasta sobre arquivo e arquivo sobre pasta
+        assert_eq!(f.rename_at(&mut fs, ROOT, "e", ROOT, "b"), Err(NOT_DIRECTORY));
+        assert_eq!(f.rename_at(&mut fs, ROOT, "b", ROOT, "e"), Err(IS_DIRECTORY));
+        assert_eq!(f.rename_at(&mut fs, ROOT, "nada", ROOT, "x"), Err(NO_ENTRY));
     }
 
     #[test]

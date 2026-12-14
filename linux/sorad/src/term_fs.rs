@@ -178,6 +178,11 @@ impl Fs for DiskFs {
                 name: e.file_name().to_string_lossy().into_owned(),
                 is_dir: meta.is_dir(),
                 size: if meta.is_dir() { 0 } else { meta.len() },
+                mtime: meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_secs()),
             });
         }
         Ok(rules::tidy(out))
@@ -203,6 +208,30 @@ impl Fs for DiskFs {
             std::fs::remove_file(&real)
         };
         r.map_err(|e| io_err(e, &key))
+    }
+
+    fn rename(&mut self, from: &str, to: &str) -> Result<(), FsError> {
+        let (rf, kf, pf) = self.resolve(from)?;
+        let (rt, kt, pt) = self.resolve(to)?;
+        if pf.is_empty() || pt.is_empty() {
+            return Err(FsError::InvalidPath(from.into()));
+        }
+        let src = std::fs::metadata(&rf).map_err(|e| io_err(e, &kf))?;
+        if kf == kt {
+            return Ok(());
+        }
+        if src.is_dir() && kt.starts_with(&format!("{kf}/")) {
+            return Err(FsError::InvalidPath(to.into()));
+        }
+        if let Ok(dst) = std::fs::metadata(&rt) {
+            if dst.is_dir() {
+                return Err(FsError::IsADirectory(kt));
+            }
+            if src.is_dir() {
+                return Err(FsError::AlreadyExists(kt));
+            }
+        }
+        std::fs::rename(&rf, &rt).map_err(|e| io_err(e, &kf))
     }
 }
 

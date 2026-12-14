@@ -431,7 +431,7 @@ fn stat_of(st: wasifs::Stat) -> fst::DescriptorStat {
         link_count: 1,
         size: st.size,
         data_access_timestamp: None,
-        data_modification_timestamp: None,
+        data_modification_timestamp: (st.mtime > 0).then_some(wall_clock::Datetime { seconds: st.mtime, nanoseconds: 0 }),
         status_change_timestamp: None,
     }
 }

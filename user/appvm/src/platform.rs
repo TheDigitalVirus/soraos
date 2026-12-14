@@ -84,6 +84,9 @@ impl Fs for Syscalls {
     fn remove(&mut self, path: &str) -> Result<(), FsError> {
         fs_call(sys::FS_REMOVE, path, &[]).map(|_| ())
     }
+    fn rename(&mut self, from: &str, to: &str) -> Result<(), FsError> {
+        fs_call(sys::FS_RENAME, from, to.as_bytes()).map(|_| ())
+    }
 }
 
 impl Platform for Syscalls {

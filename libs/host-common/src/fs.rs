@@ -56,6 +56,8 @@ pub struct Entry {
     pub name: String,
     pub is_dir: bool,
     pub size: u64,
+    /// Última modificação, em segundos Unix (0 = desconhecida).
+    pub mtime: u64,
 }
 
 fn valid_part(s: &str) -> bool {
@@ -116,13 +118,14 @@ pub fn tidy(mut entries: Vec<Entry>) -> Vec<Entry> {
     entries
 }
 
-/// Listagem no fio (kernel ↔ runtime): por entrada `u8 dir, u64 tamanho,
+/// Listagem no fio (kernel ↔ runtime): por entrada `u8 dir, u64 tamanho, u64 mtime,
 /// u16 tamanho do nome, nome`.
 pub fn encode_list(entries: &[Entry]) -> Vec<u8> {
     let mut out = Vec::new();
     for e in entries {
         out.push(u8::from(e.is_dir));
         out.extend_from_slice(&e.size.to_le_bytes());
+        out.extend_from_slice(&e.mtime.to_le_bytes());
         out.extend_from_slice(&(e.name.len() as u16).to_le_bytes());
         out.extend_from_slice(e.name.as_bytes());
     }
@@ -134,10 +137,11 @@ pub fn decode_list(mut b: &[u8]) -> Option<Vec<Entry>> {
     while !b.is_empty() {
         let is_dir = *b.first()? != 0;
         let size = u64::from_le_bytes(b.get(1..9)?.try_into().ok()?);
-        let n = u16::from_le_bytes(b.get(9..11)?.try_into().ok()?) as usize;
-        let name = core::str::from_utf8(b.get(11..11 + n)?).ok()?.to_string();
-        out.push(Entry { name, is_dir, size });
-        b = &b[11 + n..];
+        let mtime = u64::from_le_bytes(b.get(9..17)?.try_into().ok()?);
+        let n = u16::from_le_bytes(b.get(17..19)?.try_into().ok()?) as usize;
+        let name = core::str::from_utf8(b.get(19..19 + n)?).ok()?.to_string();
+        out.push(Entry { name, is_dir, size, mtime });
+        b = &b[19 + n..];
     }
     Some(out)
 }
@@ -150,6 +154,13 @@ pub trait Fs {
     fn list(&mut self, path: &str) -> Result<Vec<Entry>, FsError>;
     fn mkdir(&mut self, path: &str) -> Result<(), FsError>;
     fn remove(&mut self, path: &str) -> Result<(), FsError>;
+    /// Renomeia/move um arquivo ou pasta (com tudo dentro). O destino não pode ser uma pasta; um
+    /// arquivo de destino é substituído. O padrão só move arquivos (ler, gravar, remover).
+    fn rename(&mut self, from: &str, to: &str) -> Result<(), FsError> {
+        let data = self.read(from)?;
+        self.write(to, &data)?;
+        self.remove(from)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -162,9 +173,21 @@ enum Node {
 #[derive(Debug, Default, Clone)]
 pub struct MemFs {
     nodes: BTreeMap<String, Node>,
+    /// Instante da última modificação de cada nó, em segundos Unix.
+    times: BTreeMap<String, u64>,
+    /// Relógio lógico: cada alteração avança um segundo (testes determinísticos).
+    ticks: u64,
 }
 
+/// Início do relógio lógico do [`MemFs`] (2023-11-14).
+const MEM_EPOCH: u64 = 1_700_000_000;
+
 impl MemFs {
+    fn touch(&mut self, key: &str) {
+        self.ticks += 1;
+        self.times.insert(key.to_string(), MEM_EPOCH + self.ticks);
+    }
+
     fn parent_ok(&self, parts: &[&str]) -> Result<(), FsError> {
         for i in 1..parts.len() {
             let p = canonical(&parts[..i]);
@@ -204,6 +227,7 @@ impl Fs for MemFs {
         if let Some(Node::Dir) = self.nodes.get(&key) {
             return Err(FsError::IsADirectory(key));
         }
+        self.touch(&key);
         self.nodes.insert(key, Node::File(data.to_vec()));
         Ok(())
     }
@@ -231,6 +255,7 @@ impl Fs for MemFs {
                 let rest = k.strip_prefix(&prefix)?;
                 (!rest.is_empty() && !rest.contains('/')).then(|| Entry {
                     name: rest.to_string(),
+                    mtime: self.times.get(k).copied().unwrap_or(0),
                     is_dir: matches!(n, Node::Dir),
                     size: match n {
                         Node::File(d) => d.len() as u64,
@@ -249,6 +274,7 @@ impl Fs for MemFs {
             return Err(FsError::AlreadyExists(key));
         }
         self.parent_ok(&parts)?;
+        self.touch(&key);
         self.nodes.insert(key, Node::Dir);
         Ok(())
     }
@@ -271,6 +297,45 @@ impl Fs for MemFs {
             Some(Node::File(_)) => {}
         }
         self.nodes.remove(&key);
+        self.times.remove(&key);
+        Ok(())
+    }
+
+    fn rename(&mut self, from: &str, to: &str) -> Result<(), FsError> {
+        let (pf, pt) = (parse(from)?, parse(to)?);
+        let (kf, kt) = (canonical(&pf), canonical(&pt));
+        if pf.is_empty() || pt.is_empty() {
+            return Err(FsError::InvalidPath(from.to_string()));
+        }
+        self.parent_ok(&pf)?;
+        self.parent_ok(&pt)?;
+        let Some(node) = self.nodes.get(&kf).cloned() else {
+            return Err(FsError::NotFound(kf));
+        };
+        if kf == kt {
+            return Ok(());
+        }
+        let dir = matches!(node, Node::Dir);
+        if dir && kt.starts_with(&format!("{kf}/")) {
+            return Err(FsError::InvalidPath(to.to_string()));
+        }
+        match self.nodes.get(&kt) {
+            Some(Node::Dir) => return Err(FsError::IsADirectory(kt)),
+            Some(Node::File(_)) if dir => return Err(FsError::AlreadyExists(kt)),
+            _ => {}
+        }
+        // Move o nó e, se for pasta, toda a subárvore.
+        let prefix = format!("{kf}/");
+        let moved: Vec<String> = self.nodes.keys().filter(|k| **k == kf || k.starts_with(&prefix)).cloned().collect();
+        for k in moved {
+            let nk = format!("{kt}{}", &k[kf.len()..]);
+            if let Some(n) = self.nodes.remove(&k) {
+                self.nodes.insert(nk.clone(), n);
+            }
+            if let Some(t) = self.times.remove(&k) {
+                self.times.insert(nk, t);
+            }
+        }
         Ok(())
     }
 }
@@ -302,7 +367,8 @@ mod tests {
             vec![Entry {
                 name: "a.txt".into(),
                 is_dir: false,
-                size: 3
+                size: 3,
+                mtime: MEM_EPOCH + 2,
             }]
         );
         assert_eq!(
@@ -323,17 +389,43 @@ mod tests {
     }
 
     #[test]
+    fn memfs_rename_files_and_trees() {
+        let mut fs = MemFs::default();
+        fs.mkdir("a").unwrap();
+        fs.mkdir("a/b").unwrap();
+        fs.write("a/b/x.txt", b"1").unwrap();
+        fs.write("a/y.txt", b"2").unwrap();
+        let t_x = fs.list("a/b").unwrap()[0].mtime;
+        fs.rename("a", "z").unwrap();
+        assert_eq!(fs.read("z/b/x.txt").unwrap(), b"1");
+        assert_eq!(fs.read("z/y.txt").unwrap(), b"2");
+        assert_eq!(fs.list("z/b").unwrap()[0].mtime, t_x, "mover não mexe no mtime");
+        assert!(fs.list("a").is_err());
+        // arquivo substitui arquivo; pasta não vira filho de si mesma; destino pasta recusa
+        fs.write("w.txt", b"novo").unwrap();
+        fs.rename("w.txt", "z/y.txt").unwrap();
+        assert_eq!(fs.read("z/y.txt").unwrap(), b"novo");
+        assert_eq!(fs.rename("z", "z/b/c").unwrap_err(), FsError::InvalidPath("z/b/c".into()));
+        fs.write("f", b"").unwrap();
+        assert_eq!(fs.rename("f", "z").unwrap_err(), FsError::IsADirectory("z".into()));
+        assert_eq!(fs.rename("z", "f").unwrap_err(), FsError::AlreadyExists("f".into()));
+        assert_eq!(fs.rename("nao", "q").unwrap_err(), FsError::NotFound("nao".into()));
+    }
+
+    #[test]
     fn list_wire_roundtrip() {
         let e = vec![
             Entry {
                 name: "a".into(),
                 is_dir: true,
                 size: 0,
+                mtime: 7,
             },
             Entry {
                 name: "b.txt".into(),
                 is_dir: false,
                 size: 42,
+                mtime: 1_700_000_123,
             },
         ];
         assert_eq!(decode_list(&encode_list(&e)).unwrap(), e);

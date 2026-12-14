@@ -93,11 +93,13 @@ fn spawn_io_wires_child_stdio_to_pipes() {
     assert_eq!(p.term_output, "", "nada vaza para o terminal do pai");
 }
 
-const FILES_LOGS: [&str; 6] = [
+const FILES_LOGS: [&str; 8] = [
     "preopen=/data/home",
     "arquivo=olamundo",
     "tamanho=8",
+    "mtime=1",
     "listagem=d",
+    "renomeou=e",
     "sem-arquivo",
     "fora=proibido",
 ];

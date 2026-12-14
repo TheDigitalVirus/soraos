@@ -4303,12 +4303,15 @@ pub fn u0() {
     };
     let files_ok = files("\"log\", \"fs\"").is_some_and(|r| {
         r.status == Status::Ok
-            && r.logs.iter().map(|(_, m)| m.as_str()).collect::<Vec<_>>()
+            // `mtime=0`: o volume de dados pode não guardar a hora (FAT).
+            && r.logs.iter().map(|(_, m)| if m == "mtime=0" { "mtime=1" } else { m.as_str() }).collect::<Vec<_>>()
                 == [
                     "preopen=/data/home",
                     "arquivo=olamundo",
                     "tamanho=8",
+                    "mtime=1",
                     "listagem=d",
+                    "renomeou=e",
                     "sem-arquivo",
                     "fora=proibido",
                 ]

@@ -33,6 +33,6 @@ até o fim antes de o pai ler, então a fila de 64 mensagens não comporta 16 Mi
 
 `files.wat` (capabilities `log`, `fs`) usa o pré-aberto `/data/home` (a pasta pessoal): cria `n.txt`,
 grava por `write` e por `write-via-stream`, lê por `read-via-stream`, confere o `stat`, cria e lista
-uma pasta, remove tudo e confere os erros `no-entry` e `not-permitted` (`../x`). Esperado nas duas
-edições: logs `preopen=/data/home`, `arquivo=olamundo`, `tamanho=8`, `listagem=d`, `sem-arquivo`,
+uma pasta, confere o `data-modification-timestamp` (`mtime=1`; `mtime=0` onde o volume não guarda hora), renomeia a pasta (`renomeou=e`), remove tudo e confere os erros `no-entry` e `not-permitted` (`../x`). Esperado nas duas
+edições: logs `preopen=/data/home`, `arquivo=olamundo`, `tamanho=8`, `mtime=1`, `listagem=d`, `renomeou=e`, `sem-arquivo`,
 `fora=proibido`; sem a capability `fs`, trap.

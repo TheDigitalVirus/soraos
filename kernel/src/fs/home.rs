@@ -53,6 +53,7 @@ fn stat(parts: &[&str]) -> Result<Option<Entry>, FsError> {
             name: String::new(),
             is_dir: true,
             size: 0,
+            mtime: 0,
         }));
     };
     let entries = vfs::list(&real(parent)).map_err(|e| map(e, &rules::canonical(parent)))?;
@@ -63,6 +64,7 @@ fn stat(parts: &[&str]) -> Result<Option<Entry>, FsError> {
             name: e.name,
             is_dir: e.is_dir,
             size: e.size,
+            mtime: e.mtime,
         }))
 }
 
@@ -140,6 +142,7 @@ impl Fs for HomeFs {
                     name: e.name,
                     is_dir: e.is_dir,
                     size: e.size,
+                    mtime: e.mtime,
                 })
                 .collect(),
         ))
@@ -169,5 +172,38 @@ impl Fs for HomeFs {
             Some(_) => {}
         }
         vfs::remove(&real(&parts)).map_err(|e| map(e, &key))
+    }
+
+    fn rename(&mut self, from: &str, to: &str) -> Result<(), FsError> {
+        let (pf, kf) = resolve(from)?;
+        let (pt, kt) = resolve(to)?;
+        if pf.is_empty() || pt.is_empty() {
+            return Err(FsError::InvalidPath(from.into()));
+        }
+        let Some(src) = stat(&pf)? else {
+            return Err(FsError::NotFound(kf));
+        };
+        if kf == kt {
+            return Ok(());
+        }
+        if src.is_dir && kt.starts_with(&alloc::format!("{kf}/")) {
+            return Err(FsError::InvalidPath(to.into()));
+        }
+        match stat(&pt)? {
+            Some(d) if d.is_dir => return Err(FsError::IsADirectory(kt)),
+            Some(_) if src.is_dir => return Err(FsError::AlreadyExists(kt)),
+            Some(_) => vfs::remove(&real(&pt)).map_err(|e| map(e, &kt))?,
+            None => {}
+        }
+        match vfs::rename(&real(&pf), &real(&pt)) {
+            Ok(()) => Ok(()),
+            // Volume sem renomear: arquivos ainda se movem copiando.
+            Err(_) if !src.is_dir => {
+                let data = self.read(from)?;
+                self.write(to, &data)?;
+                self.remove(from)
+            }
+            Err(e) => Err(map(e, &kf)),
+        }
     }
 }

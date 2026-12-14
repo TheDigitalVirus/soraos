@@ -2,6 +2,10 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-14 — U0e (rename de pastas, mtime no stat)
+- `Fs::rename` nas duas edições (Core: `FS_RENAME` 5); `Entry.mtime` e `Stat.mtime` → `data-modification-timestamp`.
+- Conformance `u0/files`: `mtime=` e `renomeou=e`. Verificado na nuvem: `gates uefi` 163/163.
+
 ## 2026-12-14 — U1e (terminal de janela)
 - ADR-030; `libs/term` (grade + ANSI), `appkit::terminal`, app `terminal`, `Host::pty_*`, `sh --stdio`.
 - Gate `TERM app` (163). Verificado na nuvem: `gates uefi` 163/163.

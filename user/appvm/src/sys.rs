@@ -63,6 +63,7 @@ pub const FS_WRITE: u64 = 1;
 pub const FS_LIST: u64 = 2;
 pub const FS_MKDIR: u64 = 3;
 pub const FS_REMOVE: u64 = 4;
+pub const FS_RENAME: u64 = 5;
 
 /// Maior linha devolvida por `read-line`.
 const MAX_LINE: usize = 4096;

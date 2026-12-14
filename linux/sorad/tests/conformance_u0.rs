@@ -151,7 +151,9 @@ fn wasi_filesystem_over_home() {
             "preopen=/data/home",
             "arquivo=olamundo",
             "tamanho=8",
+            "mtime=1",
             "listagem=d",
+            "renomeou=e",
             "sem-arquivo",
             "fora=proibido"
         ]
