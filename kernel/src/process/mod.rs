@@ -1557,7 +1557,12 @@ fn ms_to_ticks(ms: u32) -> u64 {
 /// `proc.spawn`: inicia `/sys/apps/<name>` sem esperar, com as pontas `ends`
 /// passadas ao filho. O filho nasce parado e só começa depois que as pontas
 /// já são dele (com várias CPUs, a syscall não é atômica).
-pub(crate) fn proc_spawn(name: &str, args: Vec<String>, ends: &[u32]) -> Result<u32, String> {
+pub(crate) fn proc_spawn(
+    name: &str,
+    args: Vec<String>,
+    ends: &[u32],
+    stdio: u8,
+) -> Result<u32, String> {
     use sora_host_common::proc::{MAX_ARGS, not_found, valid_name};
     let id = sched::current();
     let (depth, children) = with_current(|p| {
@@ -1596,7 +1601,7 @@ pub(crate) fn proc_spawn(name: &str, args: Vec<String>, ends: &[u32]) -> Result<
         }
     };
     if let Some(task) = crate::apps::task_of(job) {
-        without_interrupts(|| IPC.lock().add_process(task as u64, moved));
+        without_interrupts(|| IPC.lock().add_process_io(task as u64, moved, stdio));
         start(task);
     }
     with_current(|p| p.children.push(job));
@@ -1691,6 +1696,50 @@ pub(crate) fn ipc_close(end: u32) -> Result<(), String> {
     let pid = ipc_require()?;
     without_interrupts(|| IPC.lock().close(pid, end));
     Ok(())
+}
+
+/// `stdio_write`: `Ok(false)` = o fluxo não está ligado a um pipe. Exige `term`. Com fila
+/// cheia espera o leitor (até ~30 s); leitor fechado descarta.
+pub(crate) fn stdio_write(fd: usize, data: &[u8]) -> Result<bool, String> {
+    with_current(|p| require(p, Capability::Term)).unwrap_or_else(|| Err("sem processo".into()))?;
+    let pid = sched::current() as u64;
+    let Some(end) = without_interrupts(|| IPC.lock().stdio_end(pid, fd)) else {
+        return Ok(false);
+    };
+    let deadline = crate::arch::apic::ticks() + 3000;
+    for chunk in data.chunks(sora_host_common::ipc::MAX_MSG) {
+        loop {
+            match without_interrupts(|| IPC.lock().send(pid, end, chunk)) {
+                Ok(()) => break,
+                Err(e)
+                    if e == sora_host_common::ipc::queue_full()
+                        && crate::arch::apic::ticks() < deadline =>
+                {
+                    sched::sleep_ticks(1);
+                }
+                Err(_) => return Ok(true),
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// `stdio_read`: `Ok(None)` = a entrada não está ligada a um pipe; `Ok(Some(None))` = fim;
+/// `Ok(Some(Some(bytes)))` = dados (vazio = nada agora, só sem `block`).
+pub(crate) fn stdio_read(block: bool) -> Result<Option<Option<Vec<u8>>>, String> {
+    with_current(|p| require(p, Capability::Term)).unwrap_or_else(|| Err("sem processo".into()))?;
+    let pid = sched::current() as u64;
+    let Some(end) = without_interrupts(|| IPC.lock().stdio_end(pid, 0)) else {
+        return Ok(None);
+    };
+    loop {
+        match without_interrupts(|| IPC.lock().try_recv(pid, end)) {
+            Ok(Some(b)) => return Ok(Some(Some(b))),
+            Ok(None) if block => sched::sleep_ticks(1),
+            Ok(None) => return Ok(Some(Some(Vec::new()))),
+            Err(_) => return Ok(Some(None)),
+        }
+    }
 }
 
 pub(crate) fn ipc_inherited() -> Result<usize, String> {

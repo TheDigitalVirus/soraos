@@ -431,6 +431,20 @@ pub mod proc {
         raw::spawn(name, &args, ends)
     }
 
+    /// Como [`spawn`], ligando a entrada, a saída e o erro padrão do filho a pontas de canal
+    /// (pipe, ADR-028): cada ponta passa para o filho, que usa `wasi:cli/stdin|stdout|stderr`.
+    pub fn spawn_io(
+        name: &str,
+        args: &[&str],
+        ends: &[u32],
+        stdin: Option<u32>,
+        stdout: Option<u32>,
+        stderr: Option<u32>,
+    ) -> Result<u32, String> {
+        let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        raw::spawn_io(name, &args, ends, raw::StdioEnds { stdin, stdout, stderr })
+    }
+
     /// Espera até `timeout_ms` o filho terminar: `None` = ainda rodando.
     pub fn wait(pid: u32, timeout_ms: u32) -> Option<Result<(), String>> {
         raw::wait(pid, timeout_ms)

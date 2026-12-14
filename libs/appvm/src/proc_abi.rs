@@ -89,6 +89,59 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
             )
         },
     )?;
+    // spawn-io(nome, args, pontas, io{stdin, stdout, stderr: option<u32>}) -> result<u32, string>
+    linker.func_wrap(
+        m,
+        "spawn-io",
+        |mut c: Cx<'_, P>,
+         nptr: i32,
+         nlen: i32,
+         aptr: i32,
+         n: i32,
+         eptr: i32,
+         en: i32,
+         it: i32,
+         iv: i32,
+         ot: i32,
+         ov: i32,
+         et: i32,
+         ev: i32,
+         ret: i32| {
+            require(&mut c, Capability::Proc)?;
+            let name = read_string(&mut c, nptr, nlen)?;
+            let args = read_args(&mut c, aptr, n)?;
+            let max = sora_host_common::ipc::MAX_ENDS;
+            if en < 0 || en as usize > max {
+                return Err(crate::rt::err("pontas demais"));
+            }
+            let raw = read_bytes(&mut c, eptr, en * 4, max * 4)?;
+            let mut ends: Vec<u32> = Vec::new();
+            let mut mask = 0u8;
+            for (bit, (tag, val)) in [(it, iv), (ot, ov), (et, ev)].into_iter().enumerate() {
+                if tag != 0 {
+                    mask |= 1 << bit;
+                    ends.push(val as u32);
+                }
+            }
+            ends.extend(
+                raw.chunks_exact(4)
+                    .map(|b| u32::from_le_bytes(b.try_into().unwrap())),
+            );
+            if !ends.is_empty() {
+                require(&mut c, Capability::Ipc)?;
+            }
+            if ends.len() > max {
+                return Err(crate::rt::err("pontas demais"));
+            }
+            let r = c.data_mut().platform.proc_spawn_io(&name, &args, &ends, mask);
+            let ok = r.as_ref().map(|id| id.to_le_bytes());
+            write_result(
+                &mut c,
+                ret,
+                ok.as_ref().map(|b| &b[..]).map_err(|e| e.as_str()),
+            )
+        },
+    )?;
     linker.func_wrap(
         m,
         "wait",

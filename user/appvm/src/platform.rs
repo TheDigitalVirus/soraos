@@ -243,7 +243,40 @@ impl Platform for Syscalls {
     }
 
     fn proc_spawn(&mut self, name: &str, args: &[String], ends: &[u32]) -> Result<u32, String> {
-        sys::proc_spawn(name, args, ends)
+        sys::proc_spawn(name, args, ends, 0)
+    }
+
+    fn proc_spawn_io(
+        &mut self,
+        name: &str,
+        args: &[String],
+        ends: &[u32],
+        mask: u8,
+    ) -> Result<u32, String> {
+        sys::proc_spawn(name, args, ends, mask)
+    }
+
+    fn stdio_write(&mut self, fd: u8, data: &[u8]) {
+        // Com pipe, vai para ele; sem pipe (ou falha), para o terminal.
+        if !matches!(sys::stdio_write(fd, data), Ok(true)) {
+            self.term_write(&String::from_utf8_lossy(data));
+        }
+    }
+
+    fn stdio_read(&mut self, block: bool) -> Option<Vec<u8>> {
+        match sys::stdio_read(block) {
+            Ok(Some(r)) => r,
+            _ => {
+                if !block {
+                    return Some(Vec::new());
+                }
+                self.term_read_line().map(|l| {
+                    let mut b = l.into_bytes();
+                    b.push(b'\n');
+                    b
+                })
+            }
+        }
     }
 
     fn proc_wait(&mut self, pid: u32, timeout_ms: u32) -> Option<Result<(), String>> {

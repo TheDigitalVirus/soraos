@@ -40,49 +40,16 @@ impl AppState {
     }
 }
 
-impl proc::Host for AppState {
-    fn run(&mut self, name: String, args: Vec<String>) -> wasmtime::Result<Result<(), String>> {
-        self.require(Capability::Proc, "sora:app/proc")?;
-        if self.depth + 1 >= MAX_DEPTH {
-            return Ok(Err(too_deep()));
-        }
-        if args.len() > MAX_ARGS {
-            return Ok(Err(format!("argumentos demais (máximo {MAX_ARGS})")));
-        }
-        let (manifest, wasm) = match self.find_app(&name) {
-            Ok(x) => x,
-            Err(e) => return Ok(Err(e)),
-        };
-
-        let ctx = self.ctx.clone();
-        let input = self.term_input.take();
-        let (r, input) = run_inner(
-            &ctx,
-            manifest,
-            &wasm,
-            Vec::new(),
-            &args,
-            input,
-            self.depth + 1,
-            Vec::new(),
-        );
-        self.term_input = input;
-        Ok(match r {
-            Ok(out) => {
-                self.term_output.push_str(&out.term_output);
-                out.result
-            }
-            Err(f) => Err(f.message()),
-        })
-    }
-
-    fn spawn(
+impl AppState {
+    fn spawn_with(
         &mut self,
         name: String,
         args: Vec<String>,
         ends: Vec<u32>,
+        mask: u8,
     ) -> wasmtime::Result<Result<u32, String>> {
         self.require(Capability::Proc, "sora:app/proc")?;
+
         if !ends.is_empty() {
             self.require(Capability::Ipc, "sora:app/ipc")?;
         }
@@ -116,7 +83,7 @@ impl proc::Host for AppState {
             .name(format!("app-{name}"))
             .spawn(move || {
                 let (r, _) =
-                    run_inner(&ctx, manifest, &wasm, Vec::new(), &args, None, depth, moved);
+                    run_inner(&ctx, manifest, &wasm, Vec::new(), &args, None, depth, moved, mask);
                 match r {
                     Ok(out) => out.result,
                     Err(f) => Err(f.message()),
@@ -126,6 +93,73 @@ impl proc::Host for AppState {
         self.next_child += 1;
         self.children.insert(self.next_child, (name, thread));
         Ok(Ok(self.next_child))
+    }
+}
+
+impl proc::Host for AppState {
+    fn run(&mut self, name: String, args: Vec<String>) -> wasmtime::Result<Result<(), String>> {
+        self.require(Capability::Proc, "sora:app/proc")?;
+        if self.depth + 1 >= MAX_DEPTH {
+            return Ok(Err(too_deep()));
+        }
+        if args.len() > MAX_ARGS {
+            return Ok(Err(format!("argumentos demais (máximo {MAX_ARGS})")));
+        }
+        let (manifest, wasm) = match self.find_app(&name) {
+            Ok(x) => x,
+            Err(e) => return Ok(Err(e)),
+        };
+
+        let ctx = self.ctx.clone();
+        let input = self.term_input.take();
+        let (r, input) = run_inner(
+            &ctx,
+            manifest,
+            &wasm,
+            Vec::new(),
+            &args,
+            input,
+            self.depth + 1,
+            Vec::new(),
+            0,
+        );
+        self.term_input = input;
+        Ok(match r {
+            Ok(out) => {
+                self.term_output.push_str(&out.term_output);
+                out.result
+            }
+            Err(f) => Err(f.message()),
+        })
+    }
+
+    fn spawn(
+        &mut self,
+        name: String,
+        args: Vec<String>,
+        ends: Vec<u32>,
+    ) -> wasmtime::Result<Result<u32, String>> {
+        self.spawn_with(name, args, ends, 0)
+    }
+
+    fn spawn_io(
+        &mut self,
+        name: String,
+        args: Vec<String>,
+        ends: Vec<u32>,
+        io: proc::StdioEnds,
+    ) -> wasmtime::Result<Result<u32, String>> {
+        // As pontas dos fluxos vêm antes das comuns (ordem: entrada, saída, erro).
+        let mut all = Vec::new();
+        let mut mask = 0u8;
+        for (bit, end) in [io.stdin, io.stdout, io.stderr].into_iter().enumerate() {
+            if let Some(e) = end {
+                mask |= 1 << bit;
+                all.push(e);
+            }
+        }
+        all.extend(ends);
+        self.spawn_with(name, args, all, mask)
     }
 
     fn wait(&mut self, pid: u32, timeout_ms: u32) -> wasmtime::Result<Option<Result<(), String>>> {

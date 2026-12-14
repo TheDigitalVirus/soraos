@@ -76,6 +76,36 @@ pub trait Platform: Fs {
     /// Preenche `buf` com bytes aleatórios criptograficamente seguros.
     fn random(&mut self, buf: &mut [u8]) -> Result<(), String>;
 
+    /// Entrada padrão (U0, ADR-028): bytes novos, `None` = a fonte acabou. `block` espera
+    /// até haver bytes; sem ele, `Some(vazio)` = nada agora. Sem ligação, vem do terminal,
+    /// linha a linha (só com `block`).
+    fn stdio_read(&mut self, block: bool) -> Option<Vec<u8>> {
+        if !block {
+            return Some(Vec::new());
+        }
+        self.term_read_line().map(|l| {
+            let mut b = l.into_bytes();
+            b.push(b'\n');
+            b
+        })
+    }
+
+    /// `proc.spawn-io`: como `proc_spawn`, mas as primeiras pontas de `ends` (uma por bit de
+    /// `mask`: 1 entrada, 2 saída, 4 erro) viram os fluxos padrão do filho.
+    fn proc_spawn_io(
+        &mut self,
+        name: &str,
+        args: &[String],
+        ends: &[u32],
+        mask: u8,
+    ) -> Result<u32, String> {
+        if mask == 0 {
+            self.proc_spawn(name, args, ends)
+        } else {
+            Err(String::from("esta plataforma não liga fluxos padrão a pontas"))
+        }
+    }
+
     /// Saída padrão (`fd` 1) ou erro (`fd` 2) do app (U0, ADR-028). Sem ligação, vai ao terminal.
     fn stdio_write(&mut self, _fd: u8, data: &[u8]) {
         self.term_write(&String::from_utf8_lossy(data));
@@ -334,6 +364,8 @@ struct Pending {
     wasm: Rc<Vec<u8>>,
     args: Vec<String>,
     ends: Vec<Detached>,
+    /// Bits dos fluxos padrão ligados às primeiras pontas (`proc.spawn-io`).
+    stdio: u8,
 }
 
 impl Default for Headless {
@@ -379,12 +411,36 @@ impl Headless {
         self.surfaces.into_frames()
     }
 
+    fn spawn_with(
+        &mut self,
+        name: &str,
+        args: &[String],
+        ends: &[u32],
+        mask: u8,
+    ) -> Result<u32, String> {
+        let Some((manifest, wasm)) = self.apps.get(name).cloned() else {
+            return Err(sora_host_common::proc::not_found(name));
+        };
+        let ends = self.ipc.borrow_mut().detach(self.pid, ends)?;
+        self.next_child += 1;
+        self.pending.push(Pending {
+            id: self.next_child,
+            name: name.into(),
+            manifest,
+            wasm,
+            args: args.to_vec(),
+            ends,
+            stdio: mask,
+        });
+        Ok(self.next_child)
+    }
+
     /// Roda, até o fim, os filhos de `spawn` que estão esperando.
     fn run_pending(&mut self) {
         for job in core::mem::take(&mut self.pending) {
             let pid = self.next_pid.get();
             self.next_pid.set(pid + 1);
-            self.ipc.borrow_mut().add_process(pid, job.ends);
+            self.ipc.borrow_mut().add_process_io(pid, job.ends, job.stdio);
             let child = Headless {
                 args: job.args,
                 env: self.env.clone(),
@@ -601,20 +657,51 @@ impl Platform for Headless {
         self.apps.keys().cloned().collect()
     }
     fn proc_spawn(&mut self, name: &str, args: &[String], ends: &[u32]) -> Result<u32, String> {
-        let Some((manifest, wasm)) = self.apps.get(name).cloned() else {
-            return Err(sora_host_common::proc::not_found(name));
+        self.spawn_with(name, args, ends, 0)
+    }
+    fn proc_spawn_io(
+        &mut self,
+        name: &str,
+        args: &[String],
+        ends: &[u32],
+        mask: u8,
+    ) -> Result<u32, String> {
+        self.spawn_with(name, args, ends, mask)
+    }
+    fn stdio_write(&mut self, fd: u8, data: &[u8]) {
+        let end = self.ipc.borrow_mut().stdio_end(self.pid, fd as usize);
+        let Some(end) = end else {
+            self.term_write(&String::from_utf8_lossy(data));
+            return;
         };
-        let ends = self.ipc.borrow_mut().detach(self.pid, ends)?;
-        self.next_child += 1;
-        self.pending.push(Pending {
-            id: self.next_child,
-            name: name.into(),
-            manifest,
-            wasm,
-            args: args.to_vec(),
-            ends,
-        });
-        Ok(self.next_child)
+        // Sem threads, ninguém esvazia a fila enquanto o app escreve: o que não cabe é descartado.
+        for chunk in data.chunks(sora_host_common::ipc::MAX_MSG) {
+            let _ = self.ipc.borrow_mut().send(self.pid, end, chunk);
+        }
+    }
+    fn stdio_read(&mut self, block: bool) -> Option<Vec<u8>> {
+        let end = self.ipc.borrow_mut().stdio_end(self.pid, 0);
+        let Some(end) = end else {
+            if !block {
+                return Some(Vec::new());
+            }
+            return self.term_read_line().map(|l| {
+                let mut b = l.into_bytes();
+                b.push(b'\n');
+                b
+            });
+        };
+        let mut r = self.ipc.borrow_mut().try_recv(self.pid, end);
+        if matches!(r, Ok(None)) && !self.pending.is_empty() {
+            self.run_pending();
+            r = self.ipc.borrow_mut().try_recv(self.pid, end);
+        }
+        match r {
+            Ok(Some(b)) => Some(b),
+            Ok(None) if !block => Some(Vec::new()),
+            // Bloqueando sem ninguém mais para escrever: tratado como fim da entrada.
+            _ => None,
+        }
     }
     fn proc_wait(&mut self, pid: u32, _timeout_ms: u32) -> Option<Result<(), String>> {
         if self.pending.iter().any(|p| p.id == pid) {

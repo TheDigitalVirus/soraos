@@ -440,6 +440,21 @@ interface proc {
     /// "ponta inválida: N" (nada é transferido).
     spawn: func(name: string, args: list<string>, ends: list<u32>) -> result<u32, string>;
 
+    /// Pontas de canal que viram a entrada, a saída e o erro padrão do filho
+    /// (ADR-028). Cada ponta passa para o filho como em `spawn`; ele as lê e
+    /// escreve por `wasi:cli/stdin|stdout|stderr` (uma mensagem por escrita; o
+    /// fim da entrada é a ponta do pai fechada). Fluxo sem ponta continua no
+    /// terminal do filho.
+    record stdio-ends {
+        stdin: option<u32>,
+        stdout: option<u32>,
+        stderr: option<u32>,
+    }
+
+    /// Como `spawn`, ligando os fluxos padrão do filho a pontas do pai. As pontas
+    /// de `io` não aparecem em `ipc.inherited()` do filho. Erros: os de `spawn`.
+    spawn-io: func(name: string, args: list<string>, ends: list<u32>, io: stdio-ends) -> result<u32, string>;
+
     /// Espera até `timeout-ms` um filho iniciado com `spawn` terminar.
     /// `none` = ainda rodando; `some` = terminou, com o resultado (mesmas
     /// mensagens de `run`), e o identificador deixa de valer. Identificador

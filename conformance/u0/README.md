@@ -15,3 +15,16 @@ Testes: `libs/appvm/tests/conformance_u0.rs`, `linux/sorad/tests/conformance_u0.
 O pai (`exitcode.wat`, capabilities `log` e `proc`) inicia os apps `conf-ok0` (termina ok),
 `conf-exit3` (`wasi:cli/exit.exit-with-code(3)`) e `conf-falha` (`run` devolve `err`) e confere o
 código de `wait-code`. Esperado nas duas edições: logs `ok0=0`, `exit3=3`, `falha=1`.
+
+## pipe (`proc.spawn-io`)
+
+O pai (`pipe.wat`, capabilities `log`, `proc`, `ipc`) liga a entrada, a saída e o erro padrão de
+`conf-stdio` (o `stdio.wat`, capability `term`) a três canais, manda "abc\n" e "de\n" e fecha a ponta
+de entrada. Esperado nas duas edições: logs `stdout=ola\nabc\nde\nfim\n`, `stderr=falha\n`, `codigo=0`;
+nada vaza para o terminal do pai.
+
+## pipe_perf (`PERF pipe`)
+
+`pipe_perf.wat` lança `conf-flood` (`flood.wat`, 256 escritas de 64 KiB na saída padrão) e esvazia o
+canal: log `pipe=16777216`. Só nas edições com threads (`sorad` e Core); o `Headless` roda o filho
+até o fim antes de o pai ler, então a fila de 64 mensagens não comporta 16 MiB.

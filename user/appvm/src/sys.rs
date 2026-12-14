@@ -378,7 +378,7 @@ impl<const N: usize> core::fmt::Write for FixedBuf<N> {
 
 /// `proc.spawn` (A4a): nome e argumentos no mesmo blob (`[nome, args...]`),
 /// pontas como u32 LE.
-pub fn proc_spawn(name: &str, args: &[String], ends: &[u32]) -> Result<u32, String> {
+pub fn proc_spawn(name: &str, args: &[String], ends: &[u32], stdio: u8) -> Result<u32, String> {
     let mut all = Vec::with_capacity(args.len() + 1);
     all.push(String::from(name));
     all.extend(args.iter().cloned());
@@ -390,7 +390,7 @@ pub fn proc_spawn(name: &str, args: &[String], ends: &[u32]) -> Result<u32, Stri
         blob.len() as u64,
         ends.as_ptr() as u64,
         (ends.len() / 4) as u64,
-        0,
+        stdio as u64,
     );
     if r >= 0 {
         Ok(r as u32)
@@ -574,6 +574,11 @@ const SYS_VFS_VOLUME: u64 = 69;
 const SYS_VFS_RENAME: u64 = 70;
 const SYS_SYS_STATS: u64 = 71;
 const SYS_SYS_PROCS: u64 = 72;
+const SYS_STDIO_WRITE: u64 = 73;
+const SYS_STDIO_READ: u64 = 74;
+/// O fluxo padrão não está ligado a um pipe (o runtime usa o terminal).
+const STDIO_UNBOUND: i64 = -4;
+const EOF: i64 = -2;
 const ENOSYS: i64 = -38;
 
 /// Cria os buffers do swapchain da superfície `id` e devolve um handle por buffer.
@@ -663,4 +668,28 @@ pub fn sys_stats() -> Vec<u8> {
 
 pub fn sys_procs() -> Vec<u8> {
     take_reply(syscall(SYS_SYS_PROCS, 0, 0))
+}
+
+/// Escreve no fluxo padrão `fd` (1 saída, 2 erro). `Ok(false)` = sem pipe (use o terminal).
+pub fn stdio_write(fd: u8, data: &[u8]) -> Result<bool, String> {
+    let mut first = true;
+    for chunk in data.chunks(sora_host_common::ipc::MAX_MSG) {
+        match syscall5(SYS_STDIO_WRITE, fd as u64, chunk.as_ptr() as u64, chunk.len() as u64, 0, 0) {
+            0 => {}
+            STDIO_UNBOUND if first => return Ok(false),
+            _ => return Err(last_error()),
+        }
+        first = false;
+    }
+    Ok(true)
+}
+
+/// Lê da entrada padrão ligada a um pipe: `Ok(None)` = sem pipe; `Ok(Some(None))` = fim.
+pub fn stdio_read(block: bool) -> Result<Option<Option<Vec<u8>>>, String> {
+    match syscall(SYS_STDIO_READ, block as u64, 0) {
+        STDIO_UNBOUND => Ok(None),
+        EOF => Ok(Some(None)),
+        n if n >= 0 => Ok(Some(Some(take_reply(n)))),
+        _ => Err(last_error()),
+    }
 }

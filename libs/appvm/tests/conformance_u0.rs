@@ -76,3 +76,19 @@ fn wait_code_reports_numeric_exit_codes() {
     assert_eq!(r.status, Status::Ok, "{logs:?}");
     assert_eq!(logs, ["ok0=0", "exit3=3", "falha=1"]);
 }
+
+#[test]
+fn spawn_io_wires_child_stdio_to_pipes() {
+    use std::rc::Rc;
+    let mut p = Headless::default();
+    let m = Manifest::parse(
+        "name = \"conf-stdio\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"term\"]",
+    )
+    .unwrap();
+    p.apps.insert("conf-stdio".into(), (m, Rc::new(component("stdio.wat"))));
+    let (r, p) = run("pipe.wat", "\"log\", \"proc\", \"ipc\"", p);
+    let logs: Vec<&str> = r.logs.iter().map(|(_, m)| m.as_str()).collect();
+    assert_eq!(r.status, Status::Ok, "{logs:?}");
+    assert_eq!(logs, ["stdout=ola\nabc\nde\nfim\n", "stderr=falha\n", "codigo=0"]);
+    assert_eq!(p.term_output, "", "nada vaza para o terminal do pai");
+}

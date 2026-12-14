@@ -207,6 +207,7 @@ SYS tree
 SYS stats
 # Tamanho e desempenho (ADR-028)
 PERF boot
+PERF pipe
 PERF mem idle
 PERF mem apps
 # Fluxos padrão (U0, ADR-028)

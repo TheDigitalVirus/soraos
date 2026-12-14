@@ -87,7 +87,7 @@ pub fn invalid(end: u32) -> String {
     format!("ponta inválida: {end}")
 }
 
-fn queue_full() -> String {
+pub fn queue_full() -> String {
     format!("fila cheia (máximo {QUEUE} mensagens)")
 }
 
@@ -123,6 +123,8 @@ struct Proc {
     ends: BTreeMap<u32, End>,
     next: u32,
     inherited: Vec<u32>,
+    /// Pontas ligadas à entrada, saída e erro padrão (0 = sem ligação; ADR-028).
+    stdio: [u32; 3],
 }
 
 impl Proc {
@@ -173,6 +175,33 @@ impl Hub {
                 p.inherited.push(h);
             }
         }
+    }
+
+    /// Como [`add_process`], com o `proc.spawn` que liga a entrada (bit 0), a saída
+    /// (bit 1) e o erro (bit 2) padrão a pontas: as primeiras pontas de `inherited`, na
+    /// ordem dos bits, viram os fluxos padrão (não aparecem em `inherited`); as demais
+    /// são herdadas como sempre.
+    pub fn add_process_io(&mut self, pid: Pid, inherited: Vec<Detached>, mask: u8) {
+        let mut ends = inherited.into_iter();
+        let mut stdio = [0u32; 3];
+        for (fd, slot) in stdio.iter_mut().enumerate() {
+            if mask & (1 << fd) != 0
+                && let Some(Detached(e)) = ends.next()
+                && let Ok(h) = self.proc(pid).insert(e)
+            {
+                *slot = h;
+            }
+        }
+        self.proc(pid).stdio = stdio;
+        self.add_process(pid, ends.collect());
+    }
+
+    /// Ponta ligada ao fluxo padrão `fd` (0 entrada, 1 saída, 2 erro), se houver.
+    pub fn stdio_end(&mut self, pid: Pid, fd: usize) -> Option<u32> {
+        self.procs
+            .get(&pid)
+            .and_then(|p| p.stdio.get(fd).copied())
+            .filter(|&h| h != 0)
     }
 
     /// O processo terminou: fecha todas as pontas dele.
@@ -391,6 +420,26 @@ mod tests {
         assert_eq!(hub.send(1, a, b"?"), Err(CLOSED.into()));
         hub.close(1, a);
         assert!(hub.chans.iter().all(Option::is_none), "canal liberado");
+    }
+
+    #[test]
+    fn stdio_ends_are_bound_and_hidden() {
+        let mut hub = Hub::new();
+        let (a1, b1) = hub.channel(1).unwrap();
+        let (a2, b2) = hub.channel(1).unwrap();
+        let (_a3, b3) = hub.channel(1).unwrap();
+        // stdin = b1, stdout = b2 (bits 0 e 1); b3 segue como ponta herdada comum.
+        let moved = hub.detach(1, &[b1, b2, b3]).unwrap();
+        hub.add_process_io(2, moved, 0b011);
+        let (i, o) = (hub.stdio_end(2, 0).unwrap(), hub.stdio_end(2, 1).unwrap());
+        assert_eq!(hub.stdio_end(2, 2), None);
+        assert_eq!(hub.inherited(2).len(), 1, "só a ponta comum é herdada");
+        hub.send(1, a1, b"entrada").unwrap();
+        assert_eq!(hub.try_recv(2, i).unwrap(), Some(b"entrada".to_vec()));
+        hub.send(2, o, b"saida").unwrap();
+        assert_eq!(hub.try_recv(1, a2).unwrap(), Some(b"saida".to_vec()));
+        hub.remove_process(2);
+        assert_eq!(hub.try_recv(1, a2), Err(CLOSED.into()), "o fim do filho fecha o pipe");
     }
 
     #[test]

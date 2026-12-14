@@ -90,3 +90,50 @@ fn wait_code_reports_numeric_exit_codes() {
     assert_eq!(out.result, Ok(()), "{logs:?}");
     assert_eq!(logs, ["ok0=0", "exit3=3", "falha=1"]);
 }
+
+#[test]
+fn spawn_io_wires_child_stdio_to_pipes() {
+    let dir = std::env::temp_dir().join(format!("sorad-u0-pipe-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let d = dir.join("conf-stdio");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(
+        d.join("app.toml"),
+        "name = \"conf-stdio\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"term\"]\n",
+    )
+    .unwrap();
+    std::fs::write(d.join("conf-stdio.wasm"), component("stdio.wat")).unwrap();
+    let mut rt = runtime("pipe");
+    rt.apps_dirs = vec![dir];
+    let out = rt
+        .run_bytes(manifest("\"log\", \"proc\", \"ipc\""), &component("pipe.wat"))
+        .unwrap();
+    let logs: Vec<&str> = out.logs.iter().map(|(_, m)| m.as_str()).collect();
+    assert_eq!(out.result, Ok(()), "{logs:?}");
+    assert_eq!(logs, ["stdout=ola\nabc\nde\nfim\n", "stderr=falha\n", "codigo=0"]);
+    assert_eq!(out.term_output, "", "nada vaza para o terminal do pai");
+}
+
+#[test]
+fn sixteen_mib_flow_through_a_pipe() {
+    let dir = std::env::temp_dir().join(format!("sorad-u0-flood-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let d = dir.join("conf-flood");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(
+        d.join("app.toml"),
+        "name = \"conf-flood\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"term\"]\n",
+    )
+    .unwrap();
+    std::fs::write(d.join("conf-flood.wasm"), component("flood.wat")).unwrap();
+    let mut rt = runtime("flood");
+    rt.apps_dirs = vec![dir];
+    let t = std::time::Instant::now();
+    let out = rt
+        .run_bytes(manifest("\"log\", \"proc\", \"ipc\""), &component("pipe_perf.wat"))
+        .unwrap();
+    eprintln!("[perf] pipe 16 MiB na Linux Edition (debug): {:?}", t.elapsed());
+    let logs: Vec<&str> = out.logs.iter().map(|(_, m)| m.as_str()).collect();
+    assert_eq!(out.result, Ok(()), "{logs:?}");
+    assert_eq!(logs, ["pipe=16777216"]);
+}

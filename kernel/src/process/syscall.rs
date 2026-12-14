@@ -31,7 +31,7 @@
 //! | 25 | `storage_disks` | — | bytes da resposta (`host_common::storage::encode_disks`, lida com 21) |
 //! | 26 | `storage_read` | rdi = disco, rsi = lba, rdx = setores (1..=256) | bytes da resposta (lida com 21) |
 //! | 23 | `proc_list` | — | bytes da resposta (nomes separados por `\n`, lida com `fs_reply`) |
-//! | 28 | `proc_spawn` | rdi = `encode_args([nome, args...])`, rsi = len, rdx = pontas (u32 LE), r10 = quantas | id do filho (A4a) |
+//! | 28 | `proc_spawn` | rdi = `encode_args([nome, args...])`, rsi = len, rdx = pontas (u32 LE), r10 = quantas, r8 = bits dos fluxos padrão ligados às primeiras pontas (U0) | id do filho (A4a) |
 //! | 29 | `proc_wait` | rdi = id, rsi = prazo em ms | 0 = terminou bem, 1 = terminou com erro (`last_error`), 2 = rodando (bloqueia) |
 //! | 30 | `ipc_channel` | — | ponta a << 32 \| ponta b |
 //! | 31 | `ipc_send` | rdi = ponta, rsi = ptr, rdx = len (≤ 64 KiB) | 0 |
@@ -165,6 +165,13 @@ pub const SYS_VFS_VOLUME: u64 = 69;
 pub const SYS_VFS_RENAME: u64 = 70;
 pub const SYS_SYS_STATS: u64 = 71;
 pub const SYS_SYS_PROCS: u64 = 72;
+/// Fluxos padrão ligados a pipes (U0, ADR-028): `stdio_write(fd, ptr, len)` → 0;
+/// `stdio_read(block)` → bytes da resposta (lida com 21) ou `EOF`. Sem pipe: `STDIO_UNBOUND`
+/// (o runtime usa o terminal).
+pub const SYS_STDIO_WRITE: u64 = 73;
+pub const SYS_STDIO_READ: u64 = 74;
+/// O fluxo padrão não está ligado a um pipe.
+const STDIO_UNBOUND: i64 = -4;
 /// Bit de `handle_open`: cria o arquivo vazio se não existir.
 pub const OPEN_CREATE: u64 = 0x100;
 /// `ipc_recv`: nada chegou no prazo.
@@ -487,7 +494,7 @@ pub fn handle(r: &mut Regs) -> i64 {
                         .chunks_exact(4)
                         .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
                         .collect();
-                    super::proc_spawn(&all[0], all[1..].to_vec(), &ends)
+                    super::proc_spawn(&all[0], all[1..].to_vec(), &ends, (r.r8 & 7) as u8)
                 }
                 _ => Err("nome, argumentos ou pontas inválidos".into()),
             };
@@ -500,6 +507,27 @@ pub fn handle(r: &mut Regs) -> i64 {
                 super::set_last_error(msg);
                 1
             }
+            Err(e) => fail_or::<()>(Err(e), |()| 0),
+        },
+        SYS_STDIO_WRITE => {
+            let data = copy_from_user(r.rsi, r.rdx, sora_host_common::ipc::MAX_MSG as u64);
+            match data {
+                Some(d) => match super::stdio_write(r.rdi as usize, &d) {
+                    Ok(true) => 0,
+                    Ok(false) => STDIO_UNBOUND,
+                    Err(e) => fail_or::<()>(Err(e), |()| 0),
+                },
+                None => EINVAL,
+            }
+        }
+        SYS_STDIO_READ => match super::stdio_read(r.rdi != 0) {
+            Ok(Some(Some(b))) => {
+                let n = b.len();
+                super::set_reply(b);
+                n as i64
+            }
+            Ok(Some(None)) => EOF,
+            Ok(None) => STDIO_UNBOUND,
             Err(e) => fail_or::<()>(Err(e), |()| 0),
         },
         SYS_IPC_CHANNEL => fail_or(super::ipc_channel(), |(a, b)| ((a as i64) << 32) | b as i64),

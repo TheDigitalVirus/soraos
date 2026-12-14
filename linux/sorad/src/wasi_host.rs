@@ -159,8 +159,28 @@ impl AppState {
     }
 
     fn write_out(&mut self, fd: u8, data: &[u8]) -> wasmtime::Result<()> {
-        let _ = fd; // sem ligação, erro e saída vão ao terminal
-        self.write(String::from_utf8_lossy(data).into_owned())
+        let pid = self.pid;
+        let end = self.ctx.ipc.lock().unwrap_or_else(|e| e.into_inner()).stdio_end(pid, fd as usize);
+        let Some(end) = end else {
+            // Sem ligação, erro e saída vão ao terminal.
+            return self.write(String::from_utf8_lossy(data).into_owned());
+        };
+        for chunk in data.chunks(sora_host_common::ipc::MAX_MSG) {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            loop {
+                let r = self.ctx.ipc.lock().unwrap_or_else(|e| e.into_inner()).send(pid, end, chunk);
+                match r {
+                    // Fila cheia: espera o leitor esvaziar (contrapressão do pipe).
+                    Err(e) if e == sora_host_common::ipc::queue_full() && std::time::Instant::now() < deadline => {
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                    // Leitor fechado ou fila travada: o resto é descartado.
+                    Err(_) => return Ok(()),
+                    Ok(()) => break,
+                }
+            }
+        }
+        Ok(())
     }
 
     fn read_in(
@@ -173,9 +193,27 @@ impl AppState {
         if r.rep() != stdio::STDIN {
             wasmtime::bail!("handle de input-stream inválido");
         }
-        if block && !self.stdin.has_data() && !self.stdin.at_eof() {
-            let line = self.read_line()?;
-            self.stdin.feed_line(line);
+        if !self.stdin.has_data() && !self.stdin.at_eof() {
+            let pid = self.pid;
+            let end = self.ctx.ipc.lock().unwrap_or_else(|e| e.into_inner()).stdio_end(pid, 0);
+            if let Some(end) = end {
+                loop {
+                    let r = self.ctx.ipc.lock().unwrap_or_else(|e| e.into_inner()).try_recv(pid, end);
+                    match r {
+                        Ok(Some(b)) => self.stdin.feed(&b, false),
+                        Ok(None) if block => {
+                            std::thread::sleep(std::time::Duration::from_millis(1));
+                            continue;
+                        }
+                        Ok(None) => {}
+                        Err(_) => self.stdin.feed(&[], true),
+                    }
+                    break;
+                }
+            } else if block {
+                let line = self.read_line()?;
+                self.stdin.feed_line(line);
+            }
         }
         Ok(match self.stdin.take(len) {
             Read::Data(d) => Ok(d),

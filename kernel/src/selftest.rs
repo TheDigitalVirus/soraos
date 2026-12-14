@@ -4142,7 +4142,24 @@ pub fn u0() {
         Some(r.status == Status::Ok && logs == ["ok0=0", "exit3=3", "falha=1"])
     })()
     .unwrap_or(false);
-    let cases = [cases[0], cases[1], cases[2], ("código de saída", exit_codes)];
+    // `proc.spawn-io`: o pai liga entrada, saída e erro de `conf-stdio` a canais (pipe).
+    let pipe = (|| {
+        let wasm = vfs::read("/sys/conformance/u0/pipe.wasm").ok()?;
+        let m = Manifest::parse(
+            "name = \"conf-u0\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"log\", \"proc\", \"ipc\"]",
+        )
+        .ok()?;
+        let f = apps::wait(apps::spawn(m, wasm, 20_000_000).ok()?, 3000)?;
+        let r = f.result.ok()?;
+        let logs: Vec<&str> = r.logs.iter().map(|(_, m)| m.as_str()).collect();
+        Some(
+            r.status == Status::Ok
+                && logs == ["stdout=ola\nabc\nde\nfim\n", "stderr=falha\n", "codigo=0"]
+                && f.term_output.is_empty(),
+        )
+    })()
+    .unwrap_or(false);
+    let cases = [cases[0], cases[1], cases[2], ("código de saída", exit_codes), ("pipe", pipe)];
     let mut ok = true;
     for (name, passed) in cases {
         kprintln!("conf u0: {name} → {}", if passed { "ok" } else { "DIVERGIU" });
@@ -4172,6 +4189,35 @@ pub fn perf() {
             gate::pass("PERF boot");
         }
         None => gate::fail("PERF boot", "o compositor não mandou nenhum quadro desenhado"),
+    }
+
+    // 16 MiB entre dois processos de ring 3 pelo pipe (`proc.spawn-io`): o pai esvazia o canal
+    // enquanto o filho escreve na saída padrão.
+    {
+        use sora_host_common::Manifest;
+        let t0 = crate::time::monotonic_ns();
+        let ok = (|| {
+            let wasm = crate::fs::vfs::read("/sys/conformance/u0/pipe_perf.wasm").ok()?;
+            let m = Manifest::parse(
+                "name = \"perf-pipe\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"log\", \"proc\", \"ipc\"]",
+            )
+            .ok()?;
+            let f = crate::apps::wait(crate::apps::spawn(m, wasm, 3_000_000_000).ok()?, 6000)?;
+            let r = f.result.ok()?;
+            Some(r.logs.iter().any(|(_, m)| m == "pipe=16777216"))
+        })()
+        .unwrap_or(false);
+        let ns = (crate::time::monotonic_ns() - t0).max(1);
+        kprintln!(
+            "[perf] pipe: 16 MiB entre dois processos de ring 3 em {} ms ({} MiB/s)",
+            ns / 1_000_000,
+            16 * 1_000_000_000 / ns
+        );
+        if ok {
+            gate::pass("PERF pipe");
+        } else {
+            gate::fail("PERF pipe", "os 16 MiB não chegaram pelo pipe");
+        }
     }
 
     let used = |s: &sora_host_common::sysinfo::Stats| (s.mem_total - s.mem_free) / 1024;

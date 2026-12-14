@@ -423,7 +423,7 @@ anteriores) cita os caminhos antigos de propósito: `core/kernel` → `kernel`,
 → `assets/`. Pastas `target/` antigas ficam órfãs e podem ser apagadas.
 
 ## ADR-028 — Linha de comando: fluxos e arquivos pelo WASI (U0) — ACEITO
-**Status.** Aceito em 2026-12-14. Implementação: U0a (fluxos padrão com terminal) feita; U0b (código de saída numérico, `proc.wait-code`) feita; faltam pipes e `proc.spawn` com E/S, arquivos e `PERF pipe`.
+**Status.** Aceito em 2026-12-14. Implementação: U0a (fluxos padrão com terminal) feita; U0b (código de saída numérico, `proc.wait-code`) e U0c (pipes, `proc.spawn-io`, `PERF pipe`) feitas; faltam os arquivos (`wasi:filesystem`).
 **Contexto.** Os programas da trilha U (`sh`, `grep`, `tar`, `curl`…) precisam de entrada, saída e erro como
 fluxos de bytes, pipes, código de saída, diretório de trabalho e arquivos com diretórios, `stat` e leitura/escrita
 por deslocamento. Hoje só existem `term` (linha ou tecla, sem fluxos nem pipes), `proc.run`/`spawn` (sem E/S) e `fs`
@@ -463,10 +463,10 @@ Riscos: o tamanho dos componentes com a `std` e o tempo de AOT (medir na U1, D3)
 | Do TSC calibrado ao primeiro quadro do desktop (`cargo xtask perf`, perfil hardware, QEMU/TCG) | 1,2 s (UEFI); não inclui firmware nem bootloader |
 | RAM em uso, desktop com um terminal aberto (perfil hardware, 512 MiB) | 113 MiB (heap do kernel 56 MiB, terminal 83 MiB) |
 | RAM em uso com terminal + monitor + calculadora abertos (gate `PERF mem apps`) | +36 MiB sobre o desktop parado (≈12 MiB por app); total absoluto 251 MiB numa rodada dos gates, que deixa ~130 MiB de heap residual |
-| Vazão real do pipe entre processos de ring 3 | **não medido** (fica para a U0) |
+| Vazão real do pipe entre processos de ring 3 (gate `PERF pipe`, 16 MiB pela saída padrão) | 228 ms = 70 MiB/s (QEMU/TCG, sem KVM; Linux Edition debug: 280 ms) |
 **Orçamento (proposto).** Gates `PERF` **implementados** (`PERF boot`, `PERF mem idle`, `PERF mem apps`; só registram os números em
 `[perf] ...` e exigem que a medida exista) e `cargo xtask perf [uefi|bios]` (boot real sem gates, sem janela, imprime
-as linhas `[perf]`). Falta `PERF pipe` (16 MiB entre dois processos de ring 3), na U0. Cada
+as linhas `[perf]`). `PERF pipe` (16 MiB entre dois processos de ring 3) implementado na U0c. Cada
 fase da trilha U roda esses gates e registra os números no STATUS; uma queda além do combinado (a definir depois da
 primeira medição) bloqueia a fase. Mantém-se um componente por ferramenta (D3) enquanto a `sysimg` ficar dentro do
 orçamento; se passar, junta-se numa multichamada.

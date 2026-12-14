@@ -399,6 +399,7 @@ impl Runtime {
             term_input,
             0,
             Vec::new(),
+            0,
         );
         r.map_err(|f| f.error)
     }
@@ -512,6 +513,7 @@ pub(crate) fn run_inner(
     term_input: Option<TermScript>,
     depth: usize,
     inherited: Vec<sora_host_common::ipc::Detached>,
+    stdio: u8,
 ) -> (std::result::Result<RunOutcome, Failure>, Option<TermScript>) {
     // Registra o app no hub de canais já com as pontas herdadas; ao terminar
     // (qualquer que seja o caminho), as pontas dele fecham.
@@ -519,7 +521,7 @@ pub(crate) fn run_inner(
     ctx.ipc
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .add_process(pid, inherited);
+        .add_process_io(pid, inherited, stdio);
     struct Unregister<'a>(&'a Ctx, u64);
     impl Drop for Unregister<'_> {
         fn drop(&mut self) {

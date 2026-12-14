@@ -239,9 +239,11 @@ fn do_read<P: Platform + 'static>(
 ) -> Result<(), crate::rt::Error> {
     check_in(c, handle)?;
     let len = len as u64;
-    if block && !c.data().stdin.has_data() && !c.data().stdin.at_eof() {
-        let line = c.data_mut().platform.term_read_line();
-        c.data_mut().stdin.feed_line(line);
+    if !c.data().stdin.has_data() && !c.data().stdin.at_eof() {
+        match c.data_mut().platform.stdio_read(block) {
+            Some(bytes) => c.data_mut().stdin.feed(&bytes, false),
+            None => c.data_mut().stdin.feed(&[], true),
+        }
     }
     match c.data_mut().stdin.take(len) {
         Read::Data(bytes) => {

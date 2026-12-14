@@ -196,7 +196,7 @@ pub fn conformance_a0() -> Result<Vec<(String, Vec<u8>)>> {
 /// Conformance U0 para a sysimg: fluxos padrão (`stdio`) e o pai de `exitcode`,
 /// com os filhos instalados como apps `conf-ok0`, `conf-exit3` e `conf-falha`.
 pub fn conformance_u0() -> Result<Vec<(String, Vec<u8>)>> {
-    let mut files = conformance("u0", &["stdio", "exitcode"])?;
+    let mut files = conformance("u0", &["stdio", "exitcode", "pipe", "pipe_perf"])?;
     for app in ["ok0", "exit3", "falha"] {
         let wat = root().join(format!("conformance/u0/child_{app}.wat"));
         let module = wat::parse_file(&wat).with_context(|| format!("lendo {}", wat.display()))?;
@@ -207,6 +207,24 @@ pub fn conformance_u0() -> Result<Vec<(String, Vec<u8>)>> {
         ));
         files.push((format!("/apps/conf-{app}/conf-{app}.wasm"), componentize(module)?));
     }
+    // `pipe_perf` (PERF pipe) lança `conf-flood`, que escreve 16 MiB na saída padrão.
+    {
+        let wat = root().join("conformance/u0/flood.wat");
+        let module = wat::parse_file(&wat).with_context(|| format!("lendo {}", wat.display()))?;
+        files.push((
+            "/apps/conf-flood/app.toml".into(),
+            b"name = \"conf-flood\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"term\"]\n".to_vec(),
+        ));
+        files.push(("/apps/conf-flood/conf-flood.wasm".into(), componentize(module)?));
+    }
+    // `pipe` liga os fluxos de `conf-stdio` (o próprio `stdio.wat`, capability `term`).
+    files.push((
+        "/apps/conf-stdio/app.toml".into(),
+        b"name = \"conf-stdio\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"term\"]\n".to_vec(),
+    ));
+    let wat = root().join("conformance/u0/stdio.wat");
+    let module = wat::parse_file(&wat).with_context(|| format!("lendo {}", wat.display()))?;
+    files.push(("/apps/conf-stdio/conf-stdio.wasm".into(), componentize(module)?));
     Ok(files)
 }
 
