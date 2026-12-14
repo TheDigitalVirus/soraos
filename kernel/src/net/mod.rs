@@ -4,13 +4,14 @@
 //!   smoltcp pedir (`poll_delay`), limitado a `NETD_MAX_SLEEP` ticks.
 //! - DHCPv4 configura endereço, rota padrão e servidores DNS.
 //! - API síncrona simples para o kernel: `tcp_exchange`, `resolve`.
-//!   Sockets para apps entram com `wasi:sockets` (A1+).
+//!   Sockets para apps: `sock` (U4b, ADR-032), sobre a syscall `net`.
 //!
 //! Lock: `STACK` envolve interface + sockets + dispositivo. Ninguém segura o
 //! lock enquanto dorme: as funções bloqueantes travam, verificam e soltam a
 //! cada tick.
 
 pub mod device;
+pub mod sock;
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -33,6 +34,31 @@ pub struct Stack {
     dev: VirtioNetDevice,
     dhcp: SocketHandle,
     config: Option<Ipv4Config>,
+    mac: [u8; 6],
+    /// Sockets TCP fechados por apps, esperando o fim da conexão (U4b): `(socket, prazo em ticks)`.
+    zombies: Vec<(SocketHandle, u64)>,
+}
+
+impl Stack {
+    /// Remove os sockets TCP fechados que já terminaram (ou estouraram o prazo).
+    fn reap_zombies(&mut self) {
+        if self.zombies.is_empty() {
+            return;
+        }
+        let ticks = apic::ticks();
+        let mut keep = Vec::new();
+        for (h, deadline) in core::mem::take(&mut self.zombies) {
+            let sock = self.sockets.get_mut::<tcp::Socket>(h);
+            let done = matches!(sock.state(), tcp::State::Closed | tcp::State::TimeWait);
+            if done || ticks >= deadline {
+                sock.abort();
+                self.sockets.remove(h);
+            } else {
+                keep.push((h, deadline));
+            }
+        }
+        self.zombies = keep;
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +114,8 @@ pub fn init() -> Result<[u8; 6], Error> {
         dev,
         dhcp,
         config: None,
+        mac,
+        zombies: Vec::new(),
     });
     sched::spawn("netd", netd).map_err(|_| Error::NoDevice)?;
     Ok(mac)
@@ -111,6 +139,7 @@ pub fn poll() -> u64 {
     };
     let t = now();
     s.iface.poll(t, &mut s.dev, &mut s.sockets);
+    s.reap_zombies();
     let delay = s
         .iface
         .poll_delay(t, &s.sockets)

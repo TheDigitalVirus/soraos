@@ -61,6 +61,14 @@ pub struct Syscalls {
     pub args: Vec<String>,
     /// Diretório de trabalho (herdado do kernel; muda com `fs.chdir`).
     pub cwd: String,
+    /// `sora:app/net`: cada chamada vira a syscall `net`.
+    pub net: sora_host_common::net::wire::Remote<fn(&[u8]) -> Result<Vec<u8>, String>>,
+}
+
+impl Syscalls {
+    pub fn new(args: Vec<String>, cwd: String) -> Self {
+        Self { args, cwd, net: sora_host_common::net::wire::Remote(sys::net_call) }
+    }
 }
 
 fn fs_call(op: u64, path: &str, data: &[u8]) -> Result<Vec<u8>, FsError> {
@@ -90,6 +98,10 @@ impl Fs for Syscalls {
 }
 
 impl Platform for Syscalls {
+    fn net(&mut self) -> Option<&mut dyn sora_host_common::net::Net> {
+        Some(&mut self.net)
+    }
+
     fn create(&mut self, title: &str, width: u32, height: u32) -> Result<u32, String> {
         sys::gfx_create(title, width, height)
     }

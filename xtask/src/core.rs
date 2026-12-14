@@ -20,6 +20,10 @@ const ECHO_PORT: u16 = 47123;
 /// kernel baixa de `http://10.0.2.2:UPDATE_PORT/`. Mantenha igual a
 /// `selftest::UPDATE_PORT` no kernel.
 const UPDATE_PORT: u16 = 47124;
+/// Eco UDP no host (`selftest::UDP_ECHO_PORT`) e porta que o QEMU encaminha do host para o
+/// guest (`selftest::SOCK_LISTEN_PORT`), usadas pelos gates `NET sock *` (U4b).
+const UDP_ECHO_PORT: u16 = 47125;
+const SOCK_LISTEN_PORT: u16 = 47126;
 /// Sem nenhuma linha nova na serial por este tempo = travou.
 const GATE_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 /// Teto do boot de verificação inteiro.
@@ -288,6 +292,55 @@ fn start_echo_server() {
     });
 }
 
+/// Sobe (uma vez por processo) um eco UDP em 127.0.0.1:UDP_ECHO_PORT.
+fn start_udp_echo_server() {
+    use std::net::UdpSocket;
+    use std::sync::Once;
+
+    static STARTED: Once = Once::new();
+    STARTED.call_once(|| match UdpSocket::bind(("127.0.0.1", UDP_ECHO_PORT)) {
+        Ok(sock) => {
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 2048];
+                while let Ok((n, from)) = sock.recv_from(&mut buf) {
+                    let _ = sock.send_to(&buf[..n], from);
+                }
+            });
+        }
+        Err(e) => eprintln!(
+            "xtask: aviso: eco UDP em 127.0.0.1:{UDP_ECHO_PORT} indisponível ({e}); \
+             o gate NET sock udp vai falhar"
+        ),
+    });
+}
+
+/// Cliente de teste do gate `NET sock tcp` (servidor no guest): tenta conectar em
+/// 127.0.0.1:SOCK_LISTEN_PORT (o QEMU encaminha para o guest) até trocar as mensagens, e repete
+/// a cada 5 s para as próximas execuções do QEMU neste processo.
+fn start_sock_client() {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    use std::sync::Once;
+    use std::time::Duration;
+
+    static STARTED: Once = Once::new();
+    STARTED.call_once(|| {
+        std::thread::spawn(|| {
+            loop {
+                let mut done = false;
+                if let Ok(mut c) = TcpStream::connect(("127.0.0.1", SOCK_LISTEN_PORT)) {
+                    let _ = c.set_read_timeout(Some(Duration::from_secs(5)));
+                    if c.write_all(b"SORAOS-CLIENT\n").is_ok() {
+                        let mut buf = [0u8; 64];
+                        done = matches!(c.read(&mut buf), Ok(n) if n > 0);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(if done { 5000 } else { 250 }));
+            }
+        });
+    });
+}
+
 /// Sobe (uma vez por processo) o servidor HTTP de atualizações em
 /// 127.0.0.1:UPDATE_PORT, servindo os arquivos de `dir` (só nomes simples).
 fn start_update_server(dir: PathBuf) {
@@ -427,6 +480,8 @@ pub enum Profile {
 fn qemu_command(fw: Firmware, images: &Images, gui: bool, profile: Profile) -> Result<Command> {
     let full = profile == Profile::Full;
     start_echo_server();
+    start_udp_echo_server();
+    start_sock_client();
     start_update_server(images.updsrv.clone());
     let mut cmd = Command::new("qemu-system-x86_64");
     cmd.args(["-m", "512M", "-serial", "stdio", "-no-reboot"]);
@@ -510,9 +565,10 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool, profile: Profile) -> R
     cmd.args(["-device", "usb-hub,bus=xhci.0,port=3"]);
     cmd.args(["-device", "usb-kbd,bus=xhci.0,port=3.1"]);
     if full {
+        let netdev = format!("user,id=n0,hostfwd=tcp:127.0.0.1:{SOCK_LISTEN_PORT}-:{SOCK_LISTEN_PORT}");
         cmd.args([
             "-netdev",
-            "user,id=n0",
+            netdev.as_str(),
             "-device",
             "virtio-net-pci,netdev=n0",
         ]);

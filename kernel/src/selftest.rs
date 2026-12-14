@@ -5025,3 +5025,169 @@ pub fn sysinfo() {
         gate::fail("SYS stats", "estatísticas do sistema inconsistentes");
     }
 }
+
+// --- U4b: sockets para apps ------------------------------------------------------------
+
+/// Porta UDP do servidor de eco do xtask no host (`UDP_ECHO_PORT` em `xtask/src/core.rs`).
+pub const UDP_ECHO_PORT: u16 = 47125;
+/// Porta em que o gate escuta (o QEMU a encaminha de `127.0.0.1:SOCK_LISTEN_PORT` do host;
+/// `SOCK_LISTEN_PORT` em `xtask/src/core.rs`).
+pub const SOCK_LISTEN_PORT: u16 = 47126;
+/// Porta do host em que ninguém escuta (conexão recusada).
+const SOCK_CLOSED_PORT: u16 = 47129;
+
+/// Gates `NET sock tcp`, `NET sock udp` e `NET sock icmp` (U4b, ADR-032): as chamadas de
+/// `sora:app/net` passam pelo formato de fio da syscall `net` (`wire::Remote` → `sock::serve`),
+/// exatamente como o runtime de ring 3 faz, contra servidores do xtask no host.
+pub fn u4() {
+    use sora_host_common::net::wire::Remote;
+    use sora_host_common::net::{Net, TIMEOUT};
+
+    use crate::net::sock;
+
+    /// "Processo" dono dos sockets do teste (não precisa existir na tabela de processos).
+    const OWNER: usize = usize::MAX - 7;
+    let host = "10.0.2.2";
+    let mut net = Remote(|req: &[u8]| sock::serve(OWNER, req));
+
+    if crate::net::config().is_none() {
+        for g in ["NET sock tcp", "NET sock udp", "NET sock icmp"] {
+            gate::fail(g, "a rede não está configurada (DHCP)");
+        }
+        return;
+    }
+
+    // --- TCP: eco no host, recusa, e servidor (aceitar) -------------------------------
+    let mut why = "";
+    let link = net.link();
+    if !link.as_ref().is_ok_and(|l| l.up && !l.address.is_empty() && l.mac.len() == 17) {
+        why = "link não reporta a interface configurada";
+    }
+    if why.is_empty() {
+        match net.tcp_connect(host, ECHO_PORT, 3000) {
+            Ok(s) => {
+                let msg = b"SORAOS-SOCK\n";
+                let sent = net.tcp_send(s, msg);
+                let mut got = Vec::new();
+                while got.len() < msg.len() {
+                    match net.tcp_recv(s, 64, 3000) {
+                        Ok(b) if !b.is_empty() => got.extend_from_slice(&b),
+                        _ => break,
+                    }
+                }
+                net.close(s);
+                if sent != Ok(msg.len() as u32) || got != msg {
+                    why = "o eco TCP do host voltou diferente do enviado";
+                }
+            }
+            Err(e) => {
+                kprintln!("[net] sock tcp connect: {e}");
+                why = "não conectou ao servidor de eco do host";
+            }
+        }
+    }
+    if why.is_empty() {
+        let r = net.tcp_connect(host, SOCK_CLOSED_PORT, 3000);
+        if r.as_ref().err().map(alloc::string::String::as_str) != Some("conexão recusada") {
+            kprintln!("[net] sock tcp refused: {r:?}");
+            why = "porta fechada não deu 'conexão recusada'";
+        }
+    }
+    if why.is_empty() {
+        // Servidor: o xtask conecta em 127.0.0.1:SOCK_LISTEN_PORT (encaminhado pelo QEMU).
+        match net.tcp_listen(SOCK_LISTEN_PORT) {
+            Ok(l) => {
+                if net.tcp_listen(SOCK_LISTEN_PORT).is_ok() {
+                    why = "a mesma porta aceitou dois servidores";
+                }
+                match net.tcp_accept(l, 20_000) {
+                    Ok(c) => {
+                        let hello = net.tcp_recv(c, 64, 5000);
+                        let sent = net.tcp_send(c, b"SORAOS-SERVER\n");
+                        net.close(c);
+                        if hello.as_deref() != Ok(&b"SORAOS-CLIENT\n"[..]) || sent != Ok(14) {
+                            kprintln!("[net] sock tcp accept: {hello:?} {sent:?}");
+                            why = "o cliente do host não trocou as mensagens esperadas";
+                        }
+                    }
+                    Err(e) => {
+                        kprintln!("[net] sock tcp accept: {e}");
+                        why = "ninguém conectou no servidor em 20 s";
+                    }
+                }
+                net.close(l);
+            }
+            Err(e) => {
+                kprintln!("[net] sock tcp listen: {e}");
+                why = "não abriu o servidor";
+            }
+        }
+    }
+    if why.is_empty() {
+        // Fim do processo: tudo que sobrou fecha.
+        let _ = net.tcp_listen(SOCK_LISTEN_PORT);
+        let _ = net.udp_bind(40_001);
+        if sock::open_count(OWNER) != 2 {
+            why = "contagem de sockets abertos errada";
+        }
+        sock::close_all(OWNER);
+        if sock::open_count(OWNER) != 0 {
+            why = "close_all não fechou os sockets do processo";
+        }
+        if net.tcp_recv(1, 1, 0).is_ok() {
+            why = "socket de outro dono acessível";
+        }
+    }
+    if why.is_empty() {
+        gate::pass("NET sock tcp");
+    } else {
+        gate::fail("NET sock tcp", why);
+    }
+
+    // --- UDP -------------------------------------------------------------------------
+    let mut why = "";
+    match net.udp_bind(40_002) {
+        Ok(u) => {
+            if net.udp_bind(40_002).is_ok() {
+                why = "a mesma porta UDP aceitou dois sockets";
+            }
+            let sent = net.udp_send_to(u, host, UDP_ECHO_PORT, b"SORAOS-UDP");
+            let got = net.udp_recv_from(u, 64, 3000);
+            match got {
+                Ok(d) if sent == Ok(10) && d.data == b"SORAOS-UDP" && d.from == host && d.port == UDP_ECHO_PORT => {}
+                other => {
+                    kprintln!("[net] sock udp: {sent:?} {other:?}");
+                    why = "o eco UDP do host não voltou";
+                }
+            }
+            if why.is_empty() && net.udp_recv_from(u, 64, 50).err().as_deref() != Some(TIMEOUT) {
+                why = "recv sem dados não deu 'tempo esgotado'";
+            }
+            net.close(u);
+            if net.udp_bind(40_002).map(|x| net.close(x)).is_err() {
+                why = "a porta UDP não voltou após close";
+            }
+        }
+        Err(e) => {
+            kprintln!("[net] sock udp bind: {e}");
+            why = "não abriu o socket UDP";
+        }
+    }
+    if why.is_empty() {
+        gate::pass("NET sock udp");
+    } else {
+        gate::fail("NET sock udp", why);
+    }
+
+    // --- ICMP ------------------------------------------------------------------------
+    match net.ping(host, 3000) {
+        Ok(ms) => {
+            kprintln!("[net] ping {host}: {ms} ms");
+            gate::pass("NET sock icmp");
+        }
+        Err(e) => {
+            kprintln!("[net] ping {host}: {e}");
+            gate::fail("NET sock icmp", "o gateway não respondeu ao eco ICMP");
+        }
+    }
+}

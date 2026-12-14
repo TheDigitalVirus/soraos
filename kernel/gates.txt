@@ -226,3 +226,7 @@ ARC gzip
 ARC tar
 ARC unzip
 ARC unsafe
+# sockets para apps (U4b)
+NET sock tcp
+NET sock udp
+NET sock icmp

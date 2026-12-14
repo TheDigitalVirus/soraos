@@ -231,6 +231,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     selftest::sh();
     selftest::u2();
     selftest::u3();
+    selftest::u4();
 
     // --- Um app inicia outro + shell (A2b) --------------------------------------
     selftest::a2b();

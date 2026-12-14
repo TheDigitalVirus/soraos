@@ -489,6 +489,8 @@ fn set_exit(id: TaskId, exit: Exit) {
     }
     // As pontas de canal do processo fecham assim que ele termina.
     without_interrupts(|| IPC.lock().remove_process(id as u64));
+    // Os sockets de rede do processo fecham junto (U4b).
+    crate::net::sock::close_all(id);
 }
 
 /// Encerra o processo atual (syscall `exit`).
@@ -1053,6 +1055,16 @@ pub(crate) fn update_install(url: &str) -> Result<usize, String> {
     with_current(|p| require(p, Capability::Update))
         .unwrap_or_else(|| Err("sem processo".into()))?;
     let reply = sora_host_common::update::encode_installed(&crate::update::install_url(url)?);
+    let n = reply.len();
+    with_current(|p| p.reply = reply);
+    Ok(n)
+}
+
+/// `sora:app/net` (U4b): executa um pedido codificado (`host_common::net::wire`) e deixa a
+/// resposta pendente. Exige a capability `net`; bloqueia (sem locks) até o prazo do pedido.
+pub(crate) fn net_call(req: &[u8]) -> Result<usize, String> {
+    with_current(|p| require(p, Capability::Net)).unwrap_or_else(|| Err("sem processo".into()))?;
+    let reply = crate::net::sock::serve(sched::current(), req)?;
     let n = reply.len();
     with_current(|p| p.reply = reply);
     Ok(n)

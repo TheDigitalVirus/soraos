@@ -578,6 +578,7 @@ const SYS_SYS_PROCS: u64 = 72;
 const SYS_STDIO_WRITE: u64 = 73;
 const SYS_STDIO_READ: u64 = 74;
 const SYS_CWD_SET: u64 = 75;
+const SYS_NET: u64 = 76;
 /// O fluxo padrão não está ligado a um pipe (o runtime usa o terminal).
 const STDIO_UNBOUND: i64 = -4;
 const EOF: i64 = -2;
@@ -642,6 +643,11 @@ pub fn settings_set(key: &str, value: &str) -> Result<(), String> {
 /// Bytes de resposta de uma syscall que devolve `n >= 0` ou erro (mensagem em `last_error`).
 fn reply_or_err(n: i64) -> Result<Vec<u8>, String> {
     if n < 0 { Err(last_error()) } else { Ok(take_reply(n)) }
+}
+
+/// `sora:app/net`: um pedido codificado (`host_common::net::wire`) → a resposta do kernel.
+pub fn net_call(req: &[u8]) -> Result<Vec<u8>, String> {
+    reply_or_err(syscall(SYS_NET, req.as_ptr() as u64, req.len() as u64))
 }
 
 pub fn vfs_list(path: &str) -> Result<Vec<u8>, String> {

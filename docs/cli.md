@@ -108,6 +108,9 @@ Links, tempos e hash de metadados respondem `unsupported`.
 | `ARC tar` | `tar -czf`, `-tf`, `-xf` (passa pelo `rename` do sysinfo) |
 | `ARC unzip` | `unzip -q -d`, `-p` sobre um zip real |
 | `ARC unsafe` | tar com `../`, `/abs`, link: só o seguro é extraído, saída 2 |
+| `NET sock tcp` | (kernel, via `wire`) eco TCP no host, porta fechada = recusada, servidor aceitando cliente do host, `close_all` |
+| `NET sock udp` | eco UDP no host, porta duplicada, prazo, porta volta após `close` |
+| `NET sock icmp` | ping no gateway do QEMU |
 | `CLI sed` | `sed`: `s` com grupos/`&`, endereços, `y`, `q`, `-n`, `-E` |
 | `CLI diff-patch` | `diff` → `patch` → `patch -R`; bloco que não casa não grava nada |
 | `SH pipe` | pipelines e redirecionamentos do `sh` |

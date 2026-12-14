@@ -185,6 +185,16 @@ com loopback compartilhado com os filhos; `sora_sdk::net`; sorad `net_host.rs` s
 do fluxo, UDP, resolve, recusa) passa em appvm e sorad. **Sem gate novo no Core** (regra 3): o Core só ganha a interface na U4b,
 com `NET sock tcp|udp`. Verificado só na nuvem: testes acima, clippy do kernel, `gates uefi` 169/169 (inalterado).
 
+2zs. **U4b — sockets no Core ✅ 2026-12-14 (U4c pendente):** `kernel/src/net/sock.rs` (tabela de sockets por processo sobre a smoltcp: TCP com
+backlog de 4, UDP, eco ICMP, `resolve` pelo DNS do DHCP; `close` graceful com "zumbis" reapados pela `netd`; `close_all` ao fim do processo);
+syscall `net` (76, exige a capability `net`) com o formato de fio `host_common::net::wire` (`Remote` no runtime de ring 3,
+`serve` no kernel; testados juntos sobre o `Loop`); `Syscalls::net` em `user/appvm`. Gates `NET sock tcp` (eco no host, porta fechada =
+`conexão recusada`, servidor aceitando um cliente do host via `hostfwd`, porta duplicada, `close_all`), `NET sock udp` (eco UDP do host,
+porta duplicada, prazo, porta volta após `close`) e `NET sock icmp` (ping no gateway): o xtask ganhou eco UDP (47125), cliente TCP de
+teste (47126, encaminhado pelo QEMU) e `hostfwd` no perfil Full. Os gates chamam `wire::Remote` → `sock::serve` direto no kernel; o
+caminho de ring 3 (`sys::net_call`) só é exercitado pelos apps da U4c. Verificado só na nuvem: `gates uefi` 172/172. Falta: `/data/etc/net.conf`
+(entra com `ifconfig`/`host` na U4c).
+
 ## Problemas conhecidos / dívidas
 - virtio: INTx compartilhado (sem MSI-X); bounce buffer em todo I/O (uma cópia extra);
   um disco = uma requisição por vez (o lock é mantido durante o I/O).

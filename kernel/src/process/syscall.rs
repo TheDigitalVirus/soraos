@@ -42,6 +42,7 @@
 //! | 36 | `wm_focus` | rdi = id da janela | 0 |
 //! | 37 | `wm_screen` | — | largura << 32 \| altura |
 //! | 38 | `wm_desktop` | — | id da superfície da área de trabalho |
+//! | 76 | `net` | rdi = pedido (ptr), rsi = len (≤ 128 KiB) | bytes da resposta (lida com 21); exige `net` (ADR-032) |
 //! | 66 | `settings_get` | rdi/rsi = chave (ptr, len) | bytes do valor (lidos com 21); vazio se a chave não existe |
 //! | 67 | `settings_set` | rdi/rsi = chave, rdx/r10 = valor | 0; -1 + `last_error` se o valor é inválido (aplica na hora e grava em `/data/settings.cfg`) |
 //! | 39 | `update_status` | — | bytes da resposta (`host_common::update::encode_status`, lida com 21) (C9b) |
@@ -170,6 +171,9 @@ pub const SYS_SYS_PROCS: u64 = 72;
 /// (o runtime usa o terminal).
 pub const SYS_STDIO_WRITE: u64 = 73;
 pub const SYS_STDIO_READ: u64 = 74;
+/// Rede (`sora:app/net`, ADR-032): `net(ptr, len)` com o pedido codificado por
+/// `host_common::net::wire` (≤ 128 KiB) → bytes da resposta (lida com 21); -1 + `last_error`.
+pub const SYS_NET: u64 = 76;
 /// Registra o diretório de trabalho do processo (UTF-8, até `MAX_CWD`); os filhos herdam.
 pub const SYS_CWD_SET: u64 = 75;
 const MAX_CWD: u64 = 1024;
@@ -598,6 +602,13 @@ pub fn handle(r: &mut Regs) -> i64 {
                     Some(url) => super::update_install(&url),
                     None => Err("URL inválida".into()),
                 };
+            fail_or(res, |n| n as i64)
+        }
+        SYS_NET => {
+            let res = match copy_from_user(r.rdi, r.rsi, 128 * 1024) {
+                Some(req) => super::net_call(&req),
+                None => Err(String::from("pedido de rede inválido")),
+            };
             fail_or(res, |n| n as i64)
         }
         SYS_SETTINGS_GET => {

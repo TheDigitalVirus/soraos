@@ -2,6 +2,10 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-14 — U4b: sockets no Core
+- `kernel/src/net/sock.rs`, syscall `net` (76), `host_common::net::wire` (`Remote`/`serve`), `Syscalls::net` no runtime de ring 3.
+- Gates `NET sock tcp|udp|icmp` (172) com eco UDP, cliente TCP e `hostfwd` no xtask. Verificado só na nuvem: `gates uefi` 172/172.
+
 ## 2026-12-14 — U4a: ABI de rede `sora:app/net`
 - ADR-032; WIT `net`, capability `net`, `host-common::net` (`Net`, `Loop`), `net_abi.rs` + `Platform::net()`, `sora_sdk::net`, sorad `net_host.rs`.
 - Conformance `u4/net.wat` em appvm e sorad. Verificado só na nuvem; sem gate novo (o Core liga a pilha na U4b).
