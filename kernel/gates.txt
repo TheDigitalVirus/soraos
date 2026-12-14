@@ -230,3 +230,6 @@ ARC unsafe
 NET sock tcp
 NET sock udp
 NET sock icmp
+CLI host
+CLI ping
+CLI curl

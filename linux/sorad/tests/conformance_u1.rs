@@ -110,13 +110,14 @@ fn run_sh(script: &str) -> (Result<(), String>, String) {
 fn run_sh_files(script: &str, files: &[(&str, &[u8])]) -> (Result<(), String>, String) {
     let dir = std::env::temp_dir().join(format!("sorad-u1-apps-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    for t in ["head", "tail", "sort", "uniq", "grep", "wc", "tr", "cut", "cksum", "cat", "ls", "put", "hexdump", "mkdir", "rm", "sed", "diff", "patch", "gzip", "gunzip", "zcat", "tar", "unzip", "sh"] {
+    for t in ["head", "tail", "sort", "uniq", "grep", "wc", "tr", "cut", "cksum", "cat", "ls", "put", "hexdump", "mkdir", "rm", "sed", "diff", "patch", "gzip", "gunzip", "zcat", "tar", "unzip", "ping", "host", "ifconfig", "nc", "curl", "wget", "sh"] {
         let d = dir.join(t);
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join(format!("{t}.wasm")), app(t)).unwrap();
         let caps = match t {
             "sh" => "\"term\", \"fs\", \"proc\", \"ipc\"",
             "tar" | "unzip" => "\"term\", \"fs\", \"sysinfo\"",
+            "ping" | "host" | "ifconfig" | "nc" | "curl" | "wget" => "\"term\", \"fs\", \"net\"",
             _ => "\"term\", \"fs\"",
         };
         std::fs::write(
@@ -257,4 +258,58 @@ fn arc_gate_scripts() {
         let (_r, out) = run_sh_files(script, &[("z.zip", PY_ZIP), ("unsafe.tar", UNSAFE_TAR)]);
         assert_eq!(out, want, "{script}");
     }
+}
+
+/// Mesmo roteiro de `net_gate_scripts` do appvm, em sockets reais de loopback.
+#[test]
+fn net_gate_scripts() {
+    let (r, out) = run_sh_files(
+        "host localhost; ifconfig | grep -c 'rede: ativa'; ping -c 2 127.0.0.1 | tail -n 1; \\
+         echo x | nc 127.0.0.1 9 2>/dev/null; echo rc=$?; curl -s http://127.0.0.1:9/ 2>/dev/null; echo rc=$?",
+        &[],
+    );
+    assert_eq!(r, Ok(()));
+    assert_eq!(
+        out,
+        "localhost tem o endereço 127.0.0.1\n1\n--- 127.0.0.1: 2 enviados, 2 recebidos, 0% de perda\nrc=1\nrc=7\n"
+    );
+}
+
+/// `nc`, `curl` e `wget` contra um servidor de verdade (thread com `std::net`).
+#[test]
+fn net_tools_over_real_sockets() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for conn in listener.incoming().flatten() {
+            let mut conn = conn;
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 2048];
+                let n = conn.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+                if req.starts_with("GET /ola") {
+                    let body = "ola da rede\n";
+                    let _ = write!(conn, "HTTP/1.0 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+                } else if req.starts_with("GET /vai") {
+                    let _ = write!(conn, "HTTP/1.0 302 Found\r\nLocation: /ola\r\n\r\n");
+                } else if req.starts_with("GET ") {
+                    let _ = write!(conn, "HTTP/1.0 404 Not Found\r\n\r\nnada");
+                } else {
+                    let _ = conn.write_all(&buf[..n]); // eco para o nc
+                }
+            });
+        }
+    });
+    let script = format!(
+        "curl -s http://127.0.0.1:{port}/ola; curl -sL http://127.0.0.1:{port}/vai; \\
+         curl -sf http://127.0.0.1:{port}/x 2>/dev/null; echo rc=$?; \\
+         wget -q -O - http://127.0.0.1:{port}/ola; wget -q http://127.0.0.1:{port}/ola; cat ola; \\
+         echo SORAOS-NC | nc -w 2 127.0.0.1 {port}"
+    );
+    let (r, out) = run_sh_files(&script, &[]);
+    assert_eq!(r, Ok(()));
+    assert_eq!(out, "ola da rede\nola da rede\nrc=22\nola da rede\nola da rede\nSORAOS-NC\n");
 }

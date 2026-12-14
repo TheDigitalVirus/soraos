@@ -136,8 +136,12 @@ fn run_sh(script: &str, files: &[(&str, &str)]) -> (Status, String) {
 fn run_sh_bytes(script: &str, files: &[(&str, &[u8])]) -> (Status, String) {
     use std::rc::Rc;
     let mut p = Headless::default();
-    for t in ["head", "tail", "sort", "uniq", "grep", "wc", "tr", "cut", "cksum", "cat", "ls", "put", "hexdump", "mkdir", "rm", "sed", "diff", "patch", "gzip", "gunzip", "zcat", "tar", "unzip"] {
-        let caps = if t == "tar" || t == "unzip" { "\"term\", \"fs\", \"sysinfo\"" } else { "\"term\", \"fs\"" };
+    for t in ["head", "tail", "sort", "uniq", "grep", "wc", "tr", "cut", "cksum", "cat", "ls", "put", "hexdump", "mkdir", "rm", "sed", "diff", "patch", "gzip", "gunzip", "zcat", "tar", "unzip", "ping", "host", "ifconfig", "nc", "curl", "wget"] {
+        let caps = match t {
+            "tar" | "unzip" => "\"term\", \"fs\", \"sysinfo\"",
+            "ping" | "host" | "ifconfig" | "nc" | "curl" | "wget" => "\"term\", \"fs\", \"net\"",
+            _ => "\"term\", \"fs\"",
+        };
         let m = Manifest::parse(&format!(
             "name = \"{t}\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [{caps}]"
         ))
@@ -311,4 +315,20 @@ fn arc_gate_scripts() {
         assert!(matches!(&st, Status::Ok) || script.contains("unsafe"), "{script}: {st:?}");
         assert_eq!(out, want, "{script}");
     }
+}
+
+/// Ferramentas de rede sobre o loopback; mesmo roteiro e saída dos gates `CLI ping|host` do Core
+/// (a Linux Edition roda o mesmo roteiro em sockets reais).
+#[test]
+fn net_gate_scripts() {
+    let (st, out) = run_sh_bytes(
+        "host localhost; ifconfig | grep -c 'rede: ativa'; ping -c 2 127.0.0.1 | tail -n 1; \\
+         echo x | nc 127.0.0.1 9 2>/dev/null; echo rc=$?; curl -s http://127.0.0.1:9/ 2>/dev/null; echo rc=$?",
+        &[],
+    );
+    assert_eq!(st, Status::Ok);
+    assert_eq!(
+        out,
+        "localhost tem o endereço 127.0.0.1\n1\n--- 127.0.0.1: 2 enviados, 2 recebidos, 0% de perda\nrc=1\nrc=7\n"
+    );
 }

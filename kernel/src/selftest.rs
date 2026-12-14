@@ -5191,3 +5191,72 @@ pub fn u4() {
         }
     }
 }
+
+/// Gates `CLI host`, `CLI ping` e `CLI curl` (U4c): as ferramentas de rede reais, em
+/// ring 3 (`wire` → syscall `net` → pilha), pelo `sh`, contra os servidores do xtask no host.
+pub fn u4c() {
+    use alloc::string::String;
+
+    use sora_appvm::Status;
+
+    use crate::apps;
+
+    if crate::net::config().is_none() {
+        for g in ["CLI host", "CLI ping", "CLI curl"] {
+            gate::fail(g, "a rede não está configurada (DHCP)");
+        }
+        return;
+    }
+    let run = |script: &str| {
+        let (m, w) = apps::load("/sys/apps/sh").ok()?;
+        let opts = apps::Opts {
+            args: alloc::vec![String::from("-c"), String::from(script)],
+            term_input: Some(Vec::new()),
+            ..apps::Opts::default()
+        };
+        let id = apps::spawn_opts(m, w, 600_000_000, opts).ok()?;
+        let Some(f) = apps::wait(id, 20_000) else {
+            kprintln!("[net] u4c: o sh não terminou no prazo");
+            return None;
+        };
+        match f.result {
+            Ok(r) => Some((r.status, f.term_output)),
+            Err(e) => {
+                kprintln!("[net] u4c: erro do runtime: {e:?}; saída até aqui: {:?}", f.term_output);
+                None
+            }
+        }
+    };
+    let check = |gate_name: &'static str, script: &str, want: &str, why: &'static str| {
+        let r = run(script);
+        let passed = r.as_ref().is_some_and(|(s, o)| *s == Status::Ok && o == want);
+        kprintln!("{gate_name} → {}", if passed { "ok" } else { "DIVERGIU" });
+        if !passed {
+            kprintln!("{gate_name}: obtido {:?}", r);
+        }
+        if passed {
+            gate::pass(gate_name);
+        } else {
+            gate::fail(gate_name, why);
+        }
+    };
+    check(
+        "CLI host",
+        "host 10.0.2.2; ifconfig | grep -c 'rede: ativa'; ifconfig | grep endere",
+        "10.0.2.2 é um endereço IPv4\n1\nendereço: 10.0.2.15/24\n",
+        "host/ifconfig divergiram do esperado",
+    );
+    check(
+        "CLI ping",
+        "ping -c 2 10.0.2.2 | tail -n 1",
+        "--- 10.0.2.2: 2 enviados, 2 recebidos, 0% de perda\n",
+        "o ping não chegou ao gateway",
+    );
+    check(
+        "CLI curl",
+        "curl -s http://10.0.2.2:47124/ola.txt; curl -sf http://10.0.2.2:47124/nada.txt 2>/dev/null; echo rc=$?; \\
+         wget -q -O - http://10.0.2.2:47124/ola.txt; curl -s -o got http://10.0.2.2:47124/ola.txt; cat got; rm got",
+        "SORAOS-HTTP\nrc=22\nSORAOS-HTTP\nSORAOS-HTTP\n",
+        "curl/wget divergiram do esperado contra o servidor do host",
+    );
+}

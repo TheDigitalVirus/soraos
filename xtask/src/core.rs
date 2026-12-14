@@ -196,6 +196,8 @@ pub fn build_images() -> Result<Images> {
     let mut altered = crate::sysimg::image(&net_files, GENERATION + 4, &seed);
     crate::update::tamper(&mut altered, &sora_sysimg::public_key(&seed))?;
     std::fs::write(images.updsrv.join("alterada.img"), altered)?;
+    // Arquivo de texto para os gates `CLI curl` (U4c).
+    std::fs::write(images.updsrv.join("ola.txt"), "SORAOS-HTTP\n")?;
     // Imagens de boot com a sysimg como ramdisk (C11a): é dela que o `/sys`
     // vem num PC de verdade (gravando `soraos-uefi.img` num pendrive).
     bootloader::UefiBoot::new(&kernel)
@@ -235,7 +237,7 @@ pub fn sysimg_files() -> Result<Vec<(String, Vec<u8>)>> {
     extra.extend(crate::apps::sysimg_files("gradient").context("compilando apps/gradient")?);
     // Apps de usuário na sysimg (`/sys/apps/<nome>`), usados pelos gates.
     for app in [
-        "sysinfo", "echo", "cat", "ls", "put", "rm", "mkdir", "hexdump", "env", "head", "tail", "wc", "cut", "tr", "uniq", "sed", "diff", "patch", "gzip", "gunzip", "zcat", "tar", "unzip", "sort", "cksum", "grep", "find", "true", "false", "sh", "terminal", "shell", "edit", "disks",
+        "sysinfo", "echo", "cat", "ls", "put", "rm", "mkdir", "hexdump", "env", "head", "tail", "wc", "cut", "tr", "uniq", "sed", "diff", "patch", "gzip", "gunzip", "zcat", "tar", "unzip", "ping", "host", "ifconfig", "curl", "wget", "sort", "cksum", "grep", "find", "true", "false", "sh", "terminal", "shell", "edit", "disks",
         "rescue", "paint", "calc", "clock", "monitor", "notes", "files", "photos", "settings", "editor", "degrade", "cube", "update", "h1e2e", "h1peer",
     ] {
         extra.extend(

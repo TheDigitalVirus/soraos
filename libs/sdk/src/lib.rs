@@ -671,6 +671,14 @@ pub mod net {
     use crate::bindings::sora::app::net as raw;
     pub use raw::{Datagram, LinkInfo};
 
+    /// As funções cruas da interface (por número de socket), para quem monta a sua abstração.
+    pub mod calls {
+        pub use crate::bindings::sora::app::net::{
+            close, tcp_accept, tcp_connect, tcp_listen, tcp_recv, tcp_send, udp_bind, udp_recv_from,
+            udp_send_to,
+        };
+    }
+
     pub fn link() -> Result<LinkInfo, String> {
         raw::link()
     }

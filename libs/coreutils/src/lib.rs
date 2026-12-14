@@ -6,6 +6,8 @@
 //!
 //! Mensagens em português, no formato `ferramenta: mensagem`.
 
+pub use sora_host_common::net;
+
 pub mod cksum;
 pub mod extract;
 pub mod gzip;
@@ -16,7 +18,13 @@ pub mod find;
 pub mod grep;
 pub mod head;
 pub mod opts;
+pub mod host;
+pub mod http;
+pub mod ifconfig;
+pub mod nc;
 pub mod patch;
+pub mod ping;
+pub mod web;
 pub mod sed;
 pub mod sort;
 pub mod tail;
@@ -57,6 +65,8 @@ pub struct Io<'a> {
     remove_file: Option<&'a mut RemoveFile<'a>>,
     make_dir: Option<&'a mut MakeDir<'a>>,
     rename_file: Option<&'a mut RenameFile<'a>>,
+    /// Rede (`sora:app/net`): `ping`, `host`, `ifconfig`, `nc`, `curl`, `wget`.
+    net: Option<&'a mut (dyn sora_host_common::net::Net + 'a)>,
     /// Entrega bytes: `1` saída, `2` erro.
     sink: &'a mut dyn FnMut(u8, &[u8]),
     out: Vec<u8>,
@@ -71,7 +81,7 @@ impl<'a> Io<'a> {
         read_file: &'a mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
         sink: &'a mut dyn FnMut(u8, &[u8]),
     ) -> Self {
-        Self { args, env, stdin, read_file, list_dir: None, write_file: None, remove_file: None, make_dir: None, rename_file: None, sink, out: Vec::new(), err: Vec::new() }
+        Self { args, env, stdin, read_file, list_dir: None, write_file: None, remove_file: None, make_dir: None, rename_file: None, net: None, sink, out: Vec::new(), err: Vec::new() }
     }
 
     /// Liga a listagem de pastas (`find`, `grep -r`).
@@ -92,6 +102,20 @@ impl<'a> Io<'a> {
         self.make_dir = Some(m);
         self.rename_file = Some(r);
         self
+    }
+
+    /// Liga a rede (apps com a capability `net`).
+    pub fn with_net(mut self, n: &'a mut (dyn sora_host_common::net::Net + 'a)) -> Self {
+        self.net = Some(n);
+        self
+    }
+
+    /// A rede do host; erro se não foi ligada.
+    pub fn net(&mut self) -> Result<&mut dyn sora_host_common::net::Net, String> {
+        match self.net.as_mut() {
+            Some(n) => Ok(&mut **n),
+            None => Err("rede indisponível neste sistema".to_string()),
+        }
     }
 
     /// Cria a pasta `path`.
@@ -230,7 +254,15 @@ pub fn chomp(line: &[u8]) -> &[u8] {
 
 /// Ferramenta por nome (usada pelos testes e por um eventual binário multichamada).
 pub fn run(io: &mut Io) -> u8 {
-    let code = match io.name() {
+    let name = io.name().to_string();
+    run_tool(&name, io)
+}
+
+/// Executa a ferramenta `name`. `inline(always)`: nos apps (`app!`), o nome é uma constante e o
+/// compilador descarta todas as outras ferramentas, mantendo cada app pequeno.
+#[inline(always)]
+pub fn run_tool(name: &str, io: &mut Io) -> u8 {
+    let code = match name {
         "true" => 0,
         "false" => 1,
         "env" => env::main(io),
@@ -252,6 +284,12 @@ pub fn run(io: &mut Io) -> u8 {
         "uniq" => uniq::main(io),
         "sort" => sort::main(io),
         "cksum" => cksum::main(io),
+        "ifconfig" => ifconfig::main(io),
+        "host" => host::main(io),
+        "ping" => ping::main(io),
+        "nc" => nc::main(io),
+        "curl" => web::curl(io),
+        "wget" => web::wget(io),
         other => {
             let m = format!("ferramenta desconhecida: {other}");
             io.fail(&m);
@@ -271,6 +309,53 @@ pub fn run(io: &mut Io) -> u8 {
 #[macro_export]
 macro_rules! app {
     ($ty:ident, $tool:literal) => {
+        /// Rede do app: `sora:app/net` pelo SDK (só funciona com a capability `net`).
+        struct SdkNet;
+        impl $crate::net::Net for SdkNet {
+            fn link(&mut self) -> Result<$crate::net::Link, String> {
+                ::sora_sdk::net::link().map(|l| $crate::net::Link {
+                    up: l.up,
+                    address: l.address,
+                    gateway: l.gateway,
+                    dns: l.dns,
+                    mac: l.mac,
+                })
+            }
+            fn resolve(&mut self, n: &str, t: u32) -> Result<String, String> {
+                ::sora_sdk::net::resolve(n, t)
+            }
+            fn ping(&mut self, h: &str, t: u32) -> Result<u32, String> {
+                ::sora_sdk::net::ping(h, t)
+            }
+            fn tcp_connect(&mut self, h: &str, p: u16, t: u32) -> Result<u32, String> {
+                ::sora_sdk::net::calls::tcp_connect(h, p, t)
+            }
+            fn tcp_listen(&mut self, p: u16) -> Result<u32, String> {
+                ::sora_sdk::net::calls::tcp_listen(p)
+            }
+            fn tcp_accept(&mut self, l: u32, t: u32) -> Result<u32, String> {
+                ::sora_sdk::net::calls::tcp_accept(l, t)
+            }
+            fn tcp_send(&mut self, s: u32, d: &[u8]) -> Result<u32, String> {
+                ::sora_sdk::net::calls::tcp_send(s, d)
+            }
+            fn tcp_recv(&mut self, s: u32, m: u32, t: u32) -> Result<Vec<u8>, String> {
+                ::sora_sdk::net::calls::tcp_recv(s, m, t)
+            }
+            fn udp_bind(&mut self, p: u16) -> Result<u32, String> {
+                ::sora_sdk::net::calls::udp_bind(p)
+            }
+            fn udp_send_to(&mut self, s: u32, h: &str, p: u16, d: &[u8]) -> Result<u32, String> {
+                ::sora_sdk::net::calls::udp_send_to(s, h, p, d)
+            }
+            fn udp_recv_from(&mut self, s: u32, m: u32, t: u32) -> Result<$crate::net::Datagram, String> {
+                ::sora_sdk::net::calls::udp_recv_from(s, m, t)
+                    .map(|d| $crate::net::Datagram { from: d.source, port: d.port, data: d.data })
+            }
+            fn close(&mut self, s: u32) {
+                ::sora_sdk::net::calls::close(s)
+            }
+        }
         struct $ty;
         impl ::sora_sdk::App for $ty {
             fn run() -> Result<(), String> {
@@ -290,11 +375,13 @@ macro_rules! app {
                 let mut make_dir = |p: &str| ::sora_sdk::fs::mkdir(p);
                 let mut rename_file = |a: &str, b: &str| ::sora_sdk::fs::rename(a, b);
                 let mut sink = |fd: u8, b: &[u8]| { ::sora_sdk::cli::write(fd, b); };
+                let mut sdk_net = SdkNet;
                 let mut io = $crate::Io::new(args, env, &mut stdin, &mut read_file, &mut sink)
+                    .with_net(&mut sdk_net)
                     .with_list(&mut list_dir)
                     .with_write(&mut write_file, &mut remove_file)
                     .with_dirs(&mut make_dir, &mut rename_file);
-                let code = $crate::run(&mut io);
+                let code = $crate::run_tool($tool, &mut io);
                 if code != 0 {
                     ::sora_sdk::process::exit(code);
                 }
@@ -321,6 +408,105 @@ pub(crate) mod testing {
     }
 
     pub fn run_with(tool: &str, args: &[&str], stdin: &str, files: &[(&str, &str)]) -> Out {
+        run_with_inner(tool, args, stdin, files, None)
+    }
+
+    /// Rede de mentira: cada `tcp_connect` entrega as respostas prontas (em pedaços) de uma
+    /// conexão, depois fim do fluxo; guarda tudo que o app enviou.
+    pub struct Canned {
+        conns: std::collections::VecDeque<std::collections::VecDeque<Vec<u8>>>,
+        cur: BTreeMap<u32, std::collections::VecDeque<Vec<u8>>>,
+        next: u32,
+        pub sent: Vec<u8>,
+        pub open: usize,
+    }
+
+    impl Canned {
+        pub fn new(chunks: &[&[u8]]) -> Self {
+            Self::conns(vec![chunks.iter().map(|c| c.to_vec()).collect()])
+        }
+        pub fn conns(conns: Vec<Vec<Vec<u8>>>) -> Self {
+            Self {
+                conns: conns.into_iter().map(Into::into).collect(),
+                cur: BTreeMap::new(),
+                next: 1,
+                sent: Vec::new(),
+                open: 0,
+            }
+        }
+        /// Uma conexão que chega a um servidor (`tcp_accept`) trazendo `data`.
+        pub fn listener(data: &[u8]) -> Self {
+            Self::new(&[data])
+        }
+        fn open_one(&mut self) -> Result<u32, String> {
+            let c = self.conns.pop_front().ok_or("conexão recusada")?;
+            let id = self.next;
+            self.next += 1;
+            self.cur.insert(id, c);
+            self.open += 1;
+            Ok(id)
+        }
+    }
+
+    impl sora_host_common::net::Net for Canned {
+        fn link(&mut self) -> Result<sora_host_common::net::Link, String> {
+            Err("sem link".into())
+        }
+        fn resolve(&mut self, name: &str, _t: u32) -> Result<String, String> {
+            Ok(if sora_host_common::net::parse_ipv4(name).is_some() { name.to_string() } else { "10.0.0.1".to_string() })
+        }
+        fn ping(&mut self, _h: &str, _t: u32) -> Result<u32, String> {
+            Err("sem ping".into())
+        }
+        fn tcp_connect(&mut self, _h: &str, _p: u16, _t: u32) -> Result<u32, String> {
+            self.open_one()
+        }
+        fn tcp_listen(&mut self, _p: u16) -> Result<u32, String> {
+            self.open += 1;
+            Ok(1000)
+        }
+        fn tcp_accept(&mut self, _l: u32, _t: u32) -> Result<u32, String> {
+            self.open_one()
+        }
+        fn tcp_send(&mut self, s: u32, d: &[u8]) -> Result<u32, String> {
+            if !self.cur.contains_key(&s) {
+                return Err("socket inválido".into());
+            }
+            self.sent.extend_from_slice(d);
+            Ok(d.len() as u32)
+        }
+        fn tcp_recv(&mut self, s: u32, _m: u32, _t: u32) -> Result<Vec<u8>, String> {
+            Ok(self.cur.get_mut(&s).ok_or("socket inválido")?.pop_front().unwrap_or_default())
+        }
+        fn udp_bind(&mut self, _p: u16) -> Result<u32, String> {
+            Err("sem udp".into())
+        }
+        fn udp_send_to(&mut self, _s: u32, _h: &str, _p: u16, _d: &[u8]) -> Result<u32, String> {
+            Err("sem udp".into())
+        }
+        fn udp_recv_from(&mut self, _s: u32, _m: u32, _t: u32) -> Result<sora_host_common::net::Datagram, String> {
+            Err("sem udp".into())
+        }
+        fn close(&mut self, s: u32) {
+            if s == 1000 {
+                self.open -= 1;
+            } else if self.cur.remove(&s).is_some() {
+                self.open -= 1;
+            }
+        }
+    }
+
+    /// Como [`run_with`], com a rede `net` ligada.
+    pub fn run_net(tool: &str, args: &[&str], stdin: &str, net: &mut dyn sora_host_common::net::Net) -> Out {
+        run_with_inner(tool, args, stdin, &[], Some(net))
+    }
+
+    /// Como [`run_net`], sem entrada nem arquivos (para olhar o que foi gravado).
+    pub fn run_with_net(tool: &str, args: &[&str], net: &mut dyn sora_host_common::net::Net) -> Out {
+        run_with_inner(tool, args, "", &[], Some(net))
+    }
+
+    fn run_with_inner(tool: &str, args: &[&str], stdin: &str, files: &[(&str, &str)], mut net: Option<&mut dyn sora_host_common::net::Net>) -> Out {
         let files: BTreeMap<String, Vec<u8>> =
             files.iter().map(|(k, v)| (k.to_string(), v.as_bytes().to_vec())).collect();
         let mut input = Some(stdin.as_bytes().to_vec());
@@ -355,6 +541,9 @@ pub(crate) mod testing {
         full.extend(args.iter().map(|s| s.to_string()));
         let env = vec![("A".to_string(), "1".to_string()), ("B".to_string(), "dois".to_string())];
         let mut io = Io::new(full, env, &mut stdin_fn, &mut read, &mut sink).with_list(&mut list).with_write(&mut wfile, &mut rfile);
+        if let Some(n) = net.as_mut() {
+            io = io.with_net(&mut **n);
+        }
         let code = run(&mut io);
         drop(io);
         drop(wcell);

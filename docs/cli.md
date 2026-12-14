@@ -111,6 +111,9 @@ Links, tempos e hash de metadados respondem `unsupported`.
 | `NET sock tcp` | (kernel, via `wire`) eco TCP no host, porta fechada = recusada, servidor aceitando cliente do host, `close_all` |
 | `NET sock udp` | eco UDP no host, porta duplicada, prazo, porta volta após `close` |
 | `NET sock icmp` | ping no gateway do QEMU |
+| `CLI host` | `host` por IP, `ifconfig` (endereço do DHCP do QEMU) |
+| `CLI ping` | `ping -c 2` no gateway do QEMU |
+| `CLI curl` | `curl -s`, `-f` (saída 22), `-o`, `wget -O -` no servidor HTTP do xtask |
 | `CLI sed` | `sed`: `s` com grupos/`&`, endereços, `y`, `q`, `-n`, `-E` |
 | `CLI diff-patch` | `diff` → `patch` → `patch -R`; bloco que não casa não grava nada |
 | `SH pipe` | pipelines e redirecionamentos do `sh` |

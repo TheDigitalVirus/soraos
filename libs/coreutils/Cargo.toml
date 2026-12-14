@@ -9,3 +9,4 @@ description = "Lógica dos utilitários de linha de comando do SORAOS (U1), test
 sora-text = { path = "../text" }
 sora-flate = { path = "../flate" }
 sora-archive = { path = "../archive" }
+sora-host-common = { path = "../host-common" }
