@@ -2,6 +2,10 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-15 — I5f-2: biblioteca sora-install
+
+- `libs/install`: GPT, ESP, slot A em streaming, `/data` com `settings.cfg`, controle por último e `verify`; 5 testes de host.
+
 ## 2026-12-15 — I5f-1: `/data` na partição SORA-DATA
 
 - `VibeDisk::Part` (vibe-fs dentro de uma partição) e `vfs::mount_data` com a partição `SORA-DATA` do disco instalado; `storage::partition`.
