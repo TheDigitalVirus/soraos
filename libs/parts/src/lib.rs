@@ -16,6 +16,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 
+pub mod layout;
+
 pub const SECTOR: usize = 512;
 
 /// CRC-32 (IEEE 802.3, refletido), o usado pela GPT.
@@ -304,18 +306,34 @@ pub struct NewPartition<'a> {
     pub name: &'a str,
 }
 
-/// Escreve MBR protetora + GPT (primária e reserva) em `img`
-/// (`img.len()` múltiplo de 512). Usado para imagens de teste.
-pub fn build_gpt(img: &mut [u8], disk: Guid, parts: &[NewPartition]) {
-    let sectors = (img.len() / SECTOR) as u64;
-    // MBR protetora.
-    let e = &mut img[446..462];
-    e.fill(0);
+/// Blocos de uma GPT para gravar num disco de `sectors` setores sem montar o disco inteiro na memória.
+pub struct GptBlocks {
+    /// Setor 0: MBR protetora.
+    pub mbr: [u8; SECTOR],
+    /// Setores 1..=33: cabeçalho primário (1 setor) + 32 setores de entradas.
+    pub primary: Vec<u8>,
+    /// LBA onde começa o bloco reserva (entradas + cabeçalho, 33 setores, até o último setor).
+    pub backup_lba: u64,
+    /// Entradas (32 setores) + cabeçalho reserva (1 setor).
+    pub backup: Vec<u8>,
+}
+
+/// Setores das entradas da GPT (128 entradas de 128 bytes).
+const ENTRY_SECTORS: u64 = 32;
+/// Primeiro setor utilizável de qualquer GPT (MBR + cabeçalho + entradas).
+pub const GPT_FIRST_USABLE: u64 = 2 + ENTRY_SECTORS;
+
+/// Monta MBR protetora + GPT primária e reserva para um disco de `sectors` setores. `parts` tem de
+/// caber (`first_lba >= GPT_FIRST_USABLE`, `last_lba < sectors - 33`) e não se sobrepor; quem monta
+/// é o planejador ([`layout::plan`]).
+pub fn gpt_blocks(sectors: u64, disk: Guid, parts: &[NewPartition]) -> GptBlocks {
+    let mut mbr = [0u8; SECTOR];
+    let e = &mut mbr[446..462];
     e[4] = 0xEE;
     e[8..12].copy_from_slice(&1u32.to_le_bytes());
     e[12..16].copy_from_slice(&((sectors - 1).min(u32::MAX as u64) as u32).to_le_bytes());
-    img[510] = 0x55;
-    img[511] = 0xAA;
+    mbr[510] = 0x55;
+    mbr[511] = 0xAA;
 
     let mut entries = vec![0u8; 128 * 128];
     for (i, p) in parts.iter().enumerate() {
@@ -331,7 +349,7 @@ pub fn build_gpt(img: &mut [u8], disk: Guid, parts: &[NewPartition]) {
         }
     }
     let entries_crc = crc32(&entries);
-    let entry_sectors = (entries.len() / SECTOR) as u64; // 32
+    let last = sectors - 1;
 
     let header = |current: u64, backup: u64, entries_lba: u64| {
         let mut h = vec![0u8; SECTOR];
@@ -340,8 +358,8 @@ pub fn build_gpt(img: &mut [u8], disk: Guid, parts: &[NewPartition]) {
         h[12..16].copy_from_slice(&92u32.to_le_bytes());
         h[24..32].copy_from_slice(&current.to_le_bytes());
         h[32..40].copy_from_slice(&backup.to_le_bytes());
-        h[40..48].copy_from_slice(&(2 + entry_sectors).to_le_bytes());
-        h[48..56].copy_from_slice(&(sectors - 2 - entry_sectors).to_le_bytes());
+        h[40..48].copy_from_slice(&GPT_FIRST_USABLE.to_le_bytes());
+        h[48..56].copy_from_slice(&(sectors - 2 - ENTRY_SECTORS).to_le_bytes());
         h[56..72].copy_from_slice(&disk.0);
         h[72..80].copy_from_slice(&entries_lba.to_le_bytes());
         h[80..84].copy_from_slice(&128u32.to_le_bytes());
@@ -351,16 +369,25 @@ pub fn build_gpt(img: &mut [u8], disk: Guid, parts: &[NewPartition]) {
         h[16..20].copy_from_slice(&crc.to_le_bytes());
         h
     };
-    let last = sectors - 1;
-    let at = |lba: u64| lba as usize * SECTOR;
-    img[at(1)..at(2)].copy_from_slice(&header(1, last, 2));
-    img[at(2)..at(2 + entry_sectors)].copy_from_slice(&entries);
-    let backup_entries = last - entry_sectors;
-    img[at(backup_entries)..at(last)].copy_from_slice(&entries);
-    img[at(last)..at(last + 1)].copy_from_slice(&header(last, 1, backup_entries));
+    let mut primary = header(1, last, 2);
+    primary.extend_from_slice(&entries);
+    let backup_entries = last - ENTRY_SECTORS;
+    let mut backup = entries;
+    backup.extend_from_slice(&header(last, 1, backup_entries));
+    GptBlocks { mbr, primary, backup_lba: backup_entries, backup }
 }
 
-/// Marca no início do setor 0 do disco de conformance (área de boot da MBR).
+/// Escreve MBR protetora + GPT (primária e reserva) em `img`
+/// (`img.len()` múltiplo de 512). Usado para imagens de teste.
+pub fn build_gpt(img: &mut [u8], disk: Guid, parts: &[NewPartition]) {
+    let sectors = (img.len() / SECTOR) as u64;
+    let g = gpt_blocks(sectors, disk, parts);
+    img[..SECTOR].copy_from_slice(&g.mbr);
+    img[SECTOR..SECTOR + g.primary.len()].copy_from_slice(&g.primary);
+    let at = g.backup_lba as usize * SECTOR;
+    img[at..at + g.backup.len()].copy_from_slice(&g.backup);
+}
+
 pub const CONFORMANCE_MAGIC: &[u8; 8] = b"SORACONF";
 /// Tamanho do disco de conformance: 8192 setores (4 MiB).
 pub const CONFORMANCE_SECTORS: u64 = 8192;

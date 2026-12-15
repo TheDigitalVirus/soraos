@@ -2,6 +2,9 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-15 — I5a: layout do disco instalado
+- `sora_parts::{gpt_blocks, layout::plan}` (ESP, controle, slots A/B, dados; ADR-039 proposto). Só biblioteca; verificado só na nuvem: 12 testes do `sora-parts`.
+
 ## 2026-12-15 — I1: tema azul-noite
 - Paleta "azul-noite"/"alvorada" e tokens em `libs/ui`; papel de parede com órbitas; cores soltas migradas para o `Theme`. Moldura das janelas e fusão U8 pendentes. Verificado só na nuvem: `gates uefi` 192/192.
 
