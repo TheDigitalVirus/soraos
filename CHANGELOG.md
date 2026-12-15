@@ -6,6 +6,7 @@ Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
 - `cargo xtask desktop [uefi|bios] [--sem-janela]`: QEMU sem gates, direto no desktop (caminho de PC comum), com o disco `/data` persistente, rede e mouse absoluto.
 - O × da janela de terminal encerra o shell, como `sair` (antes o kernel descartava o pedido). Gate `GUI term close` (202/202).
+- No modo hardware/`desktop`, fechar o terminal não reabre o shell: o desktop segue e o Terminal se abre pelo menu.
 
 ## 2026-12-15 — I5g: instalador com tela
 

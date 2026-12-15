@@ -167,10 +167,17 @@ pub fn run(check: bool) -> ! {
     let _ = crate::sched::spawn("perfd", perf_report);
     loop {
         // O desktop (A4b-2); se ele não abrir ou terminar, o shell.
-        if !desktop() {
-            shell(None);
+        if desktop() {
+            // O terminal fechou (× ou `sair`): o desktop segue sem ele, e o Terminal se abre de novo
+            // pelo menu. Reabrir o shell aqui desfaria o fechar. O PC desliga pelo menu ou pelo botão.
+            kprintln!("[desktop] o terminal fechou; o desktop segue (abra o Terminal pelo menu)");
+            loop {
+                crate::sched::sleep_ticks(1000);
+            }
         }
-        kprintln!("[desktop] terminou; abrindo de novo (desligue pelo botão do PC)");
+        // Sem desktop (o shell do vibe-wm não abriu): o shell na serial/teclado.
+        shell(None);
+        kprintln!("[desktop] terminou; tentando de novo (desligue pelo botão do PC)");
     }
 }
 
