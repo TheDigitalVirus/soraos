@@ -334,6 +334,10 @@ pub fn route_key(kind: EventKind, hid: u32) -> bool {
 /// Entrega um evento a um app: tecla para a janela de terminal vira tecla de terminal; o resto vai
 /// para a fila de eventos do processo.
 pub fn deliver_event(owner: crate::sched::TaskId, ev: InputEvent) -> bool {
+    // O × da janela de terminal faz o mesmo que `sair`: a sessão (o shell) termina.
+    if ev.kind == EventKind::Close && ev.surface == gui::TERM_ID {
+        return process::kill(owner);
+    }
     if matches!(ev.kind, EventKind::KeyDown | EventKind::KeyUp) && ev.surface == gui::TERM_ID {
         if ev.kind == EventKind::KeyDown {
             let shift = SHIFT.load(Ordering::Relaxed);

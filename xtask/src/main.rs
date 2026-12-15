@@ -22,6 +22,8 @@ Core (kernel próprio):
   kernel                 compila o kernel (x86_64-unknown-none)
   image                  gera as imagens UEFI/BIOS, a sysimg e o disco de rascunho
   qemu [uefi|bios]       executa no QEMU com janela (padrão: uefi)
+  desktop [uefi|bios]    só para ver: sem gates, direto no desktop, com /data persistente
+                         (`--sem-janela` roda sem janela)
   hw [uefi|bios]         QEMU como um PC comum (sem virtio): o caminho de um PC de verdade
   gates [uefi|bios|all|hw]  executa no QEMU sem janela e verifica kernel/gates.txt
                          (hw: perfil hardware, kernel/gates-hw.txt)
@@ -76,6 +78,13 @@ fn run(args: &[String]) -> Result<()> {
             core::Firmware::parse(arg1.unwrap_or("uefi"))?,
             true,
             core::Profile::Hardware,
+        ),
+        // Só para ver: sem gates, vai direto ao desktop, com /data persistente. `--sem-janela` roda sem
+        // janela (para conferir o boot por script).
+        "desktop" => core::qemu(
+            core::Firmware::parse(arg1.filter(|a| !a.starts_with("--")).unwrap_or("uefi"))?,
+            !args.iter().any(|a| a == "--sem-janela"),
+            core::Profile::Desktop,
         ),
         "perf" => core::perf(core::Firmware::parse(arg1.unwrap_or("uefi"))?),
         "gates" => match arg1.unwrap_or("all") {

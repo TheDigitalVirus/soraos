@@ -2389,6 +2389,35 @@ pub fn c6b() {
             "clique/arrasto/fechar não chegaram ao app paint como esperado",
         );
     }
+
+    // 5. O × da janela de terminal encerra a sessão, como o comando `sair`.
+    let term_close = (|| {
+        let (m, w) = apps::load("/sys/apps/shell").ok()?;
+        let job = apps::spawn_opts(m, w, 2_000_000_000, apps::Opts { term_input: None, ..apps::Opts::default() }).ok()?;
+        let task = apps::task_of(job)?;
+        let mut rect = None;
+        for _ in 0..1000 {
+            rect = gui::frame_rect(task, gui::TERM_ID);
+            if rect.is_some_and(|r| gui::hit_test((r.0 + r.2 - 23) as usize, (r.1 + 19) as usize).is_some()) {
+                break;
+            }
+            sched::sleep_ticks(1);
+        }
+        let (fx, fy, fw, _) = rect?;
+        let (cx, cy) = ((fx + fw - 23) as usize, (fy + 19) as usize);
+        let hit = gui::hit_test(cx, cy) == Some((task, gui::TERM_ID, Hit::Close));
+        inject_move(cx, cy);
+        inject_button(1, true);
+        inject_button(1, false);
+        let ended = apps::wait(job, 3000).is_some();
+        kprintln!("term close: hit {hit}, terminou {ended}");
+        Some(hit && ended)
+    })();
+    if term_close == Some(true) {
+        gate::pass("GUI term close");
+    } else {
+        gate::fail("GUI term close", "o × da janela de terminal não encerrou o shell");
+    }
 }
 
 // --- C10a ----------------------------------------------------------------------

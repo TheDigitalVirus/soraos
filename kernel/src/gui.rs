@@ -604,7 +604,8 @@ fn pump() -> Deliveries {
                         _ => continue,
                     };
                     let pointer = !matches!(k, EventKind::KeyDown | EventKind::KeyUp);
-                    if pointer && surface == TERM_ID {
+                    // O × do terminal chega (fecha a sessão); o resto do ponteiro, não.
+                    if pointer && surface == TERM_ID && k != EventKind::Close {
                         continue;
                     }
                     out.push((key as TaskId, ev(k, surface, code, x, y)));
@@ -746,7 +747,7 @@ fn collect(g: &mut Gui) -> Deliveries {
                 };
                 ev(if pressed { EventKind::PointerDown } else { EventKind::PointerUp }, window - 1, code, x, y)
             }
-            Event::CloseRequested { window } if !term(window) => ev(EventKind::Close, window - 1, 0, 0, 0),
+            Event::CloseRequested { window } => ev(EventKind::Close, window - 1, 0, 0, 0),
             _ => continue,
         };
         out.push((owner, e));

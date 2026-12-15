@@ -100,7 +100,7 @@ Limitação: com janelas abertas, voltar para a área de trabalho pede o mouse
   (direita da barra) manda `close` ao app; no conteúdo, `pointer-down` com
   coordenadas locais e captura até soltar (`pointer-move`/`pointer-up` vão à
   mesma janela, mesmo fora dela). Sem botão, `pointer-move` vai à janela sob o
-  cursor. Terminais não recebem ponteiro (o `×` do terminal não faz nada ainda).
+  cursor. Terminais não recebem ponteiro, exceto o `×`: ele encerra o shell, como `sair` (gate `GUI term close`).
 - Janela coberta por outra: `present`/escrita no terminal recompõem a tela toda
   (`repaint_all`) em vez de desenhar por cima de quem está na frente.
 - `input.wait(timeout-ms)` (ABI): espera um evento sem gastar CPU; no Core é a

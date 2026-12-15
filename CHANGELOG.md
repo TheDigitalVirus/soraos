@@ -2,6 +2,11 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-15 — `xtask desktop` e × do terminal
+
+- `cargo xtask desktop [uefi|bios] [--sem-janela]`: QEMU sem gates, direto no desktop (caminho de PC comum), com o disco `/data` persistente, rede e mouse absoluto.
+- O × da janela de terminal encerra o shell, como `sair` (antes o kernel descartava o pedido). Gate `GUI term close` (202/202).
+
 ## 2026-12-15 — I5g: instalador com tela
 
 - App `installer` (`libs/appkit/src/installer.rs`): repositório/canal, disco, idioma, teclado, fuso, confirmação e progresso; roda o `install` como filho. `install` imprime fases e `progresso N%`.

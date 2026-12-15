@@ -30,6 +30,7 @@ memória, discos SATA/NVMe/USB somente leitura, shell no teclado USB ou PS/2.
    PCs antigos sem UEFI: use `soraos-bios.img` e o modo "Legacy/CSM".
 
 ## Simular no QEMU
+- `cargo xtask desktop` — só para ver: o mesmo caminho do `hw`, sem gates, mas com o disco `/data` persistente, rede e mouse absoluto (`--sem-janela` roda sem janela).
 - `cargo xtask hw` — QEMU como um PC comum: sem nenhum virtio; só o disco de
   boot (com o ramdisk), SATA (`resc`), NVMe (`conf`), USB (`usb`) e teclado
   PS/2. É exatamente o caminho de um PC de verdade, com janela.

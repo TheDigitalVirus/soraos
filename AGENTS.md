@@ -184,6 +184,7 @@ cargo xtask gates hw                      # modo hardware, conferido por kernel/
 cargo xtask perf [uefi|bios]               # tempo até o primeiro quadro e RAM em uso (boot real, sem gates)
 cargo xtask qemu uefi                     # Core com janela; depois dos gates abre o shell
 cargo xtask hw                            # Core como num PC comum (docs/hardware.md)
+cargo xtask desktop                       # só para ver: sem gates, direto no desktop, /data persistente
 cargo xtask app <nome>                    # compila um app
 cargo xtask run-app <nome> [-- args]      # roda um app no sorad (ex.: hello, shell, cube -- 5 --frames DIR)
 cargo xtask run-app disks --disk X.img    # discos/partições de uma imagem (somente leitura)

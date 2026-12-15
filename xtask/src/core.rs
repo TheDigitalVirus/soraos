@@ -556,10 +556,14 @@ pub enum Profile {
     /// Um "PC comum" (C11a): só o pendrive de boot (com a sysimg no ramdisk),
     /// SATA, NVMe, USB e teclado PS/2 — nenhum dispositivo virtio.
     Hardware,
+    /// Só para ver e usar o sistema (`cargo xtask desktop`): o caminho de um PC comum (sem gates,
+    /// `/sys` do ramdisk, desktop direto) mais o disco de dados persistente, a rede e o mouse absoluto.
+    Desktop,
 }
 
 fn qemu_command(fw: Firmware, images: &Images, gui: bool, profile: Profile) -> Result<Command> {
     let full = profile == Profile::Full;
+    let desktop = profile == Profile::Desktop;
     start_echo_server();
     start_udp_echo_server();
     start_sock_client();
@@ -616,6 +620,11 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool, profile: Profile) -> R
         ));
         cmd.args(["-device", "virtio-blk-pci,drive=upd"]);
     }
+    if desktop {
+        // Disco de dados vibe-fs persistente (o mesmo do perfil completo): o que se salva fica.
+        cmd.arg("-drive").arg(format!("if=none,id=data,format=raw,file={}", images.data.display()));
+        cmd.args(["-device", "virtio-blk-pci,drive=data"]);
+    }
     // Disco de conformance da A3 (GPT, `SORACONF`), num disco NVMe (C10b).
     // Como no SATA, `snapshot=on` mantém o arquivo intocado.
     cmd.arg("-drive").arg(format!(
@@ -666,7 +675,7 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool, profile: Profile) -> R
     // teclado criado: este, e não o PS/2).
     cmd.args(["-device", "usb-hub,bus=xhci.0,port=3"]);
     cmd.args(["-device", "usb-kbd,bus=xhci.0,port=3.1"]);
-    if full {
+    if full || desktop {
         let netdev = format!("user,id=n0,hostfwd=tcp:127.0.0.1:{SOCK_LISTEN_PORT}-:{SOCK_LISTEN_PORT}");
         cmd.args([
             "-netdev",
@@ -674,7 +683,9 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool, profile: Profile) -> R
             "-device",
             "virtio-net-pci,netdev=n0",
         ]);
-        cmd.args(["-device", "virtio-keyboard-pci"]);
+        if full {
+            cmd.args(["-device", "virtio-keyboard-pci"]);
+        }
         // Ponteiro absoluto (C6b): o cursor do Core segue o mouse da janela do QEMU.
         cmd.args(["-device", "virtio-tablet-pci"]);
     }
@@ -725,7 +736,7 @@ pub fn qemu(fw: Firmware, gui: bool, profile: Profile) -> Result<()> {
     // shell no teclado; perfil hardware → o mesmo caminho de um PC de verdade.
     let mode = match profile {
         Profile::Full => "interactive",
-        Profile::Hardware => "hardware",
+        Profile::Hardware | Profile::Desktop => "hardware",
     };
     cmd.args(["-fw_cfg", &format!("name=opt/soraos/mode,string={mode}")]);
     eprintln!("xtask: $ {cmd:?}");
@@ -740,7 +751,7 @@ pub fn qemu(fw: Firmware, gui: bool, profile: Profile) -> Result<()> {
 fn expected_gates(profile: Profile) -> Result<BTreeSet<String>> {
     let file = match profile {
         Profile::Full => "kernel/gates.txt",
-        Profile::Hardware => "kernel/gates-hw.txt",
+        Profile::Hardware | Profile::Desktop => "kernel/gates-hw.txt",
     };
     let src = std::fs::read_to_string(root().join(file))?;
     Ok(src

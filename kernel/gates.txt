@@ -129,6 +129,7 @@ INPUT pointer
 GUI cursor
 CONF pointer
 GUI pointer route
+GUI term close
 # C10a — discos SATA (AHCI, somente leitura)
 AHCI init
 AHCI identify
