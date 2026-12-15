@@ -31,11 +31,12 @@ struct Prefs {
     layout: String,
     utc_offset_min: i32,
     clock_24h: bool,
+    language: String,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { dark: true, layout: "us".into(), utc_offset_min: 0, clock_24h: true }
+        Self { dark: true, layout: "us".into(), utc_offset_min: 0, clock_24h: true, language: "pt-BR".into() }
     }
 }
 
@@ -45,6 +46,7 @@ fn read_prefs() -> Prefs {
         layout: sora_sdk::settings::get("layout"),
         utc_offset_min: sora_sdk::settings::get("utc-offset").parse().unwrap_or(0),
         clock_24h: sora_sdk::settings::get("clock-24h") != "false",
+        language: sora_sdk::settings::get("language"),
     }
 }
 
@@ -90,6 +92,9 @@ impl Host for SdkHost {
     }
     fn layout(&self) -> String {
         self.prefs.borrow().layout.clone()
+    }
+    fn language(&self) -> sora_appkit::host::Language {
+        sora_appkit::host::Language::parse(&self.prefs.borrow().language).unwrap_or_default()
     }
     fn set_pref(&mut self, key: &str, value: &str) -> Result<(), String> {
         if !self.caps.settings {
@@ -351,7 +356,7 @@ fn run_window<W: Window>(mut win: W, caps: Caps) -> Result<(), String> {
             if before.layout != after.layout {
                 state.set_layout(layout_for(&after.layout));
             }
-            if before.dark != after.dark || before.utc_offset_min != after.utc_offset_min || before.clock_24h != after.clock_24h {
+            if before.dark != after.dark || before.utc_offset_min != after.utc_offset_min || before.clock_24h != after.clock_24h || before.language != after.language {
                 flow = Flow::Redraw;
             }
         }

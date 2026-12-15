@@ -45,7 +45,7 @@ mesmo resultado (conformance e gates).
 | Ferramenta | Origem | Notas |
 |---|---|---|
 | `cat` `echo` `ls` `mkdir` `rm` `hexdump` `put` | `apps/*` (SDK) | `wasi:cli`; entram em pipes |
-| `env` `head` `tail` `wc` `cut` `tr` `uniq` `sort` `cksum` `true` `false` | `libs/coreutils` | `head`/`tail -n`, `sort -k -n -r`, `cksum` compatível com o do sistema |
+| `env` `date` `head` `tail` `wc` `cut` `tr` `uniq` `sort` `cksum` `true` `false` | `libs/coreutils` | `head`/`tail -n`, `sort -k -n -r`, `cksum` compatível com o do sistema; `date` respeita `utc-offset` e `language` (`-u`, `+FORMATO`) |
 | `grep` | `libs/coreutils` + `libs/text` | ERE (Pike VM, mais à esquerda e mais longa, tempo linear) |
 | `find` | `libs/coreutils` | `-name` com glob, `-type` |
 | `sh` | `libs/sh` + `apps/sh` | ver abaixo |

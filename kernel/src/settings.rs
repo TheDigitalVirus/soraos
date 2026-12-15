@@ -6,12 +6,12 @@
 
 use spin::Mutex;
 
-use sora_host_common::settings::{Layout, Prefs};
+use sora_host_common::settings::{Language, Layout, Prefs};
 
 /// Onde as preferências ficam gravadas (só existe com o disco de dados montado).
 const FILE: &str = "/data/settings.cfg";
 
-static PREFS: Mutex<Prefs> = Mutex::new(Prefs { dark: true, layout: Layout::Us, utc_offset_min: 0, clock_24h: true });
+static PREFS: Mutex<Prefs> = Mutex::new(Prefs { dark: true, layout: Layout::Us, utc_offset_min: 0, clock_24h: true, language: Language::PtBr });
 
 /// Lê `/data/settings.cfg` (se houver) e aplica. Chamar depois de montar o disco de dados.
 pub fn load() {

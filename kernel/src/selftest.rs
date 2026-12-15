@@ -1180,7 +1180,7 @@ pub fn a2a() {
             if hid == sora_host_common::keys::LEFT_SHIFT {
                 shift = kind == EventKind::KeyDown;
             } else if kind == EventKind::KeyDown {
-                typed.extend(term_keys(hid, shift, false).into_iter().flatten());
+                typed.extend(term_keys(hid, shift, false, false).into_iter().flatten());
             }
         }
     }
@@ -4149,6 +4149,34 @@ pub fn u1() {
     } else {
         gate::fail("CLI text", "algum utilitário de texto divergiu da Linux Edition");
     }
+
+    // `date` (I3): lê o relógio e as preferências de fuso e idioma do sistema.
+    let want_date = |zone: &str, lang: &str, args: &[&str], want: &str| {
+        let _ = crate::settings::set("utc-offset", zone);
+        let _ = crate::settings::set("language", lang);
+        out("date", args, &[], want)
+    };
+    let year = run("date", &["-u", "+%Y"], &[]).and_then(|(_, o)| o.trim().parse::<u32>().ok());
+    let date_ok = [
+        ("fuso -03:00", want_date("-180", "pt-BR", &["+%z"], "-0300\n")),
+        ("fuso +05:30", want_date("330", "en", &["+%z"], "+0530\n")),
+        ("-u ignora o fuso", want_date("330", "en", &["-u", "+%z %Z"], "+0000 UTC\n")),
+        ("formato %%", want_date("0", "pt-BR", &["+100%%"], "100%\n")),
+        ("argumento inválido", run("date", &["x"], &[]).is_some_and(|(s, _)| s == Status::AppError("o app saiu com código 2".into()))),
+        ("relógio real", year.is_some_and(|y| (2026..2100).contains(&y))),
+    ];
+    let _ = crate::settings::set("utc-offset", "0");
+    let _ = crate::settings::set("language", "pt-BR");
+    let mut ok = true;
+    for (name, passed) in date_ok {
+        kprintln!("cli date: {name} → {}", if passed { "ok" } else { "DIVERGIU" });
+        ok &= passed;
+    }
+    if ok {
+        gate::pass("CLI date");
+    } else {
+        gate::fail("CLI date", "o date não respeitou o fuso, o idioma ou o relógio");
+    }
 }
 
 /// Gates `SH pipe` e `SH script` (U1): o `sh` real, em ring 3, ligando programas por pipes
@@ -4884,7 +4912,7 @@ pub fn settings() {
     use crate::{apps, settings};
 
     let defaults = || {
-        for (k, v) in [("theme", "dark"), ("layout", "us"), ("utc-offset", "0"), ("clock-24h", "true")] {
+        for (k, v) in [("theme", "dark"), ("layout", "us"), ("utc-offset", "0"), ("clock-24h", "true"), ("language", "pt-BR")] {
             let _ = settings::set(k, v);
         }
     };
@@ -4944,16 +4972,42 @@ pub fn settings() {
     }
 
     // 3. Com ABNT2: a tecla do `;` (HID 0x33) dá `ç`; acento morto + letra compõe `ã`.
-    let ccedilla = crate::input::term_keys(0x33, false, false);
+    let ccedilla = crate::input::term_keys(0x33, false, false, false);
     let keys_ok = ccedilla[0] == Some(Key::char('ç')) && ccedilla[1].is_none();
+    // Camada AltGr do ABNT2 (I3): AltGr+1 = ¹, AltGr+Q = `/`, AltGr+Shift não existe; sem AltGr, normal.
+    let sup1 = crate::input::term_keys(0x1E, false, false, true);
+    let slash = crate::input::term_keys(0x14, false, false, true);
+    let plain_q = crate::input::term_keys(0x14, false, false, false);
+    let altgr_abnt = sup1 == [None, Some(Key::char('¹'))]
+        && slash == [None, Some(Key::char('/'))]
+        && plain_q[0] == Some(Key::char('q'));
     // Layout US devolve `;`.
     defaults();
-    let semi = crate::input::term_keys(0x33, false, false);
+    // No layout US o AltGr não muda nada.
+    let us_altgr = crate::input::term_keys(0x1E, false, false, true);
+    if altgr_abnt && us_altgr[0] == Some(Key::char('1')) {
+        gate::pass("KBD altgr");
+    } else {
+        kprintln!("settings: altgr {sup1:?} {slash:?} {plain_q:?} us={us_altgr:?}");
+        gate::fail("KBD altgr", "a camada AltGr do ABNT2 não traduziu as teclas");
+    }
+    let semi = crate::input::term_keys(0x33, false, false, false);
     if keys_ok && semi[0] == Some(Key::char(';')) && crate::input::layout() == Layout::Us {
         gate::pass("SET keyboard layout");
     } else {
         kprintln!("settings: ç={ccedilla:?} ;={semi:?}");
         gate::fail("SET keyboard layout", "o layout ABNT2 não traduziu as teclas");
+    }
+    // Idioma (I3): valor padrão, troca, rejeição de código desconhecido e aceite de apelidos.
+    let lang_default = settings::get("language") == "pt-BR";
+    let set_en = settings::set("language", "en").is_ok() && settings::get("language") == "en";
+    let rejected = settings::set("language", "klingon").is_err() && settings::get("language") == "en";
+    let alias = settings::set("language", "pt").is_ok() && settings::get("language") == "pt-BR";
+    if lang_default && set_en && rejected && alias {
+        gate::pass("SET language");
+    } else {
+        kprintln!("settings: idioma padrão={lang_default} en={set_en} rejeita={rejected} apelido={alias}");
+        gate::fail("SET language", "a preferência de idioma não validou ou não persistiu");
     }
     defaults();
 }

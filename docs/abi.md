@@ -34,7 +34,7 @@ Arquivo: `wit/sora-app/world.wit`. Mundos: `app` (mínimo) e `gui-app` (completo
 
 ### Terminal e arquivos (A2a, ADR-011)
 - `term.read-line` bloqueia até Enter; `none` = fim da entrada. Linux: stdin.
-  Core: janela de terminal 80×25 no compositor (teclado US com shift).
+  Core: janela de terminal 80×25 no compositor (teclados US e ABNT2 com shift, AltGr e teclas mortas, pela preferência `layout`; idioma pela preferência `language`).
 - `fs` vê só a pasta pessoal do usuário; `/` = raiz dela. Nomes 8.3 em
   minúsculas (`[a-z0-9_-]`, base ≤ 8, ext ≤ 3), profundidade ≤ 8, arquivos ≤ 16
   MiB, listagem em ordem alfabética. Mensagens de erro iguais nas duas edições

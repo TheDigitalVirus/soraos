@@ -2,6 +2,10 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-15 — I3: AltGr, idioma e `date`
+- ABNT2 com camada AltGr; preferência `language` (pt-BR, en), `host_common::i18n`, página Idioma nas Configurações; app `date` (`-u`, `+FORMATO`).
+- Gates `KBD altgr`, `SET language`, `CLI date`. Verificado só na nuvem: `gates uefi` 184/184.
+
 ## 2026-12-15 — I0: `proc.kill` e `proc.kill-pid`
 - `sora:app/proc`: `kill(job)` e `kill-pid(pid)` (capability `proc-admin`, ADR-035); Core com as syscalls 77 e 78; Linux Edition com interrupção por época do wasmtime.
 - Conformance `CONF i0` e teste `conformance_i0` do `sorad`. Verificado só na nuvem: `gates uefi` 181/181.

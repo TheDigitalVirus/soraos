@@ -3,7 +3,7 @@
 
 use sora_ui::{Align, Canvas, Color, Fonts, Icon, Rect, Theme, Weight};
 
-use crate::host::Host;
+use crate::host::{Host, Language};
 use crate::input::{Input, hid};
 use crate::widgets::{ButtonStyle, TextField, button};
 use crate::{Flow, Window};
@@ -18,13 +18,15 @@ pub enum Page {
     Appearance,
     Time,
     Keyboard,
+    Language,
 }
 
-const PAGES: [(Page, &str, Icon); 4] = [
+const PAGES: [(Page, &str, Icon); 5] = [
     (Page::System, "Sistema", Icon::Info),
     (Page::Appearance, "Aparência", Icon::Sun),
     (Page::Time, "Data e hora", Icon::Clock),
     (Page::Keyboard, "Teclado", Icon::Keyboard),
+    (Page::Language, "Idioma · Language", Icon::Document),
 ];
 
 /// Fusos oferecidos (minutos a leste de UTC). Sem horário de verão: o fuso é fixo.
@@ -161,6 +163,14 @@ impl Settings {
                     }
                 }
             }
+            Page::Language => {
+                for (i, v) in ["pt-BR", "en"].iter().enumerate() {
+                    if Self::layout_rect(i).contains(x, y) {
+                        self.set(host, "language", v);
+                        return true;
+                    }
+                }
+            }
         }
         false
     }
@@ -275,7 +285,7 @@ impl Window for Settings {
                 let h24 = host.clock_24h();
                 let r = Self::h24_rect();
                 button(cv, fonts, t, r, if h24 { "Relógio de 24 horas ✓" } else { "Relógio de 12 horas ✓" }, ButtonStyle::Normal, false, false);
-                let (time, date, _) = crate::clock::local_strings(host.wall_secs(), host.utc_offset_min(), h24);
+                let (time, date, _) = crate::clock::local_strings(host.wall_secs(), host.utc_offset_min(), h24, host.language());
                 fonts.draw_in(cv, Rect::new(c.x + 236, c.y + 76, c.w - 236, 40), Align::Right, Weight::SemiBold, 22.0, &time, t.text);
                 fonts.draw_in(cv, Rect::new(c.x + 236, c.y + 100, c.w - 236, 20), Align::Right, Weight::Regular, 12.0, &date, t.dim);
                 let cur = host.utc_offset_min();
@@ -301,6 +311,26 @@ impl Window for Settings {
                 }
                 fonts.draw_in(cv, Rect::new(c.x, Self::test_rect().y - 24, c.w, 20), Align::Left, Weight::Regular, 12.0, "Teste o teclado:", t.dim);
                 self.test.draw(cv, fonts, t, Self::test_rect(), true, "digite aqui (ex.: ação, você, ~a)");
+            }
+            Page::Language => {
+                let cur = host.language();
+                for (i, (lang, name, sub)) in [
+                    (Language::PtBr, "Português (Brasil)", "nomes de dias e meses, data por extenso"),
+                    (Language::En, "English", "day and month names, long date"),
+                ]
+                .iter()
+                .enumerate()
+                {
+                    let r = Self::layout_rect(i);
+                    let selected = cur == *lang;
+                    cv.fill_rrect(r, 11, if selected { t.accent } else { t.border });
+                    cv.fill_rrect(r.inset(2), 9, if selected { t.accent_bg } else { t.surface2 });
+                    fonts.draw_in(cv, Rect::new(r.x + 16, r.y + 8, r.w - 32, 22), Align::Left, Weight::SemiBold, 15.0, name, if selected { t.accent } else { t.text });
+                    fonts.draw_in(cv, Rect::new(r.x + 16, r.y + 29, r.w - 32, 18), Align::Left, Weight::Regular, 12.0, sub, t.dim);
+                }
+                let (_, date, _) = crate::clock::local_strings(host.wall_secs(), host.utc_offset_min(), host.clock_24h(), cur);
+                fonts.draw_in(cv, Rect::new(c.x, c.y + 60 + 2 * 62 + 8, c.w, 20), Align::Left, Weight::Regular, 12.0, &date, t.dim);
+                fonts.draw_in(cv, Rect::new(c.x, c.bottom() - 44, c.w, 32), Align::Left, Weight::Regular, 11.0, "Por enquanto só datas e nomes de dias e meses mudam; os demais textos continuam em português. / For now only dates, weekday and month names change; other texts stay in Portuguese.", t.dim);
             }
         }
         if !self.status.is_empty() {
@@ -348,6 +378,9 @@ mod tests {
         fn clock_24h(&self) -> bool {
             self.prefs.borrow().clock_24h
         }
+        fn language(&self) -> Language {
+            self.prefs.borrow().language
+        }
         fn set_pref(&mut self, k: &str, v: &str) -> Result<(), String> {
             self.prefs.borrow_mut().set(k, v)
         }
@@ -382,6 +415,16 @@ mod tests {
         click(&mut s, &mut h, Settings::layout_rect(1));
         assert_eq!(h.layout(), "br-abnt2");
         assert!(h.logs.borrow().iter().any(|l| l == "config: layout=br-abnt2"));
+        // Idioma.
+        click(&mut s, &mut h, Settings::page_rect(4));
+        assert_eq!(s.page(), Page::Language);
+        click(&mut s, &mut h, Settings::layout_rect(1));
+        assert_eq!(h.language(), Language::En);
+        assert!(h.logs.borrow().iter().any(|l| l == "config: language=en"));
+        let (_, date, _) = crate::clock::local_strings(h.wall_secs(), 0, true, h.language());
+        assert_eq!(date, "Friday, December 11, 2026");
+        click(&mut s, &mut h, Settings::layout_rect(0));
+        assert_eq!(h.language(), Language::PtBr);
         // Aba Sistema não muda nada.
         let before = *h.prefs.borrow();
         click(&mut s, &mut h, Settings::page_rect(0));

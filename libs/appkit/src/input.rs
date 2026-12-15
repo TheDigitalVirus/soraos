@@ -1,7 +1,7 @@
 //! Entrada dos apps: eventos já traduzidos (modificadores e caractere) a partir dos eventos
 //! crus da ABI (códigos de uso HID, sem texto).
 
-use sora_host_common::keys::{Composer, Produced, produce};
+use sora_host_common::keys::{Composer, Produced, altgr_char, produce};
 pub use sora_host_common::settings::Layout;
 
 /// Evento de entrada de um app de janela.
@@ -65,6 +65,8 @@ pub struct InputState {
     shift: bool,
     ctrl: bool,
     alt: bool,
+    /// Alt direito como AltGr (só no ABNT2; no US ele é um Alt comum).
+    altgr: bool,
     layout: Layout,
     composer: Composer,
 }
@@ -73,6 +75,7 @@ impl InputState {
     pub fn set_layout(&mut self, layout: Layout) {
         if layout != self.layout {
             self.layout = layout;
+            self.altgr = false;
             self.composer.reset();
         }
     }
@@ -88,12 +91,20 @@ impl InputState {
         match code {
             0xE1 | 0xE5 => self.shift = down,
             0xE0 | 0xE4 => self.ctrl = down,
+            0xE6 if self.layout == Layout::BrAbnt2 => self.altgr = down,
             0xE2 | 0xE6 => self.alt = down,
             _ if down => {
                 let mk = |ch| Input::Key { code, ch, shift: self.shift, ctrl: self.ctrl, alt: self.alt };
                 if self.ctrl || self.alt {
                     self.composer.reset();
                     return vec![mk(char_for(code, self.shift, Layout::Us))];
+                }
+                // AltGr (ABNT2): o caractere da camada, sem tecla morta pendente.
+                if self.altgr
+                    && let Some(c) = altgr_char(code, self.layout)
+                {
+                    self.composer.reset();
+                    return vec![mk(Some(c))];
                 }
                 // Teclado numérico: sempre os mesmos caracteres.
                 if let Some(c) = keypad_char(code) {
@@ -159,6 +170,22 @@ mod tests {
         assert_eq!(chars(&mut st, &[0x59, 0x62, 0x57]), "10+");
         // Soltar tecla e modificadores não geram eventos.
         assert!(st.key(0x04, false).is_empty() && st.key(0xE1, true).is_empty());
+    }
+
+    #[test]
+    fn abnt2_altgr_layer() {
+        let mut st = InputState::default();
+        st.set_layout(Layout::BrAbnt2);
+        // AltGr (0xE6) segurado: 1 vira ¹, Q vira `/`; ao soltar, volta ao normal.
+        st.key(0xE6, true);
+        assert_eq!(chars(&mut st, &[0x1E, 0x14, 0x30]), "¹/ª");
+        st.key(0xE6, false);
+        assert_eq!(chars(&mut st, &[0x1E, 0x14]), "1q");
+        // No US o Alt direito é só um Alt (sem caractere de camada).
+        let mut us = InputState::default();
+        us.key(0xE6, true);
+        let keys = us.key(0x1E, true);
+        assert!(matches!(keys[0], Input::Key { alt: true, .. }));
     }
 
     #[test]

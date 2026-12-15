@@ -14,6 +14,7 @@ pub mod fs;
 pub mod gfx;
 pub mod handle;
 pub mod http;
+pub mod i18n;
 pub mod ipc;
 pub mod keys;
 pub mod manifest;

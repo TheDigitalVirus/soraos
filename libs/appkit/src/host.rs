@@ -18,6 +18,7 @@ pub struct WinInfo {
     pub focused: bool,
 }
 
+pub use sora_host_common::settings::Language;
 pub use sora_host_common::sysinfo::{ProcInfo, Stats, VEntry, Volume};
 
 pub trait Host {
@@ -33,7 +34,7 @@ pub trait Host {
     fn dark(&self) -> bool {
         true
     }
-    /// Altera uma preferência (`theme`, `layout`, `utc-offset`, `clock-24h`).
+    /// Altera uma preferência (`theme`, `layout`, `utc-offset`, `clock-24h`, `language`).
     fn set_pref(&mut self, _key: &str, _value: &str) -> Result<(), String> {
         Err("preferências indisponíveis".into())
     }
@@ -44,6 +45,10 @@ pub trait Host {
     /// Relógio de 24 horas (senão, 12 h com AM/PM).
     fn clock_24h(&self) -> bool {
         true
+    }
+    /// Idioma da interface (preferência `language`); vale para o que passa por `host_common::i18n`.
+    fn language(&self) -> Language {
+        Language::PtBr
     }
     /// Argumentos do app (sem o nome do programa).
     fn args(&self) -> Vec<String> {
@@ -125,23 +130,7 @@ pub trait Host {
     fn pty_close_input(&mut self) {}
 }
 
-/// Data civil (UTC) a partir de segundos Unix: (ano, mês, dia, hora, minuto, segundo, dia da
-/// semana 0 = domingo). `civil_from_days`, H. Hinnant.
-pub fn civil(secs: i64) -> (i64, u32, u32, u32, u32, u32, u32) {
-    let days = secs.div_euclid(86_400);
-    let rem = secs.rem_euclid(86_400);
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    let wd = ((days % 7 + 11) % 7) as u32; // 1970-01-01 foi quinta (4)
-    (y, m, d, (rem / 3600) as u32, (rem / 60 % 60) as u32, (rem % 60) as u32, wd)
-}
+pub use sora_host_common::i18n::civil;
 
 #[cfg(test)]
 mod tests {

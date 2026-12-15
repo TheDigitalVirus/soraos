@@ -2,19 +2,13 @@
 
 use sora_ui::{Align, Canvas, Color, Fonts, Rect, Theme, Weight};
 
-use crate::host::{Host, civil};
+use crate::host::{Host, Language, civil};
 use crate::input::{Input, hid};
 use crate::{Flow, Window};
 
 const W: i32 = 360;
 const H: i32 = 440;
 const TABS_H: i32 = 44;
-
-const DAYS: [&str; 7] = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
-const MONTHS: [&str; 12] = [
-    "janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro",
-    "novembro", "dezembro",
-];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
@@ -41,16 +35,16 @@ pub fn fmt_timer(secs: u64) -> String {
 }
 
 /// Hora e data locais já formatadas.
-pub fn local_strings(secs: u64, offset_min: i32, h24: bool) -> (String, String, u32) {
+pub fn local_strings(secs: u64, offset_min: i32, h24: bool, lang: Language) -> (String, String, u32) {
     let local = secs as i64 + i64::from(offset_min) * 60;
     let (y, mo, d, h, mi, s, wd) = civil(local);
     let time = if h24 {
         format!("{h:02}:{mi:02}:{s:02}")
     } else {
         let h12 = if h % 12 == 0 { 12 } else { h % 12 };
-        format!("{h12}:{mi:02}:{s:02} {}", if h < 12 { "AM" } else { "PM" })
+        format!("{h12}:{mi:02}:{s:02} {}", sora_host_common::i18n::am_pm(lang, h >= 12))
     };
-    let date = format!("{}, {d} de {} de {y}", DAYS[wd as usize], MONTHS[mo as usize - 1]);
+    let date = sora_host_common::i18n::long_date(lang, wd, d, mo, y);
     (time, date, s)
 }
 
@@ -191,7 +185,7 @@ impl Window for Clock {
         if self.running() && self.tab != Tab::Clock {
             return Flow::Redraw;
         }
-        let (_, _, s) = local_strings(host.wall_secs(), host.utc_offset_min(), true);
+        let (_, _, s) = local_strings(host.wall_secs(), host.utc_offset_min(), true, host.language());
         if self.tab == Tab::Clock && s != self.last_second {
             self.last_second = s;
             return Flow::Redraw;
@@ -353,7 +347,7 @@ fn action_buttons(cv: &mut Canvas, fonts: &mut Fonts, t: &Theme, secondary: &str
 
 fn draw_clock(cv: &mut Canvas, fonts: &mut Fonts, t: &Theme, body: Rect, host: &dyn Host) {
     let secs = host.wall_secs();
-    let (time, date, _) = local_strings(secs, host.utc_offset_min(), host.clock_24h());
+    let (time, date, _) = local_strings(secs, host.utc_offset_min(), host.clock_24h(), host.language());
     let local = secs as i64 + i64::from(host.utc_offset_min()) * 60;
     let (_, _, _, h, m, s, _) = civil(local);
     let (cx, cy, r) = (W as f32 / 2.0, body.y as f32 + 118.0, 100.0);
@@ -422,11 +416,11 @@ mod tests {
         assert_eq!(fmt_stopwatch(61_230), "01:01.23");
         assert_eq!(fmt_timer(75), "01:15");
         assert_eq!(fmt_timer(3_725), "1:02:05");
-        let (t, d, s) = local_strings(1_797_006_605, -180, true);
+        let (t, d, s) = local_strings(1_797_006_605, -180, true, Language::PtBr);
         assert_eq!((t.as_str(), d.as_str(), s), ("13:30:05", "sexta-feira, 11 de dezembro de 2026", 5));
-        let (t12, ..) = local_strings(1_797_006_605, 0, false);
+        let (t12, ..) = local_strings(1_797_006_605, 0, false, Language::PtBr);
         assert_eq!(t12, "4:30:05 PM");
-        let (midnight, ..) = local_strings(1_797_000_000 - 1_797_000_000 % 86_400, 0, false);
+        let (midnight, ..) = local_strings(1_797_000_000 - 1_797_000_000 % 86_400, 0, false, Language::PtBr);
         assert!(midnight.starts_with("12:00:00 AM"), "{midnight}");
     }
 

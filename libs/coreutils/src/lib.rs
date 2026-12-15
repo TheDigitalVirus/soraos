@@ -12,6 +12,7 @@ pub mod cksum;
 pub mod extract;
 pub mod gzip;
 pub mod cut;
+pub mod date;
 pub mod diff;
 pub mod env;
 pub mod find;
@@ -53,6 +54,13 @@ pub type MakeDir<'a> = dyn FnMut(&str) -> Result<(), String> + 'a;
 pub type RenameFile<'a> = dyn FnMut(&str, &str) -> Result<(), String> + 'a;
 
 /// Entrada e saída de uma execução.
+/// Relógio de parede (segundos Unix) e leitura de preferências do sistema (`utc-offset`, `language`).
+#[derive(Clone, Copy)]
+pub struct ClockEnv {
+    pub wall: fn() -> u64,
+    pub setting: fn(&str) -> String,
+}
+
 /// Aleatório e relógio para o TLS (ver [`Io::with_tls`]).
 #[derive(Clone, Copy)]
 pub struct TlsEnv {
@@ -76,6 +84,8 @@ pub struct Io<'a> {
     net: Option<&'a mut (dyn sora_host_common::net::Net + 'a)>,
     /// Aleatório forte e relógio (segundos Unix) para o TLS: `curl`/`wget` em `https://`.
     tls_env: Option<TlsEnv>,
+    /// Relógio de parede e preferências (`date`).
+    clock: Option<ClockEnv>,
     /// Entrega bytes: `1` saída, `2` erro.
     sink: &'a mut dyn FnMut(u8, &[u8]),
     out: Vec<u8>,
@@ -90,7 +100,7 @@ impl<'a> Io<'a> {
         read_file: &'a mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
         sink: &'a mut dyn FnMut(u8, &[u8]),
     ) -> Self {
-        Self { args, env, stdin, read_file, list_dir: None, write_file: None, remove_file: None, make_dir: None, rename_file: None, net: None, tls_env: None, sink, out: Vec::new(), err: Vec::new() }
+        Self { args, env, stdin, read_file, list_dir: None, write_file: None, remove_file: None, make_dir: None, rename_file: None, net: None, tls_env: None, clock: None, sink, out: Vec::new(), err: Vec::new() }
     }
 
     /// Liga a listagem de pastas (`find`, `grep -r`).
@@ -124,6 +134,16 @@ impl<'a> Io<'a> {
     pub fn with_tls(mut self, random: fn(&mut [u8]) -> bool, now: fn() -> u64) -> Self {
         self.tls_env = Some(TlsEnv { random, now });
         self
+    }
+
+    /// Liga o relógio de parede e as preferências (`date`).
+    pub fn with_clock(mut self, wall: fn() -> u64, setting: fn(&str) -> String) -> Self {
+        self.clock = Some(ClockEnv { wall, setting });
+        self
+    }
+
+    pub fn clock_env(&self) -> Option<ClockEnv> {
+        self.clock
     }
 
     pub fn tls_env(&self) -> Option<TlsEnv> {
@@ -286,6 +306,7 @@ pub fn run_tool(name: &str, io: &mut Io) -> u8 {
         "true" => 0,
         "false" => 1,
         "env" => env::main(io),
+        "date" => date::main(io),
         "gzip" => gzip::main(io, gzip::Mode::Auto),
         "gunzip" => gzip::main(io, gzip::Mode::Decompress),
         "zcat" => gzip::main(io, gzip::Mode::Cat),
@@ -415,6 +436,7 @@ macro_rules! app {
                 let mut io = $crate::Io::new(args, env, &mut stdin, &mut read_file, &mut sink)
                     .with_net(&mut sdk_net)
                     .with_tls(sdk_random, sdk_now)
+                    .with_clock(sdk_now, ::sora_sdk::settings::get)
                     .with_list(&mut list_dir)
                     .with_write(&mut write_file, &mut remove_file)
                     .with_dirs(&mut make_dir, &mut rename_file);

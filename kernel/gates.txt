@@ -203,7 +203,9 @@ TERM app
 # Preferências (settings)
 CONF s1
 APP settings
+KBD altgr
 SET keyboard layout
+SET language
 # Sistema de arquivos virtual e estatísticas (sysinfo, ADR-026)
 CONF y1
 SYS tree
@@ -217,6 +219,7 @@ PERF mem apps
 CONF u0
 # Utilitários de texto (U1)
 CLI text
+CLI date
 SH pipe
 SH script
 SH cd

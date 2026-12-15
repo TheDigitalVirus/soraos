@@ -251,6 +251,31 @@ pub fn produce(hid: u32, shift: bool, layout: Layout) -> Option<Produced> {
     }
 }
 
+/// Camada AltGr (Alt direito) do ABNT2: subconjunto da `br` do xkb. `1`–`6` dão `¹ ² ³ £ ¢ ¬`;
+/// `Q`/`W` dão `/` e `?`; `E` dá `€`; a tecla extra `/ ?` dá `°`; `=` dá `§`; as teclas `[` e `]`
+/// dão `ª` e `º`. Outras teclas não mudam. No layout US o AltGr não faz nada.
+pub fn altgr_char(hid: u32, layout: Layout) -> Option<char> {
+    if layout != Layout::BrAbnt2 {
+        return None;
+    }
+    Some(match hid {
+        0x1E => '¹',
+        0x1F => '²',
+        0x20 => '³',
+        0x21 => '£',
+        0x22 => '¢',
+        0x23 => '¬',
+        0x14 => '/',
+        0x1A => '?',
+        0x08 => '€',
+        0x87 => '°',
+        0x2E => '§',
+        0x30 => 'ª',
+        0x31 | 0x32 => 'º',
+        _ => return None,
+    })
+}
+
 /// Combina teclas mortas com a letra seguinte (`´` + `a` = `á`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Composer {
@@ -283,6 +308,11 @@ impl Composer {
         self.dead = None;
     }
 
+    /// Tira a tecla morta pendente (o acento sozinho), se houver.
+    pub fn take_dead(&mut self) -> Option<char> {
+        self.dead.take()
+    }
+
     /// Processa uma tecla produzida: devolve até dois caracteres prontos.
     pub fn feed(&mut self, p: Produced) -> [Option<char>; 2] {
         match (self.dead.take(), p) {
@@ -309,10 +339,22 @@ impl Composer {
 
 /// Como [`from_hid`], para qualquer layout e com teclas mortas. Devolve até duas teclas (acento
 /// que não combinou + a letra).
-pub fn keys_from_hid(hid: u32, shift: bool, ctrl: bool, layout: Layout, composer: &mut Composer) -> [Option<Key>; 2] {
+pub fn keys_from_hid(
+    hid: u32,
+    shift: bool,
+    ctrl: bool,
+    altgr: bool,
+    layout: Layout,
+    composer: &mut Composer,
+) -> [Option<Key>; 2] {
     if layout == Layout::Us || ctrl {
         composer.reset();
         return [from_hid(hid, shift, ctrl), None];
+    }
+    if altgr && let Some(c) = altgr_char(hid, layout) {
+        // AltGr + tecla: o caractere da camada (um acento pendente sai sozinho antes).
+        let pending = composer.take_dead();
+        return [pending.map(Key::char), Some(Key::char(c))];
     }
     match produce(hid, shift, layout) {
         Some(p) => {
@@ -439,10 +481,33 @@ mod tests {
         assert_eq!(typed(&mut c, &[Dead('´'), Dead('~'), Char('a')]), "´ã");
         // Via teclas: `~` (0x34) + a (0x04) em ABNT2.
         let mut c = Composer::new();
-        assert_eq!(keys_from_hid(0x34, false, false, BrAbnt2, &mut c), [None, None]);
-        assert_eq!(keys_from_hid(0x04, false, false, BrAbnt2, &mut c), [Some(Key::char('ã')), None]);
+        assert_eq!(keys_from_hid(0x34, false, false, false, BrAbnt2, &mut c), [None, None]);
+        assert_eq!(keys_from_hid(0x04, false, false, false, BrAbnt2, &mut c), [Some(Key::char('ã')), None]);
         // Ctrl ignora o layout (Ctrl+S continua Ctrl+S) e US não muda.
-        assert_eq!(keys_from_hid(0x16, false, true, BrAbnt2, &mut c), [Some(Key::ctrl('s')), None]);
-        assert_eq!(keys_from_hid(0x33, false, false, Us, &mut c), [Some(Key::char(';')), None]);
+        assert_eq!(keys_from_hid(0x16, false, true, false, BrAbnt2, &mut c), [Some(Key::ctrl('s')), None]);
+        assert_eq!(keys_from_hid(0x33, false, false, false, Us, &mut c), [Some(Key::char(';')), None]);
+    }
+
+    #[test]
+    fn abnt2_altgr_layer() {
+        use Layout::{BrAbnt2, Us};
+        let mut c = Composer::new();
+        let altgr = |h, c: &mut Composer| keys_from_hid(h, false, false, true, BrAbnt2, c);
+        assert_eq!(altgr(0x1E, &mut c), [None, Some(Key::char('¹'))]);
+        assert_eq!(altgr(0x14, &mut c), [None, Some(Key::char('/'))]);
+        assert_eq!(altgr(0x1A, &mut c), [None, Some(Key::char('?'))]);
+        assert_eq!(altgr(0x08, &mut c), [None, Some(Key::char('€'))]);
+        assert_eq!(altgr(0x87, &mut c), [None, Some(Key::char('°'))]);
+        assert_eq!(altgr(0x30, &mut c), [None, Some(Key::char('ª'))]);
+        assert_eq!(altgr(0x32, &mut c), [None, Some(Key::char('º'))]);
+        // Tecla sem camada AltGr: comporta-se como sem AltGr.
+        assert_eq!(altgr(0x04, &mut c), [Some(Key::char('a')), None]);
+        // Acento pendente sai sozinho antes do caractere do AltGr.
+        assert_eq!(keys_from_hid(0x34, false, false, false, BrAbnt2, &mut c), [None, None]);
+        assert_eq!(altgr(0x1F, &mut c), [Some(Key::char('~')), Some(Key::char('²'))]);
+        // No layout US o AltGr não muda nada; com Ctrl vale o Ctrl.
+        assert_eq!(keys_from_hid(0x1E, false, false, true, Us, &mut c), [Some(Key::char('1')), None]);
+        assert_eq!(keys_from_hid(0x16, false, true, true, BrAbnt2, &mut c), [Some(Key::ctrl('s')), None]);
+        assert_eq!(altgr_char(0x1E, Us), None);
     }
 }

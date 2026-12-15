@@ -227,6 +227,8 @@ sorad só compilado (sem teste com servidor real). Verificado só na nuvem: `gat
 (o pid do `sysinfo.procs` ali é do host). Gate `CONF i0` (`conformance/i0/`: `kill.wat`, `killpid.wat`, `child_loop.wat`) e teste `conformance_i0` do `sorad`. SDK: `proc::kill`, `proc::kill_pid`.
 Verificado só na nuvem: `gates uefi` 181/181, testes de host (`host-common`, `appvm`, `sorad`; `arc_gate_scripts` e `net_gate_scripts` falham só em paralelo, por corrida na compilação dos apps, e passam sozinhos).
 **Limite:** o `kill` de um filho só vale quando ele volta ao código WASM. Ainda não há `ps`/`kill` de linha de comando nem `kill` no `monitor` (U8).
+2zz. **I3 (reduzida) — AltGr, idioma e `date` ✅ 2026-12-15:** teclado ABNT2, fuso e relógio já existiam (S1); entrou a camada AltGr do ABNT2 (`host_common::keys::altgr_char`; `term_keys` e o `InputState` do appkit recebem `altgr`; AltGr direito vale como alt nos demais layouts), a preferência `language` (`pt-BR` ou `en`, apelidos `pt`, `en-US`) em `Prefs`, o módulo `host_common::i18n` (dias, meses, data por extenso, AM/PM) usado pelo relógio e pelas Configurações (nova página "Idioma · Language", a última da barra), e o app `date` (`libs/coreutils/src/date.rs`, capability `settings`: `date`, `date -u`, `date +FORMATO` com `%Y %y %m %d %e %H %I %M %S %p %z %Z %a %A %b %B %F %T %s %n %t %%`). Gates `KBD altgr`, `SET language` e `CLI date` (184). Verificado só na nuvem: `gates uefi` 184/184, testes de host (`host-common`, `coreutils`, `appkit`, `appvm`), `cargo check -p sorad --tests`.
+**Limite:** só datas e nomes de dias e meses seguem o idioma; os demais textos continuam em português. `language` ainda não chega ao compositor de ring 3.
 
 ## Problemas conhecidos / dívidas
 - virtio: INTx compartilhado (sem MSI-X); bounce buffer em todo I/O (uma cópia extra);
@@ -241,14 +243,14 @@ Verificado só na nuvem: `gates uefi` 181/181, testes de host (`host-common`, `a
   `present` copia 2× (usuário→kernel, kernel→janela); some com o console da tela ao ativar.
 - PS/2 ausente em hardware real faz o gate `KBD ps2` falhar (ok no QEMU).
 - Calibração depende do PIT; máquinas sem PIT precisarão de HPET/TSC.
-- Tempo: TSC suposto invariante; RTC lido só no boot (sem NTP); fuso sempre UTC.
+- Tempo: TSC suposto invariante; RTC lido só no boot (sem NTP); o relógio do kernel e o `wasi:clocks` são UTC, e o fuso (minutos fixos, sem horário de verão) é preferência de exibição (`utc-offset`, Configurações).
 - RNG: sem RDRAND nem virtio-rng o gerador é "fraco" e `random` falha fechado (U5a); sem reseed periódico.
 - WASI: sem stdout/stderr/arquivos WASI (usamos `sora:app/term`/`fs`, ADR-011).
 - rescue: FAT32, ext2/3/4 e NTFS, só leitura (sem replay de journal/`$LogFile`; ext4 sem
   `inline_data`/`meta_bg`/criptografia; NTFS sem arquivos comprimidos/criptografados); leitura sem cache (um
   setor por chamada, lento em arquivos grandes).
 - fs: só nomes 8.3 minúsculos; pasta pessoal compartilhada por todos os apps com `fs`.
-- Terminal do Core: só teclado US; sem cores/escapes ANSI; sem histórico; shell interativo só no
+- Terminal do Core: teclados US e ABNT2 (sem AltGr); sem cores/escapes ANSI; sem histórico; shell interativo só no
   `cargo xtask qemu` (depois dos gates).
 - proc: só síncrono (sem jobs em segundo plano, pipes ou redirecionamento).
 - FAT32: só nomes 8.3, sem cache, API de arquivo inteiro; `DATA` serializa todo acesso a `/data`.

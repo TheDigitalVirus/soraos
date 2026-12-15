@@ -9,6 +9,7 @@
 //! - `layout`: `us` | `br-abnt2`
 //! - `utc-offset`: minutos a leste de UTC, de `-720` a `840`, múltiplo de 15 (Brasília: `-180`)
 //! - `clock-24h`: `true` | `false`
+//! - `language`: `pt-BR` | `en` (nomes de dias e meses; ver [`crate::i18n`])
 //!
 //! Persistência: texto `chave=valor`, uma por linha ([`Prefs::to_text`] / [`Prefs::from_text`]).
 
@@ -16,7 +17,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 
 /// Chaves conhecidas, na ordem em que são gravadas.
-pub const KEYS: [&str; 4] = ["theme", "layout", "utc-offset", "clock-24h"];
+pub const KEYS: [&str; 5] = ["theme", "layout", "utc-offset", "clock-24h", "language"];
 
 /// Layout físico do teclado.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -44,6 +45,32 @@ impl Layout {
     }
 }
 
+/// Idioma da interface (I3). Hoje só afeta o que passa por [`crate::i18n`]: nomes de dias e meses,
+/// a linha de data do relógio e o comando `date`; o resto dos textos continua em português.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Language {
+    #[default]
+    PtBr,
+    En,
+}
+
+impl Language {
+    pub fn code(self) -> &'static str {
+        match self {
+            Language::PtBr => "pt-BR",
+            Language::En => "en",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "pt-BR" | "pt-br" | "pt" => Some(Language::PtBr),
+            "en" | "en-US" | "en-us" => Some(Language::En),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Prefs {
     pub dark: bool,
@@ -51,11 +78,12 @@ pub struct Prefs {
     /// Minutos a leste de UTC.
     pub utc_offset_min: i32,
     pub clock_24h: bool,
+    pub language: Language,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { dark: true, layout: Layout::Us, utc_offset_min: 0, clock_24h: true }
+        Self { dark: true, layout: Layout::Us, utc_offset_min: 0, clock_24h: true, language: Language::PtBr }
     }
 }
 
@@ -67,6 +95,7 @@ impl Prefs {
             "layout" => self.layout.code().to_string(),
             "utc-offset" => format!("{}", self.utc_offset_min),
             "clock-24h" => (if self.clock_24h { "true" } else { "false" }).to_string(),
+            "language" => self.language.code().to_string(),
             _ => return None,
         })
     }
@@ -94,6 +123,10 @@ impl Prefs {
                 "false" => self.clock_24h = false,
                 _ => return Err(format!("valor inválido: {value} (true ou false)")),
             },
+            "language" => {
+                self.language =
+                    Language::parse(value).ok_or_else(|| format!("idioma desconhecido: {value} (pt-BR, en)"))?;
+            }
             _ => return Err(format!("preferência desconhecida: {key}")),
         }
         Ok(())
@@ -134,9 +167,10 @@ mod tests {
         p.set("layout", "br-abnt2").unwrap();
         p.set("utc-offset", "-180").unwrap();
         p.set("clock-24h", "false").unwrap();
+        p.set("language", "en").unwrap();
         assert_eq!(
             p,
-            Prefs { dark: false, layout: Layout::BrAbnt2, utc_offset_min: -180, clock_24h: false }
+            Prefs { dark: false, layout: Layout::BrAbnt2, utc_offset_min: -180, clock_24h: false, language: Language::En }
         );
         for k in KEYS {
             let v = p.get(k).unwrap();
@@ -159,6 +193,7 @@ mod tests {
             ("utc-offset", "900"),
             ("utc-offset", "-780"),
             ("clock-24h", "sim"),
+            ("language", "fr"),
             ("zoom", "2"),
         ] {
             assert!(p.set(k, v).is_err(), "{k}={v}");
@@ -171,7 +206,7 @@ mod tests {
 
     #[test]
     fn text_roundtrip_and_tolerance() {
-        let p = Prefs { dark: false, layout: Layout::BrAbnt2, utc_offset_min: 330, clock_24h: false };
+        let p = Prefs { dark: false, layout: Layout::BrAbnt2, utc_offset_min: 330, clock_24h: false, language: Language::En };
         assert_eq!(Prefs::from_text(&p.to_text()), p);
         // Lixo, chave desconhecida e valor inválido não derrubam o resto.
         let t = "lixo sem igual\nzoom=3\ntheme=light\nutc-offset=xx\nlayout = br-abnt2 \n";

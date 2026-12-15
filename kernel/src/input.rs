@@ -272,6 +272,8 @@ impl Set1 {
 /// Shift / Ctrl pressionados (qualquer lado).
 static SHIFT: AtomicBool = AtomicBool::new(false);
 static CTRL: AtomicBool = AtomicBool::new(false);
+/// Alt direito (AltGr), usado só pela camada AltGr do ABNT2.
+static ALTGR: AtomicBool = AtomicBool::new(false);
 
 /// Layout do teclado em uso (preferência `layout`) e teclas mortas pendentes.
 static LAYOUT: spin::Mutex<(keys::Layout, keys::Composer)> = spin::Mutex::new((keys::Layout::Us, keys::Composer::new()));
@@ -287,10 +289,10 @@ pub fn layout() -> keys::Layout {
 
 /// Teclas de terminal correspondentes (só em `key-down`): normalmente uma; uma tecla morta
 /// (acento) não dá nenhuma, e um acento que não combinou dá duas (o acento e a letra).
-pub fn term_keys(hid: u32, shift: bool, ctrl: bool) -> [Option<Key>; 2] {
+pub fn term_keys(hid: u32, shift: bool, ctrl: bool, altgr: bool) -> [Option<Key>; 2] {
     let mut l = LAYOUT.lock();
     let layout = l.0;
-    keys::keys_from_hid(hid, shift, ctrl, layout, &mut l.1)
+    keys::keys_from_hid(hid, shift, ctrl, altgr, layout, &mut l.1)
 }
 
 /// Entrega um evento de tecla ao processo em foco. Retorna se havia foco.
@@ -300,6 +302,9 @@ pub fn route_key(kind: EventKind, hid: u32) -> bool {
     }
     if hid == keys::LEFT_CTRL || hid == keys::RIGHT_CTRL {
         CTRL.store(kind == EventKind::KeyDown, Ordering::Relaxed);
+    }
+    if hid == 0xE6 {
+        ALTGR.store(kind == EventKind::KeyDown, Ordering::Relaxed);
     }
     // Com um compositor em ring 3 (`input_grab`), a tecla bruta vai para ele.
     if let Some(pid) = sink() {
@@ -333,7 +338,8 @@ pub fn deliver_event(owner: crate::sched::TaskId, ev: InputEvent) -> bool {
         if ev.kind == EventKind::KeyDown {
             let shift = SHIFT.load(Ordering::Relaxed);
             let ctrl = CTRL.load(Ordering::Relaxed);
-            for k in term_keys(ev.code, shift, ctrl).into_iter().flatten() {
+            let altgr = ALTGR.load(Ordering::Relaxed);
+            for k in term_keys(ev.code, shift, ctrl, altgr).into_iter().flatten() {
                 process::term_key(owner, k);
             }
         }
