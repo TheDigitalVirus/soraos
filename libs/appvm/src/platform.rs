@@ -140,6 +140,22 @@ pub trait Platform: Fs {
     fn update_status(&mut self) -> Result<sora_host_common::update::BootStatus, String> {
         Err(sora_host_common::update::not_available())
     }
+    /// `update.check` (I6): confere o índice assinado do canal.
+    fn update_check(&mut self, _channel: &str, _index: &[u8]) -> Result<String, String> {
+        Err(sora_host_common::update::not_available())
+    }
+    /// `update.image-begin` (I6): começa a receber a imagem.
+    fn update_image_begin(&mut self, _size: u64) -> Result<(), String> {
+        Err(sora_host_common::update::not_available())
+    }
+    /// `update.image-write` (I6): anexa um pedaço.
+    fn update_image_write(&mut self, _data: &[u8]) -> Result<(), String> {
+        Err(sora_host_common::update::not_available())
+    }
+    /// `update.image-commit` (I6): confere e grava no slot inativo.
+    fn update_image_commit(&mut self) -> Result<sora_host_common::update::Installed, String> {
+        Err(sora_host_common::update::not_available())
+    }
     /// `update.install` (C9b): baixa e instala no slot inativo.
     fn update_install(
         &mut self,

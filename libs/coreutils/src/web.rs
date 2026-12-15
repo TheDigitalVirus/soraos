@@ -59,6 +59,24 @@ pub(crate) fn fetch(io: &mut Io, url: &str, ms: u32) -> Result<http::Response, S
     http::get(n, tls.as_ref(), url, false, ms, REDIRECTS).map_err(|e| e.message())
 }
 
+/// Baixa `url` em pedaços para `sink` (seguindo redirecionamentos), sem juntar o corpo na memória.
+/// `sink` recebe só o corpo de uma resposta 200; devolve o status final.
+pub(crate) fn fetch_to(io: &mut Io, url: &str, ms: u32, max_body: usize, sink: &mut dyn FnMut(&mut dyn crate::UpdateOps, &[u8]) -> Result<(), String>) -> Result<u16, String> {
+    let tls = tls_for(io, url, true);
+    let (n, up) = io.net_and_update()?;
+    let mut failure: Option<String> = None;
+    let r = http::get_stream(n, tls.as_ref(), url, ms, REDIRECTS, max_body, &mut |d| {
+        sink(&mut *up, d).map_err(|e| {
+            failure = Some(e.clone());
+            http::Error::Protocol(e)
+        })
+    });
+    match r {
+        Ok(r) => Ok(r.status),
+        Err(e) => Err(failure.unwrap_or_else(|| e.message())),
+    }
+}
+
 pub fn curl(io: &mut Io) -> u8 {
     let p = match opts::parse_or_fail(io, "om", "sSiILfO", false) {
         Ok(p) => p,

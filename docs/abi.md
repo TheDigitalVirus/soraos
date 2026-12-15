@@ -114,6 +114,7 @@ conferida pela assinatura), confere tudo e grava no slot inativo; bloqueia
 até terminar. Erros com o motivo (`download: ...`, `hash não confere`,
 `a atualização não é mais nova que o sistema atual`, ...). Na Linux Edition:
 `atualização do sistema só existe no SORAOS Core`. SDK: `sora_sdk::update`.
+I6 (ADR-038, aditivo): `check(canal, índice) -> string` (`canal geração tamanho sha256 arquivo novo|atual`), `image-begin(tamanho)`, `image-write(pedaço)`, `image-commit() -> installed`; o app baixa (http/https) e o host confere assinatura, SHA-256 do índice e geração.
 `pkg` (capability `pkg`, só o app `pkg`; aditivo, 0.2.0; ADR-037): `index(bytes)`, `install(nome, bytes)`, `installed()`, `remove(nome)`, em texto. O app baixa
 (`net`) e entrega os bytes; o host confere assinatura ed25519, hashes, política de capabilities (`update`, `proc-admin`, `storage`, `wm`, `pkg` proibidas) e
 anti-rollback, e grava em `/data/apps/<nome>/`. SDK: `sora_sdk::pkg`.

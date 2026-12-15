@@ -307,6 +307,11 @@ pub(crate) fn unhex(s: &str) -> Option<[u8; 32]> {
 }
 
 /// Hexadecimal minúsculo de 32 bytes.
+/// SHA-256 de `data` (o mesmo que o índice usa; o Core também confere a imagem do sistema com ele).
+pub fn sha256(data: &[u8]) -> [u8; 32] {
+    Sha256::digest(data).into()
+}
+
 pub fn hex(b: &[u8; 32]) -> String {
     const D: &[u8; 16] = b"0123456789abcdef";
     let mut s = String::with_capacity(64);

@@ -1690,6 +1690,22 @@ pub(crate) fn proc_kill_pid(pid: u32) -> Result<(), String> {
     Ok(())
 }
 
+/// `sora:app/update` em partes (I6): `op` 0 = check, 1 = begin, 2 = write, 3 = commit. Exige a
+/// capability `update`. Roda sem `PROCS` (a gravação no disco dorme).
+pub(crate) fn update_image_call(op: u64, name: &str, data: &[u8]) -> Result<Vec<u8>, String> {
+    with_current(|p| require(p, Capability::Update)).unwrap_or_else(|| Err("sem processo".into()))?;
+    match op {
+        0 => crate::update::check(name, data).map(String::into_bytes),
+        1 => {
+            let size = name.parse::<u64>().map_err(|_| String::from("tamanho inválido"))?;
+            crate::update::image_begin(size).map(|()| Vec::new())
+        }
+        2 => crate::update::image_write(data).map(|()| Vec::new()),
+        3 => crate::update::image_commit().map(|i| sora_host_common::update::encode_installed(&i)),
+        _ => Err("operação de atualização desconhecida".into()),
+    }
+}
+
 /// `sora:app/pkg` (I4b): `op` 0 = index, 1 = install, 2 = list, 3 = remove. Devolve o texto da
 /// resposta (vazio em `remove`). Exige a capability `pkg`.
 pub(crate) fn pkg_call(op: u64, name: &str, data: &[u8]) -> Result<Vec<u8>, String> {

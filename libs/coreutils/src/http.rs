@@ -148,6 +148,18 @@ impl Chan for Secure<'_> {
 
 /// Uma requisição (sem seguir redirecionamentos).
 pub fn once(net: &mut dyn Net, tls: Option<&Tls>, url: &str, head_only: bool, timeout_ms: u32) -> Result<Response, Error> {
+    let mut body = Vec::new();
+    let mut r = once_stream(net, tls, url, head_only, timeout_ms, MAX_BODY, &mut |_, d| {
+        body.extend_from_slice(d);
+        Ok(())
+    })?;
+    r.body = body;
+    Ok(r)
+}
+
+/// Como `once`, mas o corpo vai para `sink(status, pedaço)` à medida que chega (sem juntar tudo na
+/// memória) e a `Response` volta com o corpo vazio. `max_body` limita o total entregue.
+pub fn once_stream(net: &mut dyn Net, tls: Option<&Tls>, url: &str, head_only: bool, timeout_ms: u32, max_body: usize, sink: &mut Sink) -> Result<Response, Error> {
     let (secure, u) = parse_url_any(url).map_err(Error::Url)?;
     let tls = match (secure, tls) {
         (true, None) => return Err(Error::Url("https:// indisponível neste ambiente".to_string())),
@@ -157,89 +169,191 @@ pub fn once(net: &mut dyn Net, tls: Option<&Tls>, url: &str, head_only: bool, ti
     let ip = net.resolve(&u.host, timeout_ms).map_err(Error::Resolve)?;
     let s = net.tcp_connect(&ip, u.port, timeout_ms).map_err(|e| if e == TIMEOUT { Error::Timeout } else { Error::Connect(e) })?;
     let r = match tls {
-        None => exchange(&mut Plain { net, s, ms: timeout_ms }, &u.host, u.port, 80, &u.path, head_only),
-        Some(t) => secure_exchange(net, s, t, &u.host, u.port, &u.path, head_only, timeout_ms),
+        None => exchange(&mut Plain { net, s, ms: timeout_ms }, &u.host, u.port, 80, &u.path, head_only, max_body, sink),
+        Some(t) => secure_exchange(net, s, t, &u.host, u.port, &u.path, head_only, timeout_ms, max_body, sink),
     };
     net.close(s);
-    let (head, headers, status, body) = r?;
-    Ok(Response { status, head, headers, body, url: url.to_string() })
+    let (head, headers, status) = r?;
+    Ok(Response { status, head, headers, body: Vec::new(), url: url.to_string() })
 }
 
 #[allow(clippy::too_many_arguments)]
-fn secure_exchange(net: &mut dyn Net, s: u32, t: &Tls, host: &str, port: u16, path: &str, head_only: bool, ms: u32) -> Result<Parsed, Error> {
+fn secure_exchange(net: &mut dyn Net, s: u32, t: &Tls, host: &str, port: u16, path: &str, head_only: bool, ms: u32, max_body: usize, sink: &mut Sink) -> Result<Parsed, Error> {
     let roots = net.trust_roots().map_err(|e| Error::Tls(format!("sem raízes confiáveis: {e}")))?;
     let cfg = sora_tls::Config::from_roots_bin(&roots, t.now).map_err(tls_error)?;
     // Aleatório que falha fechado: sem fonte forte, o handshake nem começa.
     sora_tls::entropy::set_source(t.random);
     let stream = sora_tls::Stream::connect(NetTransport { net, s, ms }, &cfg, host).map_err(tls_error)?;
     let mut chan = Secure { stream };
-    let r = exchange(&mut chan, host, port, 443, path, head_only);
+    let r = exchange(&mut chan, host, port, 443, path, head_only, max_body, sink);
     let _ = chan.stream.close();
     r
 }
 
-type Parsed = (String, Vec<(String, String)>, u16, Vec<u8>);
+/// Cabeçalho de uma resposta já lida (o corpo vai para o destino à medida que chega).
+type Parsed = (String, Vec<(String, String)>, u16);
 
-fn exchange(chan: &mut dyn Chan, host: &str, port: u16, default_port: u16, path: &str, head_only: bool) -> Result<Parsed, Error> {
+/// Onde o corpo vai parar: recebe o status e um pedaço de corpo já decodificado.
+type Sink<'a> = dyn FnMut(u16, &[u8]) -> Result<(), Error> + 'a;
+
+/// Estado do decodificador do corpo (`Content-Length`, `chunked` ou até o fim do fluxo).
+enum Mode {
+    /// Bytes que faltam.
+    Len(usize),
+    /// Até o servidor fechar.
+    Eof,
+    /// Lendo a linha com o tamanho do próximo pedaço.
+    ChunkSize,
+    /// Bytes que faltam do pedaço atual.
+    ChunkData(usize),
+    /// `\r\n` depois de um pedaço.
+    ChunkEnd,
+    /// Depois do pedaço zero: linhas de trailer até a linha vazia.
+    Trailers,
+    Done,
+}
+
+struct Decoder {
+    mode: Mode,
+    /// Linha incompleta (tamanho do pedaço ou trailer).
+    line: Vec<u8>,
+    delivered: usize,
+    max: usize,
+}
+
+impl Decoder {
+    fn new(len: Option<usize>, chunked: bool, max: usize) -> Self {
+        let mode = if chunked {
+            Mode::ChunkSize
+        } else {
+            match len {
+                Some(0) => Mode::Done,
+                Some(n) => Mode::Len(n),
+                None => Mode::Eof,
+            }
+        };
+        Self { mode, line: Vec::new(), delivered: 0, max }
+    }
+
+    fn done(&self) -> bool {
+        matches!(self.mode, Mode::Done)
+    }
+
+    fn emit(&mut self, data: &[u8], out: &mut dyn FnMut(&[u8]) -> Result<(), Error>) -> Result<(), Error> {
+        if data.is_empty() {
+            return Ok(());
+        }
+        self.delivered += data.len();
+        if self.delivered > self.max {
+            return Err(Error::Protocol("resposta grande demais".into()));
+        }
+        out(data)
+    }
+
+    /// Consome `b`; o que sobrar depois do fim do corpo é ignorado.
+    fn feed(&mut self, mut b: &[u8], out: &mut dyn FnMut(&[u8]) -> Result<(), Error>) -> Result<(), Error> {
+        while !b.is_empty() {
+            match self.mode {
+                Mode::Done => return Ok(()),
+                Mode::Eof => {
+                    self.emit(b, out)?;
+                    return Ok(());
+                }
+                Mode::Len(n) => {
+                    let k = n.min(b.len());
+                    self.emit(&b[..k], out)?;
+                    b = &b[k..];
+                    self.mode = if n == k { Mode::Done } else { Mode::Len(n - k) };
+                }
+                Mode::ChunkData(n) => {
+                    let k = n.min(b.len());
+                    self.emit(&b[..k], out)?;
+                    b = &b[k..];
+                    self.mode = if n == k { Mode::ChunkEnd } else { Mode::ChunkData(n - k) };
+                }
+                Mode::ChunkEnd => {
+                    // Só o fim de linha entre pedaços: aceita `\r\n` (ou só `\n`).
+                    let c = b[0];
+                    b = &b[1..];
+                    if c == b'\n' {
+                        self.mode = Mode::ChunkSize;
+                    } else if c != b'\r' {
+                        return Err(Error::Protocol("corpo chunked inválido".into()));
+                    }
+                }
+                Mode::ChunkSize | Mode::Trailers => {
+                    let c = b[0];
+                    b = &b[1..];
+                    if c != b'\n' {
+                        self.line.push(c);
+                        if self.line.len() > 1024 {
+                            return Err(Error::Protocol("corpo chunked inválido".into()));
+                        }
+                        continue;
+                    }
+                    let line = core::mem::take(&mut self.line);
+                    let text = core::str::from_utf8(&line).map_err(|_| Error::Protocol("corpo chunked inválido".into()))?.trim();
+                    if matches!(self.mode, Mode::Trailers) {
+                        if text.is_empty() {
+                            self.mode = Mode::Done;
+                        }
+                        continue;
+                    }
+                    let size = text.split(';').next().unwrap_or("").trim();
+                    let size = usize::from_str_radix(size, 16).map_err(|_| Error::Protocol("corpo chunked inválido".into()))?;
+                    self.mode = if size == 0 { Mode::Trailers } else { Mode::ChunkData(size) };
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// O fluxo acabou: erro se o corpo ainda estava incompleto.
+    fn finish(&self) -> Result<(), Error> {
+        match self.mode {
+            Mode::Done | Mode::Eof => Ok(()),
+            Mode::Len(_) => Err(Error::Protocol("a conexão fechou antes do fim do arquivo".into())),
+            _ => Err(Error::Protocol("a conexão fechou antes do fim do corpo".into())),
+        }
+    }
+}
+
+fn exchange(chan: &mut dyn Chan, host: &str, port: u16, default_port: u16, path: &str, head_only: bool, max_body: usize, sink: &mut Sink) -> Result<Parsed, Error> {
     let hostline = if port == default_port { host.to_string() } else { format!("{host}:{port}") };
     let method = if head_only { "HEAD" } else { "GET" };
     let req = format!("{method} {path} HTTP/1.0\r\nHost: {hostline}\r\nUser-Agent: SORAOS\r\nAccept: */*\r\nConnection: close\r\n\r\n");
     chan.send_all(req.as_bytes())?;
     let mut buf: Vec<u8> = Vec::new();
-    let mut eof = false;
-    let mut head_end = None;
-    loop {
-        if head_end.is_none() {
-            head_end = buf.windows(4).position(|w| w == b"\r\n\r\n");
-            if head_end.is_none() && buf.len() > 16 * 1024 {
-                return Err(Error::Protocol("cabeçalho da resposta grande demais".into()));
-            }
+    // Cabeçalho (até a linha em branco); o resto do primeiro pacote já é corpo.
+    let (status, head, headers, mut dec) = loop {
+        if let Some(he) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            let (status, head, headers, len, chunked) = parse_head(&buf[..he])?;
+            let mut dec = Decoder::new(if head_only { Some(0) } else { len }, chunked && !head_only, max_body);
+            let rest = buf[he + 4..].to_vec();
+            let mut deliver = |d: &[u8]| sink(status, d);
+            dec.feed(&rest, &mut deliver)?;
+            break (status, head, headers, dec);
         }
-        if let Some(he) = head_end {
-            let (_, _, _, len, chunked) = parse_head(&buf[..he])?;
-            let body = &buf[he + 4..];
-            if head_only {
-                break;
-            }
-            if chunked {
-                if decode_chunked(body).is_some() {
-                    break;
-                }
-            } else if let Some(n) = len {
-                if body.len() >= n {
-                    break;
-                }
-            }
-            if body.len() > MAX_BODY {
-                return Err(Error::Protocol("resposta grande demais".into()));
-            }
-        }
-        if eof {
-            break;
+        if buf.len() > 16 * 1024 {
+            return Err(Error::Protocol("cabeçalho da resposta grande demais".into()));
         }
         let b = chan.recv()?;
         if b.is_empty() {
-            eof = true;
-        } else {
-            buf.extend_from_slice(&b);
+            return Err(Error::Protocol("a conexão fechou antes da resposta".into()));
         }
-    }
-    let he = head_end.ok_or_else(|| Error::Protocol("a conexão fechou antes da resposta".into()))?;
-    let (status, head, headers, len, chunked) = parse_head(&buf[..he])?;
-    let raw = &buf[he + 4..];
-    let body = if head_only {
-        Vec::new()
-    } else if chunked {
-        decode_chunked(raw).ok_or_else(|| Error::Protocol("a conexão fechou antes do fim do corpo".into()))?
-    } else if let Some(n) = len {
-        if raw.len() < n {
-            return Err(Error::Protocol("a conexão fechou antes do fim do arquivo".into()));
-        }
-        raw[..n].to_vec()
-    } else {
-        raw.to_vec()
+        buf.extend_from_slice(&b);
     };
-    Ok((head, headers, status, body))
+    drop(buf);
+    while !dec.done() {
+        let b = chan.recv()?;
+        if b.is_empty() {
+            dec.finish()?;
+            break;
+        }
+        let mut deliver = |d: &[u8]| sink(status, d);
+        dec.feed(&b, &mut deliver)?;
+    }
+    Ok((head, headers, status))
 }
 
 type Head = (u16, String, Vec<(String, String)>, Option<usize>, bool);
@@ -272,33 +386,35 @@ fn parse_head(raw: &[u8]) -> Result<Head, Error> {
     Ok((status, text.to_string(), headers, len, chunked))
 }
 
-/// Corpo `chunked` completo → bytes; `None` se ainda falta (ou é inválido).
-fn decode_chunked(mut b: &[u8]) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    loop {
-        let eol = b.windows(2).position(|w| w == b"\r\n")?;
-        let size_txt = core::str::from_utf8(&b[..eol]).ok()?.split(';').next()?.trim();
-        let size = usize::from_str_radix(size_txt, 16).ok()?;
-        b = &b[eol + 2..];
-        if size == 0 {
-            return Some(out);
-        }
-        if b.len() < size + 2 {
-            return None;
-        }
-        out.extend_from_slice(&b[..size]);
-        b = &b[size + 2..];
-        if out.len() > MAX_BODY {
-            return None;
-        }
-    }
-}
-
 /// Segue até `max_redirects` redirecionamentos (301/302/303/307/308).
 pub fn get(net: &mut dyn Net, tls: Option<&Tls>, url: &str, head_only: bool, timeout_ms: u32, max_redirects: u32) -> Result<Response, Error> {
     let mut url = url.to_string();
     for _ in 0..=max_redirects {
         let mut r = once(net, tls, &url, head_only, timeout_ms)?;
+        r.url = url.clone();
+        let redirect = matches!(r.status, 301 | 302 | 303 | 307 | 308);
+        match (redirect && max_redirects > 0, r.header("location")) {
+            (true, Some(loc)) => url = join(&url, loc),
+            _ => return Ok(r),
+        }
+    }
+    Err(Error::Protocol("redirecionamentos demais".into()))
+}
+
+/// Como [`get`], mas o corpo da resposta final (a que não é redirecionamento) vai para `sink` à
+/// medida que chega; a `Response` volta com o corpo vazio. `sink` só recebe corpo de status 200.
+pub fn get_stream(
+    net: &mut dyn Net,
+    tls: Option<&Tls>,
+    url: &str,
+    timeout_ms: u32,
+    max_redirects: u32,
+    max_body: usize,
+    sink: &mut dyn FnMut(&[u8]) -> Result<(), Error>,
+) -> Result<Response, Error> {
+    let mut url = url.to_string();
+    for _ in 0..=max_redirects {
+        let mut r = once_stream(net, tls, &url, false, timeout_ms, max_body, &mut |status, d| if status == 200 { sink(d) } else { Ok(()) })?;
         r.url = url.clone();
         let redirect = matches!(r.status, 301 | 302 | 303 | 307 | 308);
         match (redirect && max_redirects > 0, r.header("location")) {
@@ -321,10 +437,42 @@ mod tests {
         assert_eq!(join("http://a/x", "http://b/c"), "http://b/c");
     }
 
+    fn decode(chunked: bool, len: Option<usize>, parts: &[&[u8]], max: usize) -> Result<Vec<u8>, Error> {
+        let mut dec = Decoder::new(len, chunked, max);
+        let mut out = Vec::new();
+        for p in parts {
+            dec.feed(p, &mut |d| {
+                out.extend_from_slice(d);
+                Ok(())
+            })?;
+        }
+        dec.finish()?;
+        Ok(out)
+    }
+
     #[test]
     fn chunked() {
-        assert_eq!(decode_chunked(b"3\r\nabc\r\n2;x=1\r\nde\r\n0\r\n\r\n").unwrap(), b"abcde");
-        assert!(decode_chunked(b"3\r\nab").is_none());
-        assert!(decode_chunked(b"zz\r\n").is_none());
+        let ok = decode(true, None, &[b"3\r\nabc\r\n2;x=1\r\nde\r\n0\r\n\r\n"], 100).unwrap();
+        assert_eq!(ok, b"abcde");
+        // Mesmo corpo, picotado em pedaços de 1 byte.
+        let raw = b"3\r\nabc\r\n2;x=1\r\nde\r\n0\r\nX: y\r\n\r\n";
+        let parts: Vec<&[u8]> = raw.chunks(1).collect();
+        assert_eq!(decode(true, None, &parts, 100).unwrap(), b"abcde");
+        assert!(decode(true, None, &[b"3\r\nab"], 100).is_err());
+        assert!(decode(true, None, &[b"zz\r\n"], 100).is_err());
+    }
+
+    #[test]
+    fn length_and_eof() {
+        assert_eq!(decode(false, Some(5), &[b"ab", b"cde", b"lixo"], 100).unwrap(), b"abcde");
+        assert!(decode(false, Some(5), &[b"abc"], 100).is_err());
+        assert_eq!(decode(false, None, &[b"ab", b"c"], 100).unwrap(), b"abc");
+        assert_eq!(decode(false, Some(0), &[], 100).unwrap(), b"");
+    }
+
+    #[test]
+    fn body_limit() {
+        assert!(decode(false, None, &[b"abcdef"], 5).is_err());
+        assert!(decode(true, None, &[b"6\r\nabcdef\r\n0\r\n\r\n"], 5).is_err());
     }
 }

@@ -20,4 +20,24 @@ impl update::Host for AppState {
         self.require(Capability::Update, IFACE)?;
         Ok(Err(not_available()))
     }
+
+    fn check(&mut self, _channel: String, _index: Vec<u8>) -> wasmtime::Result<Result<String, String>> {
+        self.require(Capability::Update, IFACE)?;
+        Ok(Err(not_available()))
+    }
+
+    fn image_begin(&mut self, _size: u64) -> wasmtime::Result<Result<(), String>> {
+        self.require(Capability::Update, IFACE)?;
+        Ok(Err(not_available()))
+    }
+
+    fn image_write(&mut self, _data: Vec<u8>) -> wasmtime::Result<Result<(), String>> {
+        self.require(Capability::Update, IFACE)?;
+        Ok(Err(not_available()))
+    }
+
+    fn image_commit(&mut self) -> wasmtime::Result<Result<Installed, String>> {
+        self.require(Capability::Update, IFACE)?;
+        Ok(Err(not_available()))
+    }
 }

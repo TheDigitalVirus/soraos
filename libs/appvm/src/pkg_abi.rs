@@ -15,7 +15,7 @@ use crate::{Cx, Platform, State, read_bytes, read_string, require, write_bytes, 
 /// Maior pacote aceito (cabeçalho + manifesto + componente, com folga).
 const MAX_PKG_DATA: usize = 34 * 1024 * 1024;
 
-fn text_result<P>(c: &mut Cx<'_, P>, ret: i32, r: Result<String, String>) -> Result<(), crate::rt::Error> {
+pub(crate) fn text_result<P>(c: &mut Cx<'_, P>, ret: i32, r: Result<String, String>) -> Result<(), crate::rt::Error> {
     match r {
         Ok(text) => {
             let (p, l) = write_string(c, &text)?;

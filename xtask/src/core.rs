@@ -212,6 +212,20 @@ pub fn build_images() -> Result<Images> {
         std::fs::write(images.updsrv.join("pkgdemo.sorapkg"), pkg)?;
         std::fs::write(images.updsrv.join("index"), index)?;
     }
+    // Canais de atualização (I6, ADR-038): imagens pequenas (o download pelo TLS no QEMU/TCG é
+    // lento) e um índice assinado por canal (`os-stable`, `os-testing`), cada um com a imagem
+    // `sysimg` e a geração dela. Os gates instalam gen5 (stable, por http) e gen6 (testing, por https).
+    {
+        let tiny: Vec<_> = files.iter().filter(|(p, b)| p.starts_with("/etc/") && b.len() < 4096).take(12).cloned().collect();
+        anyhow::ensure!(!tiny.is_empty(), "sem arquivos pequenos para a imagem dos canais");
+        for (channel, name, generation) in [("stable", "gen5.img", GENERATION + 5), ("testing", "gen6.img", GENERATION + 6)] {
+            let img = crate::sysimg::image(&tiny, generation, &seed);
+            let version = format!("0.0.{generation}");
+            let index = sora_pkg::build_index(channel, generation, &[("sysimg", &version, name, &img)], &seed);
+            std::fs::write(images.updsrv.join(name), img)?;
+            std::fs::write(images.updsrv.join(format!("os-{channel}")), index)?;
+        }
+    }
     // Imagens de boot com a sysimg como ramdisk (C11a): é dela que o `/sys`
     // vem num PC de verdade (gravando `soraos-uefi.img` num pendrive).
     bootloader::UefiBoot::new(&kernel)
@@ -405,7 +419,7 @@ pub fn answer(conn: &mut (impl std::io::Read + std::io::Write), dir: &std::path:
     let path = text
         .lines()
         .next()
-        .and_then(|l| l.strip_prefix("GET "))
+        .and_then(|l| l.strip_prefix("GET ").or_else(|| l.strip_prefix("HEAD ")))
         .and_then(|l| l.split(' ').next())
         .unwrap_or("");
     let name = path.trim_start_matches('/');
@@ -419,7 +433,11 @@ pub fn answer(conn: &mut (impl std::io::Read + std::io::Write), dir: &std::path:
     } else {
         None
     };
+    let head_only = text.starts_with("HEAD ");
     let _ = match body {
+        Some(b) if head_only => conn.write_all(
+            format!("HTTP/1.0 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", b.len()).as_bytes(),
+        ),
         Some(b) => conn
             .write_all(
                 format!(

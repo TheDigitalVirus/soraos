@@ -648,6 +648,25 @@ interface update {
     /// Baixa a imagem (`http://...`), confere e grava no slot inativo; vale
     /// no próximo boot. Bloqueia até terminar.
     install: func(url: string) -> result<installed, string>;
+
+    /// Canais e imagem em partes (I6, ADR-038). Quem baixa é o app (`net`, `http://` ou
+    /// `https://`); **quem confia é o host**: o índice do canal e a imagem passam por assinatura
+    /// ed25519 e hashes antes de qualquer gravação, e a geração só pode subir.
+    ///
+    /// Confere o índice assinado do canal (bytes do arquivo `os-<canal>`) e devolve uma linha:
+    /// `canal geração tamanho sha256 arquivo novo|atual` (o `novo` vale se a geração do índice
+    /// é maior que a do sistema em uso). O canal pedido tem de ser o do índice.
+    check: func(channel: string, index: list<u8>) -> result<string, string>;
+
+    /// Começa a receber uma imagem de `size` bytes (descarta qualquer recebimento anterior).
+    image-begin: func(size: u64) -> result<_, string>;
+
+    /// Anexa um pedaço da imagem (na ordem). O host guarda só o que já chegou.
+    image-write: func(data: list<u8>) -> result<_, string>;
+
+    /// Confere a imagem inteira (assinatura, hashes, geração maior que a atual) e grava no slot
+    /// inativo; vale no próximo boot.
+    image-commit: func() -> result<installed, string>;
 }
 
 /// Pacotes instalados pelo usuário (I4b, ADR-037). Requer a capability `pkg` (na prática, só o

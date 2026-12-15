@@ -164,6 +164,8 @@ UPD slots
 UPD install
 UPD net
 UPD app
+UPD channel
+UPD https
 W1 aot
 W1 traps
 AOT load

@@ -668,6 +668,27 @@ pub mod update {
     pub fn install(url: &str) -> Result<Installed, String> {
         raw::install(url)
     }
+
+    /// Confere o índice assinado do canal (arquivo `os-<canal>`): `canal geração tamanho sha256
+    /// arquivo novo|atual`.
+    pub fn check(channel: &str, index: &[u8]) -> Result<String, String> {
+        raw::check(channel, index)
+    }
+
+    /// Começa a receber uma imagem de `size` bytes.
+    pub fn image_begin(size: u64) -> Result<(), String> {
+        raw::image_begin(size)
+    }
+
+    /// Anexa um pedaço da imagem, na ordem.
+    pub fn image_write(data: &[u8]) -> Result<(), String> {
+        raw::image_write(data)
+    }
+
+    /// Confere a imagem inteira e grava no slot inativo (vale no próximo boot).
+    pub fn image_commit() -> Result<Installed, String> {
+        raw::image_commit()
+    }
 }
 
 /// Rede (`sora:app/net`, ADR-032). Requer `capabilities = ["net"]`. Tudo é síncrono e com prazo

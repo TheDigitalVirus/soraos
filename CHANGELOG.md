@@ -2,6 +2,9 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-15 — I6: atualização por canais e https
+- `sora:app/update`: `check`/`image-begin`/`image-write`/`image-commit` (ADR-038, syscall 80); canais `stable`/`testing` com índice assinado; `update` como ferramenta do coreutils (`channel`, `check`, `upgrade`, URL `https://` em partes); `pkg upgrade`; HTTP em streaming. Gates `UPD channel`, `UPD https`. Verificado só na nuvem: `gates uefi` 191/191.
+
 ## 2026-12-15 — I4c: comando `pkg`
 - `pkg update/install/list/remove` (app `pkg`, `libs/coreutils/src/pkg.rs`); repositório de teste no xtask; gate `CLI pkg`. Verificado só na nuvem: `gates uefi` 189/189.
 

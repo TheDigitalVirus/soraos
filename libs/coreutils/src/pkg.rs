@@ -3,6 +3,7 @@
 //! ```text
 //! pkg update [URL]       baixa e confere o índice do repositório (guarda a URL em .sora-pkg-repo)
 //! pkg install NOME...    baixa o índice e cada pacote, e o sistema confere e instala
+//! pkg upgrade [NOME...]  atualiza os pacotes instalados que têm versão mais nova no repositório
 //! pkg list               pacotes instalados
 //! pkg remove NOME...     remove pacotes instalados
 //! ```
@@ -14,23 +15,25 @@ use crate::{Io, web};
 /// Repositório gravado na pasta pessoal.
 const REPO_FILE: &str = ".sora-pkg-repo";
 const TIMEOUT_MS: u32 = 30_000;
+const USAGE: &str = "uso: pkg update [URL] | install NOME... | upgrade [NOME...] | remove NOME... | list";
 
 pub fn main(io: &mut Io) -> u8 {
     let args = io.rest();
     let (cmd, rest) = match args.split_first() {
         Some((c, r)) => (c.as_str(), r.to_vec()),
         None => {
-            io.fail("uso: pkg update [URL] | install NOME... | remove NOME... | list");
+            io.fail(USAGE);
             return 2;
         }
     };
     let r = match cmd {
         "update" => update(io, rest.first().map(String::as_str)),
         "install" if !rest.is_empty() => install(io, &rest),
+        "upgrade" => upgrade(io, &rest),
         "remove" if !rest.is_empty() => remove(io, &rest),
         "list" if rest.is_empty() => list(io),
         _ => {
-            io.fail("uso: pkg update [URL] | install NOME... | remove NOME... | list");
+            io.fail(USAGE);
             return 2;
         }
     };
@@ -111,6 +114,51 @@ fn install(io: &mut Io, names: &[String]) -> Result<(), String> {
         let data = get(io, &format!("{base}{file}"))?;
         let done = io.pkg()?.install(name, &data)?;
         io.puts(&format!("instalado: {done}\n"));
+    }
+    Ok(())
+}
+
+/// Versão `a.b.c` como números (partes não numéricas valem 0); `a` é mais nova que `b`?
+fn newer(a: &str, b: &str) -> bool {
+    let parts = |v: &str| v.split('.').map(|p| p.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    let (mut x, mut y) = (parts(a), parts(b));
+    let n = x.len().max(y.len());
+    x.resize(n, 0);
+    y.resize(n, 0);
+    x > y
+}
+
+/// Atualiza os instalados (ou só `names`) que o índice traz em versão mais nova.
+fn upgrade(io: &mut Io, names: &[String]) -> Result<(), String> {
+    let base = repo_url(io, None)?;
+    let text = fetch_index(io, &base)?;
+    let installed = io.pkg()?.installed();
+    let mut todo: Vec<(String, String)> = Vec::new();
+    for l in installed.lines() {
+        let Some((name, have)) = l.split_once(' ') else { continue };
+        if !names.is_empty() && !names.iter().any(|n| n == name) {
+            continue;
+        }
+        let entry = text.lines().skip(1).map(|l| l.split(' ').collect::<Vec<_>>()).find(|f| f.len() == 5 && f[0] == name);
+        if let Some(f) = entry
+            && newer(f[1], have)
+        {
+            todo.push((name.to_string(), f[4].to_string()));
+        }
+    }
+    for n in names {
+        if !installed.lines().any(|l| l.split(' ').next() == Some(n.as_str())) {
+            return Err(format!("{n} não está instalado"));
+        }
+    }
+    if todo.is_empty() {
+        io.puts("nenhum pacote para atualizar\n");
+        return Ok(());
+    }
+    for (name, file) in todo {
+        let data = get(io, &format!("{base}{file}"))?;
+        let done = io.pkg()?.install(&name, &data)?;
+        io.puts(&format!("atualizado: {done}\n"));
     }
     Ok(())
 }
@@ -239,6 +287,45 @@ mod tests {
         assert_eq!(run(&[], &[], vec![], &mut m).0, 2);
         assert_eq!(run(&["install"], &[], vec![], &mut m).0, 2);
         assert_eq!(run(&["foo"], &[], vec![], &mut m).0, 2);
+    }
+
+    #[test]
+    fn versions() {
+        assert!(newer("1.2.1", "1.2.0") && newer("2.0", "1.9.9") && newer("1.10.0", "1.9.0"));
+        assert!(!newer("1.2.0", "1.2.0") && !newer("1.2", "1.2.0") && !newer("1.1.9", "1.2.0"));
+    }
+
+    #[test]
+    fn upgrade_installs_only_newer_ones() {
+        // O índice do Mock traz btop 1.2.0 e htop 2.0; o instalado tem btop 1.1.0 (mais velho) e htop 2.0.
+        struct Old(Mock);
+        impl PkgOps for Old {
+            fn index(&mut self, d: &[u8]) -> Result<String, String> {
+                self.0.index(d)
+            }
+            fn install(&mut self, n: &str, d: &[u8]) -> Result<String, String> {
+                self.0.install(n, d)
+            }
+            fn installed(&mut self) -> String {
+                "btop 1.1.0\nhtop 2.0\n".into()
+            }
+            fn remove(&mut self, n: &str) -> Result<(), String> {
+                self.0.remove(n)
+            }
+        }
+        let mut old = Old(Mock::default());
+        let mut net = Canned::conns(vec![vec![ok(b"INDICE")], vec![ok(b"PACOTE")]]);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let mut stdin = || None;
+        let mut read = |p: &str| if p == REPO_FILE { Ok(b"http://h/r/\n".to_vec()) } else { Err("não existe".to_string()) };
+        let mut sink = |fd: u8, b: &[u8]| if fd == 1 { out.extend_from_slice(b) } else { err.extend_from_slice(b) };
+        let mut io = Io::new(vec!["pkg".into(), "upgrade".into()], vec![], &mut stdin, &mut read, &mut sink).with_net(&mut net).with_pkg(&mut old);
+        assert_eq!(crate::run(&mut io), 0);
+        drop(io);
+        assert_eq!(String::from_utf8_lossy(&out), "atualizado: btop 1.2.0\n");
+        let sent = String::from_utf8_lossy(&net.sent).into_owned();
+        assert!(sent.contains("GET /r/btop.sorapkg ") && !sent.contains("htop.sorapkg"), "{sent}");
+        assert_eq!(old.0.installed, [("btop".to_string(), 6)]);
     }
 
     #[test]

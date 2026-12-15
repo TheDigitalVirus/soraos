@@ -25,6 +25,10 @@ pub mod ifconfig;
 pub mod nc;
 pub mod patch;
 pub mod pkg;
+pub mod update;
+
+/// Reexportado para o `app!` (os apps não dependem do `host-common` diretamente).
+pub use sora_host_common as host_common;
 pub mod ping;
 pub mod web;
 pub mod sed;
@@ -70,6 +74,18 @@ pub trait PkgOps {
     fn remove(&mut self, name: &str) -> Result<(), String>;
 }
 
+/// Atualização do sistema (`sora:app/update`): o host confere e grava o que o `update` baixou.
+pub trait UpdateOps {
+    fn status(&mut self) -> Result<sora_host_common::update::BootStatus, String>;
+    /// Baixa e instala pelo kernel (só `http://`).
+    fn install_url(&mut self, url: &str) -> Result<sora_host_common::update::Installed, String>;
+    /// Confere o índice assinado do canal.
+    fn check(&mut self, channel: &str, index: &[u8]) -> Result<String, String>;
+    fn image_begin(&mut self, size: u64) -> Result<(), String>;
+    fn image_write(&mut self, data: &[u8]) -> Result<(), String>;
+    fn image_commit(&mut self) -> Result<sora_host_common::update::Installed, String>;
+}
+
 /// Aleatório e relógio para o TLS (ver [`Io::with_tls`]).
 #[derive(Clone, Copy)]
 pub struct TlsEnv {
@@ -97,6 +113,8 @@ pub struct Io<'a> {
     clock: Option<ClockEnv>,
     /// Pacotes (`pkg`).
     pkg: Option<&'a mut (dyn PkgOps + 'a)>,
+    /// Atualização do sistema (`update`).
+    update: Option<&'a mut (dyn UpdateOps + 'a)>,
     /// Entrega bytes: `1` saída, `2` erro.
     sink: &'a mut dyn FnMut(u8, &[u8]),
     out: Vec<u8>,
@@ -111,7 +129,7 @@ impl<'a> Io<'a> {
         read_file: &'a mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
         sink: &'a mut dyn FnMut(u8, &[u8]),
     ) -> Self {
-        Self { args, env, stdin, read_file, list_dir: None, write_file: None, remove_file: None, make_dir: None, rename_file: None, net: None, tls_env: None, clock: None, pkg: None, sink, out: Vec::new(), err: Vec::new() }
+        Self { args, env, stdin, read_file, list_dir: None, write_file: None, remove_file: None, make_dir: None, rename_file: None, net: None, tls_env: None, clock: None, pkg: None, update: None, sink, out: Vec::new(), err: Vec::new() }
     }
 
     /// Liga a listagem de pastas (`find`, `grep -r`).
@@ -157,6 +175,27 @@ impl<'a> Io<'a> {
     pub fn with_pkg(mut self, p: &'a mut (dyn PkgOps + 'a)) -> Self {
         self.pkg = Some(p);
         self
+    }
+
+    /// Liga a atualização do sistema (apps com a capability `update`).
+    pub fn with_update(mut self, u: &'a mut (dyn UpdateOps + 'a)) -> Self {
+        self.update = Some(u);
+        self
+    }
+
+    /// A atualização do host; erro se não foi ligada.
+    pub fn update(&mut self) -> Result<&mut dyn UpdateOps, String> {
+        match self.update.as_mut() {
+            Some(u) => Ok(&mut **u),
+            None => Err("atualização do sistema indisponível neste sistema".to_string()),
+        }
+    }
+
+    /// A rede e a atualização ao mesmo tempo (o download entrega os pedaços à atualização).
+    pub(crate) fn net_and_update(&mut self) -> Result<(&mut dyn sora_host_common::net::Net, &mut dyn UpdateOps), String> {
+        let n = self.net.as_mut().ok_or_else(|| "rede indisponível neste sistema".to_string())?;
+        let u = self.update.as_mut().ok_or_else(|| "atualização do sistema indisponível neste sistema".to_string())?;
+        Ok((&mut **n, &mut **u))
     }
 
     /// Os pacotes do host; erro se não foram ligados.
@@ -333,6 +372,7 @@ pub fn run_tool(name: &str, io: &mut Io) -> u8 {
         "env" => env::main(io),
         "date" => date::main(io),
         "pkg" => pkg::main(io),
+        "update" => update::main(io),
         "gzip" => gzip::main(io, gzip::Mode::Auto),
         "gunzip" => gzip::main(io, gzip::Mode::Decompress),
         "zcat" => gzip::main(io, gzip::Mode::Cat),
@@ -455,6 +495,41 @@ macro_rules! app {
                 ::sora_sdk::pkg::remove(n)
             }
         }
+        /// Atualização do sistema pelo SDK (capability `update`).
+        struct SdkUpdate;
+        impl $crate::UpdateOps for SdkUpdate {
+            fn status(&mut self) -> Result<$crate::host_common::update::BootStatus, String> {
+                let s = ::sora_sdk::update::status()?;
+                Ok($crate::host_common::update::BootStatus {
+                    slot: match s.slot.as_str() { "A" => 0, "B" => 1, _ => $crate::host_common::update::RAMDISK },
+                    generation: s.generation,
+                    fell_back: s.fell_back,
+                    staged: s.staged,
+                })
+            }
+            fn install_url(&mut self, u: &str) -> Result<$crate::host_common::update::Installed, String> {
+                ::sora_sdk::update::install(u).map(sdk_installed)
+            }
+            fn check(&mut self, c: &str, i: &[u8]) -> Result<String, String> {
+                ::sora_sdk::update::check(c, i)
+            }
+            fn image_begin(&mut self, n: u64) -> Result<(), String> {
+                ::sora_sdk::update::image_begin(n)
+            }
+            fn image_write(&mut self, d: &[u8]) -> Result<(), String> {
+                ::sora_sdk::update::image_write(d)
+            }
+            fn image_commit(&mut self) -> Result<$crate::host_common::update::Installed, String> {
+                ::sora_sdk::update::image_commit().map(sdk_installed)
+            }
+        }
+        fn sdk_installed(i: ::sora_sdk::update::Installed) -> $crate::host_common::update::Installed {
+            $crate::host_common::update::Installed {
+                slot: match i.slot.as_str() { "A" => 0, "B" => 1, _ => $crate::host_common::update::RAMDISK },
+                generation: i.generation,
+                files: i.files,
+            }
+        }
         struct $ty;
         impl ::sora_sdk::App for $ty {
             fn run() -> Result<(), String> {
@@ -476,11 +551,13 @@ macro_rules! app {
                 let mut sink = |fd: u8, b: &[u8]| { ::sora_sdk::cli::write(fd, b); };
                 let mut sdk_net = SdkNet;
                 let mut sdk_pkg = SdkPkg;
+                let mut sdk_update = SdkUpdate;
                 let mut io = $crate::Io::new(args, env, &mut stdin, &mut read_file, &mut sink)
                     .with_net(&mut sdk_net)
                     .with_tls(sdk_random, sdk_now)
                     .with_clock(sdk_now, ::sora_sdk::settings::get)
                     .with_pkg(&mut sdk_pkg)
+                    .with_update(&mut sdk_update)
                     .with_list(&mut list_dir)
                     .with_write(&mut write_file, &mut remove_file)
                     .with_dirs(&mut make_dir, &mut rename_file);

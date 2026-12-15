@@ -3067,6 +3067,124 @@ pub fn c9b() {
     }
 }
 
+/// Portas dos servidores HTTPS de teste (iguais a `TLS_OK_PORT`, `TLS_BAD_CA_PORT` e
+/// `TLS_BAD_NAME_PORT` em `xtask/src/tls.rs`): certificado confiável, CA desconhecida, nome errado.
+const TLS_OK: u16 = 47127;
+const TLS_BAD_CA: u16 = 47128;
+const TLS_BAD_NAME: u16 = 47130;
+
+/// I6 (ADR-038): canais de atualização com índice assinado (`UPD channel`) e instalação da imagem
+/// em partes por `https://` (`UPD https`). Roda depois do `c9b` (que deixa a geração `base+3`
+/// à espera): o canal `stable` traz a geração `base+5` e o `testing` a `base+6`, ambos imagens
+/// pequenas do xtask (`gen5.img`, `gen6.img`).
+pub fn i6() {
+    use alloc::string::String;
+
+    use sora_appvm::Status;
+
+    use crate::update;
+
+    let http = |name: &str| alloc::format!("http://{HOST}:{UPDATE_PORT}/{name}");
+    let base = update::status().map(|s| s.generation).unwrap_or(0);
+    let run = |args: &[&str]| {
+        let (m, w) = crate::apps::load("/sys/apps/update").ok()?;
+        let opts = crate::apps::Opts {
+            args: args.iter().map(|s| String::from(*s)).collect(),
+            term_input: Some(alloc::vec::Vec::new()),
+            ..crate::apps::Opts::default()
+        };
+        let f = crate::apps::wait(crate::apps::spawn_opts(m, w, 4_000_000_000, opts).ok()?, 12_000)?;
+        Some((f.result.ok()?.status, f.term_output))
+    };
+    let out_ok = |r: &Option<(Status, String)>, needle: &str| {
+        r.as_ref().is_some_and(|(s, o)| *s == Status::Ok && o.contains(needle))
+    };
+    let out_err = |r: &Option<(Status, String)>, needle: &str| {
+        r.as_ref().is_some_and(|(s, o)| *s != Status::Ok && o.contains(needle))
+    };
+    let staged = || update::status().map(|s| s.staged).unwrap_or(0);
+    let show = |name: &str, r: &Option<(Status, String)>| match r {
+        Some((s, o)) => {
+            kprintln!("upd {name}: {s:?}");
+            for l in o.lines() {
+                kprintln!("  | {l}");
+            }
+        }
+        None => kprintln!("upd {name}: não rodou"),
+    };
+
+    // --- UPD channel: índice assinado por canal, por http ---------------------------------------
+    let stable = run(&["check", &http("")]);
+    let testing = run(&["check", "--channel", "testing", &http("")]);
+    let nightly = run(&["check", "--channel", "nightly", &http("")]);
+    show("check stable", &stable);
+    show("check testing", &testing);
+    show("check nightly", &nightly);
+    // O sistema não confia no que o app baixou: índice adulterado, de outro canal, imagem que não
+    // confere com o índice.
+    let index = crate::net::http_get(&http("os-stable"), 64 * 1024, 3000).unwrap_or_default();
+    let mut tampered = index.clone();
+    if let Some(b) = tampered.get_mut(20) {
+        *b ^= 1;
+    }
+    let tampered_r = update::check("stable", &tampered);
+    let crossed_r = update::check("testing", &index);
+    let good_r = update::check("stable", &index);
+    let size = good_r.as_ref().ok().and_then(|t| t.split(' ').nth(2)?.parse::<u64>().ok()).unwrap_or(0);
+    let before = crate::fs::sysimg::control();
+    let wrong = update::image_begin(size)
+        .and_then(|()| update::image_write(&alloc::vec![0u8; size as usize]))
+        .and_then(|()| update::image_commit().map(|_| ()));
+    let short = update::image_begin(size).and_then(|()| update::image_write(&[1, 2, 3])).and_then(|()| update::image_commit().map(|_| ()));
+    let over = update::image_begin(4).and_then(|()| update::image_write(&[0; 5]));
+    kprintln!("upd canal: adulterado {tampered_r:?}; cruzado {crossed_r:?}; ok {good_r:?}; hash {wrong:?}; curto {short:?}; passou {over:?}");
+    let host_ok = tampered_r.as_ref().is_err_and(|e| e.contains("recusado"))
+        && crossed_r.as_ref().is_err_and(|e| e.contains("canal stable"))
+        && good_r.as_ref().is_ok_and(|t| t.ends_with(" novo"))
+        && wrong.as_ref().is_err_and(|e| e.contains("SHA-256"))
+        && short.is_err()
+        && over.is_err()
+        && crate::fs::sysimg::control() == before
+        && staged() == base + 3;
+    // O app instala a geração do canal stable; depois disso o canal está em dia.
+    let upgrade = run(&["upgrade", &http("")]);
+    let again = run(&["check", &http("")]);
+    show("upgrade stable", &upgrade);
+    show("check de novo", &again);
+    let channel_ok = out_ok(&stable, &alloc::format!("geração {} disponível", base + 5))
+        && out_ok(&testing, &alloc::format!("geração {} disponível", base + 6))
+        && out_err(&nightly, "canal desconhecido")
+        && host_ok
+        && out_ok(&upgrade, &alloc::format!("geração {}", base + 5))
+        && out_ok(&again, "em dia")
+        && staged() == base + 5;
+    if channel_ok {
+        gate::pass("UPD channel");
+    } else {
+        gate::fail("UPD channel", "os canais de atualização não fizeram o esperado");
+    }
+
+    // --- UPD https: o app baixa por TLS e entrega em partes ---------------------------------------
+    let https = |port: u16| alloc::format!("https://{HOST}:{port}/");
+    let bad_ca = run(&["upgrade", "--channel", "testing", &https(TLS_BAD_CA)]);
+    let bad_name = run(&["upgrade", "--channel", "testing", &https(TLS_BAD_NAME)]);
+    let unchanged = staged() == base + 5;
+    let ok = run(&["upgrade", "--channel", "testing", &https(TLS_OK)]);
+    show("https CA desconhecida", &bad_ca);
+    show("https nome errado", &bad_name);
+    show("https upgrade testing", &ok);
+    let https_ok = bad_ca.as_ref().is_some_and(|(s, _)| *s != Status::Ok)
+        && bad_name.as_ref().is_some_and(|(s, _)| *s != Status::Ok)
+        && unchanged
+        && out_ok(&ok, &alloc::format!("geração {}", base + 6))
+        && staged() == base + 6;
+    if https_ok {
+        gate::pass("UPD https");
+    } else {
+        gate::fail("UPD https", "a atualização por https não fez o esperado");
+    }
+}
+
 /// W1: o wasmtime sem `std`, em ring 3, carrega um `.cwasm` compilado antes (AOT) e o executa
 /// (`W1 aot`); traps de verdade (divisão por zero, `unreachable`, memória fora do limite)
 /// voltam como erro e a instância segue viva (`W1 traps`).

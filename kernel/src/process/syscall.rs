@@ -181,6 +181,8 @@ pub const SYS_PROC_KILL: u64 = 77;
 pub const SYS_PROC_KILL_PID: u64 = 78;
 /// Pacotes (`sora:app/pkg`, I4b): `pkg(op, nome ptr/len, dados ptr/len)` → bytes da resposta (lidos com 21).
 pub const SYS_PKG: u64 = 79;
+/// Atualização em partes (`sora:app/update`, I6): `update_image(op, nome ptr/len, dados ptr/len)` → resposta (lida com 21).
+pub const SYS_UPDATE_IMAGE: u64 = 80;
 /// Registra o diretório de trabalho do processo (UTF-8, até `MAX_CWD`); os filhos herdam.
 pub const SYS_CWD_SET: u64 = 75;
 const MAX_CWD: u64 = 1024;
@@ -531,6 +533,20 @@ pub fn handle(r: &mut Regs) -> i64 {
                 (Some(n), Some(d)) => super::pkg_call(r.rdi, &n, &d),
                 (None, _) => Err("nome inválido".into()),
                 (_, None) => Err("pacote grande demais para o Core (máximo 16 MiB)".into()),
+            };
+            fail_or(res, |bytes| {
+                let n = bytes.len() as i64;
+                super::set_reply(bytes);
+                n
+            })
+        }
+        SYS_UPDATE_IMAGE => {
+            let name = copy_from_user(r.rsi, r.rdx, 64).and_then(|b| String::from_utf8(b).ok());
+            let data = copy_from_user(r.r10, r.r8, sora_sysimg::MAX_IMAGE);
+            let res = match (name, data) {
+                (Some(n), Some(d)) => super::update_image_call(r.rdi, &n, &d),
+                (None, _) => Err("nome inválido".into()),
+                (_, None) => Err("pedaço grande demais".into()),
             };
             fail_or(res, |bytes| {
                 let n = bytes.len() as i64;

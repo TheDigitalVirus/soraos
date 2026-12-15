@@ -264,6 +264,23 @@ impl Platform for Syscalls {
         sys::update_status()
     }
 
+    fn update_check(&mut self, channel: &str, index: &[u8]) -> Result<String, String> {
+        sys::update_image(0, channel, index).map(|b| String::from_utf8_lossy(&b).into_owned())
+    }
+
+    fn update_image_begin(&mut self, size: u64) -> Result<(), String> {
+        sys::update_image(1, &alloc::format!("{size}"), &[]).map(|_| ())
+    }
+
+    fn update_image_write(&mut self, data: &[u8]) -> Result<(), String> {
+        sys::update_image(2, "", data).map(|_| ())
+    }
+
+    fn update_image_commit(&mut self) -> Result<sora_host_common::update::Installed, String> {
+        let b = sys::update_image(3, "", &[])?;
+        sora_host_common::update::decode_installed(&b).ok_or_else(|| "resposta inválida do kernel".into())
+    }
+
     fn update_install(&mut self, url: &str) -> Result<sora_host_common::update::Installed, String> {
         sys::update_install(url)
     }

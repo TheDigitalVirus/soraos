@@ -258,6 +258,7 @@ interrompida pode estar com o lock do heap/`MAPPER`/`FRAMES`).
   um limite de voltas, porque dentro de uma syscall os tiques podem não andar.
 - **A4a (implementada):** hub de canais no kernel (`process::IPC`, regras de `host_common::ipc`), syscalls 28–34 (`proc_spawn`, `proc_wait`, `ipc_*`); as pontas de um processo fecham em `set_exit`.
 - **I0 ✅:** syscalls 77 (`proc_kill`, filho) e 78 (`proc_kill_pid`, exige `proc-admin`; só apps, nunca o chamador nem serviços); o `wait` de um app morto por `kill` devolve `o app foi encerrado`.
+- **I6 ✅:** syscall 80 (`update_image`: `op` 0 check, 1 begin, 2 write, 3 commit; exige `update`); `kernel/src/update.rs` guarda a imagem recebida (≤ 64 MiB) e o tamanho/SHA-256 do último índice conferido.
 - **I4b ✅:** syscall 79 (`pkg`: `op` 0 index, 1 install, 2 list, 3 remove; exige `pkg`; dados ≤ 16 MiB) sobre `kernel/src/pkg.rs` (`sora_pkg::store::Repo` no VFS). `apps::app_dir` resolve `/sys/apps` e depois `/data/apps` em `proc.run`, `proc.spawn` e `proc.list-apps`; código nativo (`.cwasm`) continua só em `/sys`.
 - **C11c ✅:** hubs USB 2/1.1 no `xhci.rs`.
 - **C11b ✅:** teclado USB (`xhci.rs` + `inputd`). Detalhes em `drivers.md` e `hardware.md`.

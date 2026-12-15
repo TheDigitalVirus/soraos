@@ -249,6 +249,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
 
     // --- Atualização pela rede: kernel e app `update` (C9b) --------------------------
     selftest::c9b();
+    selftest::i6();
     selftest::w1();
     selftest::w1b();
     selftest::f1();
