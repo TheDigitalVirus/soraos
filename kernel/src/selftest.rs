@@ -4483,6 +4483,45 @@ pub fn u0() {
     }
 }
 
+/// Conformance I0 (`proc.kill` e `proc.kill-pid`): o filho `conf-loop` (laço infinito) é encerrado
+/// pelo pai; `kill-pid` acha o pid pelo `sysinfo.procs`; sem `proc-admin`, capability negada.
+pub fn i0() {
+    use sora_appvm::Status;
+    use sora_host_common::Manifest;
+
+    use crate::apps;
+    use crate::fs::vfs;
+
+    let run = |wasm_path: &str, caps: &str| {
+        let wasm = vfs::read(wasm_path).ok()?;
+        let m = Manifest::parse(&alloc::format!(
+            "name = \"conf-i0\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [{caps}]"
+        ))
+        .ok()?;
+        apps::wait(apps::spawn(m, wasm, 20_000_000).ok()?, 5000)?.result.ok()
+    };
+    let logs = |r: &sora_appvm::Report| r.logs.iter().map(|(_, m)| m.clone()).collect::<alloc::vec::Vec<_>>();
+    let kill = run("/sys/conformance/i0/kill.wasm", "\"log\", \"proc\"")
+        .is_some_and(|r| r.status == Status::Ok && logs(&r) == ["kill=ok", "unknown=ok"]);
+    let kill_pid = run(
+        "/sys/conformance/i0/killpid.wasm",
+        "\"log\", \"proc\", \"proc-admin\", \"sysinfo\"",
+    )
+    .is_some_and(|r| r.status == Status::Ok && logs(&r) == ["kill-pid=ok"]);
+    let denied = run("/sys/conformance/i0/killpid.wasm", "\"log\", \"proc\", \"sysinfo\"")
+        .is_some_and(|r| r.status == Status::CapabilityDenied("proc-admin"));
+    let mut ok = true;
+    for (name, passed) in [("kill de filho", kill), ("kill-pid", kill_pid), ("kill-pid sem capability", denied)] {
+        kprintln!("conf i0: {name} → {}", if passed { "ok" } else { "DIVERGIU" });
+        ok &= passed;
+    }
+    if ok {
+        gate::pass("CONF i0");
+    } else {
+        gate::fail("CONF i0", "algum caso da conformance I0 divergiu da Linux Edition");
+    }
+}
+
 /// Medidas de partida de tamanho e desempenho (ADR-028): tempo até o primeiro quadro e RAM em uso.
 /// Só registram números no log (`[perf] ...`); os gates só exigem que a medida exista.
 pub fn perf() {

@@ -2,6 +2,10 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-15 — I0: `proc.kill` e `proc.kill-pid`
+- `sora:app/proc`: `kill(job)` e `kill-pid(pid)` (capability `proc-admin`, ADR-035); Core com as syscalls 77 e 78; Linux Edition com interrupção por época do wasmtime.
+- Conformance `CONF i0` e teste `conformance_i0` do `sorad`. Verificado só na nuvem: `gates uefi` 181/181.
+
 ## 2026-12-15 — Trilha I (proposta)
 - Roadmap: Trilha I (identidade, instalação e pacotes); ADR-034 (tema) proposto. Só documentação.
 

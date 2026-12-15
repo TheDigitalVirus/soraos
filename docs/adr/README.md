@@ -579,3 +579,17 @@ inclui a CA de teste em imagens assinadas com a chave de teste do repositório.
 **Alternativas.** Substituir as libs vendored (descartada: perde os testes importados e a ADR-021); tema por arquivo em `/data` em tempo de execução (adiada: o tema fixo na imagem basta no começo).
 
 **Consequências.** Sem mudança de ABI. A regressão visual é coberta pelo `E2E desktop`; um gate de captura do tema é proposta. Fica a decidir a paleta, a tipografia e os ícones.
+
+## ADR-035 — `proc.kill` e `proc.kill-pid` com a capability `proc-admin` (I0) — ACEITO
+
+**Contexto.** O `monitor` (U8) e um futuro `htop` precisam encerrar processos. As métricas por processo já existem (`sysinfo.procs`: pid, estado, CPU, memória), mas a ABI não
+tinha como encerrar nada. Os identificadores são de dois espaços: `spawn` devolve o id do job (o de `wait`), e `sysinfo.procs` mostra o pid da tarefa no Core ou do host na Linux Edition.
+
+**Decisão.** (1) `proc.kill(job)` encerra um filho do próprio app, pelo id de `wait`, e só pede `proc`. (2) `proc.kill-pid(pid)` encerra qualquer app pelo pid de `sysinfo.procs` e exige a nova
+capability `proc-admin` (do monitor e de ferramentas do sistema); recusa o próprio chamador, o `compd`, o `init` e tarefas do kernel. (3) Um app encerrado termina com o resultado `o app foi encerrado` (código 1), igual
+nas duas edições. (4) Core: `process::kill` da tarefa do app (syscalls 77 e 78). Linux Edition: interrupção por época do wasmtime, com uma bandeira por filho conferida a cada 5 ms; `kill-pid` não existe lá
+(o pid é do host, e matar processos do Linux por um app WASM fora do modelo de capabilities), e devolve um erro explicativo.
+
+**Alternativas.** Uma só função com `kill(pid)` (descartada: os dois espaços de id se confundiriam); matar pelo pid do host no `sorad` (descartada: sai do isolamento).
+
+**Consequências.** ABI aditiva em 0.2.x; conformance `CONF i0`. Uma chamada bloqueada no host só vê o `kill` ao voltar (as esperas têm prazo). Sem `proc-admin` a chamada é capability negada.

@@ -478,6 +478,21 @@ interface proc {
         message: option<string>,
     }
     wait-code: func(pid: u32, timeout-ms: u32) -> option<exit-status>;
+
+    /// Encerra um filho iniciado com `spawn`/`spawn-io` (I0). `job` é o mesmo
+    /// identificador de `wait`. O filho para na próxima vez que volta ao código
+    /// WASM (uma chamada bloqueada no host termina antes, por prazo) e `wait`
+    /// passa a devolver `err("o app foi encerrado")` (código 1). Quem não é filho
+    /// ou já foi esperado: `err("processo inexistente: N")`. Só pede `proc`.
+    kill: func(job: u32) -> result<_, string>;
+
+    /// Encerra qualquer app pelo `pid` de `sysinfo.procs` (I0). Exige a capability
+    /// `proc-admin`. Erros: `err("processo inexistente: N")`; `err("não é possível
+    /// encerrar o processo N")` (o próprio app ou um serviço do sistema). O pai do
+    /// alvo, se houver, vê o mesmo resultado de `kill` em `wait`. Só existe no
+    /// SORAOS Core: na Linux Edition o `pid` é do host e a chamada devolve
+    /// `err("encerrar por pid só existe no SORAOS Core")`.
+    kill-pid: func(pid: u32) -> result<_, string>;
 }
 
 /// Gerência de janelas para o desktop shell (A4b). Requer a capability `wm`

@@ -5,6 +5,7 @@
 //! - `list-apps() -> list<string>`: (ptr, n) em `ret`.
 //! - `spawn(name, args, ends: list<u32>) -> result<u32, string>` (A4a):
 //!   (name ptr, len, args ptr, n, ends ptr, n, ret).
+//! - `kill(job)` e `kill-pid(pid)` (I0): `result<_, string>` em `ret`.
 //! - `wait(pid, timeout-ms) -> option<result<_, string>>` (A4a): em `ret`,
 //!   16 bytes: disc da option @0, disc do result @4, string @8/@12.
 
@@ -182,6 +183,25 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
             write_bytes(&mut c, ret, &rec)
         },
     )?;
+    // kill(job) -> result<_, string> / kill-pid(pid) -> result<_, string> (I0)
+    linker.func_wrap(m, "kill", |mut c: Cx<'_, P>, job: i32, ret: i32| {
+        require(&mut c, Capability::Proc)?;
+        let r = c.data_mut().platform.proc_kill(job as u32);
+        write_result(
+            &mut c,
+            ret,
+            r.as_ref().map(|()| &[][..]).map_err(String::as_str),
+        )
+    })?;
+    linker.func_wrap(m, "kill-pid", |mut c: Cx<'_, P>, pid: i32, ret: i32| {
+        require(&mut c, Capability::ProcAdmin)?;
+        let r = c.data_mut().platform.proc_kill_pid(pid as u32);
+        write_result(
+            &mut c,
+            ret,
+            r.as_ref().map(|()| &[][..]).map_err(String::as_str),
+        )
+    })?;
     linker.func_wrap(m, "list-apps", |mut c: Cx<'_, P>, ret: i32| {
         require(&mut c, Capability::Proc)?;
         let names = c.data_mut().platform.proc_list();

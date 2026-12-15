@@ -221,6 +221,12 @@ que no Core falha fechado, e `wasi:clocks`). Gates `TLS ok` (`curl`/`wget` em `h
 fuzz `roots` (`roots.bin` + raiz inválida). Sysimg com 41,7 MiB de 64 (cada `curl`/`wget` ~750 KB). **Limites conhecidos:** só TLS 1.3, sem `-k`, sem SNI para IP, `https://` do
 sorad só compilado (sem teste com servidor real). Verificado só na nuvem: `gates uefi` 180/180.
 2zx. **Trilha I (proposta) 2026-12-15:** `docs/roadmap.md` ganhou a Trilha I (I0–I6: `proc.kill` e métricas, tema, animação de boot, teclado e fuso, pacotes, instalador, atualização com canais) e o ADR-034 (tema, PROPOSTO). Só documentação; nada implementado.
+2zy. **I0 — `proc.kill` e `proc.kill-pid` ✅ 2026-12-15 (ADR-035):** as métricas por processo (CPU, memória, estado) já existiam em `sysinfo.procs`; faltava encerrar. `sora:app/proc` ganhou
+`kill(job)` (filho, só `proc`) e `kill-pid(pid)` (qualquer app do Core, nova capability `proc-admin`; recusa o próprio chamador, `compd`, `init` e tarefas do kernel). Core: syscalls 77/78 sobre
+`process::kill`; `wait` devolve `o app foi encerrado` (código 1). Linux Edition: `kill` por interrupção por época do wasmtime (ticker de 5 ms, bandeira por filho); `kill-pid` devolve `encerrar por pid só existe no SORAOS Core`
+(o pid do `sysinfo.procs` ali é do host). Gate `CONF i0` (`conformance/i0/`: `kill.wat`, `killpid.wat`, `child_loop.wat`) e teste `conformance_i0` do `sorad`. SDK: `proc::kill`, `proc::kill_pid`.
+Verificado só na nuvem: `gates uefi` 181/181, testes de host (`host-common`, `appvm`, `sorad`; `arc_gate_scripts` e `net_gate_scripts` falham só em paralelo, por corrida na compilação dos apps, e passam sozinhos).
+**Limite:** o `kill` de um filho só vale quando ele volta ao código WASM. Ainda não há `ps`/`kill` de linha de comando nem `kill` no `monitor` (U8).
 
 ## Problemas conhecidos / dívidas
 - virtio: INTx compartilhado (sem MSI-X); bounce buffer em todo I/O (uma cópia extra);

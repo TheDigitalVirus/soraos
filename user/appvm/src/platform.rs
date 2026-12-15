@@ -309,6 +309,14 @@ impl Platform for Syscalls {
         sys::proc_wait(pid, timeout_ms)
     }
 
+    fn proc_kill(&mut self, job: u32) -> Result<(), String> {
+        sys::proc_kill(job)
+    }
+
+    fn proc_kill_pid(&mut self, pid: u32) -> Result<(), String> {
+        sys::proc_kill_pid(pid)
+    }
+
     fn ipc_channel(&mut self) -> Result<(u32, u32), String> {
         sys::ipc_channel()
     }

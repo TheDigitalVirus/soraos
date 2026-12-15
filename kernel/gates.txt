@@ -238,3 +238,5 @@ CLI nc
 CLI curl
 TLS ok
 TLS reject
+# Encerrar processos (I0)
+CONF i0

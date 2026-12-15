@@ -4,6 +4,8 @@
 //! espera por ela com prazo.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use sora_host_common::Capability;
 use sora_host_common::proc::{MAX_ARGS, MAX_DEPTH, not_found, too_deep, valid_name};
@@ -14,7 +16,7 @@ use sora_host_common::Manifest;
 use sora_host_common::ipc::no_child;
 
 use crate::sora::app::proc;
-use crate::{AppState, locate_app, run_inner};
+use crate::{AppState, KILL_FLAG, locate_app, run_inner};
 
 /// Filhos de `spawn` ainda não esperados, por app.
 const MAX_CHILDREN: usize = 16;
@@ -80,9 +82,12 @@ impl AppState {
         let depth = self.depth;
         let cwd = self.cwd.clone();
         let child_name = name.clone();
+        let kill = Arc::new(AtomicBool::new(false));
+        let kill_in = kill.clone();
         let thread = std::thread::Builder::new()
             .name(format!("app-{name}"))
             .spawn(move || {
+                KILL_FLAG.with(|k| *k.borrow_mut() = Some(kill_in));
                 let (r, _) =
                     run_inner(&ctx, manifest, &wasm, Vec::new(), &args, None, depth, moved, mask, cwd);
                 match r {
@@ -92,7 +97,7 @@ impl AppState {
             })
             .map_err(|e| wasmtime::Error::msg(format!("criando a thread de {child_name}: {e}")))?;
         self.next_child += 1;
-        self.children.insert(self.next_child, (name, thread));
+        self.children.insert(self.next_child, (name, thread, kill));
         Ok(Ok(self.next_child))
     }
 }
@@ -166,7 +171,7 @@ impl proc::Host for AppState {
 
     fn wait(&mut self, pid: u32, timeout_ms: u32) -> wasmtime::Result<Option<Result<(), String>>> {
         self.require(Capability::Proc, "sora:app/proc")?;
-        let Some((_, thread)) = self.children.get(&pid) else {
+        let Some((_, thread, _)) = self.children.get(&pid) else {
             return Ok(Some(Err(no_child(pid))));
         };
         let deadline = Instant::now() + Duration::from_millis(timeout_ms as u64);
@@ -176,7 +181,7 @@ impl proc::Host for AppState {
         if !thread.is_finished() {
             return Ok(None);
         }
-        let (name, thread) = self.children.remove(&pid).expect("filho existe");
+        let (name, thread, _) = self.children.remove(&pid).expect("filho existe");
         Ok(Some(thread.join().unwrap_or_else(|_| {
             Err(format!("{name}: a thread do app falhou"))
         })))
@@ -191,6 +196,22 @@ impl proc::Host for AppState {
             code: sora_host_common::proc::exit_code(&r),
             message: r.err(),
         }))
+    }
+
+    fn kill(&mut self, job: u32) -> wasmtime::Result<Result<(), String>> {
+        self.require(Capability::Proc, "sora:app/proc")?;
+        Ok(match self.children.get(&job) {
+            Some((_, _, flag)) => {
+                flag.store(true, Ordering::Relaxed);
+                Ok(())
+            }
+            None => Err(sora_host_common::proc::no_process(job)),
+        })
+    }
+
+    fn kill_pid(&mut self, _pid: u32) -> wasmtime::Result<Result<(), String>> {
+        self.require(Capability::ProcAdmin, "sora:app/proc")?;
+        Ok(Err(sora_host_common::proc::KILL_PID_UNSUPPORTED.into()))
     }
 
     fn list_apps(&mut self) -> wasmtime::Result<Vec<String>> {

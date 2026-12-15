@@ -187,6 +187,15 @@ pub trait Platform: Fs {
     fn proc_wait(&mut self, pid: u32, _timeout_ms: u32) -> Option<Result<(), String>> {
         Some(Err(sora_host_common::ipc::no_child(pid)))
     }
+    /// `proc.kill` (I0): encerra o filho `job` (o mesmo identificador de `proc_wait`).
+    fn proc_kill(&mut self, job: u32) -> Result<(), String> {
+        Err(sora_host_common::proc::no_process(job))
+    }
+    /// `proc.kill-pid` (I0): encerra qualquer app pelo pid de `sys_procs` (exige `proc-admin`;
+    /// a capability já foi conferida pelo chamador).
+    fn proc_kill_pid(&mut self, _pid: u32) -> Result<(), String> {
+        Err(sora_host_common::proc::KILL_PID_UNSUPPORTED.into())
+    }
 
     /// `sora:app/ipc` (A4a; regras de `host_common::ipc`).
     fn ipc_channel(&mut self) -> Result<(u32, u32), String> {
@@ -786,6 +795,20 @@ impl Platform for Headless {
                 .remove(&pid)
                 .unwrap_or_else(|| Err(sora_host_common::ipc::no_child(pid))),
         )
+    }
+    fn proc_kill(&mut self, job: u32) -> Result<(), String> {
+        // Sem threads, um filho que ainda não rodou simplesmente nunca roda.
+        if let Some(i) = self.pending.iter().position(|p| p.id == job) {
+            let p = self.pending.remove(i);
+            self.ipc.borrow_mut().discard(p.ends);
+            self.finished
+                .insert(job, Err(String::from(sora_host_common::proc::KILLED)));
+            return Ok(());
+        }
+        if self.finished.contains_key(&job) {
+            return Ok(());
+        }
+        Err(sora_host_common::proc::no_process(job))
     }
     fn ipc_channel(&mut self) -> Result<(u32, u32), String> {
         self.ipc.borrow_mut().channel(self.pid)

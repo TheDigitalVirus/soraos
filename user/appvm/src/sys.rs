@@ -33,6 +33,8 @@ const SYS_STORAGE_READ: u64 = 26;
 const SYS_INPUT_WAIT: u64 = 27;
 const SYS_PROC_SPAWN: u64 = 28;
 const SYS_PROC_WAIT: u64 = 29;
+const SYS_PROC_KILL: u64 = 77;
+const SYS_PROC_KILL_PID: u64 = 78;
 const SYS_IPC_CHANNEL: u64 = 30;
 const SYS_IPC_SEND: u64 = 31;
 const SYS_IPC_RECV: u64 = 32;
@@ -406,6 +408,24 @@ pub fn proc_wait(pid: u32, timeout_ms: u32) -> Option<Result<(), String>> {
         0 => Some(Ok(())),
         2 => None,
         _ => Some(Err(last_error())),
+    }
+}
+
+/// `proc.kill` (I0).
+pub fn proc_kill(job: u32) -> Result<(), String> {
+    if syscall(SYS_PROC_KILL, job as u64, 0) >= 0 {
+        Ok(())
+    } else {
+        Err(last_error())
+    }
+}
+
+/// `proc.kill-pid` (I0).
+pub fn proc_kill_pid(pid: u32) -> Result<(), String> {
+    if syscall(SYS_PROC_KILL_PID, pid as u64, 0) >= 0 {
+        Ok(())
+    } else {
+        Err(last_error())
     }
 }
 

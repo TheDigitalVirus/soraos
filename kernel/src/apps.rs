@@ -89,6 +89,14 @@ static JOBS: IrqMutex<Vec<Option<Job>>> = IrqMutex::new(Vec::new());
 pub fn task_of(job: JobId) -> Option<TaskId> {
     JOBS.lock().get(job)?.as_ref().map(|j| j.task)
 }
+
+/// Job (app iniciado por `apps::spawn*`) que roda na tarefa `task`; `None` para tarefas que não
+/// são apps (kernel, `compd`, `init`).
+pub fn job_of_task(task: TaskId) -> Option<JobId> {
+    JOBS.lock()
+        .iter()
+        .position(|j| j.as_ref().is_some_and(|j| j.task == task))
+}
 static RUNTIME: Once<Result<Vec<u8>, &'static str>> = Once::new();
 static RUNTIME_AOT: Once<Result<Vec<u8>, &'static str>> = Once::new();
 
@@ -219,6 +227,7 @@ pub fn wait(id: JobId, timeout_ticks: u64) -> Option<Finished> {
         None => {
             // O runtime morreu sem entregar resultado (falha em ring 3, pânico...).
             let why = match &done.exit {
+                Exit::Killed => String::from(sora_host_common::proc::KILLED),
                 Exit::Faulted(r) => format!("runtime encerrado por falha: {r}"),
                 other => format!("runtime terminou sem resultado: {other:?}"),
             };

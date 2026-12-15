@@ -228,6 +228,20 @@ pub fn conformance_u0() -> Result<Vec<(String, Vec<u8>)>> {
     Ok(files)
 }
 
+/// Conformance I0 (`proc.kill`, `proc.kill-pid`): os pais `kill` e `killpid` e o filho `conf-loop`
+/// (laço infinito) instalado como app.
+pub fn conformance_i0() -> Result<Vec<(String, Vec<u8>)>> {
+    let mut files = conformance("i0", &["kill", "killpid"])?;
+    let wat = root().join("conformance/i0/child_loop.wat");
+    let module = wat::parse_file(&wat).with_context(|| format!("lendo {}", wat.display()))?;
+    files.push((
+        "/apps/conf-loop/app.toml".into(),
+        b"name = \"conf-loop\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = []\n".to_vec(),
+    ));
+    files.push(("/apps/conf-loop/conf-loop.wasm".into(), componentize(module)?));
+    Ok(files)
+}
+
 /// Componentes da conformance A1 (gráficos e entrada) para a sysimg.
 pub fn conformance_a1() -> Result<Vec<(String, Vec<u8>)>> {
     conformance("a1", &["draw", "swap", "fence", "badpresent", "input", "pointer", "swaploop"])

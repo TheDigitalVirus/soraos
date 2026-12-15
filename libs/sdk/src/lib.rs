@@ -531,6 +531,18 @@ pub mod proc {
     pub fn wait_code(pid: u32, timeout_ms: u32) -> Option<(u8, Option<String>)> {
         raw::wait_code(pid, timeout_ms).map(|s| (s.code, s.message))
     }
+
+    /// Encerra um filho iniciado com [`spawn`] (I0). Depois, [`wait`] devolve
+    /// `Err("o app foi encerrado")`. Só pede `proc`.
+    pub fn kill(job: u32) -> Result<(), String> {
+        raw::kill(job)
+    }
+
+    /// Encerra qualquer app pelo `pid` de [`crate::sysinfo::procs`] (I0). Exige
+    /// `capabilities = ["proc", "proc-admin"]`; só existe no SORAOS Core.
+    pub fn kill_pid(pid: u32) -> Result<(), String> {
+        raw::kill_pid(pid)
+    }
 }
 
 /// Gerência de janelas (A4b): para o desktop shell. Requer

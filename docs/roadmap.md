@@ -110,7 +110,7 @@ Nascida do pedido de uma identidade visual própria, animação de boot, instala
 
 | Fase | Entrega | Depende de | Gates (propostos) | Situação |
 |---|---|---|---|---|
-| I0 | `proc.kill` e lista de processos com CPU/memória (extensão de `sora:app/proc`; serve ao `monitor` da U8 e ao `htop`) | U0 | `CONF i0` nas duas edições | — |
+| I0 | `proc.kill` (filho) e `proc.kill-pid` (qualquer app do Core, capability `proc-admin`), ADR-035; as métricas de CPU/memória já existiam em `sysinfo.procs` | U0 | `CONF i0` nas duas edições | ✅ |
 | I1 | Tema do SoraOS (ADR-034): tokens de paleta, tipografia, raios e ícones em `libs/ui`; aplicados no `apps/desktop`, no `kernel/src/gui.rs` e no `appkit`, sem alterar `vendor/vibeos/` | U8 (fusão dos toolkits) | `E2E desktop` com captura do tema | — |
 | I2 | Animação de boot no framebuffer do kernel (`drivers/fb.rs`), curta, desligada nos gates, ligada no modo hardware | C11a | `BOOT splash` (termina e devolve o framebuffer) | — |
 | I3 | Teclado (layouts US + ABNT2 no `inputd`/`term`) e fuso horário (`/data/etc`, conversão na exibição; o kernel segue em UTC) | — | `KBD layout`, `TZ` | — |

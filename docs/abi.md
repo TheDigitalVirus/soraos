@@ -61,6 +61,12 @@ usa as capabilities do próprio manifesto; até 4 níveis. Erros:
 - `proc.wait(id, prazo-ms) -> option<result>`: `none` = rodando; `some` =
   terminou (mesmas mensagens de `run`). Id que não é filho:
   `processo inexistente: N`.
+- `proc.kill(job) -> result<_, string>` (I0, ADR-035): encerra um filho iniciado com `spawn`/`spawn-io` (mesmo id de `wait`); só pede `proc`. O filho para ao voltar
+  ao código WASM; `wait` devolve `err("o app foi encerrado")` (código 1). Quem não é filho: `err("processo inexistente: N")`. Linux Edition: interrupção por época do wasmtime
+  (uma chamada bloqueada no host termina antes, por prazo).
+- `proc.kill-pid(pid) -> result<_, string>` (I0): encerra qualquer app pelo `pid` de `sysinfo.procs`; exige a capability **`proc-admin`**. Recusa o próprio chamador e
+  serviços (`compd`, `init`): `não é possível encerrar o processo N`. **Só no Core**: na Linux Edition o `pid` é do host e a chamada devolve
+  `encerrar por pid só existe no SORAOS Core`. SDK: `sora_sdk::proc::{kill, kill_pid}`. Conformance: `conformance/i0/`.
 - `ipc` (capability `ipc`): `channel() -> (a, b)`, `send(ponta, bytes)`,
   `recv(ponta, prazo-ms) -> option<bytes>`, `close(ponta)`, `inherited()`.
   Pontas numeradas por app (1, 2, ...); até 64 por app; mensagens até 64 KiB,

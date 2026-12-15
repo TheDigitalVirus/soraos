@@ -116,6 +116,8 @@ pub fn proc_result(r: &Result<Report, LoadError>, name: &str) -> Result<(), Stri
             Status::FuelExhausted => Err(proc::OUT_OF_FUEL.into()),
             Status::Trap(m) => Err(proc::trap(m)),
         },
+        // Encerrado por `proc.kill`/`kill-pid` (I0): mensagem igual à da Linux Edition.
+        Err(LoadError::Invalid(m)) if m == proc::KILLED => Err(m.clone()),
         Err(e) => Err(format!("{name}: {e:?}")),
     }
 }

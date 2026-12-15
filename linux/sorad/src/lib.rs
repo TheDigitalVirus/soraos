@@ -94,12 +94,13 @@ pub struct AppState {
     denied: Option<&'static str>,
     /// `sora:app/ipc`: identificador deste app no hub de canais.
     pid: u64,
-    /// Filhos iniciados com `proc.spawn`: id → (nome, thread).
+    /// Filhos iniciados com `proc.spawn`: id → (nome, thread, bandeira de `proc.kill`).
     children: std::collections::BTreeMap<
         u32,
         (
             String,
             std::thread::JoinHandle<std::result::Result<(), String>>,
+            Arc<std::sync::atomic::AtomicBool>,
         ),
     >,
     next_child: u32,
@@ -315,6 +316,8 @@ pub struct RunOutcome {
 /// Runtime reutilizável (um `Engine` para vários apps).
 pub struct Runtime {
     engine: Engine,
+    /// Mantém viva a thread que avança as épocas do motor (para quando o `Runtime` some).
+    _ticker: Arc<()>,
     linker: Linker<AppState>,
     pub fuel: u64,
     pub echo_logs: bool,
@@ -343,11 +346,25 @@ impl Runtime {
         let mut config = Config::new();
         config.wasm_component_model(true);
         config.consume_fuel(true);
+        // `proc.kill` (I0): a thread de um filho confere a bandeira de encerramento a cada época.
+        config.epoch_interruption(true);
         let engine = Engine::new(&config)?;
+        let ticker = Arc::new(());
+        {
+            let engine = engine.clone();
+            let alive = Arc::downgrade(&ticker);
+            std::thread::Builder::new().name("sorad-epoch".into()).spawn(move || {
+                while alive.upgrade().is_some() {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    engine.increment_epoch();
+                }
+            })?;
+        }
         let mut linker = Linker::new(&engine);
         GuiApp::add_to_linker::<_, HasSelf<_>>(&mut linker, |s| s)?;
         Ok(Self {
             engine,
+            _ticker: ticker,
             linker,
             fuel: DEFAULT_FUEL,
             echo_logs: true,
@@ -486,6 +503,8 @@ pub(crate) struct Failure {
     /// Capability que o app usou sem ter.
     denied: Option<&'static str>,
     out_of_fuel: bool,
+    /// Encerrado por `proc.kill` (I0).
+    killed: bool,
     error: anyhow::Error,
 }
 
@@ -494,13 +513,16 @@ impl Failure {
         Self {
             denied: None,
             out_of_fuel: false,
+            killed: false,
             error: e,
         }
     }
 
     /// Mensagem para `proc.run` (igual à do Core).
     pub(crate) fn message(&self) -> String {
-        if let Some(cap) = self.denied {
+        if self.killed {
+            sora_host_common::proc::KILLED.into()
+        } else if let Some(cap) = self.denied {
             sora_host_common::proc::denied(cap)
         } else if self.out_of_fuel {
             sora_host_common::proc::OUT_OF_FUEL.into()
@@ -508,6 +530,24 @@ impl Failure {
             sora_host_common::proc::trap(&format!("{:#}", self.error))
         }
     }
+}
+
+/// Trap usado para encerrar o app por `proc.kill` (I0).
+#[derive(Debug)]
+pub(crate) struct Killed;
+
+impl std::fmt::Display for Killed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(sora_host_common::proc::KILLED)
+    }
+}
+
+impl std::error::Error for Killed {}
+
+thread_local! {
+    /// Bandeira de `proc.kill` da thread de um filho de `proc.spawn` (e dos filhos síncronos dele).
+    pub(crate) static KILL_FLAG: std::cell::RefCell<Option<Arc<std::sync::atomic::AtomicBool>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Executa um app; devolve também a entrada de terminal que sobrou (para o
@@ -599,6 +639,22 @@ pub(crate) fn run_inner(
         return (Err(Failure::load(anyhow::Error::from(e))), input);
     }
 
+    // Filho de `proc.spawn`: a bandeira de `kill` é conferida a cada época. Os demais apps (e os
+    // filhos síncronos de `run`, que herdam a thread) não têm prazo.
+    match KILL_FLAG.with(|k| k.borrow().clone()) {
+        Some(flag) => {
+            store.set_epoch_deadline(1);
+            store.epoch_deadline_callback(move |_| {
+                if flag.load(Ordering::Relaxed) {
+                    Err(wasmtime::Error::new(Killed))
+                } else {
+                    Ok(wasmtime::UpdateDeadline::Continue(1))
+                }
+            });
+        }
+        None => store.set_epoch_deadline(u64::MAX / 2),
+    }
+
     let outcome = (|| {
         let app = GuiApp::instantiate(&mut store, &component, &ctx.linker).map_err(|e| {
             Failure::load(anyhow::Error::from(e).context("falha ao instanciar o app"))
@@ -610,6 +666,7 @@ pub(crate) fn run_inner(
                 Some(wasi_host::AppExit(code)) => Ok(abi_wasi::exit_result(*code)),
                 None => Err(Failure {
                     denied: store.data().denied,
+                    killed: e.downcast_ref::<Killed>().is_some(),
                     out_of_fuel: e.downcast_ref::<wasmtime::Trap>()
                         == Some(&wasmtime::Trap::OutOfFuel),
                     error: anyhow::Error::from(e).context("o app sofreu um trap"),

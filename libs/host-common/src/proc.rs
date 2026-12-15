@@ -52,6 +52,22 @@ pub fn exit_code(r: &Result<(), String>) -> u8 {
 
 pub const OUT_OF_FUEL: &str = "o app esgotou o combustível";
 
+/// Resultado de `wait` de um app encerrado por `kill`/`kill-pid` (I0), igual nas duas edições.
+pub const KILLED: &str = "o app foi encerrado";
+
+/// `kill-pid` fora do Core (na Linux Edition o `procs` lista o `/proc` do host).
+pub const KILL_PID_UNSUPPORTED: &str = "encerrar por pid só existe no SORAOS Core";
+
+/// `kill`/`kill-pid` num identificador que não existe (ou já terminou).
+pub fn no_process(pid: u32) -> String {
+    format!("processo inexistente: {pid}")
+}
+
+/// `kill-pid` num processo que não pode ser encerrado (o próprio app ou um serviço do sistema).
+pub fn kill_refused(pid: u32) -> String {
+    format!("não é possível encerrar o processo {pid}")
+}
+
 /// Argumentos no fio (syscall do Core): `u32 n` + (`u32 len`, bytes)*.
 pub fn encode_args(args: &[String]) -> Vec<u8> {
     let mut out = Vec::new();

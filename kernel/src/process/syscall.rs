@@ -43,6 +43,8 @@
 //! | 37 | `wm_screen` | — | largura << 32 \| altura |
 //! | 38 | `wm_desktop` | — | id da superfície da área de trabalho |
 //! | 76 | `net` | rdi = pedido (ptr), rsi = len (≤ 128 KiB) | bytes da resposta (lida com 21); exige `net` (ADR-032) |
+//! | 77 | `proc_kill` | rdi = id do filho (o de `proc_wait`) | 0 = ok; erro → `last_error` (I0) |
+//! | 78 | `proc_kill_pid` | rdi = pid (de `sys_procs`); exige `proc-admin` | 0 = ok; erro → `last_error` (I0) |
 //! | 66 | `settings_get` | rdi/rsi = chave (ptr, len) | bytes do valor (lidos com 21); vazio se a chave não existe |
 //! | 67 | `settings_set` | rdi/rsi = chave, rdx/r10 = valor | 0; -1 + `last_error` se o valor é inválido (aplica na hora e grava em `/data/settings.cfg`) |
 //! | 39 | `update_status` | — | bytes da resposta (`host_common::update::encode_status`, lida com 21) (C9b) |
@@ -174,6 +176,8 @@ pub const SYS_STDIO_READ: u64 = 74;
 /// Rede (`sora:app/net`, ADR-032): `net(ptr, len)` com o pedido codificado por
 /// `host_common::net::wire` (≤ 128 KiB) → bytes da resposta (lida com 21); -1 + `last_error`.
 pub const SYS_NET: u64 = 76;
+pub const SYS_PROC_KILL: u64 = 77;
+pub const SYS_PROC_KILL_PID: u64 = 78;
 /// Registra o diretório de trabalho do processo (UTF-8, até `MAX_CWD`); os filhos herdam.
 pub const SYS_CWD_SET: u64 = 75;
 const MAX_CWD: u64 = 1024;
@@ -517,6 +521,8 @@ pub fn handle(r: &mut Regs) -> i64 {
             }
             Err(e) => fail_or::<()>(Err(e), |()| 0),
         },
+        SYS_PROC_KILL => fail_or(super::proc_kill(r.rdi as u32), |()| 0),
+        SYS_PROC_KILL_PID => fail_or(super::proc_kill_pid(r.rdi as u32), |()| 0),
         SYS_STDIO_WRITE => {
             let data = copy_from_user(r.rsi, r.rdx, sora_host_common::ipc::MAX_MSG as u64);
             match data {

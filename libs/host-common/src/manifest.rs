@@ -46,6 +46,8 @@ pub enum Capability {
     Sysinfo,
     /// Rede (`sora:app/net`, ADR-032).
     Net,
+    /// Encerrar qualquer app pelo pid (`proc.kill-pid`, I0): só o monitor e as ferramentas do sistema.
+    ProcAdmin,
 }
 
 impl Capability {
@@ -65,6 +67,7 @@ impl Capability {
             "settings" => Some(Self::Settings),
             "sysinfo" => Some(Self::Sysinfo),
             "net" => Some(Self::Net),
+            "proc-admin" => Some(Self::ProcAdmin),
             _ => None,
         }
     }
@@ -85,6 +88,7 @@ impl Capability {
             Self::Settings => "settings",
             Self::Sysinfo => "sysinfo",
             Self::Net => "net",
+            Self::ProcAdmin => "proc-admin",
         }
     }
 }
@@ -250,6 +254,17 @@ mod tests {
         abi = "0.2.0"
         capabilities = ["log"]
     "#;
+
+    #[test]
+    fn proc_admin_capability_roundtrips() {
+        assert_eq!(Capability::parse("proc-admin"), Some(Capability::ProcAdmin));
+        assert_eq!(Capability::ProcAdmin.as_str(), "proc-admin");
+        let m = Manifest::parse(
+            "name = \"x\"\nversion = \"1\"\nabi = \"0.2.0\"\ncapabilities = [\"proc\", \"proc-admin\"]",
+        )
+        .unwrap();
+        assert!(m.has(Capability::Proc) && m.has(Capability::ProcAdmin));
+    }
 
     #[test]
     fn parses_valid_manifest() {

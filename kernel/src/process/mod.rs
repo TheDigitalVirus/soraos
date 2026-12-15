@@ -1656,6 +1656,39 @@ pub(crate) fn proc_wait(job: u32, timeout_ms: u32) -> Result<Option<Result<(), S
     Ok(Some(sora_appvm::proc_result(&done.result, &done.name)))
 }
 
+/// `proc.kill` (I0): encerra um filho do processo atual, pelo mesmo identificador de `proc_wait`.
+pub(crate) fn proc_kill(job: u32) -> Result<(), String> {
+    use sora_host_common::proc::no_process;
+    let mine = with_current(|p| {
+        require(p, Capability::Proc)?;
+        Ok::<_, String>(p.children.contains(&(job as usize)))
+    })
+    .unwrap_or_else(|| Err("sem processo".into()))?;
+    let task = crate::apps::task_of(job as usize).filter(|_| mine);
+    let Some(task) = task else {
+        return Err(no_process(job));
+    };
+    // Se o filho já terminou, `kill` é no-op: o resultado dele continua valendo em `wait`.
+    kill(task);
+    Ok(())
+}
+
+/// `proc.kill-pid` (I0): encerra qualquer **app** pelo pid de `sysinfo.procs` (id da tarefa).
+/// Serviços (`compd`, `init`), tarefas do kernel e o próprio chamador são recusados.
+pub(crate) fn proc_kill_pid(pid: u32) -> Result<(), String> {
+    use sora_host_common::proc::{kill_refused, no_process};
+    with_current(|p| require(p, Capability::ProcAdmin)).unwrap_or_else(|| Err("sem processo".into()))?;
+    let task = pid as usize;
+    if !sched::exists(task) {
+        return Err(no_process(pid));
+    }
+    if task == sched::current() || crate::apps::job_of_task(task).is_none() {
+        return Err(kill_refused(pid));
+    }
+    kill(task);
+    Ok(())
+}
+
 fn ipc_require() -> Result<u64, String> {
     with_current(|p| require(p, Capability::Ipc)).unwrap_or_else(|| Err("sem processo".into()))?;
     Ok(sched::current() as u64)
