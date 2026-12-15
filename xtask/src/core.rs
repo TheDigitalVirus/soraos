@@ -285,6 +285,7 @@ pub fn sysimg_files() -> Result<Vec<(String, Vec<u8>)>> {
     extra.extend(crate::apps::conformance("a4b", &["wm"])?);
     extra.extend(crate::apps::conformance("a2c", &["keys"])?);
     extra.extend(crate::apps::conformance("a3a", &["storage"])?);
+    extra.extend(crate::apps::conformance("i5c", &["disk-write"])?);
     extra.extend(crate::apps::conformance("a5", &["triangle"])?);
     extra.extend(crate::apps::conformance("s1", &["settings"])?);
     extra.extend(crate::apps::conformance("y1", &["sysinfo"])?);

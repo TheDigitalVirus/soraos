@@ -20,7 +20,7 @@ Arquivo: `wit/sora-app/world.wit`. Mundos: `app` (mínimo) e `gui-app` (completo
 | `ipc` +`send-handle`/`recv-handle` (H1) | `send-handle(end, h, rights)` passa um handle de arquivo pela fila do canal (exige `transfer` em `h`; o destinatário fica com `h & rights`, nunca mais; o remetente mantém o seu); `recv-handle(end, timeout-ms) -> option<u32>`. Mensagem de handle é de outro tipo que bytes: `recv` com handle na frente e `recv-handle` com bytes na frente dão erro e a mensagem fica. Regras em `libs/host-common/src/{ipc,handle}.rs`; Core: syscalls 52–53 | `ipc` + `fs` |
 | `ipc` +`send-surface`/`recv-surface` (H1) | `send-surface(end, surface, rights)` passa uma superfície; `rights` = `present` 1, `destroy` 2, `transfer` 4; o destinatário fica com `direitos & rights` (nunca mais) e recebe um id local emprestado (bit 31) que vale em `surface.present`/`destroy`; sem `destroy`, `destroy` só solta o id; a janela e a entrada continuam do dono. O dono passa qualquer superfície sua; quem recebeu só passa adiante com `transfer`. `recv-surface(end, timeout-ms) -> option<u32>`; até 16 emprestadas. **Só no Core** (Linux Edition: "indisponível nesta edição") | `ipc` + `gfx` |
 | `proc` | `run(name, args: list<string>) -> result<_, string>`, `list-apps() -> list<string>` | `proc` |
-| `storage` | `disks() -> list<disk-info>`, `read(disk, lba, count) -> result<list<u8>, string>` (somente leitura) | `storage` |
+| `storage` | `disks() -> list<disk-info>`, `read(disk, lba, count) -> result<list<u8>, string>`; `write(disk, lba, data) -> result<_, string>` (I5c, só discos não protegidos) | `storage`; `write` também `disk-write` |
 | export | `run() -> result<_, string>` | — |
 
 ### Subconjunto WASI 0.2.12 (A1c, ADR-010) — sem capability
@@ -116,7 +116,7 @@ até terminar. Erros com o motivo (`download: ...`, `hash não confere`,
 `atualização do sistema só existe no SORAOS Core`. SDK: `sora_sdk::update`.
 I6 (ADR-038, aditivo): `check(canal, índice) -> string` (`canal geração tamanho sha256 arquivo novo|atual`), `image-begin(tamanho)`, `image-write(pedaço)`, `image-commit() -> installed`; o app baixa (http/https) e o host confere assinatura, SHA-256 do índice e geração.
 `pkg` (capability `pkg`, só o app `pkg`; aditivo, 0.2.0; ADR-037): `index(bytes)`, `install(nome, bytes)`, `installed()`, `remove(nome)`, em texto. O app baixa
-(`net`) e entrega os bytes; o host confere assinatura ed25519, hashes, política de capabilities (`update`, `proc-admin`, `storage`, `wm`, `pkg` proibidas) e
+(`net`) e entrega os bytes; o host confere assinatura ed25519, hashes, política de capabilities (`update`, `proc-admin`, `storage`, `wm`, `pkg`, `disk-write` proibidas) e
 anti-rollback, e grava em `/data/apps/<nome>/`. SDK: `sora_sdk::pkg`.
 
 ### Rede (U4, ADR-032)

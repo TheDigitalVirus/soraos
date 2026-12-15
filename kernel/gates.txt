@@ -106,6 +106,9 @@ EDIT script
 PARTS gpt
 CONF a3a
 DISKS app
+# I5c — escrita em disco por apps (capability disk-write, trava de disco de boot)
+DISK guard
+CONF i5c
 # A3b — resgate de arquivos (FAT32 com nomes longos)
 FAT32 lfn
 RESCUE fat32

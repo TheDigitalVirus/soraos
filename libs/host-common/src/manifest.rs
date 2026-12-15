@@ -50,6 +50,8 @@ pub enum Capability {
     ProcAdmin,
     /// Instalar e remover pacotes (`sora:app/pkg`, I4b): só o app `pkg`.
     Pkg,
+    /// Gravar em discos crus (`storage.write`, I5c): só o instalador. Vale junto com `storage`.
+    DiskWrite,
 }
 
 impl Capability {
@@ -71,6 +73,7 @@ impl Capability {
             "net" => Some(Self::Net),
             "proc-admin" => Some(Self::ProcAdmin),
             "pkg" => Some(Self::Pkg),
+            "disk-write" => Some(Self::DiskWrite),
             _ => None,
         }
     }
@@ -93,6 +96,7 @@ impl Capability {
             Self::Net => "net",
             Self::ProcAdmin => "proc-admin",
             Self::Pkg => "pkg",
+            Self::DiskWrite => "disk-write",
         }
     }
 }
@@ -265,6 +269,8 @@ mod tests {
         assert_eq!(Capability::ProcAdmin.as_str(), "proc-admin");
         assert_eq!(Capability::parse("pkg"), Some(Capability::Pkg));
         assert_eq!(Capability::Pkg.as_str(), "pkg");
+        assert_eq!(Capability::parse("disk-write"), Some(Capability::DiskWrite));
+        assert_eq!(Capability::DiskWrite.as_str(), "disk-write");
         let m = Manifest::parse(
             "name = \"x\"\nversion = \"1\"\nabi = \"0.2.0\"\ncapabilities = [\"proc\", \"proc-admin\"]",
         )

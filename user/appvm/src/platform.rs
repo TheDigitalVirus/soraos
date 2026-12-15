@@ -229,6 +229,9 @@ impl Platform for Syscalls {
     fn storage_read(&mut self, disk: u32, lba: u64, count: u32) -> Result<Vec<u8>, String> {
         sys::storage_read(disk, lba, count)
     }
+    fn storage_write(&mut self, disk: u32, lba: u64, data: &[u8]) -> Result<(), String> {
+        sys::storage_write(disk, lba, data)
+    }
 
     fn settings_get(&mut self, key: &str) -> String {
         sys::settings_get(key)

@@ -151,8 +151,10 @@ a metade baixa. Novas regiões fixas do kernel vão na metade baixa.
 - Syscall (A2c): 24 `term_read_key` (bloqueia; -2 = fim). O teclado do terminal
   em foco vira `Key` (`host_common::keys::from_hid`, com Shift/Ctrl e teclas
   estendidas E0) numa fila do dono do terminal; `read-line` edita a partir dela.
-- Syscalls (A3a): 25 `storage_disks`, 26 `storage_read` (somente leitura; em
-  blocos de 64 setores; resposta lida com 21). `storage.rs` nomeia os discos.
+- Syscalls (A3a): 25 `storage_disks`, 26 `storage_read` (em blocos de 64 setores;
+  resposta lida com 21). `storage.rs` nomeia os discos. 81 `storage_write` (I5c): exige
+  `storage` + `disk-write`; só `scratch` e `vdN` em virtio aceitam (`storage::writable`);
+  grava em blocos de 64 setores e faz flush.
 - Escalonador: a tarefa `idle` cede a vez logo que uma interrupção deixa outra
   tarefa pronta (`sti; hlt` atômico), em vez de esperar o próximo tique.
 - Boot interativo: `qemu::interactive()` lê `opt/soraos/mode` do `fw_cfg`

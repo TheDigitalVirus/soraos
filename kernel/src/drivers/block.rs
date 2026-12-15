@@ -3,7 +3,7 @@
 //! Índices `0..n` são os discos virtio (na ordem de `virtio::BLK`, como antes);
 //! depois vêm os discos SATA (AHCI, C10a), os namespaces NVMe (C10b) e os
 //! pendrives USB (C10c-2). Escrita só existe nos virtio — SATA, NVMe e USB são
-//! somente leitura por construção (os drivers não têm comando de escrita).
+//! somente leitura por construção (os drivers não têm comando de escrita; I5d os cria).
 
 use super::{ahci, nvme, virtio, xhci};
 
@@ -50,5 +50,17 @@ pub fn read(disk: usize, lba: u64, buf: &mut [u8]) -> Result<(), ()> {
         Bus::Sata(i) => ahci::read_sectors(i, lba, buf),
         Bus::Nvme(i) => nvme::read_sectors(i, lba, buf),
         Bus::Usb(i) => xhci::read_sectors(i, lba, buf),
+    }
+}
+
+/// Grava setores e só volta com o dado durável. Só nos virtio; os demais barramentos ainda não
+/// têm comando de escrita (I5d).
+pub fn write(disk: usize, lba: u64, buf: &[u8]) -> Result<(), ()> {
+    match locate(disk).ok_or(())? {
+        Bus::Virtio(i) => {
+            virtio::write_sectors(i, lba, buf)?;
+            virtio::flush(i)
+        }
+        Bus::Sata(_) | Bus::Nvme(_) | Bus::Usb(_) => Err(()),
     }
 }

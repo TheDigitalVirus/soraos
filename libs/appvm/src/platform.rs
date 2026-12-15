@@ -135,6 +135,11 @@ pub trait Platform: Fs {
     /// `sora:app/storage` (somente leitura; regras de `host_common::storage`).
     fn storage_disks(&mut self) -> Vec<DiskInfo>;
     fn storage_read(&mut self, disk: u32, lba: u64, count: u32) -> Result<Vec<u8>, String>;
+    /// Grava setores (I5c). Por padrão, o host protege todos os discos.
+    fn storage_write(&mut self, disk: u32, lba: u64, data: &[u8]) -> Result<(), String> {
+        let _ = (disk, lba, data);
+        Err(sora_host_common::storage::PROTECTED.into())
+    }
 
     /// `sora:app/update` (C9b): estado do boot A/B. Só o Core implementa.
     fn update_status(&mut self) -> Result<sora_host_common::update::BootStatus, String> {

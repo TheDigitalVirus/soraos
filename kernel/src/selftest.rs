@@ -1657,6 +1657,77 @@ pub fn a3a() {
         kprintln!("disks: {out:?}");
         gate::fail("DISKS app", "o app disks não listou o disco de conformance");
     }
+
+    i5c();
+}
+
+/// I5c: `storage.write`. Trava do kernel (discos protegidos e `read-only` em `disks`) e a
+/// conformance `i5c` em ring 3 (mesmos logs da Linux Edition).
+fn i5c() {
+    use sora_appvm::Status;
+    use sora_host_common::Manifest;
+
+    use crate::fs::vfs;
+    use crate::{apps, storage};
+
+    // Trava: só `scratch` aceita escrita; `sys`, `data` e os discos de teste não.
+    let disks = storage::disks();
+    let by = |n: &str| disks.iter().find(|d| d.name == n);
+    let scratch = by("scratch");
+    let writable_ok = scratch.is_some_and(|d| !d.read_only);
+    let protected: Vec<&str> = ["sys", "data", "conf", "resc"]
+        .into_iter()
+        .filter(|n| by(n).is_some_and(|d| !d.read_only))
+        .collect();
+    let sector = [0x5Au8; 512];
+    let refused = ["sys", "data", "conf", "resc"].iter().all(|n| {
+        by(n).is_none_or(|d| storage::write(d.id, 8, &sector) == Err(sora_host_common::storage::PROTECTED.into()))
+    });
+    let bad_size = scratch.is_some_and(|d| storage::write(d.id, 8, &sector[..100]).is_err());
+    let past_end = scratch.is_some_and(|d| storage::write(d.id, d.sectors, &sector).is_err());
+    let ok = scratch.is_some_and(|d| {
+        storage::write(d.id, 12, &sector).is_ok()
+            && storage::read(d.id, 12, 1).is_ok_and(|b| b == sector)
+    });
+    if writable_ok && protected.is_empty() && refused && bad_size && past_end && ok {
+        gate::pass("DISK guard");
+    } else {
+        kprintln!(
+            "disk guard: scratch gravável={writable_ok} desprotegidos={protected:?} recusa={refused} tamanho={bad_size} fim={past_end} gravou={ok}"
+        );
+        gate::fail("DISK guard", "a trava de escrita em disco não se comportou como esperado");
+    }
+
+    // Conformance em ring 3.
+    let run = |caps: &str| {
+        let wasm = vfs::read("/sys/conformance/i5c/disk-write.wasm").ok()?;
+        let m = Manifest::parse(&alloc::format!(
+            "name = \"conf-i5c\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [{caps}]"
+        ))
+        .ok()?;
+        apps::wait(apps::spawn(m, wasm, 20_000_000).ok()?, 3000)?
+            .result
+            .ok()
+    };
+    let full = run("\"log\", \"storage\", \"disk-write\"");
+    let full_ok = full.as_ref().is_some_and(|r| {
+        r.status == Status::Ok
+            && r.logs.iter().map(|(_, m)| m.as_str()).collect::<Vec<_>>()
+                == [
+                    "gravou e leu igual",
+                    "tamanho inválido: 100",
+                    "fora do disco: lba 2048",
+                    "disco protegido contra escrita",
+                ]
+    });
+    let denied =
+        run("\"log\", \"storage\"").is_some_and(|r| r.status == Status::CapabilityDenied("disk-write"));
+    if full_ok && denied {
+        gate::pass("CONF i5c");
+    } else {
+        kprintln!("conf i5c: {full:?} / sem capability ok? {denied}");
+        gate::fail("CONF i5c", "a conformance I5c divergiu da Linux Edition");
+    }
 }
 
 // --- A3b ----------------------------------------------------------------------

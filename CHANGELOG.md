@@ -2,6 +2,13 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-15 — I5c: escrita em disco para apps
+
+- `sora:app/storage`: `write` (aditivo em 0.2.0) com a capability `disk-write`; syscall 81; `--disk-rw` na Linux Edition.
+- Kernel: trava que só deixa `scratch` e `vdN` em virtio aceitarem escrita; `disks` informa `read-only` de verdade.
+- Conformance `i5c`, gates `DISK guard` e `CONF i5c` (194/194).
+- Correção: `build_gpt` (I5a) apagava o marcador do setor 0 do disco de conformance.
+
 ## 2026-12-15 — I5b: FAT32 com nomes longos
 
 - `sora-fat32`: `write_file_long` (alias 8.3 único + entradas LFN; substituição sem vazar clusters).

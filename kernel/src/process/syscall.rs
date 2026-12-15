@@ -30,6 +30,7 @@
 //! | 27 | `input_wait` | rdi = ptr p/ 20 bytes, rsi = prazo em ms | 1 = evento, 0 = prazo esgotado (bloqueia) |
 //! | 25 | `storage_disks` | — | bytes da resposta (`host_common::storage::encode_disks`, lida com 21) |
 //! | 26 | `storage_read` | rdi = disco, rsi = lba, rdx = setores (1..=256) | bytes da resposta (lida com 21) |
+//! | 81 | `storage_write` | rdi = disco, rsi = lba, rdx/r10 = dados (ptr, len) | 0 (I5c; `storage` + `disk-write`) |
 //! | 23 | `proc_list` | — | bytes da resposta (nomes separados por `\n`, lida com `fs_reply`) |
 //! | 28 | `proc_spawn` | rdi = `encode_args([nome, args...])`, rsi = len, rdx = pontas (u32 LE), r10 = quantas, r8 = bits dos fluxos padrão ligados às primeiras pontas (U0) | id do filho (A4a) |
 //! | 29 | `proc_wait` | rdi = id, rsi = prazo em ms | 0 = terminou bem, 1 = terminou com erro (`last_error`), 2 = rodando (bloqueia) |
@@ -183,6 +184,8 @@ pub const SYS_PROC_KILL_PID: u64 = 78;
 pub const SYS_PKG: u64 = 79;
 /// Atualização em partes (`sora:app/update`, I6): `update_image(op, nome ptr/len, dados ptr/len)` → resposta (lida com 21).
 pub const SYS_UPDATE_IMAGE: u64 = 80;
+/// `storage.write` (I5c): `rdi` = disco, `rsi` = lba, `rdx`/`r10` = dados (ptr, len) → 0.
+pub const SYS_STORAGE_WRITE: u64 = 81;
 /// Registra o diretório de trabalho do processo (UTF-8, até `MAX_CWD`); os filhos herdam.
 pub const SYS_CWD_SET: u64 = 75;
 const MAX_CWD: u64 = 1024;
@@ -496,6 +499,13 @@ pub fn handle(r: &mut Regs) -> i64 {
             super::storage_read(r.rdi as u32, r.rsi, r.rdx as u32),
             |n| n as i64,
         ),
+        SYS_STORAGE_WRITE => {
+            let res = match copy_from_user(r.rdx, r.r10, 1 << 20) {
+                Some(d) => super::storage_write(r.rdi as u32, r.rsi, &d),
+                None => Err("quantidade inválida: escrita grande demais".into()),
+            };
+            fail_or(res, |()| 0)
+        }
         SYS_PROC_LIST => fail_or(super::proc_list(), |n| n as i64),
         SYS_PROC_SPAWN => {
             let all = copy_from_user(r.rdi, r.rsi, 64 * 1024)

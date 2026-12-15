@@ -1041,6 +1041,13 @@ pub(crate) fn storage_read(disk: u32, lba: u64, count: u32) -> Result<usize, Str
     Ok(n)
 }
 
+/// `storage.write` (I5c; roda sem `PROCS`: o disco dorme). Exige `storage` e `disk-write`.
+pub(crate) fn storage_write(disk: u32, lba: u64, data: &[u8]) -> Result<(), String> {
+    with_current(|p| require(p, Capability::Storage).and_then(|()| require(p, Capability::DiskWrite)))
+        .unwrap_or_else(|| Err("sem processo".into()))?;
+    crate::storage::write(disk, lba, data)
+}
+
 /// `update.status` (C9b): estado do boot na resposta pendente.
 pub(crate) fn update_status() -> Result<usize, String> {
     with_current(|p| require(p, Capability::Update))

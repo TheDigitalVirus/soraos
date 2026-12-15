@@ -339,6 +339,8 @@ pub struct Runtime {
     pub apps_dirs: Vec<PathBuf>,
     /// Imagens de disco para `sora:app/storage` (id = posição na lista).
     pub disks: Vec<PathBuf>,
+    /// Posições de `disks` que aceitam `storage.write` (`--disk-rw`, I5c).
+    pub disks_rw: Vec<usize>,
     /// Arquivo das preferências (`sora:app/settings`); padrão: [`default_settings_file`].
     pub settings_file: PathBuf,
     /// Raiz dos pacotes instalados (`sora:app/pkg`); padrão: [`default_pkg_dir`].
@@ -381,6 +383,7 @@ impl Runtime {
                 .map(|v| std::env::split_paths(&v).collect())
                 .unwrap_or_default(),
             disks: Vec::new(),
+            disks_rw: Vec::new(),
             settings_file: default_settings_file(),
             pkg_dir: default_pkg_dir(),
         })
@@ -411,6 +414,7 @@ impl Runtime {
             // Os pacotes instalados valem como apps (`<pkg_dir>/apps/<nome>`).
             apps_dirs: self.apps_dirs.iter().cloned().chain([self.pkg_dir.join("apps")]).collect(),
             disks: self.disks.clone(),
+            disks_rw: self.disks_rw.clone(),
             settings_file: self.settings_file.clone(),
             pkg_dir: self.pkg_dir.clone(),
             pkg: Mutex::new(pkg_host::new_repo(&self.pkg_dir, self.apps_dirs.clone())),
@@ -498,6 +502,7 @@ pub(crate) struct Ctx {
     home: PathBuf,
     apps_dirs: Vec<PathBuf>,
     disks: Vec<PathBuf>,
+    disks_rw: Vec<usize>,
     settings_file: PathBuf,
     pkg_dir: PathBuf,
     /// Repositório de pacotes (`sora:app/pkg`).

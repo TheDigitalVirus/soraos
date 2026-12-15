@@ -582,12 +582,13 @@ interface ipc {
     recv-surface: func(end: u32, timeout-ms: u32) -> result<option<u32>, string>;
 }
 
-/// Leitura de discos crus, em setores de 512 bytes. Requer a capability
-/// `storage`. **Somente leitura.** (A3a)
+/// Discos crus, em setores de 512 bytes. `disks` e `read` requerem a capability `storage`
+/// (A3a); `write` (I5c, aditivo em 0.2.0) exige também `disk-write`, que só o instalador tem.
 ///
-/// Core: os discos do computador (virtio). Linux Edition: imagens passadas ao
-/// `sorad` com `--disk`. Erros: "disco não existe: N", "fora do disco: lba N",
-/// "quantidade inválida: N".
+/// Core: os discos do computador (virtio). Linux Edition: imagens passadas ao `sorad` com
+/// `--disk` (leitura) ou `--disk-rw` (leitura e escrita). Erros: "disco não existe: N",
+/// "fora do disco: lba N", "quantidade inválida: N", "tamanho inválido: N" (bytes, múltiplo de
+/// 512), "disco protegido contra escrita".
 interface storage {
     record disk-info {
         id: u32,
@@ -600,6 +601,11 @@ interface storage {
 
     /// `count` setores (1..=256) a partir de `lba`.
     read: func(disk: u32, lba: u64, count: u32) -> result<list<u8>, string>;
+
+    /// Grava `data` (1..=256 setores inteiros) a partir de `lba` e só volta com o dado durável.
+    /// O sistema recusa discos protegidos (`read-only` verdadeiro em `disks`): o de boot, os de
+    /// `/sys` e `/data` em uso e os sem driver de escrita. Requer `storage` e `disk-write`.
+    write: func(disk: u32, lba: u64, data: list<u8>) -> result<_, string>;
 }
 
 /// Preferências do usuário (tema, layout do teclado, fuso e relógio de 24 h). Requer a capability

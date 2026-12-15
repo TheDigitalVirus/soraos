@@ -52,8 +52,14 @@ const INDEX_TAG: usize = 96;
 
 /// Capabilities que pacote nenhum recebe: são do sistema (atualizar, encerrar qualquer app,
 /// ler discos crus, gerenciar janelas, instalar outros pacotes).
-pub const FORBIDDEN: [Capability; 5] =
-    [Capability::Update, Capability::ProcAdmin, Capability::Storage, Capability::Wm, Capability::Pkg];
+pub const FORBIDDEN: [Capability; 6] = [
+    Capability::Update,
+    Capability::ProcAdmin,
+    Capability::Storage,
+    Capability::Wm,
+    Capability::Pkg,
+    Capability::DiskWrite,
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -193,6 +199,7 @@ fn capability_name(c: Capability) -> &'static str {
         Capability::Storage => "storage",
         Capability::Wm => "wm",
         Capability::Pkg => "pkg",
+        Capability::DiskWrite => "disk-write",
         _ => "?",
     }
 }
@@ -434,7 +441,7 @@ mod tests {
     fn manifest_policy() {
         let bad_cap = TOML.replace("\"term\"", "\"update\"");
         assert_eq!(verify(&build(&bad_cap, WASM, &SEED), &keys()).unwrap_err(), Error::ForbiddenCapability("update"));
-        for c in ["proc-admin", "storage", "wm", "pkg"] {
+        for c in ["proc-admin", "storage", "wm", "pkg", "disk-write"] {
             let t = TOML.replace("\"term\"", &alloc::format!("\"{c}\""));
             assert!(matches!(verify(&build(&t, WASM, &SEED), &keys()), Err(Error::ForbiddenCapability(_))), "{c}");
         }

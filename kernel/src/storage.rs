@@ -1,6 +1,11 @@
 //! `sora:app/storage` (A3a) no Core: leitura **somente** dos discos virtio e
 //! SATA (C10a), NVMe (C10b) e USB (C10c-2), pela camada `drivers::block`.
 //!
+//! **Escrita (I5c)** só nos virtio e só em discos que o sistema não usa: `scratch` e discos sem
+//! marcador (`vdN`, onde o instalador grava). Ficam protegidos o disco A/B (`sys`), a atualização
+//! à espera (`upd`), os dados (`data`), os de teste e **todo** SATA, NVMe e USB (o pendrive de boot é
+//! USB e ainda não há como saber qual disco é o de boot; I5d troca isso por identidade).
+//!
 //! Nomes pelos marcadores conhecidos no setor 0: `sys` (sysimg), `scratch`
 //! (`SORASCRT`), `data` (FAT32 `SORADATA`), `conf` (disco de conformance,
 //! `SORACONF`), `resc` (disco de resgate de teste, `SORARESC`), `usb` (pendrive
@@ -12,7 +17,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use sora_host_common::storage::{DiskInfo, SECTOR, check_read, no_disk};
+use sora_host_common::storage::{DiskInfo, PROTECTED, SECTOR, check_read, check_write, no_disk};
 
 use crate::drivers::block::{self, Bus};
 
@@ -58,6 +63,14 @@ fn name(i: usize) -> String {
     }
 }
 
+/// O disco `i` aceita escrita de apps? (`vdN` e `scratch` em virtio, ver o topo do arquivo.)
+pub fn writable(i: usize) -> bool {
+    matches!(block::locate(i), Some(Bus::Virtio(_))) && {
+        let n = name(i);
+        n == "scratch" || n.starts_with("vd")
+    }
+}
+
 pub fn disks() -> Vec<DiskInfo> {
     (0..block::count())
         .filter_map(|i| {
@@ -65,7 +78,7 @@ pub fn disks() -> Vec<DiskInfo> {
                 id: i as u32,
                 name: name(i),
                 sectors: block::sectors(i)?,
-                read_only: true,
+                read_only: !writable(i),
             })
         })
         .collect()
@@ -85,4 +98,21 @@ pub fn read(disk: u32, lba: u64, count: u32) -> Result<Vec<u8>, String> {
         done += n;
     }
     Ok(buf)
+}
+
+/// Grava `data` (setores inteiros) em `disk`; recusa discos protegidos antes de qualquer E/S.
+pub fn write(disk: u32, lba: u64, data: &[u8]) -> Result<(), String> {
+    let sectors = block::sectors(disk as usize).ok_or_else(|| no_disk(disk))?;
+    check_write(sectors, lba, data.len())?;
+    if !writable(disk as usize) {
+        return Err(PROTECTED.into());
+    }
+    let step = CHUNK as usize * SECTOR as usize;
+    let mut at = lba;
+    for part in data.chunks(step) {
+        block::write(disk as usize, at, part)
+            .map_err(|()| format!("erro de escrita no disco {disk}"))?;
+        at += (part.len() as u64) / SECTOR;
+    }
+    Ok(())
 }

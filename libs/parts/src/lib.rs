@@ -382,7 +382,9 @@ pub fn gpt_blocks(sectors: u64, disk: Guid, parts: &[NewPartition]) -> GptBlocks
 pub fn build_gpt(img: &mut [u8], disk: Guid, parts: &[NewPartition]) {
     let sectors = (img.len() / SECTOR) as u64;
     let g = gpt_blocks(sectors, disk, parts);
-    img[..SECTOR].copy_from_slice(&g.mbr);
+    // Só a tabela e a assinatura da MBR protetora: os 446 bytes de código ficam (a imagem de
+    // conformance guarda ali o marcador `SORACONF`).
+    img[446..SECTOR].copy_from_slice(&g.mbr[446..]);
     img[SECTOR..SECTOR + g.primary.len()].copy_from_slice(&g.primary);
     let at = g.backup_lba as usize * SECTOR;
     img[at..at + g.backup.len()].copy_from_slice(&g.backup);
@@ -492,5 +494,13 @@ mod tests {
             (p[0].first_lba, p[0].last_lba, p[0].type_name()),
             (8, 47, "FAT32")
         );
+    }
+
+    #[test]
+    fn build_gpt_keeps_the_mbr_boot_code_area() {
+        let img = conformance_image();
+        assert_eq!(&img[..8], CONFORMANCE_MAGIC);
+        assert_eq!((img[510], img[511]), (0x55, 0xAA));
+        assert_eq!(img[446 + 4], 0xEE);
     }
 }

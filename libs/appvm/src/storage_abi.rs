@@ -3,6 +3,7 @@
 //! - `disks() -> list<disk-info>`: cada `disk-info` tem 32 bytes, alinhado a 8:
 //!   id u32 @0, name (ptr, len) @4, sectors u64 @16, read-only u8 @24.
 //! - `read(disk: u32, lba: u64, count: u32) -> result<list<u8>, string>`.
+//! - `write(disk: u32, lba: u64, data: list<u8>) -> result<_, string>` (I5c; `storage` + `disk-write`).
 
 use alloc::vec::Vec;
 
@@ -11,7 +12,8 @@ use crate::rt::Linker;
 
 use crate::wasi::write_pair;
 use crate::{
-    Cx, Platform, State, alloc, require, write_bytes, write_list, write_result, write_string,
+    Cx, Platform, State, alloc, read_bytes, require, write_bytes, write_list, write_result,
+    write_string,
 };
 
 pub(crate) fn add_to_linker<P: Platform + 'static>(
@@ -57,5 +59,19 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
             }
         },
     )?;
+    linker.func_wrap(
+        m,
+        "write",
+        |mut c: Cx<'_, P>, disk: i32, lba: i64, ptr: i32, len: i32, ret: i32| {
+            require(&mut c, Capability::Storage)?;
+            require(&mut c, Capability::DiskWrite)?;
+            let data = read_bytes(&mut c, ptr, len, MAX_WRITE)?;
+            let r = c.data_mut().platform.storage_write(disk as u32, lba as u64, &data);
+            write_result(&mut c, ret, r.as_ref().map(|()| &[][..]).map_err(|e| e.as_str()))
+        },
+    )?;
     Ok(())
 }
+
+/// Acima disto o app tem um trap; entre 128 KiB e isto, `check_write` responde "quantidade inválida".
+const MAX_WRITE: usize = 1 << 20;

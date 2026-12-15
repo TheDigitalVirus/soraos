@@ -5,13 +5,16 @@ use sorad::Runtime;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "uso: sorad run <diretório-do-app | arquivo.wasm> [--fuel N] [--frames DIR] [--home DIR] [--disk IMG]... [-- args...]"
+        "uso: sorad run <diretório-do-app | arquivo.wasm> [--fuel N] [--frames DIR] [--home DIR] [--disk IMG]... [--disk-rw IMG]... [-- args...]"
     );
     eprintln!(
         "  --home DIR    pasta pessoal de sora:app/fs (padrão: $SORA_HOME, ~/.local/share/soraos/home ou %LOCALAPPDATA%\\soraos\\home)"
     );
     eprintln!(
         "  --disk IMG    imagem de disco para sora:app/storage (pode repetir; somente leitura)"
+    );
+    eprintln!(
+        "  --disk-rw IMG como --disk, mas aceita storage.write (capability disk-write)"
     );
     eprintln!("  --frames DIR  grava o último quadro de cada superfície em DIR/<app>-<n>.ppm");
     eprintln!("  -- args...    argumentos para o app (wasi:cli/environment.get-arguments)");
@@ -62,14 +65,20 @@ fn main() -> ExitCode {
 
     let mut i = 0;
     while i < args.len() {
-        if args[i] == "--disk" {
+        if args[i] == "--disk" || args[i] == "--disk-rw" {
+            let rw = args[i] == "--disk-rw";
             let Some(d) = args.get(i + 1) else {
                 return usage();
             };
             // Caminho absoluto (o app não depende da pasta atual) e erro claro
             // se a imagem não existir.
             match std::fs::canonicalize(d) {
-                Ok(p) if p.is_file() => runtime.disks.push(p),
+                Ok(p) if p.is_file() => {
+                    if rw {
+                        runtime.disks_rw.push(runtime.disks.len());
+                    }
+                    runtime.disks.push(p);
+                }
                 Ok(_) => {
                     eprintln!("sorad: --disk {d}: não é um arquivo de imagem");
                     return ExitCode::from(2);

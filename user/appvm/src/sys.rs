@@ -30,6 +30,7 @@ const SYS_PROC_LIST: u64 = 23;
 const SYS_TERM_READ_KEY: u64 = 24;
 const SYS_STORAGE_DISKS: u64 = 25;
 const SYS_STORAGE_READ: u64 = 26;
+const SYS_STORAGE_WRITE: u64 = 81;
 const SYS_INPUT_WAIT: u64 = 27;
 const SYS_PROC_SPAWN: u64 = 28;
 const SYS_PROC_WAIT: u64 = 29;
@@ -258,6 +259,11 @@ pub fn storage_read(disk: u32, lba: u64, count: u32) -> Result<Vec<u8>, String> 
     } else {
         Ok(take_reply(n))
     }
+}
+
+pub fn storage_write(disk: u32, lba: u64, data: &[u8]) -> Result<(), String> {
+    let n = syscall5(SYS_STORAGE_WRITE, disk as u64, lba, data.as_ptr() as u64, data.len() as u64, 0);
+    if n < 0 { Err(last_error()) } else { Ok(()) }
 }
 
 pub fn update_status() -> Result<sora_host_common::update::BootStatus, String> {
