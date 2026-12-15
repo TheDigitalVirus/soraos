@@ -11,6 +11,7 @@ pub mod files;
 pub mod gradient;
 pub mod host;
 pub mod image;
+pub mod installer;
 pub mod monitor;
 pub mod notes;
 pub mod photos;

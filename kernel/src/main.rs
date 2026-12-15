@@ -254,6 +254,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     selftest::c9b();
     selftest::i6();
     selftest::install_write();
+    selftest::install_gui();
     selftest::w1();
     selftest::w1b();
     selftest::f1();

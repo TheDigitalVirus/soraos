@@ -238,8 +238,12 @@ impl Host for SdkHost {
         if !self.caps.proc || !self.caps.ipc {
             return Err("sem capability proc/ipc".into());
         }
-        if self.pty.is_some() {
+        // Um programa que já terminou (saídas fechadas) não impede abrir o próximo.
+        if self.pty.as_ref().is_some_and(|p| p.out.is_some() || p.err.is_some()) {
             return Err("já há um programa aberto".into());
+        }
+        if let Some(h) = self.pty.take().and_then(|p| p.stdin) {
+            ipc::close(h);
         }
         let (in_a, in_b) = ipc::channel()?;
         let (out_a, out_b) = ipc::channel()?;

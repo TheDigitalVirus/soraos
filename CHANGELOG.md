@@ -2,6 +2,11 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-15 — I5g: instalador com tela
+
+- App `installer` (`libs/appkit/src/installer.rs`): repositório/canal, disco, idioma, teclado, fuso, confirmação e progresso; roda o `install` como filho. `install` imprime fases e `progresso N%`.
+- Glue do appkit reabre `pty` depois que o filho termina. Gate `INSTALL gui` (201/201). ADR-039 aceito (falta PC real).
+
 ## 2026-12-15 — I5f-4: boot do disco instalado
 
 - `cargo xtask install-test`: disco montado com `sora-install`, QEMU/OVMF só com ele, modo `inst` do kernel; gate `INSTALL boot`.

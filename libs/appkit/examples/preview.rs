@@ -58,4 +58,11 @@ fn main() {
     dump("editor", e, true);
     dump("monitor", sora_appkit::monitor::Monitor::new(), true);
     dump("gradient", sora_appkit::gradient::Gradient::new(), false);
+    // Instalador (I5g): a primeira tela com um endereço digitado.
+    let mut i = sora_appkit::installer::Installer::new();
+    let mut h = H;
+    for c in "https://soraos.exemplo.org/os".chars() {
+        i.event(sora_appkit::Input::Key { code: 0, ch: Some(c), shift: false, ctrl: false, alt: false }, &mut h);
+    }
+    dump("installer", i, true);
 }

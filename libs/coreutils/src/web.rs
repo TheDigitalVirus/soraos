@@ -77,15 +77,20 @@ pub(crate) fn fetch_to(io: &mut Io, url: &str, ms: u32, max_body: usize, sink: &
     }
 }
 
-pub(crate) type StorageSink<'a> = dyn FnMut(&mut dyn crate::StorageOps, &[u8]) -> Result<(), String> + 'a;
+/// Quem recebe os pedaços de um download para disco: o disco, o pedaço e uma função que escreve
+/// uma linha na saída padrão **na hora** (progresso).
+pub(crate) type StorageSink<'a> = dyn FnMut(&mut dyn crate::StorageOps, &[u8], &mut dyn FnMut(&str)) -> Result<(), String> + 'a;
 
 /// Como [`fetch_to`], entregando os pedaços a um disco (`install`).
 pub(crate) fn fetch_to_storage(io: &mut Io, url: &str, ms: u32, max_body: usize, sink: &mut StorageSink) -> Result<u16, String> {
     let tls = tls_for(io, url, true);
-    let (n, st) = io.net_and_storage()?;
+    let Io { net, storage, sink: out, .. } = io;
+    let n = net.as_mut().ok_or_else(|| "rede indisponível neste sistema".to_string())?;
+    let st = storage.as_mut().ok_or_else(|| "acesso a discos indisponível neste sistema".to_string())?;
     let mut failure: Option<String> = None;
-    let r = http::get_stream(n, tls.as_ref(), url, ms, REDIRECTS, max_body, &mut |d| {
-        sink(&mut *st, d).map_err(|e| {
+    let mut say = |line: &str| out(1, line.as_bytes());
+    let r = http::get_stream(&mut **n, tls.as_ref(), url, ms, REDIRECTS, max_body, &mut |d| {
+        sink(&mut **st, d, &mut say).map_err(|e| {
             failure = Some(e.clone());
             http::Error::Protocol(e)
         })

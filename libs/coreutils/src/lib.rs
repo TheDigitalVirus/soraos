@@ -229,13 +229,6 @@ impl<'a> Io<'a> {
         Some(String::from_utf8_lossy(&chunk).trim_end_matches(['\r', '\n']).to_string())
     }
 
-    /// A rede e os discos ao mesmo tempo (o download entrega os pedaços ao disco).
-    pub(crate) fn net_and_storage(&mut self) -> Result<(&mut dyn sora_host_common::net::Net, &mut dyn StorageOps), String> {
-        let n = self.net.as_mut().ok_or_else(|| "rede indisponível neste sistema".to_string())?;
-        let s = self.storage.as_mut().ok_or_else(|| "acesso a discos indisponível neste sistema".to_string())?;
-        Ok((&mut **n, &mut **s))
-    }
-
     /// A atualização do host; erro se não foi ligada.
     pub fn update(&mut self) -> Result<&mut dyn UpdateOps, String> {
         match self.update.as_mut() {
@@ -351,6 +344,11 @@ impl<'a> Io<'a> {
             let o = core::mem::take(&mut self.out);
             (self.sink)(1, &o);
         }
+    }
+
+    /// Entrega agora o que está acumulado (para quem acompanha a saída em tempo real).
+    pub fn flush(&mut self) {
+        self.flush_out();
     }
 
     /// Entrega o que sobrou.

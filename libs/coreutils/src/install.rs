@@ -198,7 +198,7 @@ fn fetch_small(io: &mut Io, base: &str, item: &Item, max: usize, what: &str) -> 
         return Err(format!("{what}: tamanho {} fora do limite ({max} bytes)", item.size));
     }
     let url = format!("{base}{}", item.file);
-    io.puts(&format!("baixando {what} ({} bytes)\n", item.size));
+    say(io, &format!("baixando {what} ({} bytes)\n", item.size));
     let r = web::fetch(io, &url, TIMEOUT_MS)?;
     if r.status != 200 {
         return Err(format!("{url}: o servidor respondeu HTTP {}", r.status));
@@ -218,6 +218,12 @@ fn ask(io: &mut Io, prompt: &str, default: &str) -> String {
         Some(s) if !s.is_empty() => s,
         _ => default.to_string(),
     }
+}
+
+/// Escreve uma linha de andamento e entrega na hora (o instalador gráfico lê a saída enquanto roda).
+fn say(io: &mut Io, line: &str) {
+    io.puts(line);
+    io.flush();
 }
 
 fn io_err(e: sora_install::Error) -> String {
@@ -264,7 +270,7 @@ fn run(io: &mut Io, o: Opts) -> Result<(), String> {
     }
 
     // O índice assinado: a lista do que baixar, com tamanho e hash.
-    io.puts(&format!("conferindo o canal {channel} em {base}\n"));
+    say(io, &format!("conferindo o canal {channel} em {base}\n"));
     let r = web::fetch(io, &format!("{base}os-{channel}"), TIMEOUT_MS)?;
     if r.status != 200 {
         return Err(format!("{base}os-{channel}: o servidor respondeu HTTP {}", r.status));
@@ -304,7 +310,7 @@ fn run(io: &mut Io, o: Opts) -> Result<(), String> {
     let files = Files { boot_efi: &boot_efi, kernel: &kernel_bin, boot_json: &boot_json };
 
     // Gravação: GPT, ESP, imagem no slot A, /data, e por último o controle.
-    io.puts("gravando a tabela de partições e a ESP\n");
+    say(io, "gravando a tabela de partições e a ESP\n");
     let mut guid = [0u8; 16];
     // Identificador único do disco: aleatório do sistema; sem entropia, deriva do índice assinado.
     let random_ok = io.tls_env().is_some_and(|e| (e.random)(&mut guid));
@@ -318,11 +324,17 @@ fn run(io: &mut Io, o: Opts) -> Result<(), String> {
     }
 
     let url = format!("{base}{}", sysimg.file);
-    io.puts(&format!("baixando e gravando o sistema ({} bytes)\n", sysimg.size));
+    say(io, &format!("baixando e gravando o sistema ({} bytes)\n", sysimg.size));
     let mut writer = Some(SlotWriter::new(&layout).map_err(io_err)?);
     let mut total = 0u64;
-    let status = web::fetch_to_storage(io, &url, TIMEOUT_MS, sysimg.size as usize, &mut |st, d| {
+    let mut last_pct = 101u64;
+    let status = web::fetch_to_storage(io, &url, TIMEOUT_MS, sysimg.size as usize, &mut |st, d, say| {
         total += d.len() as u64;
+        let pct = (total * 100 / sysimg.size.max(1)).min(100);
+        if pct != last_pct {
+            last_pct = pct;
+            say(&format!("progresso {pct}%\n"));
+        }
         let w = writer.as_mut().ok_or("download já terminou")?;
         let mut t = DiskTarget { s: st, id: disk.id, sectors: disk.sectors };
         w.write(&mut t, d).map_err(io_err)
@@ -342,7 +354,7 @@ fn run(io: &mut Io, o: Opts) -> Result<(), String> {
     }
     let generation = done.header.ok_or("a imagem baixada não tem cabeçalho de sysimg válido")?.generation;
 
-    io.puts("conferindo o que foi gravado\n");
+    say(io, "conferindo o que foi gravado\n");
     let mut t = DiskTarget { s: io.storage()?, id: disk.id, sectors: disk.sectors };
     sora_install::verify_slot(&mut t, &layout, done.len, &done.sha256).map_err(io_err)?;
     sora_install::write_data(&mut t, &layout, &prefs, generation ^ 0x534F_5241_4F53).map_err(io_err)?;

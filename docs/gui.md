@@ -54,6 +54,7 @@ por processo) → `gui::present` → framebuffer.
   processo da janela em foco (`process::push_event`, fila de até 256).
 - **Defesa em profundidade**: o kernel guarda as capabilities do manifesto e
   recusa `gfx`/`input` sem elas, mesmo que o runtime falhe (gate `SYS cap check`).
+- **Instalador (I5g)**: app `installer` (`libs/appkit/src/installer.rs`), assistente de 6 passos + progresso que roda o `install` como filho; ver ADR-039.
 - **Terminal (A2a)**: janela `TERM_ID` (0) com grade 80×25 por processo,
   aberta na primeira escrita; redesenha só linhas sujas e as confere contra o
   framebuffer (gate `GUI terminal`). Com foco, as teclas viram caracteres

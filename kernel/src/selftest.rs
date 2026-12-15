@@ -3321,6 +3321,49 @@ pub fn c9b() {
 /// Tamanho do disco em branco do instalador (`inst.img` no xtask): 240 MiB.
 const INSTALL_DISK_SECTORS: u64 = 240 * 2048;
 
+/// O que o instalador deixou no disco, lido pelo kernel: volume A/B na GPT (controle e slot A na
+/// geração `base + 5`), ESP FAT32 com bootloader/kernel/boot.json e `/data` com as escolhas
+/// escolhidas (`want`: idioma, teclado, fuso).
+fn installed_on_disk(d: &sora_host_common::storage::DiskInfo, base: u64, want: (sora_host_common::settings::Language, sora_host_common::settings::Layout, i32)) -> Option<()> {
+    use sora_host_common::settings::Prefs;
+    use sora_parts::layout::Role;
+
+    use crate::fs::sysimg::{self, Volume};
+    use crate::fs::vfs::VibeDisk;
+    use crate::storage;
+
+    let idx = d.id as usize;
+    // 1. O volume A/B está na GPT e o controle aponta para a imagem da geração do canal.
+    let vol = sysimg::locate_gpt_volume(idx)?;
+    let ctl = sysimg::read_control(vol).ok()?;
+    let a = &ctl.slots[0];
+    let boot = storage::partition(idx, Role::Control)?;
+    if vol != (Volume { disk: idx, control: boot.first_lba }) || !a.successful || a.generation != base + 5 {
+        return None;
+    }
+    let head = storage::read(d.id, a.offset, 1).ok()?;
+    if sora_sysimg::Header::parse(&head).ok()?.generation != base + 5 {
+        return None;
+    }
+    // 2. A ESP: FAT32 com bootloader, kernel (ELF) e boot.json.
+    let esp = storage::partition(idx, Role::Esp)?;
+    let mut fs = sora_fat32::Fat32::mount(PartDev { disk: d.id, start: esp.first_lba, sectors: esp.sectors() }).ok()?;
+    let kernel = fs.read_file("/kernel-x86_64").ok()?;
+    if kernel.len() < 100_000 || kernel[..4] != *b"\x7fELF" {
+        return None;
+    }
+    if fs.read_file("/EFI/BOOT/BOOTX64.EFI").ok()?.len() < 1000 || fs.read_file("/boot.json").ok()?.is_empty() {
+        return None;
+    }
+    // 3. O /data: vibe-fs com as escolhas do usuário.
+    let data = storage::partition(idx, Role::Data)?;
+    let dev = VibeDisk::Part { disk: idx, first: data.first_lba, sectors: data.sectors() };
+    let mut vfs = vibe_fs::Fs::mount(dev, vibe_fs::MountOptions::default()).ok()?;
+    let text = vfs.read_file("/settings.cfg").ok()?;
+    let got = Prefs::from_text(core::str::from_utf8(&text).ok()?);
+    ((got.language, got.layout, got.utc_offset_min) == want).then_some(())
+}
+
 /// I5f (ADR-039): o app `install` (ring 3) baixa o repositório de teste (índice assinado + bootloader
 /// + kernel + `boot.json` + imagem do canal `stable`) e instala num disco SATA em branco; o kernel
 /// confere o resultado **lendo o disco**: o volume A/B achado pela GPT (I5e), a imagem do slot A, a
@@ -3329,11 +3372,8 @@ pub fn install_write() {
     use alloc::string::String;
 
     use sora_appvm::Status;
-    use sora_host_common::settings::{Language, Layout, Prefs};
-    use sora_parts::layout::Role;
+    use sora_host_common::settings::{Language, Layout};
 
-    use crate::fs::sysimg::{self, Volume};
-    use crate::fs::vfs::VibeDisk;
     use crate::{storage, update};
 
     let base = update::status().map(|s| s.generation).unwrap_or(0);
@@ -3342,7 +3382,6 @@ pub fn install_write() {
         gate::fail("INSTALL write", "o disco em branco do instalador não apareceu");
         return;
     };
-    let idx = d.id as usize;
     let url = alloc::format!("http://{HOST}:{UPDATE_PORT}/");
     let args = [
         url.as_str(),
@@ -3376,44 +3415,76 @@ pub fn install_write() {
     }
     let app_ok = ran.as_ref().is_some_and(|(s, o)| *s == Status::Ok && o.contains("instalado no disco"));
 
-    // O que o app deixou no disco, lido pelo kernel.
-    let on_disk = || -> Option<()> {
-        // 1. O volume A/B está na GPT e o controle aponta para a imagem da geração do canal.
-        let vol = sysimg::locate_gpt_volume(idx)?;
-        let ctl = sysimg::read_control(vol).ok()?;
-        let a = &ctl.slots[0];
-        let boot = storage::partition(idx, Role::Control)?;
-        if vol != (Volume { disk: idx, control: boot.first_lba }) || !a.successful || a.generation != base + 5 {
-            return None;
-        }
-        let head = storage::read(d.id, a.offset, 1).ok()?;
-        if sora_sysimg::Header::parse(&head).ok()?.generation != base + 5 {
-            return None;
-        }
-        // 2. A ESP: FAT32 com bootloader, kernel (ELF) e boot.json.
-        let esp = storage::partition(idx, Role::Esp)?;
-        let mut fs = sora_fat32::Fat32::mount(PartDev { disk: d.id, start: esp.first_lba, sectors: esp.sectors() }).ok()?;
-        let kernel = fs.read_file("/kernel-x86_64").ok()?;
-        if kernel.len() < 100_000 || kernel[..4] != *b"\x7fELF" {
-            return None;
-        }
-        if fs.read_file("/EFI/BOOT/BOOTX64.EFI").ok()?.len() < 1000 || fs.read_file("/boot.json").ok()?.is_empty() {
-            return None;
-        }
-        // 3. O /data: vibe-fs com as escolhas do usuário.
-        let data = storage::partition(idx, Role::Data)?;
-        let dev = VibeDisk::Part { disk: idx, first: data.first_lba, sectors: data.sectors() };
-        let mut vfs = vibe_fs::Fs::mount(dev, vibe_fs::MountOptions::default()).ok()?;
-        let text = vfs.read_file("/settings.cfg").ok()?;
-        let got = Prefs::from_text(core::str::from_utf8(&text).ok()?);
-        (got.language == Language::En && got.layout == Layout::BrAbnt2 && got.utc_offset_min == -180).then_some(())
-    };
-    let disk_ok = on_disk().is_some();
+    let disk_ok = installed_on_disk(&d, base, (Language::En, Layout::BrAbnt2, -180)).is_some();
     if app_ok && disk_ok {
         gate::pass("INSTALL write");
     } else {
         kprintln!("install: app {app_ok}, disco {disk_ok} ({d:?})");
         gate::fail("INSTALL write", "o instalador não deixou um sistema válido no disco");
+    }
+}
+
+/// Gate `INSTALL gui` (I5g, ADR-039): o instalador de janela, dirigido por cliques e teclas reais,
+/// instala no disco em branco `sd2` (já instalado pelo `INSTALL write`, então as escolhas são
+/// outras: pt-BR, teclado US, Tóquio). A janela roda o `install` como filho e acompanha a saída.
+pub fn install_gui() {
+    use sora_host_common::gfx::{EventKind, InputEvent};
+    use sora_host_common::settings::{Language, Layout};
+
+    use crate::{settings, storage, update};
+
+    let base = update::status().map(|s| s.generation).unwrap_or(0);
+    let Some(d) = storage::disks().into_iter().find(|d| d.sectors == INSTALL_DISK_SECTORS && d.name.starts_with("sd")) else {
+        gate::fail("INSTALL gui", "o disco do instalador não apareceu");
+        return;
+    };
+    // A janela só oferece discos graváveis, na ordem de `install --list`; as setas descem até o `sd2`.
+    let Some(downs) = storage::disks().iter().filter(|x| !x.read_only).position(|x| x.id == d.id) else {
+        gate::fail("INSTALL gui", "o disco do instalador não é gravável");
+        return;
+    };
+    let click = |x: i32, y: i32| InputEvent { kind: EventKind::PointerDown, surface: 1, code: 1, x, y };
+    // Geometria da janela 660x480 (`libs/appkit/src/installer.rs`): botão "Avançar", cartões e fusos.
+    let next = click(561, 443);
+    let mut ev = typed(&alloc::format!("http://{HOST}:{UPDATE_PORT}/\n"));
+    for _ in 0..downs {
+        let key = |kind| InputEvent { kind, surface: 1, code: 0x51, x: 0, y: 0 };
+        ev.push(key(EventKind::KeyDown));
+        ev.push(key(EventKind::KeyUp));
+    }
+    ev.push(next);
+    ev.push(click(250, 111)); // português
+    ev.push(next);
+    ev.push(click(250, 111)); // teclado US
+    ev.push(next);
+    ev.push(click(527, 269)); // Tóquio
+    ev.push(next);
+    ev.push(click(400, 262)); // "Entendo que o disco será apagado"
+    ev.push(next); // Instalar
+    let app = (|| {
+        let (m, w) = crate::apps::load("/sys/apps/installer").ok()?;
+        let mut ev = ev;
+        ev.push(InputEvent { kind: EventKind::Close, surface: 1, code: 0, x: 0, y: 0 });
+        let opts = crate::apps::Opts { args: alloc::vec![alloc::string::String::from("--selftest")], events: ev, ..crate::apps::Opts::default() };
+        crate::apps::wait(crate::apps::spawn_opts(m, w, 8_000_000_000, opts).ok()?, 200_000)
+    })();
+    let logs = app.as_ref().map(app_logs).unwrap_or_default();
+    for l in &logs {
+        kprintln!("  | {l}");
+    }
+    let gui_ok = logs.iter().any(|l| l == "installer: passo Done")
+        && logs.iter().any(|l| l.starts_with("installer: instalado no disco"))
+        && app.as_ref().is_some_and(|f| frame_looks_drawn(f, 660, 480, 8));
+    let disk_ok = installed_on_disk(&d, base, (Language::PtBr, Layout::Us, 540)).is_some();
+    // A janela também mudou as preferências desta sessão: volta ao padrão dos gates.
+    for (k, v) in [("theme", "dark"), ("layout", "us"), ("utc-offset", "0"), ("clock-24h", "true"), ("language", "pt-BR")] {
+        let _ = settings::set(k, v);
+    }
+    if gui_ok && disk_ok {
+        gate::pass("INSTALL gui");
+    } else {
+        kprintln!("install gui: janela {gui_ok}, disco {disk_ok} ({d:?})");
+        gate::fail("INSTALL gui", "o instalador de janela não deixou um sistema válido no disco");
     }
 }
 
@@ -4516,6 +4587,7 @@ fn typed(text: &str) -> Vec<sora_host_common::gfx::InputEvent> {
             '=' => key(0x2E, false),
             '-' => key(0x2D, false),
             '.' => key(0x37, false),
+            ':' => key(0x33, true),
             '/' => key(0x38, false),
             ' ' => key(0x2C, false),
             ';' => key(0x33, false),
