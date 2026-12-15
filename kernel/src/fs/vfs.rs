@@ -19,7 +19,7 @@ use sora_fat32::{BlockDevice, Fat32, IoError};
 use spin::Mutex;
 
 use super::sysimg;
-use crate::drivers::virtio;
+use crate::drivers::{block, virtio};
 
 pub const DATA_LABEL: &str = "SORADATA";
 
@@ -66,6 +66,9 @@ pub enum DataFs {
 /// vibe-fs só pede múltiplos de 4 KiB).
 pub enum VibeDisk {
     Virtio { index: usize, sectors: u64 },
+    /// Partição `SORA-DATA` de um disco instalado (I5f): setores `first..first + sectors` do disco
+    /// `disk` da camada de blocos (virtio, SATA ou NVMe).
+    Part { disk: usize, first: u64, sectors: u64 },
     Ram(Mutex<Vec<u8>>),
 }
 
@@ -79,7 +82,7 @@ impl vibe_fs::BlockDevice for VibeDisk {
     }
     fn num_blocks(&self) -> u64 {
         match self {
-            VibeDisk::Virtio { sectors, .. } => *sectors,
+            VibeDisk::Virtio { sectors, .. } | VibeDisk::Part { sectors, .. } => *sectors,
             VibeDisk::Ram(m) => (m.lock().len() / 512) as u64,
         }
     }
@@ -89,6 +92,12 @@ impl vibe_fs::BlockDevice for VibeDisk {
     fn read_blocks(&self, lba: u64, buf: &mut [u8]) -> vibe_fs::Result<()> {
         match self {
             VibeDisk::Virtio { index, .. } => vibe_io(virtio::read_sectors(*index, lba, buf)),
+            VibeDisk::Part { disk, first, sectors } => {
+                if lba + (buf.len() / 512) as u64 > *sectors {
+                    return Err(vibe_fs::Error::Io);
+                }
+                vibe_io(block::read(*disk, first + lba, buf))
+            }
             VibeDisk::Ram(m) => {
                 let at = lba as usize * 512;
                 buf.copy_from_slice(m.lock().get(at..at + buf.len()).ok_or(vibe_fs::Error::Io)?);
@@ -99,6 +108,14 @@ impl vibe_fs::BlockDevice for VibeDisk {
     fn write_blocks(&self, lba: u64, buf: &[u8]) -> vibe_fs::Result<()> {
         match self {
             VibeDisk::Virtio { index, .. } => vibe_io(virtio::write_sectors(*index, lba, buf)),
+            VibeDisk::Part { disk, first, sectors } => {
+                if lba + (buf.len() / 512) as u64 > *sectors {
+                    return Err(vibe_fs::Error::Io);
+                }
+                // O vibe-fs chama `flush` quando precisa de durabilidade; `block::write` já
+                // esvazia o cache do disco, então aqui é só escrita.
+                vibe_io(block::write(*disk, first + lba, buf))
+            }
             VibeDisk::Ram(m) => {
                 let at = lba as usize * 512;
                 m.lock()
@@ -112,7 +129,7 @@ impl vibe_fs::BlockDevice for VibeDisk {
     fn flush(&self) -> vibe_fs::Result<()> {
         match self {
             VibeDisk::Virtio { index, .. } => vibe_io(virtio::flush(*index)),
-            VibeDisk::Ram(_) => Ok(()),
+            VibeDisk::Part { .. } | VibeDisk::Ram(_) => Ok(()),
         }
     }
 }
@@ -332,7 +349,34 @@ pub fn mount_data() -> Result<(), Error> {
             return Ok(());
         }
     }
+    // Disco instalado (I5f): a partição `SORA-DATA` do disco de onde o sistema subiu.
+    if let Some(disk) = installed_data_partition() {
+        let opts = vibe_fs::MountOptions {
+            cache_bytes: 1 << 20,
+            clock: Some(wall_clock()),
+            ..vibe_fs::MountOptions::default()
+        };
+        if matches!(vibe_fs::probe(&disk), Ok(vibe_fs::Probe::VibeFs))
+            && let Ok(fs) = vibe_fs::Fs::mount(disk, opts)
+        {
+            *DATA.lock() = Some(DataFs::Vibe(fs));
+            return Ok(());
+        }
+    }
     Err(Error::NotMounted)
+}
+
+/// A partição `SORA-DATA` do disco instalado de onde o sistema subiu (A/B na GPT), se houver.
+fn installed_data_partition() -> Option<VibeDisk> {
+    let Some(sysimg::Boot::Slot { disk, control, .. }) = sysimg::boot_state() else {
+        return None;
+    };
+    // `control == 0` é o disco A/B dos gates (sem GPT).
+    if control == 0 {
+        return None;
+    }
+    let p = crate::storage::partition(disk, sora_parts::layout::Role::Data)?;
+    Some(VibeDisk::Part { disk, first: p.first_lba, sectors: p.sectors() })
 }
 
 /// Formata um vibe-fs na memória e o monta em `/data` (sem disco de

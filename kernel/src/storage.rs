@@ -67,6 +67,16 @@ fn name(i: usize) -> String {
     }
 }
 
+/// A partição de `role` na GPT do disco `i` (nome e GUID de tipo certos), se houver.
+pub fn partition(i: usize, role: sora_parts::layout::Role) -> Option<sora_parts::layout::Planned> {
+    use sora_parts::{Table, layout, read_table};
+    let sectors = block::sectors(i)?;
+    match read_table(sectors, |lba, n| read(i as u32, lba, n)).ok()? {
+        Table::Gpt { partitions, .. } => layout::find_role(&partitions, role),
+        _ => None,
+    }
+}
+
 /// Discos reivindicados nesta execução (ver o topo do arquivo).
 static CLAIMED: spin::Mutex<Vec<usize>> = spin::Mutex::new(Vec::new());
 

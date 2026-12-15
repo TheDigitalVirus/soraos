@@ -2,6 +2,11 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-15 — I5f-1: `/data` na partição SORA-DATA
+
+- `VibeDisk::Part` (vibe-fs dentro de uma partição) e `vfs::mount_data` com a partição `SORA-DATA` do disco instalado; `storage::partition`.
+- Gate `DATA gpt` (199/199).
+
 ## 2026-12-15 — I5e: o kernel acha o volume A/B na GPT
 
 - `fs/sysimg.rs`: camada de blocos (qualquer barramento) e `Volume`; sem ramdisk, procura a partição `SORABOOT` na GPT dos discos não-USB e monta o slot pelos setores do controle.

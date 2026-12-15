@@ -1799,6 +1799,7 @@ fn i5d() {
 
     // I5e: o kernel acha o volume A/B dentro da GPT (partição `SORABOOT`, tipo e nome certos).
     sysimg_gpt(nv);
+    data_gpt(nv);
 }
 
 /// I5e: com a GPT do instalador num disco NVMe, `sysimg::locate_gpt_volume` acha o bloco de
@@ -1856,6 +1857,56 @@ fn sysimg_gpt(nv: Option<&sora_host_common::storage::DiskInfo>) {
     } else {
         kprintln!("sysimg gpt: nvme {nv:?}");
         gate::fail("SYSIMG gpt", "o kernel não achou o volume A/B dentro da GPT");
+    }
+}
+
+/// I5f: a partição `SORA-DATA` de um disco instalado vira um vibe-fs (`VibeDisk::Part`): acha a
+/// partição pela GPT, formata, grava um arquivo, remonta e relê.
+fn data_gpt(nv: Option<&sora_host_common::storage::DiskInfo>) {
+    use sora_parts::layout::Role;
+    use sora_parts::{Guid, NewPartition, gpt_blocks};
+
+    use crate::fs::vfs::VibeDisk;
+    use crate::storage;
+
+    let ok = nv.is_some_and(|d| {
+        let idx = d.id as usize;
+        let g = gpt_blocks(
+            d.sectors,
+            Guid::parse("50524153-4F43-4E4F-4600-0000000000A3"),
+            &[NewPartition { kind: Role::Data.kind(), first_lba: 2048, last_lba: 8000, name: Role::Data.name() }],
+        );
+        let wrote = storage::write(d.id, 0, &g.mbr).is_ok()
+            && storage::write(d.id, 1, &g.primary).is_ok()
+            && storage::write(d.id, g.backup_lba, &g.backup).is_ok();
+        let Some(p) = storage::partition(idx, Role::Data) else {
+            return false;
+        };
+        let part = || VibeDisk::Part { disk: idx, first: p.first_lba, sectors: p.sectors() };
+        let fmt = vibe_fs::FormatOptions { blocks: None, uuid: 0x1F5D, time: 0 };
+        let formatted = vibe_fs::format(&part(), &fmt).is_ok();
+        let wrote_file = vibe_fs::Fs::mount(part(), vibe_fs::MountOptions::default())
+            .and_then(|mut fs| {
+                fs.mkdir_all("/etc")?;
+                fs.write_file("/etc/locale.conf", b"LANG=pt_BR.UTF-8\n")?;
+                fs.sync()
+            })
+            .is_ok();
+        // Remonta do zero e relê; o vibe-fs só fica de pé se `probe` reconhece a partição.
+        let probed = matches!(vibe_fs::probe(&part()), Ok(vibe_fs::Probe::VibeFs));
+        let read_back = vibe_fs::Fs::mount(part(), vibe_fs::MountOptions::default())
+            .and_then(|mut fs| fs.read_file("/etc/locale.conf"))
+            .is_ok_and(|b| b == b"LANG=pt_BR.UTF-8\n");
+        // Fora da partição o `VibeDisk::Part` não deixa passar.
+        let mut one = [0u8; 4096];
+        let fenced = vibe_fs::BlockDevice::read_blocks(&part(), p.sectors(), &mut one).is_err();
+        wrote && p.first_lba == 2048 && formatted && wrote_file && probed && read_back && fenced
+    });
+    if ok {
+        gate::pass("DATA gpt");
+    } else {
+        kprintln!("data gpt: nvme {nv:?}");
+        gate::fail("DATA gpt", "o vibe-fs não funcionou dentro da partição SORA-DATA");
     }
 }
 

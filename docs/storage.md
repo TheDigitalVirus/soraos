@@ -117,7 +117,7 @@ dados : cada arquivo alinhado a 512 B
   partição `SORABOOT` (tipo `SORA_CONTROL`) cujo primeiro setor seja um bloco de controle; os
   slots são setores absolutos do disco (as partições `SORA-SLOT-A/B`). Com ramdisk (pendrive de
   instalação ou live) o disco instalado é ignorado. A trava de escrita de apps protege esse disco
-  (`SORA-*` na GPT).
+  (`SORA-*` na GPT). O `/data` do disco instalado é o vibe-fs da partição `SORA-DATA` (I5f-1), montado quando o sistema subiu pelo volume A/B da GPT.
 - Testes: `cargo test -p sora-sysimg` (assinatura, adulterações, A/B e
   rollback), `cargo test -p xtask` (imagem e disco gerados verificam), gates
   `UPD *` e `cargo xtask update-test` (11 boots, `UPD rollback`).
