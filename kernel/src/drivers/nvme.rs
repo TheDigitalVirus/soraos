@@ -1,12 +1,12 @@
-//! NVMe, **somente leitura** (C10b).
+//! NVMe (C10b leitura; I5d escrita, só para discos que `storage::writable` autoriza).
 //!
 //! - Controladora: classe PCI 01:08:02, registradores na BAR0.
 //! - Desliga a controladora (o firmware pode tê-la deixado ligada), cria a fila
 //!   de administração, liga, e cria **um** par de filas de E/S (id 1). Sem
 //!   interrupções: cada comando é esperado por polling cedendo a CPU.
 //! - Comandos de administração: `Identify` (controladora e namespaces),
-//!   `Create I/O CQ/SQ`. De E/S: só `Read` — não há caminho de escrita (o
-//!   resgate nunca escreve no disco do usuário).
+//!   `Create I/O CQ/SQ`. De E/S: `Read`, `Write` e `Flush` (I5d; a trava de quais discos
+//!   aceitam escrita fica em `storage.rs`: o resgate não escreve no disco do usuário).
 //! - Dados por um buffer de DMA de 64 KiB (PRP1 + lista de PRPs fixa); leituras
 //!   maiores viram vários comandos. Só namespaces com setor de 512 B.
 
@@ -51,6 +51,8 @@ const CSTS_CFS: u32 = 2;
 const ADM_CREATE_SQ: u8 = 0x01;
 const ADM_CREATE_CQ: u8 = 0x05;
 const ADM_IDENTIFY: u8 = 0x06;
+const IO_FLUSH: u8 = 0x00;
+const IO_WRITE: u8 = 0x01;
 const IO_READ: u8 = 0x02;
 
 #[derive(Clone, Copy)]
@@ -264,6 +266,40 @@ impl Ctrl {
     }
 }
 
+impl Ctrl {
+    /// Grava setores (I5d) e esvazia o cache do namespace.
+    fn write(&mut self, nsid: u32, lba: u64, data: &[u8]) -> Result<(), &'static str> {
+        let mut done = 0;
+        while done < data.len() {
+            let n = ((data.len() - done) / SECTOR).min(self.max_sectors);
+            self.buf.bytes()[..n * SECTOR].copy_from_slice(&data[done..done + n * SECTOR]);
+            let pages = (n * SECTOR).div_ceil(4096);
+            let prp2 = match pages {
+                1 => 0,
+                2 => self.buf.phys + 4096,
+                _ => self.prp_list.phys,
+            };
+            let start = lba + (done / SECTOR) as u64;
+            let mut cmd = [0u32; 16];
+            cmd[0] = IO_WRITE as u32;
+            cmd[1] = nsid;
+            cmd[6] = self.buf.phys as u32;
+            cmd[7] = (self.buf.phys >> 32) as u32;
+            cmd[8] = prp2 as u32;
+            cmd[9] = (prp2 >> 32) as u32;
+            cmd[10] = start as u32;
+            cmd[11] = (start >> 32) as u32;
+            cmd[12] = n as u32 - 1;
+            self.submit(true, cmd)?;
+            done += n * SECTOR;
+        }
+        let mut cmd = [0u32; 16];
+        cmd[0] = IO_FLUSH as u32;
+        cmd[1] = nsid;
+        self.submit(true, cmd).map(|_| ())
+    }
+}
+
 /// Desliga, configura a fila de administração e liga a controladora.
 fn start_controller(dev: &Device) -> Option<Ctrl> {
     let mut guard = pci::PCI.lock();
@@ -443,5 +479,18 @@ pub fn read_sectors(i: usize, lba: u64, buf: &mut [u8]) -> Result<(), ()> {
     }
     ctrls[d.ctrl].read(d.nsid, lba, buf).map_err(|e| {
         kprintln!("[nvme] ns {}: leitura em {lba}: {e}", d.nsid);
+    })
+}
+
+/// Grava setores no namespace `i` (I5d). Só use em discos autorizados (`storage::writable`).
+pub fn write_sectors(i: usize, lba: u64, buf: &[u8]) -> Result<(), ()> {
+    let mut g = lock();
+    let Nvme { ctrls, disks } = &mut *g;
+    let d = disks.get(i).ok_or(())?;
+    if buf.is_empty() || !buf.len().is_multiple_of(SECTOR) || lba + (buf.len() / SECTOR) as u64 > d.sectors {
+        return Err(());
+    }
+    ctrls[d.ctrl].write(d.nsid, lba, buf).map_err(|e| {
+        kprintln!("[nvme] ns {}: escrita em {lba}: {e}", d.nsid);
     })
 }

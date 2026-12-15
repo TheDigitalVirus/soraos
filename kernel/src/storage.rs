@@ -1,10 +1,14 @@
 //! `sora:app/storage` (A3a) no Core: leitura **somente** dos discos virtio e
 //! SATA (C10a), NVMe (C10b) e USB (C10c-2), pela camada `drivers::block`.
 //!
-//! **Escrita (I5c)** só nos virtio e só em discos que o sistema não usa: `scratch` e discos sem
-//! marcador (`vdN`, onde o instalador grava). Ficam protegidos o disco A/B (`sys`), a atualização
-//! à espera (`upd`), os dados (`data`), os de teste e **todo** SATA, NVMe e USB (o pendrive de boot é
-//! USB e ainda não há como saber qual disco é o de boot; I5d troca isso por identidade).
+//! **Escrita (I5c, I5d)** em virtio, SATA e NVMe, só em discos que o sistema não usa:
+//! `scratch` e discos sem marcador (`vdN`, `sdN`, `nvN`, onde o instalador grava). Ficam
+//! protegidos: o disco A/B (`sys`), a atualização à espera (`upd`), os dados (`data`), os discos
+//! de teste, **todo USB** (o pendrive de boot é USB) e todo disco que já tem o layout SORAOS
+//! (uma partição `SORA-*` ou `SORABOOT` na GPT: pode ser o disco do qual o sistema bootou).
+//! Exceção: um disco "reivindicado" nesta execução — o primeiro `write` bem-sucedido num disco
+//! sem layout o reivindica, para o instalador poder gravar a GPT e depois o conteúdo.
+//! A reivindicação some ao desligar: depois do reboot o disco instalado é protegido.
 //!
 //! Nomes pelos marcadores conhecidos no setor 0: `sys` (sysimg), `scratch`
 //! (`SORASCRT`), `data` (FAT32 `SORADATA`), `conf` (disco de conformance,
@@ -63,12 +67,41 @@ fn name(i: usize) -> String {
     }
 }
 
-/// O disco `i` aceita escrita de apps? (`vdN` e `scratch` em virtio, ver o topo do arquivo.)
-pub fn writable(i: usize) -> bool {
-    matches!(block::locate(i), Some(Bus::Virtio(_))) && {
-        let n = name(i);
-        n == "scratch" || n.starts_with("vd")
+/// Discos reivindicados nesta execução (ver o topo do arquivo).
+static CLAIMED: spin::Mutex<Vec<usize>> = spin::Mutex::new(Vec::new());
+
+/// O disco `i` tem o layout SORAOS (partição `SORA-*` ou `SORABOOT` na GPT)?
+pub fn has_sora_layout(i: usize) -> bool {
+    use sora_parts::{Table, read_table};
+    let Some(sectors) = block::sectors(i) else {
+        return false;
+    };
+    match read_table(sectors, |lba, n| read(i as u32, lba, n)) {
+        Ok(Table::Gpt { partitions, .. }) => partitions
+            .iter()
+            .any(|p| p.name.starts_with("SORA-") || p.name == "SORABOOT"),
+        _ => false,
     }
+}
+
+/// Pelas regras do disco (barramento, nome), ignorando o layout e a reivindicação.
+fn base_writable(i: usize) -> bool {
+    match block::locate(i) {
+        Some(Bus::Virtio(_)) => {
+            let n = name(i);
+            n == "scratch" || n.starts_with("vd")
+        }
+        Some(Bus::Sata(_)) | Some(Bus::Nvme(_)) => {
+            let n = name(i);
+            n.starts_with("sd") || n.starts_with("nv")
+        }
+        _ => false,
+    }
+}
+
+/// O disco `i` aceita escrita de apps agora?
+pub fn writable(i: usize) -> bool {
+    base_writable(i) && (CLAIMED.lock().contains(&i) || !has_sora_layout(i))
 }
 
 pub fn disks() -> Vec<DiskInfo> {
@@ -106,6 +139,12 @@ pub fn write(disk: u32, lba: u64, data: &[u8]) -> Result<(), String> {
     check_write(sectors, lba, data.len())?;
     if !writable(disk as usize) {
         return Err(PROTECTED.into());
+    }
+    {
+        let mut claimed = CLAIMED.lock();
+        if !claimed.contains(&(disk as usize)) {
+            claimed.push(disk as usize);
+        }
     }
     let step = CHUNK as usize * SECTOR as usize;
     let mut at = lba;

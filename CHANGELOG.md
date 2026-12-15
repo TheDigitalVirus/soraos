@@ -2,6 +2,12 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-15 — I5d: escrita em NVMe e SATA
+
+- Drivers: AHCI (`WRITE DMA EXT`, `FLUSH CACHE EXT`) e NVMe (`Write`, `Flush`); `block::write` cobre virtio, SATA e NVMe.
+- Trava: disco com layout SORAOS (`SORA-*`/`SORABOOT` na GPT) fica protegido, salvo se reivindicado nesta execução; USB segue somente leitura.
+- xtask: discos em branco SATA e NVMe; gates `DISK nvme write`, `DISK sata write`, `DISK layout` (197/197).
+
 ## 2026-12-15 — I5c: escrita em disco para apps
 
 - `sora:app/storage`: `write` (aditivo em 0.2.0) com a capability `disk-write`; syscall 81; `--disk-rw` na Linux Edition.

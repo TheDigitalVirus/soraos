@@ -109,6 +109,10 @@ DISKS app
 # I5c — escrita em disco por apps (capability disk-write, trava de disco de boot)
 DISK guard
 CONF i5c
+# I5d — escrita em NVMe e SATA e trava por layout
+DISK nvme write
+DISK sata write
+DISK layout
 # A3b — resgate de arquivos (FAT32 com nomes longos)
 FAT32 lfn
 RESCUE fat32

@@ -65,6 +65,9 @@ pub struct Images {
     pub resc: PathBuf,
     /// Pendrive USB de teste (C10c): setores com um padrão conhecido.
     pub usb: PathBuf,
+    /// Discos em branco (4 MiB) para os gates de escrita NVMe e SATA (I5d); `snapshot=on`.
+    pub wnvme: PathBuf,
+    pub wsata: PathBuf,
 }
 
 /// Marcador do pendrive de teste (setor 0).
@@ -157,6 +160,8 @@ pub fn build_images() -> Result<Images> {
         conf: out.join("conf.img"),
         resc: out.join("resc.img"),
         usb: out.join("usb.img"),
+        wnvme: out.join("wnvme.img"),
+        wsata: out.join("wsata.img"),
     };
     let files = sysimg_files()?;
     let n = files.len() + 1;
@@ -241,6 +246,9 @@ pub fn build_images() -> Result<Images> {
         .context("criando disco de conformance")?;
     std::fs::write(&images.resc, resc_image()?).context("criando disco de resgate de teste")?;
     std::fs::write(&images.usb, usb_image()).context("criando pendrive de teste")?;
+    for blank in [&images.wnvme, &images.wsata] {
+        std::fs::write(blank, vec![0u8; 4 * 1024 * 1024]).context("criando disco em branco de teste")?;
+    }
     if crate::sysimg::data(&images.data, false)? {
         eprintln!(
             "xtask: disco de dados vibe-fs criado em {}",
@@ -597,6 +605,18 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool, profile: Profile) -> R
     ));
     cmd.args(["-device", "ahci,id=ahci0"]);
     cmd.args(["-device", "ide-hd,drive=resc,bus=ahci0.0"]);
+    // Discos em branco para os gates de escrita (I5d): um SATA (ahci0.1) e um NVMe.
+    // `snapshot=on`: o arquivo nunca muda, as escritas vão para uma cópia temporária.
+    cmd.arg("-drive").arg(format!(
+        "if=none,id=wsata,format=raw,snapshot=on,file={}",
+        images.wsata.display()
+    ));
+    cmd.args(["-device", "ide-hd,drive=wsata,bus=ahci0.1"]);
+    cmd.arg("-drive").arg(format!(
+        "if=none,id=wnvme,format=raw,snapshot=on,file={}",
+        images.wnvme.display()
+    ));
+    cmd.args(["-device", "nvme,serial=SORAWNVM,drive=wnvme"]);
     // Pendrive USB de teste (C10c): controladora xHCI + `usb-storage`.
     cmd.arg("-drive").arg(format!(
         "if=none,id=usbstick,format=raw,snapshot=on,file={}",

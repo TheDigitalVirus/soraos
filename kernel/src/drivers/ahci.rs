@@ -68,6 +68,8 @@ const SIG_NONE: u32 = 0xFFFF_FFFF;
 
 const ATA_IDENTIFY: u8 = 0xEC;
 const ATA_READ_DMA_EXT: u8 = 0x25;
+const ATA_WRITE_DMA_EXT: u8 = 0x35;
+const ATA_FLUSH_EXT: u8 = 0xEA;
 
 // Layout da página de controle da porta.
 const OFF_FIS: usize = 0x400;
@@ -188,9 +190,11 @@ impl Disk {
         let table = self.ctl.phys + OFF_TABLE as u64;
         let buf = self.buf.phys;
         let ctl = self.ctl.bytes();
-        // Cabeçalho de comando 0: FIS de 5 dwords, leitura, 1 PRD.
+        // Cabeçalho de comando 0: FIS de 5 dwords, 1 PRD (nenhum no flush), bit W nas escritas.
+        let prdtl = u32::from(count > 0);
+        let write = u32::from(ata == ATA_WRITE_DMA_EXT) << 6;
         ctl[..32].fill(0);
-        ctl[0..4].copy_from_slice(&(5u32 | 1 << 16).to_le_bytes());
+        ctl[0..4].copy_from_slice(&(5u32 | write | prdtl << 16).to_le_bytes());
         ctl[8..12].copy_from_slice(&(table as u32).to_le_bytes());
         ctl[12..16].copy_from_slice(&((table >> 32) as u32).to_le_bytes());
         // Tabela: FIS Register H2D + PRD.
@@ -207,7 +211,9 @@ impl Disk {
         t[12..14].copy_from_slice(&c);
         t[0x80..0x84].copy_from_slice(&(buf as u32).to_le_bytes());
         t[0x84..0x88].copy_from_slice(&((buf >> 32) as u32).to_le_bytes());
-        t[0x8C..0x90].copy_from_slice(&((bytes as u32 - 1) & 0x3F_FFFF).to_le_bytes());
+        if count > 0 {
+            t[0x8C..0x90].copy_from_slice(&((bytes as u32 - 1) & 0x3F_FFFF).to_le_bytes());
+        }
         p.write(PX_IS, u32::MAX);
         // A tabela (memória comum) tem de estar escrita antes do doorbell.
         fence(Ordering::SeqCst);
@@ -273,6 +279,18 @@ impl Disk {
             done += n * SECTOR;
         }
         Ok(())
+    }
+
+    /// Grava setores (I5d) e esvazia o cache do disco.
+    fn write(&mut self, lba: u64, data: &[u8]) -> Result<(), &'static str> {
+        let mut done = 0;
+        while done < data.len() {
+            let n = ((data.len() - done) / SECTOR).min(MAX_SECTORS);
+            self.buf.bytes()[..n * SECTOR].copy_from_slice(&data[done..done + n * SECTOR]);
+            self.command(ATA_WRITE_DMA_EXT, lba + (done / SECTOR) as u64, n)?;
+            done += n * SECTOR;
+        }
+        self.command(ATA_FLUSH_EXT, 0, 0)
     }
 }
 
@@ -380,5 +398,17 @@ pub fn read_sectors(i: usize, lba: u64, buf: &mut [u8]) -> Result<(), ()> {
     }
     d.read(lba, buf).map_err(|e| {
         kprintln!("[ahci] porta {}: leitura em {lba}: {e}", d.port);
+    })
+}
+
+/// Grava setores no disco SATA `i` (I5d). Só use em discos autorizados (`storage::writable`).
+pub fn write_sectors(i: usize, lba: u64, buf: &[u8]) -> Result<(), ()> {
+    let mut disks = lock();
+    let d = disks.get_mut(i).ok_or(())?;
+    if buf.is_empty() || !buf.len().is_multiple_of(SECTOR) || lba + (buf.len() / SECTOR) as u64 > d.sectors {
+        return Err(());
+    }
+    d.write(lba, buf).map_err(|e| {
+        kprintln!("[ahci] porta {}: escrita em {lba}: {e}", d.port);
     })
 }

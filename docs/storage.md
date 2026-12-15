@@ -10,7 +10,7 @@
 
 ## Discos para apps (A3a, ADR-014)
 - `sora:app/storage` (capability `storage`): `disks()` e `read(disco, lba, n)`,
-  setores de 512 B, n ≤ 256, **somente leitura**. Core: `kernel/src/storage.rs`
+  setores de 512 B, n ≤ 256. Leitura com `storage`; **escrita** (I5c/I5d) só com `disk-write` e em discos sem uso (`scratch`, `vdN`, `sdN`, `nvN` sem layout SORAOS; nunca USB, `sys`, `data`). Core: `kernel/src/storage.rs`
   (syscalls 25–26), pela camada `drivers/block.rs` (discos virtio, depois os
   SATA/AHCI desde a C10a, os NVMe desde a C10b e os pendrives USB desde a
   C10c-2; nomes `vdN`/`sdN`/`nvN`/`ubN`

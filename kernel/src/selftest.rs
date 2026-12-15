@@ -1728,6 +1728,74 @@ fn i5c() {
         kprintln!("conf i5c: {full:?} / sem capability ok? {denied}");
         gate::fail("CONF i5c", "a conformance I5c divergiu da Linux Edition");
     }
+
+    i5d();
+}
+
+/// I5d: escrita em NVMe e SATA (disco em branco do QEMU de cada barramento) e a trava por
+/// layout SORAOS.
+fn i5d() {
+    use sora_parts::{EFI_SYSTEM, Guid, NewPartition, gpt_blocks};
+
+    use crate::storage;
+
+    // 200 setores (vários blocos de 64) com um padrão que muda a cada setor, no meio do disco,
+    // e um setor no último LBA; lê tudo de volta.
+    let roundtrip = |id: u32, sectors: u64| -> bool {
+        let big: Vec<u8> = (0..200 * 512usize).map(|i| (i / 512 + i % 251) as u8).collect();
+        let last = [0xC3u8; 512];
+        storage::write(id, 100, &big).is_ok()
+            && storage::write(id, sectors - 1, &last).is_ok()
+            && storage::read(id, 100, 200).is_ok_and(|b| b == big)
+            && storage::read(id, sectors - 1, 1).is_ok_and(|b| b == last)
+    };
+    let disks = storage::disks();
+    let pick = |prefix: &str| disks.iter().find(|d| d.name.starts_with(prefix));
+
+    let nv = pick("nv");
+    let nv_ok = nv.is_some_and(|d| !d.read_only && roundtrip(d.id, d.sectors));
+    if nv_ok {
+        gate::pass("DISK nvme write");
+    } else {
+        kprintln!("disk nvme: {:?}", nv);
+        gate::fail("DISK nvme write", "escrita em NVMe não gravou/leu de volta");
+    }
+    let sd = pick("sd");
+    let sd_ok = sd.is_some_and(|d| !d.read_only && roundtrip(d.id, d.sectors));
+    if sd_ok {
+        gate::pass("DISK sata write");
+    } else {
+        kprintln!("disk sata: {:?}", sd);
+        gate::fail("DISK sata write", "escrita em SATA não gravou/leu de volta");
+    }
+
+    // Layout: o disco de conformance já tem partições `SORA-*` (protegido de qualquer forma);
+    // o NVMe em branco passa a ter depois que a GPT é gravada, e continua gravável porque foi
+    // reivindicado por este boot. Um disco SATA de resgate (sem layout) não é gravável.
+    let idx = |d: &sora_host_common::storage::DiskInfo| d.id as usize;
+    let conf_layout = disks.iter().find(|d| d.name == "conf").is_some_and(|d| storage::has_sora_layout(idx(d)));
+    let resc = disks.iter().find(|d| d.name == "resc");
+    let resc_plain = resc.is_some_and(|d| d.read_only && !storage::has_sora_layout(idx(d)));
+    let layout_ok = nv.is_some_and(|d| {
+        let before = storage::has_sora_layout(idx(d));
+        let g = gpt_blocks(
+            d.sectors,
+            Guid::parse("50524153-4F43-4E4F-4600-0000000000A1"),
+            &[NewPartition { kind: EFI_SYSTEM, first_lba: 2048, last_lba: 4095, name: "SORA-ESP" }],
+        );
+        let wrote = storage::write(d.id, 0, &g.mbr).is_ok()
+            && storage::write(d.id, 1, &g.primary).is_ok()
+            && storage::write(d.id, g.backup_lba, &g.backup).is_ok();
+        let after = storage::has_sora_layout(idx(d));
+        let still_writable = storage::writable(idx(d));
+        !before && wrote && after && still_writable
+    });
+    if conf_layout && resc_plain && layout_ok {
+        gate::pass("DISK layout");
+    } else {
+        kprintln!("disk layout: conf={conf_layout} resc={resc_plain} nvme={layout_ok}");
+        gate::fail("DISK layout", "a trava por layout SORAOS não se comportou como esperado");
+    }
 }
 
 // --- A3b ----------------------------------------------------------------------
