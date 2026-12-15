@@ -206,6 +206,12 @@ Adiado: `/data/etc/net.conf` (`ifconfig` é só leitura; o Core só faz DHCP). V
 (antes caía para TSC/RTC). O xtask ganhou `-device virtio-rng-pci`. Gates `RNG closed` (gerador fraco recusa, `mix` abre, entropias diferentes dão saídas
 diferentes) e `RNG virtio` (duas leituras distintas, gerador global forte). Ainda falta da U5: libs de cripto + TLS 1.3 (rustls com provedor próprio, D5),
 raízes `/etc/ssl/roots.bin` gerada pelo `xtask`, `curl`/`wget` em `https://`, servidor HTTPS de teste. Verificado só na nuvem: `gates uefi` 178/178.
+2zv. **U5b — `libs/tls` (cliente TLS 1.3) ✅ 2026-12-15:** ADR-033. `sora-tls` (`no_std` + `alloc`, compila para `wasm32-unknown-unknown`): provedor do rustls só TLS 1.3 / só
+cliente, derivado do `rustls-rustcrypto` (AES-GCM, ChaCha20, X25519/P-256/P-384, verificação ECDSA/Ed25519/RSA; aleatório que **falha fechado** por `entropy`);
+`Config` (raízes DER + relógio) e `Stream<T: Transport>` sobre a API unbuffered (o rustls com `std` não compila nesse alvo). Testes de host (`cargo test -p sora-tls`,
+12 testes) contra um servidor rustls/ring: todas as suítes e grupos, chaves ECDSA P-256/P-384, Ed25519 e RSA, nome errado, CA desconhecida, relógio fora da
+validade, servidor só TLS 1.2, fechamento no meio do handshake, sem entropia. Sem gate do Core ainda (regra 3: o app com TLS e o servidor HTTPS de teste vêm na U5c).
+Verificado só na nuvem (testes de host).
 
 ## Problemas conhecidos / dívidas
 - virtio: INTx compartilhado (sem MSI-X); bounce buffer em todo I/O (uma cópia extra);

@@ -547,3 +547,21 @@ deixaria de ser "plano").
 
 **Consequências.** Servidor com vários clientes usa `tcp-accept` com prazo curto em laço (sem `select`); aceitável para as
 ferramentas da U4/U6. Mudança de nome do campo: `datagram.source` (`from` é palavra reservada do WIT).
+
+## ADR-033 — TLS 1.3 de cliente: rustls (API unbuffered) com provedor próprio fino (U5) — ACEITO
+
+**Contexto.** A D5 previa `rustls` ou TLS próprio. O `rustls` com `std` não compila para `wasm32-unknown-unknown` (`UnixTime::now` não existe lá) e
+o provedor de terceiros `rustls-rustcrypto` (0.0.2-alpha) usa `OsRng`/`getrandom`, que cairia em um aleatório sem a política de falha fechada da D6.
+
+**Decisão.** (1) `libs/tls` (`sora-tls`, `no_std` + `alloc`) usa o `rustls` **sem `std`**, pela API *unbuffered* (`UnbufferedClientConnection`), encapsulada
+em `Stream<T: Transport>`; relógio (`fn() -> u64`) e raízes (DER) são injetados. (2) Provedor de criptografia **próprio e fino**, derivado do código do
+`rustls-rustcrypto` (MIT OR Apache-2.0, licenças copiadas): só TLS 1.3, só cliente (sem chaves privadas, sem QUIC, sem TLS 1.2); AES-128/256-GCM,
+ChaCha20-Poly1305; X25519, P-256, P-384; verificação ECDSA, Ed25519 e RSA (PKCS#1 e PSS). (3) O aleatório vem de `entropy::set_source` e **falha fechado**:
+sem fonte, ou com a fonte falhando (a syscall `random` sem hardware, U5a), nenhuma chave efêmera é gerada e o handshake nem começa. (4) Os crates RustCrypto
+(`p256`, `p384`, `x25519-dalek`, `aes-gcm`, `chacha20poly1305`, `rsa`...) entram sem `getrandom` e com versões travadas no `Cargo.lock`.
+
+**Alternativas.** `rustls-rustcrypto` como dependência (alpha, `OsRng`); implementar TLS do zero (muito código de segurança para manter); `rustls` com `std`
+e patch no `rustls-pki-types` (patch a manter).
+
+**Consequências.** Só TLS 1.3 (servidores só com 1.2 são recusados). Um app com TLS pesa ~1,5 MB (`curl`/`wget`). A verificação de certificados é a do
+`rustls-webpki`; as raízes entram por `/etc/ssl/roots.bin` gerado pelo `xtask` (U5c), nunca commitadas. Testes de host contra um servidor rustls/ring (`libs/tls/tests`).

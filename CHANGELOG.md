@@ -2,6 +2,10 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-15 — U5b: `libs/tls`
+- ADR-033; `sora-tls`: provedor TLS 1.3 de cliente (derivado do rustls-rustcrypto, aleatório que falha fechado), `Config` e `Stream` sobre a API unbuffered do rustls.
+- 12 testes de host contra servidor rustls/ring (suítes, grupos, ECDSA/Ed25519/RSA, erros). Verificado só na nuvem; sem gate novo.
+
 ## 2026-12-15 — U5a: aleatório que falha fechado
 - virtio-rng, `rng::Generator` (`fill_secure`, `mix`), syscall `random` sem entropia de hardware = erro; xtask com `virtio-rng-pci`.
 - Gates `RNG closed` e `RNG virtio` (178). Verificado só na nuvem: `gates uefi` 178/178.

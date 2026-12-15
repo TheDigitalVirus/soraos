@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["libs/host-common", "linux/sorad", "xtask", "libs/fat32", "libs/appvm", "libs/parts", "libs/ext4", "libs/ntfs", "libs/gpu", "libs/sysimg", "fuzz", "vendor/vibeos/fs", "vendor/vibeos/gfx", "vendor/vibeos/ui", "vendor/vibeos/proto", "vendor/vibeos/wm", "libs/compositor", "libs/coreutils", "libs/flate", "libs/archive", "libs/text", "libs/sh", "libs/term"]
+members = ["libs/host-common", "linux/sorad", "xtask", "libs/fat32", "libs/appvm", "libs/parts", "libs/ext4", "libs/ntfs", "libs/gpu", "libs/sysimg", "fuzz", "vendor/vibeos/fs", "vendor/vibeos/gfx", "vendor/vibeos/ui", "vendor/vibeos/proto", "vendor/vibeos/wm", "libs/compositor", "libs/coreutils", "libs/flate", "libs/archive", "libs/text", "libs/sh", "libs/term", "libs/tls"]
 # Fora do workspace principal, porque compilam para alvos próprios:
 # - kernel  → x86_64-unknown-none
 # - sdk, apps/*  → wasm32-unknown-unknown
