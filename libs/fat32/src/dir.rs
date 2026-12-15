@@ -225,6 +225,14 @@ impl<D: BlockDevice> Fat32<D> {
                 let c = self.alloc_cluster()?;
                 self.zero_cluster(c)?;
                 self.fat_set(last, c)?;
+                // Os slots 0x00 que sobram no cluster antigo marcariam o fim do diretório e
+                // esconderiam o cluster novo: viram "apagados".
+                if let Some(i) = end {
+                    for raw in buf.chunks_mut(ENTRY).skip(i) {
+                        raw[0] = DELETED;
+                    }
+                    self.write_cluster(last, &buf)?;
+                }
                 (c, 0)
             }
         };

@@ -35,6 +35,45 @@ pub fn to_83(s: &str) -> Result<[u8; 11]> {
     Ok(out)
 }
 
+/// Nome 8.3 de substituição para um nome longo (`"kernel-x86_64"` → `KERNEL~1`), que não esteja em
+/// `taken` (nomes 8.3 do diretório, em minúsculas como em [`from_83`]).
+pub(crate) fn alias_83(long: &str, taken: &[String]) -> Result<[u8; 11]> {
+    let (base, ext) = match long.rfind('.') {
+        Some(i) if i > 0 => (&long[..i], &long[i + 1..]),
+        _ => (long, ""),
+    };
+    let clean = |s: &str, max: usize| -> String {
+        s.bytes()
+            .map(|b| b.to_ascii_uppercase())
+            .filter(|b| valid_char(*b))
+            .take(max)
+            .map(char::from)
+            .collect()
+    };
+    let base = clean(base, 8);
+    let base = if base.is_empty() {
+        String::from("FILE")
+    } else {
+        base
+    };
+    let ext = clean(ext, 3);
+    for n in 1..=999_999u32 {
+        let tail = alloc::format!("~{n}");
+        let keep = 8usize.saturating_sub(tail.len()).min(base.len());
+        let mut cand = String::from(&base[..keep]);
+        cand.push_str(&tail);
+        let raw = to_83(&if ext.is_empty() {
+            cand.clone()
+        } else {
+            alloc::format!("{cand}.{ext}")
+        })?;
+        if !taken.iter().any(|t| *t == from_83(&raw)) {
+            return Ok(raw);
+        }
+    }
+    Err(Error::InvalidName)
+}
+
 /// `b"MOTD    TXT"` → `"motd.txt"`.
 pub fn from_83(raw: &[u8; 11]) -> String {
     let base = core::str::from_utf8(&raw[..8]).unwrap_or("?").trim_end();

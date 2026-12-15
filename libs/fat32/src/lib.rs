@@ -408,6 +408,42 @@ impl<D: BlockDevice> Fat32<D> {
         self.append_entries(dir, &entries)
     }
 
+    /// Como [`Fat32::write_file`], mas aceita um nome longo (VFAT) no último componente: o arquivo
+    /// ganha um nome 8.3 de substituição (`KERNEL~1`) e o nome longo. Um arquivo que já existe com
+    /// esse nome longo é substituído. Nomes 8.3 válidos seguem o caminho normal. (Usado pelo
+    /// instalador: a ESP precisa de `kernel-x86_64`.)
+    pub fn write_file_long(&mut self, path: &str, data: &[u8]) -> Result<()> {
+        let (parent, leaf) = Self::split_parent(path)?;
+        if name::to_83(leaf).is_ok() {
+            return self.write_file(path, data);
+        }
+        if leaf.is_empty() || leaf.encode_utf16().count() > 255 || leaf.contains(['/', '\\']) {
+            return Err(Error::InvalidName);
+        }
+        let join = |n: &str| {
+            if parent == "/" {
+                alloc::format!("/{n}")
+            } else {
+                alloc::format!("{parent}/{n}")
+            }
+        };
+        match self.lookup(path) {
+            Ok(Some(e)) => {
+                if e.is_dir() {
+                    return Err(Error::IsADirectory);
+                }
+                return self.write_file(&join(&name::from_83(&e.name)), data);
+            }
+            Ok(None) | Err(Error::NotFound) => {}
+            Err(e) => return Err(e),
+        }
+        let taken: Vec<String> = self.list(parent)?.into_iter().map(|e| e.name).collect();
+        let alias = name::from_83(&name::alias_83(leaf, &taken)?);
+        let alias_path = join(&alias);
+        self.write_file(&alias_path, data)?;
+        self.set_long_name(&alias_path, leaf)
+    }
+
     /// Lê um arquivo inteiro.
     pub fn read_file(&mut self, path: &str) -> Result<Vec<u8>> {
         let e = self.lookup(path)?.ok_or(Error::IsADirectory)?;

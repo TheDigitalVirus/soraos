@@ -28,7 +28,8 @@
   pessoal (`sora:app/fs`). ext2/3/4 e NTFS são detectados e recusados com aviso.
 - `sora-fat32` lê nomes longos (LFN, com soma de verificação; órfãs ignoradas):
   `DirEntry::long_name`, e caminhos aceitam nome 8.3 ou longo (sem diferença de
-  maiúsculas). Continua **gravando** só 8.3; `set_long_name` existe para gerar
+  maiúsculas). Grava 8.3 com `write_file`/`mkdir`; `write_file_long` cria arquivos com nome
+  longo (alias `~N` + LFN, usado pelo instalador); `set_long_name` existe para gerar
   imagens de teste. Um nome que não cabe em 8.3 agora dá "não existe" (pode ser
   um nome longo), não "nome inválido".
 - Disco de teste `resc` (5º disco virtio, somente leitura), montado pelo xtask
@@ -130,7 +131,7 @@ mais os testes do próprio vibe-fs no host (`cargo test -p vibe-fs`, corte em ca
 - Trait `BlockDevice` (setores de 512 B): kernel usa `VirtioDisk`, xtask usa `FileDisk`.
 - Suporta: montar, `read_file`, `write_file` (cria/substitui), `list`, `mkdir`,
   `remove` (arquivo ou diretório vazio), `exists`, `free_clusters`, `format`.
-- **Só nomes 8.3** (sem LFN; entradas LFN alheias são ignoradas). Datas zeradas.
+- **Nome longo só em arquivos** (`write_file_long`; `mkdir` ainda 8.3). Datas zeradas.
   FSInfo marcado como desconhecido. Sem cache.
 - `write_file` grava os dados novos antes de trocar a entrada e só então libera
   a cadeia antiga; falta de espaço desfaz a alocação.

@@ -257,3 +257,120 @@ fn big_file_uses_few_disk_operations() {
     let mut fs = Fat32::mount(fs.into_inner()).unwrap();
     assert_eq!(fs.free_clusters().unwrap(), free_before);
 }
+
+#[test]
+fn long_names_are_created_with_a_short_alias() {
+    let mut fs = fresh();
+    fs.mkdir("/boot").unwrap();
+    fs.write_file_long("/boot/kernel-x86_64", b"KERNEL")
+        .unwrap();
+    fs.write_file_long("/boot/kernel-x86_64.old", b"VELHO")
+        .unwrap();
+    fs.write_file_long("/boot/boot.json", b"{}").unwrap();
+    // Lido pelo nome longo (sem diferença de maiúsculas), com nome 8.3 de substituição único.
+    assert_eq!(fs.read_file("/boot/kernel-x86_64").unwrap(), b"KERNEL");
+    assert_eq!(fs.read_file("/boot/KERNEL-X86_64.OLD").unwrap(), b"VELHO");
+    let list = fs.list("/boot").unwrap();
+    let k = list
+        .iter()
+        .find(|e| e.long_name.as_deref() == Some("kernel-x86_64"))
+        .unwrap();
+    assert_eq!(k.name, "kernel~1");
+    let o = list
+        .iter()
+        .find(|e| e.long_name.as_deref() == Some("kernel-x86_64.old"))
+        .unwrap();
+    assert_eq!(o.name, "kernel~1.old");
+    // Nome 8.3 válido não ganha nome longo.
+    let j = list.iter().find(|e| e.name == "boot.jso");
+    assert!(
+        j.is_none(),
+        "boot.json tem extensão de 4 letras: precisa de nome longo"
+    );
+    assert!(
+        list.iter()
+            .any(|e| e.long_name.as_deref() == Some("boot.json"))
+    );
+    fs.write_file_long("/boot/ok.bin", b"1").unwrap();
+    assert_eq!(
+        fs.list("/boot")
+            .unwrap()
+            .iter()
+            .find(|e| e.name == "ok.bin")
+            .unwrap()
+            .long_name,
+        None
+    );
+}
+
+#[test]
+fn long_name_overwrite_and_survive_remount() {
+    let mut fs = fresh();
+    fs.write_file_long("/um-arquivo-comprido.txt", b"v1")
+        .unwrap();
+    let free = fs.free_clusters().unwrap();
+    fs.write_file_long("/um-arquivo-comprido.txt", b"versao dois")
+        .unwrap();
+    assert_eq!(
+        fs.read_file("/um-arquivo-comprido.txt").unwrap(),
+        b"versao dois"
+    );
+    assert_eq!(
+        fs.free_clusters().unwrap(),
+        free,
+        "substituir não vaza clusters"
+    );
+    assert_eq!(fs.list("/").unwrap().len(), 1, "continua uma só entrada");
+    let mut fs = Fat32::mount(fs.into_inner()).unwrap();
+    assert_eq!(
+        fs.read_file("/um-arquivo-comprido.txt").unwrap(),
+        b"versao dois"
+    );
+    assert_eq!(
+        fs.list("/").unwrap()[0].long_name.as_deref(),
+        Some("um-arquivo-comprido.txt")
+    );
+    assert!(
+        fs.write_file_long("/a/b\\c-nome-comprido.txt", b"x")
+            .is_err()
+    );
+    assert_eq!(fs.write_file_long("/", b"x"), Err(Error::InvalidName));
+}
+
+#[test]
+fn many_long_names_in_one_directory_get_distinct_aliases() {
+    let mut fs = fresh();
+    for i in 0..30 {
+        fs.write_file_long(&alloc::format!("/arquivo-comprido-{i}.dat"), &[i as u8])
+            .unwrap();
+    }
+    for i in 0..30 {
+        assert_eq!(
+            fs.read_file(&alloc::format!("/arquivo-comprido-{i}.dat"))
+                .unwrap(),
+            [i as u8]
+        );
+    }
+    let names: alloc::collections::BTreeSet<_> =
+        fs.list("/").unwrap().into_iter().map(|e| e.name).collect();
+    assert_eq!(names.len(), 30);
+}
+
+#[test]
+fn esp_sized_volume_formats_and_holds_a_kernel() {
+    // 128 MiB (o tamanho da ESP do instalador): formata e guarda um arquivo de alguns MiB.
+    let mut d = MemDisk(vec![0; 128 * 1024 * 1024]);
+    format(&mut d, "SORA-ESP", 0xC0FFEE).unwrap();
+    let mut fs = Fat32::mount(d).unwrap();
+    fs.mkdir("/EFI").unwrap();
+    fs.mkdir("/EFI/BOOT").unwrap();
+    let kernel: Vec<u8> = (0..6 * 1024 * 1024u32).map(|i| (i % 251) as u8).collect();
+    fs.write_file("/EFI/BOOT/BOOTX64.EFI", b"MZ-bootloader")
+        .unwrap();
+    fs.write_file_long("/kernel-x86_64", &kernel).unwrap();
+    assert_eq!(fs.read_file("/kernel-x86_64").unwrap(), kernel);
+    assert_eq!(
+        fs.read_file("/EFI/BOOT/BOOTX64.EFI").unwrap(),
+        b"MZ-bootloader"
+    );
+}

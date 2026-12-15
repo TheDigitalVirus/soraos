@@ -2,6 +2,12 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-15 — I5b: FAT32 com nomes longos
+
+- `sora-fat32`: `write_file_long` (alias 8.3 único + entradas LFN; substituição sem vazar clusters).
+- Correção: `append_entries` deixava slots `0x00` no cluster antigo ao estender o diretório, escondendo as entradas novas.
+- 4 testes novos (16 no crate).
+
 ## 2026-12-15 — I5a: layout do disco instalado
 - `sora_parts::{gpt_blocks, layout::plan}` (ESP, controle, slots A/B, dados; ADR-039 proposto). Só biblioteca; verificado só na nuvem: 12 testes do `sora-parts`.
 
