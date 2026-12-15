@@ -47,37 +47,63 @@ pub struct AppEntry {
     pub tint: Color,
 }
 
-/// Papel de parede (BGRA8, `w * h * 4`): degradê azul-petróleo com ondas.
+/// Papel de parede (BGRA8, `w * h * 4`): degradê do tema com um brilho no canto superior direito,
+/// anéis de órbita ao redor de um planeta e um satélite (o mesmo motivo da animação de boot).
 pub fn wallpaper(w: u32, h: u32, theme: &Theme) -> Vec<u8> {
     let mut px = vec![0u8; w as usize * h as usize * 4];
     let mut cv = Canvas::new(&mut px, w, h);
     let (w, h) = (w as i32, h as i32);
-    let (top, bot, right) = if theme.dark {
-        (Color::hex(0x0c2a36), Color::hex(0x0e3b3b), Color::hex(0x1b3f6b))
-    } else {
-        (Color::hex(0xb9dcea), Color::hex(0xcfeee6), Color::hex(0x9ec6ee))
-    };
-    // Degradê vertical com um tom azulado que cresce para a direita, no alto da tela.
+    // Degradê vertical com um brilho que cresce para a direita, no alto da tela.
     for y in 0..h {
         let ty = y as f32 / h as f32;
-        let base = top.mix(bot, ty);
+        let base = theme.wall_top.mix(theme.wall_bottom, ty);
         for x in 0..w {
-            let u = (x as f32 / w as f32).powf(1.5) * (1.0 - ty).powf(0.7) * 0.6;
-            cv.blend(x, y, base.mix(right, u), 255);
+            let u = (x as f32 / w as f32).powf(1.5) * (1.0 - ty).powf(0.7) * 0.7;
+            cv.blend(x, y, base.mix(theme.wall_glow, u), 255);
         }
     }
-    // Ondas na parte de baixo.
-    let wave = if theme.dark { Color::hex(0x1f7d73) } else { Color::hex(0x6fc9b8) };
-    for (layer, (base, amp, freq, alpha)) in
-        [(0.80f32, 0.05f32, 1.1f32, 70u8), (0.88, 0.04, 1.7, 90), (0.95, 0.03, 0.9, 110)].into_iter().enumerate()
-    {
-        for x in 0..w {
-            let u = x as f32 / w as f32 * std::f32::consts::TAU;
-            let y = (base + amp * (u * freq + layer as f32 * 1.7).sin() + amp * 0.5 * (u * freq * 2.3).sin()) * h as f32;
-            let y = y as i32;
-            cv.fill_rect(Rect::new(x, y, 1, h - y), wave.alpha(alpha));
+    // Estrelas (só no escuro): pontos fixos, de uma sequência pseudoaleatória determinística.
+    if theme.dark {
+        let mut seed = 0x9e37_79b9u32;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed
+        };
+        for _ in 0..(w * h / 9000).max(20) {
+            let (x, y) = ((next() % w as u32) as i32, (next() % (h as u32 * 3 / 4)) as i32);
+            let a = 40 + (next() % 90) as u8;
+            cv.blend(x, y, theme.text, a);
         }
     }
+    // Planeta com anéis de órbita (elipses inclinadas pelo achatamento) e um satélite.
+    let (cx, cy) = (w as f32 * 0.76, h as f32 * 0.34);
+    let unit = (h.min(w) as f32) * 0.16;
+    for (i, (rx, flat, alpha)) in [(1.0f32, 0.34f32, 70u8), (1.7, 0.34, 46), (2.5, 0.34, 28)].into_iter().enumerate() {
+        let r = unit * rx;
+        let steps = (r * 6.0) as i32;
+        for k in 0..steps {
+            let a = k as f32 / steps as f32 * std::f32::consts::TAU;
+            // Anéis levemente inclinados.
+            let (sx, sy) = (a.cos() * r, a.sin() * r * flat);
+            let tilt = -0.28f32;
+            let x = cx + sx * tilt.cos() - sy * tilt.sin();
+            let y = cy + sx * tilt.sin() + sy * tilt.cos();
+            cv.fill_rect(Rect::new(x as i32, y as i32, 2, 2), theme.orbit.alpha(alpha));
+        }
+        if i == 0 {
+            // Satélite no primeiro anel.
+            let a = 0.9f32;
+            let (sx, sy) = (a.cos() * r, a.sin() * r * flat);
+            let tilt = -0.28f32;
+            let x = cx + sx * tilt.cos() - sy * tilt.sin();
+            let y = cy + sx * tilt.sin() + sy * tilt.cos();
+            cv.fill_circle(x, y, (unit * 0.07).max(3.0), theme.text);
+        }
+    }
+    cv.fill_circle(cx, cy, unit * 0.34, theme.accent.alpha(46));
+    cv.fill_circle(cx, cy, unit * 0.26, theme.accent_bg.mix(theme.accent, 0.35));
     px
 }
 
@@ -94,7 +120,7 @@ fn load_color(t: &Theme, v: f32) -> Color {
     if v < 0.6 {
         t.accent
     } else if v < 0.85 {
-        Color::hex(0xe5b13a)
+        t.warn
     } else {
         t.danger
     }
@@ -202,7 +228,7 @@ pub fn draw_launcher(
     // Busca (sempre com o foco: borda de destaque).
     let sb = Rect::new(r.x + 26, r.y + 24, r.w - 52, 42);
     cv.fill_rrect(sb, 11, t.accent);
-    cv.fill_rrect(sb.inset(2), 9, if t.dark { Color::hex(0x141a1a) } else { Color::hex(0xffffff) });
+    cv.fill_rrect(sb.inset(2), 9, t.field);
     Icon::Search.draw(cv, sb.x + 14, sb.y + 12, 18, 1.8, t.dim);
     let (txt, col) = if query.is_empty() { ("Search apps", t.dim) } else { (query, t.text) };
     let tx = sb.x + 44;

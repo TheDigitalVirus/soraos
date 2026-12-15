@@ -195,7 +195,7 @@ impl Window for Photos {
     }
 
     fn draw(&mut self, cv: &mut Canvas, fonts: &mut Fonts, t: &Theme, _host: &dyn Host) {
-        let bg = if t.dark { Color::hex(0x101414) } else { Color::hex(0xe8ecec) };
+        let bg = if t.dark { t.field } else { t.surface2 };
         cv.fill_rect(cv.bounds(), bg);
         let v = Self::view();
         match (&self.image, &self.error) {

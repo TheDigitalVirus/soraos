@@ -103,7 +103,7 @@ impl TextField {
     /// Desenha o campo em `r`; com `focused`, borda de destaque e cursor.
     pub fn draw(&self, cv: &mut Canvas, fonts: &mut Fonts, t: &Theme, r: Rect, focused: bool, placeholder: &str) {
         cv.fill_rrect(r, 8, if focused { t.accent } else { t.border });
-        cv.fill_rrect(r.inset(1), 7, if t.dark { Color::hex(0x141a1a) } else { Color::hex(0xffffff) });
+        cv.fill_rrect(r.inset(1), 7, t.field);
         let inner = Rect::new(r.x + 10, r.y, r.w - 20, r.h);
         if self.text.is_empty() {
             fonts.draw_in(cv, inner, Align::Left, Weight::Regular, 14.0, placeholder, t.dim);

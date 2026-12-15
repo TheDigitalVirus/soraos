@@ -2,6 +2,9 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-15 — I1: tema azul-noite
+- Paleta "azul-noite"/"alvorada" e tokens em `libs/ui`; papel de parede com órbitas; cores soltas migradas para o `Theme`. Moldura das janelas e fusão U8 pendentes. Verificado só na nuvem: `gates uefi` 192/192.
+
 ## 2026-12-15 — I2: animação de boot
 - Crate `libs/splash` (desenho puro) + `kernel/src/splash.rs`; toca no `hw::run`. Gate `BOOT splash`. Verificado só na nuvem: `gates uefi` 192/192.
 

@@ -50,11 +50,11 @@ fn main() {
             let mut cv = Canvas::new(&mut px, w, h);
             let tasks = vec![
                 Task { title: "Settings".into(), icon: Icon::Gear, active: true },
-                Task { title: "About vibeOS".into(), icon: Icon::Info, active: false },
+                Task { title: "About SORAOS".into(), icon: Icon::Info, active: false },
             ];
             shell::draw_taskbar(&mut cv, &mut fonts, &theme, &tasks, &tray, true);
             let r = shell::launcher_rect(w as i32, h as i32);
-            shell::draw_launcher(&mut cv, &mut fonts, &theme, r, "", &apps(), 0, ("vibeOS", "Lagoon desktop"));
+            shell::draw_launcher(&mut cv, &mut fonts, &theme, r, "", &apps(), 0, ("SORAOS", "Azul-noite"));
         }
         save(&format!("{out}/{name}-launcher.png"), &px, w, h);
     }

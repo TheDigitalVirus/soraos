@@ -570,7 +570,7 @@ e patch no `rustls-pki-types` (patch a manter).
 vive na sysimg assinada (atualizada com o sistema). O xtask gera o arquivo a partir do `webpki-roots` (âncoras Mozilla, versão travada no `Cargo.lock`) e só
 inclui a CA de teste em imagens assinadas com a chave de teste do repositório.
 
-## ADR-034 — Identidade visual própria por tema, sem alterar as libs do vibeOS (I1) — PROPOSTO
+## ADR-034 — Identidade visual própria por tema, sem alterar as libs do vibeOS (I1) — ACEITO (parcial)
 
 **Contexto.** O desktop usa `gfx`, `wm` e `ui` importados do vibeOS (ADR-021, MIT) e há dois toolkits (`libs/ui` e `vendor/vibeos/ui`) que a U8 pretende fundir. O pedido é que o SoraOS tenha identidade visual própria, distinta do vibeOS.
 
@@ -579,6 +579,7 @@ inclui a CA de teste em imagens assinadas com a chave de teste do repositório.
 **Alternativas.** Substituir as libs vendored (descartada: perde os testes importados e a ADR-021); tema por arquivo em `/data` em tempo de execução (adiada: o tema fixo na imagem basta no começo).
 
 **Consequências.** Sem mudança de ABI. A regressão visual é coberta pelo `E2E desktop`; um gate de captura do tema é proposta. Fica a decidir a paleta, a tipografia e os ícones.
+**Atualização (I1, 2026-12-15).** Decidido: paleta "azul-noite" (fundo da animação de boot, acento ciano orbital) e a clara "alvorada"; tokens `radius`, `space` e `type_scale` em `libs/ui`. O `libs/ui` já era o toolkit do SORAOS (o "lagoon" verde-petróleo foi substituído), então os apps do `appkit` herdam o tema. A moldura das janelas vem do `vibe-wm` (vendor) e continua como estava; mudá-la pede o patch listado em `vendor/vibeos/PATCHES`, junto da U8.
 
 ## ADR-035 — `proc.kill` e `proc.kill-pid` com a capability `proc-admin` (I0) — ACEITO
 
