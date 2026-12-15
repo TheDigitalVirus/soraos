@@ -5267,3 +5267,45 @@ pub fn u4c() {
         "curl/wget divergiram do esperado contra o servidor do host",
     );
 }
+
+/// Gates `RNG closed` e `RNG virtio` (U5a): o aleatório "seguro" falha fechado sem entropia de
+/// hardware e o virtio-rng alimenta o gerador do kernel.
+pub fn u5a() {
+    use crate::drivers::virtio;
+    use crate::rng::{self, Generator, NoEntropy};
+
+    // Gerador fraco: recusa e deixa o buffer zerado; depois de `mix`, entrega bytes distintos.
+    let mut g = Generator::weak([7; 32]);
+    let mut b = [0xAA_u8; 32];
+    let closed = g.fill_secure(&mut b) == Err(NoEntropy) && b == [0; 32] && !g.is_strong();
+    g.mix(&[1, 2, 3]);
+    let (mut c, mut d) = ([0_u8; 32], [0_u8; 32]);
+    let open = g.fill_secure(&mut c).is_ok() && g.fill_secure(&mut d).is_ok() && c != d && c != [0; 32];
+    // A entropia misturada muda a saída (mesma semente fraca, entropias diferentes).
+    let (mut g1, mut g2) = (Generator::weak([7; 32]), Generator::weak([7; 32]));
+    g1.mix(&[1]);
+    g2.mix(&[2]);
+    let (mut o1, mut o2) = ([0_u8; 16], [0_u8; 16]);
+    let _ = (g1.fill_secure(&mut o1), g2.fill_secure(&mut o2));
+    kprintln!("rng: fecha sem entropia {closed}, abre depois do mix {open}, entropias diferentes {}", o1 != o2);
+    if closed && open && o1 != o2 {
+        gate::pass("RNG closed");
+    } else {
+        gate::fail("RNG closed", "o aleatório seguro não falha fechado ou ignora a entropia misturada");
+    }
+
+    // virtio-rng: duas leituras distintas e não nulas; o gerador global vira forte e entrega.
+    let (mut e1, mut e2) = ([0_u8; 32], [0_u8; 32]);
+    let got = virtio::entropy(&mut e1) && virtio::entropy(&mut e2);
+    if got && e1 != e2 && e1 != [0; 32] {
+        rng::mix(&e1);
+        let mut out = [0_u8; 32];
+        if rng::is_strong() && rng::fill_secure(&mut out).is_ok() && out != [0; 32] {
+            gate::pass("RNG virtio");
+        } else {
+            gate::fail("RNG virtio", "o gerador global não ficou forte depois do virtio-rng");
+        }
+    } else {
+        gate::fail("RNG virtio", "o virtio-rng não entregou entropia distinta (dispositivo ausente?)");
+    }
+}

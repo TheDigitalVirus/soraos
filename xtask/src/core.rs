@@ -559,6 +559,8 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool, profile: Profile) -> R
         "if=none,id=usbstick,format=raw,snapshot=on,file={}",
         images.usb.display()
     ));
+    // virtio-rng (U5a): entropia de hardware para o gerador do kernel (gate `RNG virtio`).
+    cmd.args(["-device", "virtio-rng-pci"]);
     cmd.args(["-device", "qemu-xhci,id=xhci"]);
     cmd.args(["-device", "usb-storage,bus=xhci.0,drive=usbstick"]);
     // Teclado USB (C11b) atrás de um hub (C11c), na porta 1 dele. No perfil

@@ -16,6 +16,7 @@ use spin::{Mutex, MutexGuard};
 use virtio_drivers::device::blk::{BlkReq, BlkResp, SECTOR_SIZE, VirtIOBlk};
 use virtio_drivers::device::input::VirtIOInput;
 use virtio_drivers::device::net::VirtIONet;
+use virtio_drivers::device::rng::VirtIORng;
 use virtio_drivers::transport::DeviceType;
 use virtio_drivers::transport::pci::bus::{Command, DeviceFunction};
 use virtio_drivers::transport::pci::{PciTransport, virtio_device_type};
@@ -28,6 +29,7 @@ use crate::{kprintln, sched};
 pub type Blk = VirtIOBlk<KernelHal, PciTransport>;
 pub type Net = VirtIONet<KernelHal, PciTransport, 16>;
 pub type Input = VirtIOInput<KernelHal, PciTransport>;
+pub type Entropy = VirtIORng<KernelHal, PciTransport>;
 
 pub const SECTOR: usize = SECTOR_SIZE;
 const NET_BUF_LEN: usize = 2048;
@@ -44,6 +46,7 @@ pub struct BlkDevice {
 pub static BLK: Mutex<Vec<BlkDevice>> = Mutex::new(Vec::new());
 pub static NET: Mutex<Option<Net>> = Mutex::new(None);
 pub static INPUT: Mutex<Vec<Input>> = Mutex::new(Vec::new());
+static ENTROPY: Mutex<Option<Entropy>> = Mutex::new(None);
 static NET_IRQ: AtomicUsize = AtomicUsize::new(usize::MAX);
 
 #[derive(Default, Debug)]
@@ -52,6 +55,7 @@ pub struct Summary {
     pub net: usize,
     pub input: usize,
     pub gpu: usize,
+    pub rng: usize,
     pub failed: usize,
     pub irq_lines: usize,
     pub mac: Option<[u8; 6]>,
@@ -230,6 +234,14 @@ pub fn probe(devices: &[Device]) -> Summary {
                 }
                 _ => s.failed += 1,
             },
+            DeviceType::EntropySource => match transport(d.df).map(|(t, _)| Entropy::new(t)) {
+                Some(Ok(dev)) => {
+                    kprintln!("[virtio] {}: rng", d.df);
+                    *ENTROPY.lock() = Some(dev);
+                    s.rng += 1;
+                }
+                _ => s.failed += 1,
+            },
             DeviceType::GPU => {
                 kprintln!("[virtio] {}: gpu (detectada; uso na fase C6)", d.df);
                 s.gpu += 1;
@@ -238,5 +250,26 @@ pub fn probe(devices: &[Device]) -> Summary {
         }
     }
     s.irq_lines = irq::route_all();
+    // Semeia o gerador do kernel com a entropia do virtio-rng (o `RNG virtio` confere).
+    let mut seed = [0u8; 32];
+    if s.rng > 0 && entropy(&mut seed) {
+        crate::rng::mix(&seed);
+    }
     s
+}
+
+/// Pede `buf.len()` bytes ao virtio-rng. `false` se não há dispositivo ou ele falhou.
+pub fn entropy(buf: &mut [u8]) -> bool {
+    let mut g = ENTROPY.lock();
+    let Some(dev) = g.as_mut() else {
+        return false;
+    };
+    let mut got = 0;
+    while got < buf.len() {
+        match dev.request_entropy(&mut buf[got..]) {
+            Ok(n) if n > 0 => got += n,
+            _ => return false,
+        }
+    }
+    true
 }

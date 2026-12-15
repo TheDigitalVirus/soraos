@@ -200,6 +200,12 @@ então cada app tem ~70–95 KB em vez de 295 KB (sem isso a sysimg passava de `
 **Causa da falha antiga do `nc`:** o gate rodava `nc` sem pipe; o `nc` cliente lê **toda** a entrada padrão (como o `nc` real) e, no gate, a entrada era o
 terminal vazio que nunca fecha — o `sh` ficava esperando EOF. Não era bug de socket (TCP, UDP e recusa passam isolados). O gate agora alimenta o `nc` por pipe.
 Adiado: `/data/etc/net.conf` (`ifconfig` é só leitura; o Core só faz DHCP). Verificado só na nuvem: `gates uefi` 176/176.
+2zu. **U5a — aleatório que falha fechado ✅ 2026-12-15:** driver virtio-rng (`kernel/src/drivers/virtio/mod.rs`, `virtio::entropy`), `rng::Generator`
+(`fill`, `fill_secure`, `mix`) e `rng::fill_secure`/`mix`/`is_strong`: o gerador só é "forte" com semente de hardware (`RDRAND`) ou entropia do virtio-rng
+(misturada no `virtio::probe`); sem isso `fill_secure` devolve erro e zera o buffer. A syscall `random` (16, base do `wasi:random`) agora **falha fechado**
+(antes caía para TSC/RTC). O xtask ganhou `-device virtio-rng-pci`. Gates `RNG closed` (gerador fraco recusa, `mix` abre, entropias diferentes dão saídas
+diferentes) e `RNG virtio` (duas leituras distintas, gerador global forte). Ainda falta da U5: libs de cripto + TLS 1.3 (rustls com provedor próprio, D5),
+raízes `/etc/ssl/roots.bin` gerada pelo `xtask`, `curl`/`wget` em `https://`, servidor HTTPS de teste. Verificado só na nuvem: `gates uefi` 178/178.
 
 ## Problemas conhecidos / dívidas
 - virtio: INTx compartilhado (sem MSI-X); bounce buffer em todo I/O (uma cópia extra);
@@ -215,7 +221,7 @@ Adiado: `/data/etc/net.conf` (`ifconfig` é só leitura; o Core só faz DHCP). V
 - PS/2 ausente em hardware real faz o gate `KBD ps2` falhar (ok no QEMU).
 - Calibração depende do PIT; máquinas sem PIT precisarão de HPET/TSC.
 - Tempo: TSC suposto invariante; RTC lido só no boot (sem NTP); fuso sempre UTC.
-- RNG: sem RDRAND a semente é fraca (TSC+RTC); sem reseed periódico.
+- RNG: sem RDRAND nem virtio-rng o gerador é "fraco" e `random` falha fechado (U5a); sem reseed periódico.
 - WASI: sem stdout/stderr/arquivos WASI (usamos `sora:app/term`/`fs`, ADR-011).
 - rescue: FAT32, ext2/3/4 e NTFS, só leitura (sem replay de journal/`$LogFile`; ext4 sem
   `inline_data`/`meta_bg`/criptografia; NTFS sem arquivos comprimidos/criptografados); leitura sem cache (um

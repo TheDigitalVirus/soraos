@@ -84,6 +84,8 @@ INPUT inputd
 # A1c — WASI básico (relógios, aleatório, exit)
 TIME clock
 RNG seed
+RNG closed
+RNG virtio
 CONF a1c
 WASM sysinfo
 # A2a — terminal, arquivos e utilitários

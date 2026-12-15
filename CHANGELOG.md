@@ -2,6 +2,10 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-15 — U5a: aleatório que falha fechado
+- virtio-rng, `rng::Generator` (`fill_secure`, `mix`), syscall `random` sem entropia de hardware = erro; xtask com `virtio-rng-pci`.
+- Gates `RNG closed` e `RNG virtio` (178). Verificado só na nuvem: `gates uefi` 178/178.
+
 ## 2026-12-15 — U4c: ferramentas de rede
 - Apps `ping`, `host`, `ifconfig`, `nc`, `curl`, `wget` (`libs/coreutils`: `Io::with_net`, cliente HTTP, `sora_sdk::net::calls`); `run_tool` inline reduz cada app a ~70–95 KB.
 - Gates `CLI host|ping|nc|curl` (176). A falha do `nc` era do gate (sem pipe, o `nc` esperava EOF do terminal). `net.conf` adiado. Verificado só na nuvem: `gates uefi` 176/176.

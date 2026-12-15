@@ -30,7 +30,7 @@ Arquivo: `wit/sora-app/world.wit`. Mundos: `app` (mínimo) e `gui-app` (completo
 | `wasi:cli/exit` | `exit`, `exit-with-code` | código 0 = sucesso; outro → erro "o app saiu com código N" |
 | `wasi:clocks/monotonic-clock` | `now`, `resolution` | `subscribe-*` → trap ("pollables") |
 | `wasi:clocks/wall-clock` | `now`, `resolution` | UTC |
-| `wasi:random/random` | `get-random-bytes` (≤ 64 MiB), `get-random-u64` | Core: SHA-256 em modo contador semeado por RDRAND |
+| `wasi:random/random` | `get-random-bytes` (≤ 64 MiB), `get-random-u64` | Core: SHA-256 em modo contador semeado por RDRAND/virtio-rng; **sem entropia de hardware dá erro** (falha fechado, U5a) |
 
 ### Terminal e arquivos (A2a, ADR-011)
 - `term.read-line` bloqueia até Enter; `none` = fim da entrada. Linux: stdin.

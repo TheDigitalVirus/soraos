@@ -425,8 +425,9 @@ pub fn handle(r: &mut Regs) -> i64 {
                 return fail_or::<()>(Err("random: pedido grande demais".into()), |()| 0);
             }
             let mut buf = vec![0u8; r.rsi as usize];
-            if !crate::rng::fill(&mut buf) {
-                return fail_or::<()>(Err("gerador aleatório não iniciado".into()), |()| 0);
+            // Falha fechado: sem entropia de hardware (RDRAND ou virtio-rng) não há aleatório.
+            if crate::rng::fill_secure(&mut buf).is_err() {
+                return fail_or::<()>(Err("sem entropia de hardware (aleatório falha fechado)".into()), |()| 0);
             }
             if copy_to_user(r.rdi, &buf) { 0 } else { EINVAL }
         }

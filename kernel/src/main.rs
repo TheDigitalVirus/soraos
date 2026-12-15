@@ -199,6 +199,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
 
     // --- Dispositivos e armazenamento -------------------------------------
     selftest::c3();
+    selftest::u5a();
     selftest::c3b();
     selftest::c9();
 
