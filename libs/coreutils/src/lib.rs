@@ -24,6 +24,7 @@ pub mod http;
 pub mod ifconfig;
 pub mod nc;
 pub mod patch;
+pub mod pkg;
 pub mod ping;
 pub mod web;
 pub mod sed;
@@ -61,6 +62,14 @@ pub struct ClockEnv {
     pub setting: fn(&str) -> String,
 }
 
+/// Pacotes do sistema (`sora:app/pkg`): o host confere e instala o que o `pkg` baixou.
+pub trait PkgOps {
+    fn index(&mut self, data: &[u8]) -> Result<String, String>;
+    fn install(&mut self, name: &str, data: &[u8]) -> Result<String, String>;
+    fn installed(&mut self) -> String;
+    fn remove(&mut self, name: &str) -> Result<(), String>;
+}
+
 /// Aleatório e relógio para o TLS (ver [`Io::with_tls`]).
 #[derive(Clone, Copy)]
 pub struct TlsEnv {
@@ -86,6 +95,8 @@ pub struct Io<'a> {
     tls_env: Option<TlsEnv>,
     /// Relógio de parede e preferências (`date`).
     clock: Option<ClockEnv>,
+    /// Pacotes (`pkg`).
+    pkg: Option<&'a mut (dyn PkgOps + 'a)>,
     /// Entrega bytes: `1` saída, `2` erro.
     sink: &'a mut dyn FnMut(u8, &[u8]),
     out: Vec<u8>,
@@ -100,7 +111,7 @@ impl<'a> Io<'a> {
         read_file: &'a mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
         sink: &'a mut dyn FnMut(u8, &[u8]),
     ) -> Self {
-        Self { args, env, stdin, read_file, list_dir: None, write_file: None, remove_file: None, make_dir: None, rename_file: None, net: None, tls_env: None, clock: None, sink, out: Vec::new(), err: Vec::new() }
+        Self { args, env, stdin, read_file, list_dir: None, write_file: None, remove_file: None, make_dir: None, rename_file: None, net: None, tls_env: None, clock: None, pkg: None, sink, out: Vec::new(), err: Vec::new() }
     }
 
     /// Liga a listagem de pastas (`find`, `grep -r`).
@@ -140,6 +151,20 @@ impl<'a> Io<'a> {
     pub fn with_clock(mut self, wall: fn() -> u64, setting: fn(&str) -> String) -> Self {
         self.clock = Some(ClockEnv { wall, setting });
         self
+    }
+
+    /// Liga os pacotes do sistema (apps com a capability `pkg`).
+    pub fn with_pkg(mut self, p: &'a mut (dyn PkgOps + 'a)) -> Self {
+        self.pkg = Some(p);
+        self
+    }
+
+    /// Os pacotes do host; erro se não foram ligados.
+    pub fn pkg(&mut self) -> Result<&mut dyn PkgOps, String> {
+        match self.pkg.as_mut() {
+            Some(p) => Ok(&mut **p),
+            None => Err("pacotes indisponíveis neste sistema".to_string()),
+        }
     }
 
     pub fn clock_env(&self) -> Option<ClockEnv> {
@@ -307,6 +332,7 @@ pub fn run_tool(name: &str, io: &mut Io) -> u8 {
         "false" => 1,
         "env" => env::main(io),
         "date" => date::main(io),
+        "pkg" => pkg::main(io),
         "gzip" => gzip::main(io, gzip::Mode::Auto),
         "gunzip" => gzip::main(io, gzip::Mode::Decompress),
         "zcat" => gzip::main(io, gzip::Mode::Cat),
@@ -413,6 +439,22 @@ macro_rules! app {
                 ::sora_sdk::net::calls::close(s)
             }
         }
+        /// Pacotes do sistema pelo SDK (capability `pkg`).
+        struct SdkPkg;
+        impl $crate::PkgOps for SdkPkg {
+            fn index(&mut self, d: &[u8]) -> Result<String, String> {
+                ::sora_sdk::pkg::index(d)
+            }
+            fn install(&mut self, n: &str, d: &[u8]) -> Result<String, String> {
+                ::sora_sdk::pkg::install(n, d)
+            }
+            fn installed(&mut self) -> String {
+                ::sora_sdk::pkg::installed()
+            }
+            fn remove(&mut self, n: &str) -> Result<(), String> {
+                ::sora_sdk::pkg::remove(n)
+            }
+        }
         struct $ty;
         impl ::sora_sdk::App for $ty {
             fn run() -> Result<(), String> {
@@ -433,10 +475,12 @@ macro_rules! app {
                 let mut rename_file = |a: &str, b: &str| ::sora_sdk::fs::rename(a, b);
                 let mut sink = |fd: u8, b: &[u8]| { ::sora_sdk::cli::write(fd, b); };
                 let mut sdk_net = SdkNet;
+                let mut sdk_pkg = SdkPkg;
                 let mut io = $crate::Io::new(args, env, &mut stdin, &mut read_file, &mut sink)
                     .with_net(&mut sdk_net)
                     .with_tls(sdk_random, sdk_now)
                     .with_clock(sdk_now, ::sora_sdk::settings::get)
+                    .with_pkg(&mut sdk_pkg)
                     .with_list(&mut list_dir)
                     .with_write(&mut write_file, &mut remove_file)
                     .with_dirs(&mut make_dir, &mut rename_file);

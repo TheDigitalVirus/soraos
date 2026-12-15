@@ -12,6 +12,7 @@ ovmf-prebuilt = "0.2"
 sora-fat32 = { path = "../libs/fat32" }
 vibe-fs = { path = "../vendor/vibeos/fs", features = ["std"] }
 sora-sysimg = { path = "../libs/sysimg", features = ["sign"] }
+sora-pkg = { path = "../libs/pkg", features = ["sign"] }
 sora-parts = { path = "../libs/parts" }
 flate2 = "1"
 wit-component.workspace = true

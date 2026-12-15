@@ -198,6 +198,20 @@ pub fn build_images() -> Result<Images> {
     std::fs::write(images.updsrv.join("alterada.img"), altered)?;
     // Arquivo de texto para os gates `CLI curl` (U4c).
     std::fs::write(images.updsrv.join("ola.txt"), "SORAOS-HTTP\n")?;
+    // Repositório de pacotes para o gate `CLI pkg` (I4c): `index` e `pkgdemo.sorapkg`, assinados com a
+    // chave de teste da sysimg (o Core confia nela). O app é o `echo` compilado, com outro nome.
+    {
+        let echo = crate::apps::sysimg_files("echo")?
+            .into_iter()
+            .find(|(p, _)| p == "/apps/echo/echo.wasm")
+            .map(|(_, b)| b)
+            .context("echo.wasm ausente")?;
+        let toml = "name = \"pkgdemo\"\nversion = \"1.0.0\"\nabi = \"0.2.0\"\ncapabilities = [\"term\"]\n";
+        let pkg = sora_pkg::build(toml, &echo, &seed);
+        let index = sora_pkg::build_index("stable", 1, &[("pkgdemo", "1.0.0", "pkgdemo.sorapkg", &pkg)], &seed);
+        std::fs::write(images.updsrv.join("pkgdemo.sorapkg"), pkg)?;
+        std::fs::write(images.updsrv.join("index"), index)?;
+    }
     // Imagens de boot com a sysimg como ramdisk (C11a): é dela que o `/sys`
     // vem num PC de verdade (gravando `soraos-uefi.img` num pendrive).
     bootloader::UefiBoot::new(&kernel)
@@ -237,7 +251,7 @@ pub fn sysimg_files() -> Result<Vec<(String, Vec<u8>)>> {
     extra.extend(crate::apps::sysimg_files("gradient").context("compilando apps/gradient")?);
     // Apps de usuário na sysimg (`/sys/apps/<nome>`), usados pelos gates.
     for app in [
-        "sysinfo", "echo", "cat", "ls", "put", "rm", "mkdir", "hexdump", "env", "date", "head", "tail", "wc", "cut", "tr", "uniq", "sed", "diff", "patch", "gzip", "gunzip", "zcat", "tar", "unzip", "ping", "host", "ifconfig", "nc", "curl", "wget", "sort", "cksum", "grep", "find", "true", "false", "sh", "terminal", "shell", "edit", "disks",
+        "sysinfo", "echo", "cat", "ls", "put", "rm", "mkdir", "hexdump", "env", "date", "pkg", "head", "tail", "wc", "cut", "tr", "uniq", "sed", "diff", "patch", "gzip", "gunzip", "zcat", "tar", "unzip", "ping", "host", "ifconfig", "nc", "curl", "wget", "sort", "cksum", "grep", "find", "true", "false", "sh", "terminal", "shell", "edit", "disks",
         "rescue", "paint", "calc", "clock", "monitor", "notes", "files", "photos", "settings", "editor", "degrade", "cube", "update", "h1e2e", "h1peer",
     ] {
         extra.extend(

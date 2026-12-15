@@ -52,6 +52,13 @@ fn tls_exit_curl(msg: &str) -> u8 {
     if msg.contains("certificate") || msg.contains("Certificate") { 60 } else { 35 }
 }
 
+/// Baixa `url` (segue até 5 redirecionamentos; `https://` com TLS) para quem precisa só do corpo.
+pub(crate) fn fetch(io: &mut Io, url: &str, ms: u32) -> Result<http::Response, String> {
+    let tls = tls_for(io, url, true);
+    let n = io.net()?;
+    http::get(n, tls.as_ref(), url, false, ms, REDIRECTS).map_err(|e| e.message())
+}
+
 pub fn curl(io: &mut Io) -> u8 {
     let p = match opts::parse_or_fail(io, "om", "sSiILfO", false) {
         Ok(p) => p,

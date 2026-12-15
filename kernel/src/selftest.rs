@@ -4670,6 +4670,8 @@ pub fn p1() {
         && pkg::list().is_empty()
         && pkg::remove("pkgecho").is_err();
     let _ = vfs::remove(pkg::KEYS_FILE);
+    // O gate `CLI pkg` (rede) parte de um repositório novo: sem o estado do anti-rollback deste gate.
+    let _ = vfs::remove(sora_pkg::store::STATE_FILE);
     if ran.as_deref() == Some("do-pacote\n") && removed {
         gate::pass("PKG run");
     } else {
@@ -5423,7 +5425,7 @@ pub fn u4c() {
     use crate::apps;
 
     if crate::net::config().is_none() {
-        for g in ["CLI host", "CLI ping", "CLI nc", "CLI curl", "TLS ok", "TLS reject"] {
+        for g in ["CLI host", "CLI ping", "CLI nc", "CLI curl", "TLS ok", "TLS reject", "CLI pkg"] {
             gate::fail(g, "a rede não está configurada (DHCP)");
         }
         return;
@@ -5503,6 +5505,18 @@ pub fn u4c() {
          wget -q -O - https://10.0.2.2:47128/ola.txt 2>/dev/null; echo rc=$?",
         "rc=60\nrc=60\nrc=5\n",
         "o TLS aceitou uma CA desconhecida ou um nome errado",
+    );
+    // I4c: o `pkg` baixa do repositório de teste do xtask (assinado com a chave de teste da sysimg),
+    // o sistema confere e instala; o app instalado roda pelo `sh` e some ao remover.
+    // O disco de dados persiste entre execuções: parte sem o estado do anti-rollback de um repositório anterior.
+    let _ = crate::fs::vfs::remove(sora_pkg::store::STATE_FILE);
+    check(
+        "CLI pkg",
+        "pkg list; pkg update http://10.0.2.2:47124/; pkg install pkgdemo; pkg list; pkgdemo vindo-do-pacote; \\
+         pkg remove pkgdemo; pkg list; pkg install nada 2>/dev/null; echo rc=$?; pkg remove pkgdemo 2>/dev/null; echo rc=$?",
+        "nenhum pacote instalado\nrepositório http://10.0.2.2:47124/\ncanal stable, geração 1: 1 pacote(s)\n  pkgdemo 1.0.0\n\
+         instalado: pkgdemo 1.0.0\npkgdemo 1.0.0\nvindo-do-pacote\nremovido: pkgdemo\nnenhum pacote instalado\nrc=1\nrc=1\n",
+        "o pkg não instalou, rodou ou removeu o pacote do repositório de teste",
     );
 }
 

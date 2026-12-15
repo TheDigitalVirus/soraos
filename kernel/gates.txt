@@ -241,6 +241,7 @@ CLI nc
 CLI curl
 TLS ok
 TLS reject
+CLI pkg
 # Encerrar processos (I0)
 CONF i0
 CONF p1

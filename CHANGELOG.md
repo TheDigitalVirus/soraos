@@ -2,6 +2,9 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-15 — I4c: comando `pkg`
+- `pkg update/install/list/remove` (app `pkg`, `libs/coreutils/src/pkg.rs`); repositório de teste no xtask; gate `CLI pkg`. Verificado só na nuvem: `gates uefi` 189/189.
+
 ## 2026-12-15 — I4b: `sora:app/pkg`
 - Interface `sora:app/pkg` (capability `pkg`, ADR-037): o app entrega os bytes, o host confere e instala em `/data/apps`. Mesmo `Repo` no Core (syscall 79) e na Linux Edition; apps instalados rodam por `proc.run`/`spawn`.
 - Gates `CONF p1`, `PKG install`, `PKG signature`, `PKG run`. Verificado só na nuvem: `gates uefi` 188/188.
