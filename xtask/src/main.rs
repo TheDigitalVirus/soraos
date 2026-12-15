@@ -4,6 +4,7 @@
 
 mod apps;
 mod core;
+mod install;
 mod sysimg;
 mod tls;
 mod update;
@@ -37,6 +38,8 @@ Geral:
   update-test [uefi|bios]
                          C9: boots encadeados sobre um disco A/B — instala, recusa
                          (chave, hash, versão) e volta sozinho (rollback); gate UPD rollback
+  install-test [uefi]    I5f: instala o sistema num disco (como o app `install`), sobe o QEMU só
+                         com ele (sem ramdisk) e confere o boot pela GPT e o /data; gate INSTALL boot
   venus-probe [uefi|bios]
                          C8: boot com virtio-gpu-gl-pci,venus=true (abre janela; tenta várias
                          telas GL, ou só SORA_VENUS_DISPLAY) — diz se este QEMU dá Venus
@@ -135,8 +138,10 @@ fn run(args: &[String]) -> Result<()> {
             core::gates(core::Firmware::Bios)?;
             core::gates_hw(core::Firmware::Uefi)?;
             core::gates_hw(core::Firmware::Bios)?;
-            update::run(core::Firmware::Uefi)
+            update::run(core::Firmware::Uefi)?;
+            install::run(core::Firmware::Uefi)
         }
+        "install-test" => install::run(core::Firmware::parse(arg1.unwrap_or("uefi"))?),
         "update-test" => update::run(core::Firmware::parse(arg1.unwrap_or("uefi"))?),
         "venus-probe" => venus::run(core::Firmware::parse(arg1.unwrap_or("uefi"))?),
         "sysimg-key" => {

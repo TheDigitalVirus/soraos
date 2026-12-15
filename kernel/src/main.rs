@@ -197,6 +197,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         qemu::Boot::Hardware => hw::run(false),
         qemu::Boot::HardwareCheck => hw::run(true),
         qemu::Boot::Update => update::run(),
+        qemu::Boot::Installed => update::run_installed(),
         qemu::Boot::Venus => venus::run(),
     }
 

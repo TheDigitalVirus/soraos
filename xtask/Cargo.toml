@@ -14,6 +14,8 @@ vibe-fs = { path = "../vendor/vibeos/fs", features = ["std"] }
 sora-sysimg = { path = "../libs/sysimg", features = ["sign"] }
 sora-pkg = { path = "../libs/pkg", features = ["sign"] }
 sora-parts = { path = "../libs/parts" }
+sora-install = { path = "../libs/install" }
+sora-host-common = { path = "../libs/host-common" }
 flate2 = "1"
 wit-component.workspace = true
 wat.workspace = true
@@ -29,4 +31,3 @@ webpki-roots = "0.26"
 webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["alloc", "ring"] }
 
 [dev-dependencies]
-sora-host-common = { path = "../libs/host-common" }
