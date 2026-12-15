@@ -220,6 +220,7 @@ e sobe três servidores HTTPS no host (rustls/ring, TLS 1.3): 47127 (CA de teste
 que no Core falha fechado, e `wasi:clocks`). Gates `TLS ok` (`curl`/`wget` em `https://` e `-f` = 22) e `TLS reject` (CA desconhecida e nome errado: 60/60/5);
 fuzz `roots` (`roots.bin` + raiz inválida). Sysimg com 41,7 MiB de 64 (cada `curl`/`wget` ~750 KB). **Limites conhecidos:** só TLS 1.3, sem `-k`, sem SNI para IP, `https://` do
 sorad só compilado (sem teste com servidor real). Verificado só na nuvem: `gates uefi` 180/180.
+2zx. **Trilha I (proposta) 2026-12-15:** `docs/roadmap.md` ganhou a Trilha I (I0–I6: `proc.kill` e métricas, tema, animação de boot, teclado e fuso, pacotes, instalador, atualização com canais) e o ADR-034 (tema, PROPOSTO). Só documentação; nada implementado.
 
 ## Problemas conhecidos / dívidas
 - virtio: INTx compartilhado (sem MSI-X); bounce buffer em todo I/O (uma cópia extra);

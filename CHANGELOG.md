@@ -2,6 +2,9 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-15 — Trilha I (proposta)
+- Roadmap: Trilha I (identidade, instalação e pacotes); ADR-034 (tema) proposto. Só documentação.
+
 ## 2026-12-15 — U5c: `https://`
 - `sora:app/net.trust-roots`, `roots.bin` (xtask + `sora_tls::roots`), `curl`/`wget` em `https://` (TLS 1.3, certificado e nome validados), servidores HTTPS de teste no xtask.
 - Gates `TLS ok` e `TLS reject` (180); fuzz `roots`. Verificado só na nuvem: `gates uefi` 180/180.

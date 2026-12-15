@@ -569,3 +569,13 @@ e patch no `rustls-pki-types` (patch a manter).
 **Adendo (U5c).** As raízes chegam ao app por `sora:app/net.trust-roots` (e não por arquivo): o `fs` dos apps só enxerga a pasta pessoal, e `/etc/ssl/roots.bin`
 vive na sysimg assinada (atualizada com o sistema). O xtask gera o arquivo a partir do `webpki-roots` (âncoras Mozilla, versão travada no `Cargo.lock`) e só
 inclui a CA de teste em imagens assinadas com a chave de teste do repositório.
+
+## ADR-034 — Identidade visual própria por tema, sem alterar as libs do vibeOS (I1) — PROPOSTO
+
+**Contexto.** O desktop usa `gfx`, `wm` e `ui` importados do vibeOS (ADR-021, MIT) e há dois toolkits (`libs/ui` e `vendor/vibeos/ui`) que a U8 pretende fundir. O pedido é que o SoraOS tenha identidade visual própria, distinta do vibeOS.
+
+**Decisão (proposta).** (1) A identidade é um **tema**: tokens de paleta, tipografia, raios, espaçamentos e ícones num módulo único do `libs/ui`, lidos pelo `apps/desktop`, pelo `kernel/src/gui.rs` (bordas e barra de título) e pelo `libs/appkit`. (2) `vendor/vibeos/` continua importado inteiro e sem fork (ADR-021); se uma lib não aceitar parâmetro, a mudança entra como patch pequeno, listado em `vendor/vibeos/PATCHES` (a criar) e revisado a cada importação. (3) O tema só é aplicado depois da fusão dos toolkits da U8, ou junto dela, para não pintar duas vezes.
+
+**Alternativas.** Substituir as libs vendored (descartada: perde os testes importados e a ADR-021); tema por arquivo em `/data` em tempo de execução (adiada: o tema fixo na imagem basta no começo).
+
+**Consequências.** Sem mudança de ABI. A regressão visual é coberta pelo `E2E desktop`; um gate de captura do tema é proposta. Fica a decidir a paleta, a tipografia e os ícones.

@@ -103,6 +103,24 @@ os fluxos da U0 na própria U1.
 Cada interface nova da ABI segue a regra 1 (WIT, `host-common`, `appvm`, `sorad`, SDK, conformance nas duas
 edições, ADR). A ABI segue aditiva em 0.2.x enquanto nada for removido.
 
+## Trilha I — identidade, instalação e pacotes (proposta, jan/2027)
+
+Nascida do pedido de uma identidade visual própria, animação de boot, instalador com escolhas prévias, pacotes fora do core e atualização "como o Linux".
+**Nada aqui está implementado; as fases abaixo são propostas e dependem das decisões marcadas.** Reaproveita C9/C9b (A/B assinado, `sora:app/update`), U4/U5 (rede e HTTPS) e a U8 (fusão dos toolkits, `monitor`).
+
+| Fase | Entrega | Depende de | Gates (propostos) | Situação |
+|---|---|---|---|---|
+| I0 | `proc.kill` e lista de processos com CPU/memória (extensão de `sora:app/proc`; serve ao `monitor` da U8 e ao `htop`) | U0 | `CONF i0` nas duas edições | — |
+| I1 | Tema do SoraOS (ADR-034): tokens de paleta, tipografia, raios e ícones em `libs/ui`; aplicados no `apps/desktop`, no `kernel/src/gui.rs` e no `appkit`, sem alterar `vendor/vibeos/` | U8 (fusão dos toolkits) | `E2E desktop` com captura do tema | — |
+| I2 | Animação de boot no framebuffer do kernel (`drivers/fb.rs`), curta, desligada nos gates, ligada no modo hardware | C11a | `BOOT splash` (termina e devolve o framebuffer) | — |
+| I3 | Teclado (layouts US + ABNT2 no `inputd`/`term`) e fuso horário (`/data/etc`, conversão na exibição; o kernel segue em UTC) | — | `KBD layout`, `TZ` | — |
+| I4 | Pacotes: `sora:app/pkg` + app `pkg`; componente WASM + `app.toml` + assinatura ed25519 por pacote; índice assinado por HTTPS; instala em `/data/apps`; wasmi (AOT no dispositivo fica para decisão futura) | U5, I0 | `PKG install`, `PKG signature`, `PKG run` | — |
+| I5 | Instalador do Core: app `installer` (idioma, teclado, fuso, disco), grava os slots A/B (C9), cria o `SORADATA` e `/data/etc/locale.conf` | C9, I3 | `INSTALL write`, `INSTALL boot` | — |
+| I6 | Atualização: `https://` no `update`, canais (stable/testing) com índice assinado, página em Configurações, aviso na barra, agendamento (precisa do `init`, U6), `pkg upgrade` | C9b, U5, U6, I4 | `UPD channel`, `UPD https` | — |
+
+Decisões abertas (a confirmar): tema sem trocar libs vendored (recomendado); animação no kernel; instalador só no Core no MVP; pacotes em wasmi sem dependências; idioma só com catálogo mínimo.
+Fora do roadmap até decidir: instalador e pacotes na Linux Edition (dependem de L2/L3).
+
 ## Trilha A — ABI e apps
 | Marco | Entrega | Status |
 |---|---|---|
