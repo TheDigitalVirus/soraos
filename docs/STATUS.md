@@ -194,12 +194,12 @@ porta duplicada, prazo, porta volta após `close`) e `NET sock icmp` (ping no ga
 teste (47126, encaminhado pelo QEMU) e `hostfwd` no perfil Full. Os gates chamam `wire::Remote` → `sock::serve` direto no kernel; o
 caminho de ring 3 (`sys::net_call`) só é exercitado pelos apps da U4c. Verificado só na nuvem: `gates uefi` 172/172. Falta: `/data/etc/net.conf`
 (entra com `ifconfig`/`host` na U4c).
-2zt. **U4c — ferramentas de rede ✅ 2026-12-14 (`nc` pendente):** apps `ping`, `host`, `ifconfig`, `curl` e `wget` (`http://`, HTTP/1.0 com chunked e
+2zt. **U4c — ferramentas de rede ✅ 2026-12-15:** apps `ping`, `host`, `ifconfig`, `nc`, `curl` e `wget` (`http://`, HTTP/1.0 com chunked e
 redirecionamentos) sobre `sora:app/net`, via `libs/coreutils` (`Io::with_net`, `http.rs`, `web.rs`); o `app!` agora chama `run_tool` (`#[inline(always)]`),
-então cada app tem ~70–95 KB em vez de 295 KB (sem isso a sysimg passava de `MAX_IMAGE`, 64 MiB). Gates `CLI host`, `CLI ping` e `CLI curl`
-(host/ifconfig no QEMU, ping no gateway, curl/wget no servidor HTTP do xtask). **`nc` adiado por decisão do usuário:** o código está em `libs/coreutils/src/nc.rs`
-(testado no host e no sorad), mas o script do gate `CLI nc` não terminava no Core (`sh -c` com 3 `nc`; suspeita: leitura de stdin/espera ociosa) e o app
-`apps/nc` **fora da sysimg** até haver gate. `/data/etc/net.conf` também adiado (`ifconfig` é só leitura; o Core só faz DHCP). Verificado só na nuvem: `gates uefi` 175/175.
+então cada app tem ~70–95 KB em vez de 295 KB (sem isso a sysimg passava de `MAX_IMAGE`, 64 MiB). Gates `CLI host`, `CLI ping`, `CLI nc` e `CLI curl`.
+**Causa da falha antiga do `nc`:** o gate rodava `nc` sem pipe; o `nc` cliente lê **toda** a entrada padrão (como o `nc` real) e, no gate, a entrada era o
+terminal vazio que nunca fecha — o `sh` ficava esperando EOF. Não era bug de socket (TCP, UDP e recusa passam isolados). O gate agora alimenta o `nc` por pipe.
+Adiado: `/data/etc/net.conf` (`ifconfig` é só leitura; o Core só faz DHCP). Verificado só na nuvem: `gates uefi` 176/176.
 
 ## Problemas conhecidos / dívidas
 - virtio: INTx compartilhado (sem MSI-X); bounce buffer em todo I/O (uma cópia extra);

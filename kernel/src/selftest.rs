@@ -5192,7 +5192,7 @@ pub fn u4() {
     }
 }
 
-/// Gates `CLI host`, `CLI ping` e `CLI curl` (U4c): as ferramentas de rede reais, em
+/// Gates `CLI host`, `CLI ping`, `CLI nc` e `CLI curl` (U4c): as ferramentas de rede reais, em
 /// ring 3 (`wire` → syscall `net` → pilha), pelo `sh`, contra os servidores do xtask no host.
 pub fn u4c() {
     use alloc::string::String;
@@ -5202,7 +5202,7 @@ pub fn u4c() {
     use crate::apps;
 
     if crate::net::config().is_none() {
-        for g in ["CLI host", "CLI ping", "CLI curl"] {
+        for g in ["CLI host", "CLI ping", "CLI nc", "CLI curl"] {
             gate::fail(g, "a rede não está configurada (DHCP)");
         }
         return;
@@ -5251,6 +5251,13 @@ pub fn u4c() {
         "ping -c 2 10.0.2.2 | tail -n 1",
         "--- 10.0.2.2: 2 enviados, 2 recebidos, 0% de perda\n",
         "o ping não chegou ao gateway",
+    );
+    check(
+        "CLI nc",
+        "echo SORAOS-NC | nc -w 2 10.0.2.2 47123; echo SORAOS-UDP | nc -u -w 2 10.0.2.2 47125; \\
+         echo x | nc -w 2 10.0.2.2 47129 2>/dev/null; echo rc=$?",
+        "SORAOS-NC\nSORAOS-UDP\nrc=1\n",
+        "o nc divergiu do esperado (eco TCP/UDP do host ou recusa)",
     );
     check(
         "CLI curl",

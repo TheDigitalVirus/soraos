@@ -113,6 +113,7 @@ Links, tempos e hash de metadados respondem `unsupported`.
 | `NET sock icmp` | ping no gateway do QEMU |
 | `CLI host` | `host` por IP, `ifconfig` (endereço do DHCP do QEMU) |
 | `CLI ping` | `ping -c 2` no gateway do QEMU |
+| `CLI nc` | `nc` cliente TCP (eco) e UDP no host, porta fechada = saída 1; sem entrada por pipe o `nc` espera EOF |
 | `CLI curl` | `curl -s`, `-f` (saída 22), `-o`, `wget -O -` no servidor HTTP do xtask |
 | `CLI sed` | `sed`: `s` com grupos/`&`, endereços, `y`, `q`, `-n`, `-E` |
 | `CLI diff-patch` | `diff` → `patch` → `patch -R`; bloco que não casa não grava nada |

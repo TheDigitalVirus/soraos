@@ -2,9 +2,9 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
-## 2026-12-14 — U4c: ferramentas de rede
-- Apps `ping`, `host`, `ifconfig`, `curl`, `wget` (`libs/coreutils`: `Io::with_net`, cliente HTTP, `sora_sdk::net::calls`); `run_tool` inline reduz cada app a ~70–95 KB.
-- Gates `CLI host|ping|curl` (175). `nc` implementado e testado no host, mas **fora da sysimg e sem gate** (adiado); `net.conf` adiado. Verificado só na nuvem: `gates uefi` 175/175.
+## 2026-12-15 — U4c: ferramentas de rede
+- Apps `ping`, `host`, `ifconfig`, `nc`, `curl`, `wget` (`libs/coreutils`: `Io::with_net`, cliente HTTP, `sora_sdk::net::calls`); `run_tool` inline reduz cada app a ~70–95 KB.
+- Gates `CLI host|ping|nc|curl` (176). A falha do `nc` era do gate (sem pipe, o `nc` esperava EOF do terminal). `net.conf` adiado. Verificado só na nuvem: `gates uefi` 176/176.
 
 ## 2026-12-14 — U4b: sockets no Core
 - `kernel/src/net/sock.rs`, syscall `net` (76), `host_common::net::wire` (`Remote`/`serve`), `Syscalls::net` no runtime de ring 3.

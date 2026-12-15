@@ -232,4 +232,5 @@ NET sock udp
 NET sock icmp
 CLI host
 CLI ping
+CLI nc
 CLI curl
