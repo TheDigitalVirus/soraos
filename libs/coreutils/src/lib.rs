@@ -18,6 +18,7 @@ pub mod env;
 pub mod find;
 pub mod grep;
 pub mod head;
+pub mod install;
 pub mod opts;
 pub mod host;
 pub mod http;
@@ -81,9 +82,32 @@ pub trait UpdateOps {
     fn install_url(&mut self, url: &str) -> Result<sora_host_common::update::Installed, String>;
     /// Confere o índice assinado do canal.
     fn check(&mut self, channel: &str, index: &[u8]) -> Result<String, String>;
+    /// Arquivos do índice assinado (`nome tamanho sha256 arquivo` por linha), para o instalador.
+    fn files(&mut self, _channel: &str, _index: &[u8]) -> Result<String, String> {
+        Err(sora_host_common::update::not_available())
+    }
     fn image_begin(&mut self, size: u64) -> Result<(), String>;
     fn image_write(&mut self, data: &[u8]) -> Result<(), String>;
     fn image_commit(&mut self) -> Result<sora_host_common::update::Installed, String>;
+}
+
+/// Um disco como o sistema o mostra (`sora:app/storage`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiskEntry {
+    pub id: u32,
+    pub name: String,
+    pub sectors: u64,
+    /// Protegido contra escrita (disco de boot, `/sys`, `/data`, USB, sem driver de escrita).
+    pub read_only: bool,
+}
+
+/// Discos do sistema (`sora:app/storage`): o `install` grava neles.
+pub trait StorageOps {
+    fn disks(&mut self) -> Vec<DiskEntry>;
+    /// `count` setores (1..=256) a partir de `lba`.
+    fn read(&mut self, disk: u32, lba: u64, count: u32) -> Result<Vec<u8>, String>;
+    /// Grava 1..=256 setores inteiros e só volta com o dado durável.
+    fn write(&mut self, disk: u32, lba: u64, data: &[u8]) -> Result<(), String>;
 }
 
 /// Aleatório e relógio para o TLS (ver [`Io::with_tls`]).
@@ -115,6 +139,8 @@ pub struct Io<'a> {
     pkg: Option<&'a mut (dyn PkgOps + 'a)>,
     /// Atualização do sistema (`update`).
     update: Option<&'a mut (dyn UpdateOps + 'a)>,
+    /// Discos (`install`).
+    storage: Option<&'a mut (dyn StorageOps + 'a)>,
     /// Entrega bytes: `1` saída, `2` erro.
     sink: &'a mut dyn FnMut(u8, &[u8]),
     out: Vec<u8>,
@@ -129,7 +155,7 @@ impl<'a> Io<'a> {
         read_file: &'a mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
         sink: &'a mut dyn FnMut(u8, &[u8]),
     ) -> Self {
-        Self { args, env, stdin, read_file, list_dir: None, write_file: None, remove_file: None, make_dir: None, rename_file: None, net: None, tls_env: None, clock: None, pkg: None, update: None, sink, out: Vec::new(), err: Vec::new() }
+        Self { args, env, stdin, read_file, list_dir: None, write_file: None, remove_file: None, make_dir: None, rename_file: None, net: None, tls_env: None, clock: None, pkg: None, update: None, storage: None, sink, out: Vec::new(), err: Vec::new() }
     }
 
     /// Liga a listagem de pastas (`find`, `grep -r`).
@@ -181,6 +207,33 @@ impl<'a> Io<'a> {
     pub fn with_update(mut self, u: &'a mut (dyn UpdateOps + 'a)) -> Self {
         self.update = Some(u);
         self
+    }
+
+    /// Liga os discos (apps com as capabilities `storage` e `disk-write`).
+    pub fn with_storage(mut self, s: &'a mut (dyn StorageOps + 'a)) -> Self {
+        self.storage = Some(s);
+        self
+    }
+
+    /// Os discos do host; erro se não foram ligados.
+    pub fn storage(&mut self) -> Result<&mut dyn StorageOps, String> {
+        match self.storage.as_mut() {
+            Some(s) => Ok(&mut **s),
+            None => Err("acesso a discos indisponível neste sistema".to_string()),
+        }
+    }
+
+    /// Uma linha da entrada padrão (sem o fim de linha); `None` no fim da entrada.
+    pub fn read_line(&mut self) -> Option<String> {
+        let chunk = (self.stdin)()?;
+        Some(String::from_utf8_lossy(&chunk).trim_end_matches(['\r', '\n']).to_string())
+    }
+
+    /// A rede e os discos ao mesmo tempo (o download entrega os pedaços ao disco).
+    pub(crate) fn net_and_storage(&mut self) -> Result<(&mut dyn sora_host_common::net::Net, &mut dyn StorageOps), String> {
+        let n = self.net.as_mut().ok_or_else(|| "rede indisponível neste sistema".to_string())?;
+        let s = self.storage.as_mut().ok_or_else(|| "acesso a discos indisponível neste sistema".to_string())?;
+        Ok((&mut **n, &mut **s))
     }
 
     /// A atualização do host; erro se não foi ligada.
@@ -373,6 +426,7 @@ pub fn run_tool(name: &str, io: &mut Io) -> u8 {
         "date" => date::main(io),
         "pkg" => pkg::main(io),
         "update" => update::main(io),
+        "install" => install::main(io),
         "gzip" => gzip::main(io, gzip::Mode::Auto),
         "gunzip" => gzip::main(io, gzip::Mode::Decompress),
         "zcat" => gzip::main(io, gzip::Mode::Cat),
@@ -513,6 +567,9 @@ macro_rules! app {
             fn check(&mut self, c: &str, i: &[u8]) -> Result<String, String> {
                 ::sora_sdk::update::check(c, i)
             }
+            fn files(&mut self, c: &str, i: &[u8]) -> Result<String, String> {
+                ::sora_sdk::update::files(c, i)
+            }
             fn image_begin(&mut self, n: u64) -> Result<(), String> {
                 ::sora_sdk::update::image_begin(n)
             }
@@ -528,6 +585,22 @@ macro_rules! app {
                 slot: match i.slot.as_str() { "A" => 0, "B" => 1, _ => $crate::host_common::update::RAMDISK },
                 generation: i.generation,
                 files: i.files,
+            }
+        }
+        /// Discos pelo SDK (capabilities `storage` e `disk-write`).
+        struct SdkStorage;
+        impl $crate::StorageOps for SdkStorage {
+            fn disks(&mut self) -> Vec<$crate::DiskEntry> {
+                ::sora_sdk::storage::disks()
+                    .into_iter()
+                    .map(|d| $crate::DiskEntry { id: d.id, name: d.name, sectors: d.sectors, read_only: d.read_only })
+                    .collect()
+            }
+            fn read(&mut self, disk: u32, lba: u64, count: u32) -> Result<Vec<u8>, String> {
+                ::sora_sdk::storage::read(disk, lba, count)
+            }
+            fn write(&mut self, disk: u32, lba: u64, data: &[u8]) -> Result<(), String> {
+                ::sora_sdk::storage::write(disk, lba, data)
             }
         }
         struct $ty;
@@ -552,12 +625,14 @@ macro_rules! app {
                 let mut sdk_net = SdkNet;
                 let mut sdk_pkg = SdkPkg;
                 let mut sdk_update = SdkUpdate;
+                let mut sdk_storage = SdkStorage;
                 let mut io = $crate::Io::new(args, env, &mut stdin, &mut read_file, &mut sink)
                     .with_net(&mut sdk_net)
                     .with_tls(sdk_random, sdk_now)
                     .with_clock(sdk_now, ::sora_sdk::settings::get)
                     .with_pkg(&mut sdk_pkg)
                     .with_update(&mut sdk_update)
+                    .with_storage(&mut sdk_storage)
                     .with_list(&mut list_dir)
                     .with_write(&mut write_file, &mut remove_file)
                     .with_dirs(&mut make_dir, &mut rename_file);

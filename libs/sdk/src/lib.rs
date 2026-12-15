@@ -646,6 +646,11 @@ pub mod storage {
     pub fn read(disk: u32, lba: u64, count: u32) -> Result<Vec<u8>, String> {
         raw::read(disk, lba, count)
     }
+
+    /// Grava 1..=256 setores inteiros a partir de `lba` (capabilities `storage` e `disk-write`).
+    pub fn write(disk: u32, lba: u64, data: &[u8]) -> Result<(), String> {
+        raw::write(disk, lba, data)
+    }
 }
 
 /// Atualização do sistema (C9b, só no SORAOS Core). Requer
@@ -673,6 +678,11 @@ pub mod update {
     /// arquivo novo|atual`.
     pub fn check(channel: &str, index: &[u8]) -> Result<String, String> {
         raw::check(channel, index)
+    }
+
+    /// Arquivos do índice assinado do canal: `nome tamanho sha256 arquivo` por linha.
+    pub fn files(channel: &str, index: &[u8]) -> Result<String, String> {
+        raw::files(channel, index)
     }
 
     /// Começa a receber uma imagem de `size` bytes.

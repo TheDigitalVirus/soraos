@@ -271,6 +271,10 @@ impl Platform for Syscalls {
         sys::update_image(0, channel, index).map(|b| String::from_utf8_lossy(&b).into_owned())
     }
 
+    fn update_files(&mut self, channel: &str, index: &[u8]) -> Result<String, String> {
+        sys::update_image(4, channel, index).map(|b| String::from_utf8_lossy(&b).into_owned())
+    }
+
     fn update_image_begin(&mut self, size: u64) -> Result<(), String> {
         sys::update_image(1, &alloc::format!("{size}"), &[]).map(|_| ())
     }

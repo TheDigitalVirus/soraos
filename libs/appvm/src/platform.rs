@@ -149,6 +149,10 @@ pub trait Platform: Fs {
     fn update_check(&mut self, _channel: &str, _index: &[u8]) -> Result<String, String> {
         Err(sora_host_common::update::not_available())
     }
+    /// `update.files` (I5f): lista os arquivos do índice assinado do canal.
+    fn update_files(&mut self, _channel: &str, _index: &[u8]) -> Result<String, String> {
+        Err(sora_host_common::update::not_available())
+    }
     /// `update.image-begin` (I6): começa a receber a imagem.
     fn update_image_begin(&mut self, _size: u64) -> Result<(), String> {
         Err(sora_host_common::update::not_available())

@@ -2,6 +2,10 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-15 — I5f-3: app install (instalação pela rede)
+
+- `update.files` (índice assinado com kernel/bootloader/boot.json), `verify_index_max` (teto de imagem do sistema), ferramenta e app `install`, disco `sd2` e gate `INSTALL write` (200/200).
+
 ## 2026-12-15 — I5f-2: biblioteca sora-install
 
 - `libs/install`: GPT, ESP, slot A em streaming, `/data` com `settings.cfg`, controle por último e `verify`; 5 testes de host.

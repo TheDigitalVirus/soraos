@@ -3318,6 +3318,105 @@ pub fn c9b() {
     }
 }
 
+/// Tamanho do disco em branco do instalador (`inst.img` no xtask): 240 MiB.
+const INSTALL_DISK_SECTORS: u64 = 240 * 2048;
+
+/// I5f (ADR-039): o app `install` (ring 3) baixa o repositório de teste (índice assinado + bootloader
+/// + kernel + `boot.json` + imagem do canal `stable`) e instala num disco SATA em branco; o kernel
+/// confere o resultado **lendo o disco**: o volume A/B achado pela GPT (I5e), a imagem do slot A, a
+/// ESP com os três arquivos e o `/data` com as escolhas feitas (idioma, teclado, fuso).
+pub fn install_write() {
+    use alloc::string::String;
+
+    use sora_appvm::Status;
+    use sora_host_common::settings::{Language, Layout, Prefs};
+    use sora_parts::layout::Role;
+
+    use crate::fs::sysimg::{self, Volume};
+    use crate::fs::vfs::VibeDisk;
+    use crate::{storage, update};
+
+    let base = update::status().map(|s| s.generation).unwrap_or(0);
+    let disk = storage::disks().into_iter().find(|d| d.sectors == INSTALL_DISK_SECTORS && d.name.starts_with("sd"));
+    let Some(d) = disk else {
+        gate::fail("INSTALL write", "o disco em branco do instalador não apareceu");
+        return;
+    };
+    let idx = d.id as usize;
+    let url = alloc::format!("http://{HOST}:{UPDATE_PORT}/");
+    let args = [
+        url.as_str(),
+        "--disk",
+        d.name.as_str(),
+        "--language",
+        "en",
+        "--layout",
+        "br-abnt2",
+        "--utc-offset",
+        "-180",
+        "--yes",
+    ];
+    let ran = (|| {
+        let (m, w) = crate::apps::load("/sys/apps/install").ok()?;
+        let opts = crate::apps::Opts {
+            args: args.iter().map(|s| String::from(*s)).collect(),
+            term_input: Some(alloc::vec::Vec::new()),
+            ..crate::apps::Opts::default()
+        };
+        let f = crate::apps::wait(crate::apps::spawn_opts(m, w, 8_000_000_000, opts).ok()?, 120_000)?;
+        Some((f.result.ok()?.status, f.term_output))
+    })();
+    if let Some((s, o)) = &ran {
+        kprintln!("install: {s:?}");
+        for l in o.lines() {
+            kprintln!("  | {l}");
+        }
+    } else {
+        kprintln!("install: o app não rodou");
+    }
+    let app_ok = ran.as_ref().is_some_and(|(s, o)| *s == Status::Ok && o.contains("instalado no disco"));
+
+    // O que o app deixou no disco, lido pelo kernel.
+    let on_disk = || -> Option<()> {
+        // 1. O volume A/B está na GPT e o controle aponta para a imagem da geração do canal.
+        let vol = sysimg::locate_gpt_volume(idx)?;
+        let ctl = sysimg::read_control(vol).ok()?;
+        let a = &ctl.slots[0];
+        let boot = storage::partition(idx, Role::Control)?;
+        if vol != (Volume { disk: idx, control: boot.first_lba }) || !a.successful || a.generation != base + 5 {
+            return None;
+        }
+        let head = storage::read(d.id, a.offset, 1).ok()?;
+        if sora_sysimg::Header::parse(&head).ok()?.generation != base + 5 {
+            return None;
+        }
+        // 2. A ESP: FAT32 com bootloader, kernel (ELF) e boot.json.
+        let esp = storage::partition(idx, Role::Esp)?;
+        let mut fs = sora_fat32::Fat32::mount(PartDev { disk: d.id, start: esp.first_lba, sectors: esp.sectors() }).ok()?;
+        let kernel = fs.read_file("/kernel-x86_64").ok()?;
+        if kernel.len() < 100_000 || kernel[..4] != *b"\x7fELF" {
+            return None;
+        }
+        if fs.read_file("/EFI/BOOT/BOOTX64.EFI").ok()?.len() < 1000 || fs.read_file("/boot.json").ok()?.is_empty() {
+            return None;
+        }
+        // 3. O /data: vibe-fs com as escolhas do usuário.
+        let data = storage::partition(idx, Role::Data)?;
+        let dev = VibeDisk::Part { disk: idx, first: data.first_lba, sectors: data.sectors() };
+        let mut vfs = vibe_fs::Fs::mount(dev, vibe_fs::MountOptions::default()).ok()?;
+        let text = vfs.read_file("/settings.cfg").ok()?;
+        let got = Prefs::from_text(core::str::from_utf8(&text).ok()?);
+        (got.language == Language::En && got.layout == Layout::BrAbnt2 && got.utc_offset_min == -180).then_some(())
+    };
+    let disk_ok = on_disk().is_some();
+    if app_ok && disk_ok {
+        gate::pass("INSTALL write");
+    } else {
+        kprintln!("install: app {app_ok}, disco {disk_ok} ({d:?})");
+        gate::fail("INSTALL write", "o instalador não deixou um sistema válido no disco");
+    }
+}
+
 /// Portas dos servidores HTTPS de teste (iguais a `TLS_OK_PORT`, `TLS_BAD_CA_PORT` e
 /// `TLS_BAD_NAME_PORT` em `xtask/src/tls.rs`): certificado confiável, CA desconhecida, nome errado.
 const TLS_OK: u16 = 47127;
@@ -3389,7 +3488,17 @@ pub fn i6() {
     let short = update::image_begin(size).and_then(|()| update::image_write(&[1, 2, 3])).and_then(|()| update::image_commit().map(|_| ()));
     let over = update::image_begin(4).and_then(|()| update::image_write(&[0; 5]));
     kprintln!("upd canal: adulterado {tampered_r:?}; cruzado {crossed_r:?}; ok {good_r:?}; hash {wrong:?}; curto {short:?}; passou {over:?}");
-    let host_ok = tampered_r.as_ref().is_err_and(|e| e.contains("recusado"))
+    // I5f: `files` lista os itens do índice assinado (a linha da imagem bate com a do `check`) e
+    // recusa índice adulterado ou de outro canal.
+    let files_r = update::files("stable", &index);
+    let files_ok = files_r.as_ref().is_ok_and(|t| {
+        let sha = good_r.as_ref().ok().and_then(|g| g.split(' ').nth(3).map(String::from)).unwrap_or_default();
+        t.lines().any(|l| l.starts_with("sysimg ") && l.contains(sha.as_str()) && l.split(' ').count() == 4)
+    }) && update::files("stable", &tampered).is_err()
+        && update::files("testing", &index).is_err();
+    kprintln!("upd files: {files_r:?} ok {files_ok}");
+    let host_ok = files_ok
+        && tampered_r.as_ref().is_err_and(|e| e.contains("recusado"))
         && crossed_r.as_ref().is_err_and(|e| e.contains("canal stable"))
         && good_r.as_ref().is_ok_and(|t| t.ends_with(" novo"))
         && wrong.as_ref().is_err_and(|e| e.contains("SHA-256"))

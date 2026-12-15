@@ -22,10 +22,12 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
+use sha2::{Digest, Sha256};
 use sora_fat32::{BlockDevice as FatDevice, Fat32, IoError};
 use sora_host_common::settings::Prefs;
+pub use sora_parts::Guid;
 use sora_parts::layout::{self, Layout, PlanError, Role};
-use sora_parts::{Guid, SECTOR, Table, gpt_blocks, read_table};
+use sora_parts::{SECTOR, Table, gpt_blocks, read_table};
 use sora_sysimg::Header;
 use sora_sysimg::boot::Control;
 
@@ -164,6 +166,19 @@ pub struct SlotWriter {
     capacity: u64,
     written: u64,
     tail: Vec<u8>,
+    /// SHA-256 de tudo que chegou (a imagem inteira, sem o preenchimento do último setor).
+    hasher: Sha256,
+    /// Os primeiros 512 bytes, para ler o cabeçalho (geração) sem reler o disco.
+    head: Vec<u8>,
+}
+
+/// O que sobra de uma imagem gravada: tamanho, SHA-256 e o cabeçalho.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Written {
+    pub len: u64,
+    pub sha256: [u8; 32],
+    /// `None` se a imagem tem menos de um setor ou o cabeçalho não confere.
+    pub header: Option<Header>,
 }
 
 /// Quantos setores vão por escrita (256 = o máximo de `storage.write`).
@@ -177,6 +192,8 @@ impl SlotWriter {
             capacity: p.sectors() * SECTOR as u64,
             written: 0,
             tail: Vec::new(),
+            hasher: Sha256::new(),
+            head: Vec::new(),
         })
     }
 
@@ -192,6 +209,11 @@ impl SlotWriter {
     pub fn write<T: Target>(&mut self, t: &mut T, data: &[u8]) -> Result<()> {
         if self.len() + data.len() as u64 > self.capacity {
             return Err(Error::Image("a imagem não cabe no slot"));
+        }
+        self.hasher.update(data);
+        if self.head.len() < SECTOR {
+            let n = (SECTOR - self.head.len()).min(data.len());
+            self.head.extend_from_slice(&data[..n]);
         }
         self.tail.extend_from_slice(data);
         let whole = self.tail.len() / SECTOR * SECTOR;
@@ -211,13 +233,29 @@ impl SlotWriter {
     }
 
     /// Descarrega o resto (completado com zeros até o setor) e devolve o tamanho total.
-    pub fn finish<T: Target>(mut self, t: &mut T) -> Result<u64> {
-        let total = self.len();
+    pub fn finish<T: Target>(self, t: &mut T) -> Result<u64> {
+        Ok(self.finish_full(t)?.len)
+    }
+
+    /// Como [`SlotWriter::finish`], devolvendo também o SHA-256 e o cabeçalho da imagem.
+    pub fn finish_full<T: Target>(mut self, t: &mut T) -> Result<Written> {
+        let len = self.len();
         if !self.tail.is_empty() {
             self.tail.resize(SECTOR, 0);
             t.write(self.first + self.written / SECTOR as u64, &self.tail)?;
         }
-        Ok(total)
+        let mut sha256 = [0u8; 32];
+        sha256.copy_from_slice(&self.hasher.finalize());
+        let header = if self.head.len() == SECTOR {
+            Header::parse(&self.head).ok()
+        } else {
+            None
+        };
+        Ok(Written {
+            len,
+            sha256,
+            header,
+        })
     }
 }
 
@@ -226,6 +264,35 @@ pub fn write_image<T: Target>(t: &mut T, layout: &Layout, image: &[u8]) -> Resul
     let mut w = SlotWriter::new(layout)?;
     w.write(t, image)?;
     w.finish(t)
+}
+
+/// Relê o slot A e confere que os `len` bytes gravados têm o SHA-256 esperado (pega erro de
+/// gravação que o `write` não acusou).
+pub fn verify_slot<T: Target>(
+    t: &mut T,
+    layout: &Layout,
+    len: u64,
+    sha256: &[u8; 32],
+) -> Result<()> {
+    let a = part(layout, Role::SlotA)?;
+    if len > a.sectors() * SECTOR as u64 {
+        return Err(Error::Image("a imagem não cabe no slot"));
+    }
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; CHUNK_SECTORS * SECTOR];
+    let (mut done, mut lba) = (0u64, a.first_lba);
+    while done < len {
+        let n = ((len - done).div_ceil(SECTOR as u64) as usize).min(CHUNK_SECTORS);
+        t.read(lba, &mut buf[..n * SECTOR])?;
+        let take = ((len - done) as usize).min(n * SECTOR);
+        hasher.update(&buf[..take]);
+        done += take as u64;
+        lba += n as u64;
+    }
+    if hasher.finalize().as_slice() != sha256 {
+        return Err(bad("a imagem gravada no slot A não confere com a baixada"));
+    }
+    Ok(())
 }
 
 /// Uma partição como dispositivo do vibe-fs (que usa `&self`).

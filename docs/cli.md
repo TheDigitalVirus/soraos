@@ -45,6 +45,7 @@ mesmo resultado (conformance e gates).
 | Ferramenta | Origem | Notas |
 |---|---|---|
 | `cat` `echo` `ls` `mkdir` `rm` `hexdump` `put` | `apps/*` (SDK) | `wasi:cli`; entram em pipes |
+| `install` | `libs/coreutils` | instala o Core num disco pela rede (I5f, ADR-039): `install --list`, `install URL --disk nv1 [--language en --layout br-abnt2 --utc-offset -180] [--yes]`; apaga o disco, confere tudo contra o índice assinado e grava o controle por último |
 | `pkg` `env` `date` `head` `tail` `wc` `cut` `tr` `uniq` `sort` `cksum` `true` `false` | `libs/coreutils` | `head`/`tail -n`, `sort -k -n -r`, `cksum` compatível com o do sistema; `date` respeita `utc-offset` e `language` (`-u`, `+FORMATO`); `pkg update/install/list/remove` baixa de um repositório assinado (ADR-036, ADR-037) |
 | `grep` | `libs/coreutils` + `libs/text` | ERE (Pike VM, mais à esquerda e mais longa, tempo linear) |
 | `find` | `libs/coreutils` | `-name` com glob, `-type` |

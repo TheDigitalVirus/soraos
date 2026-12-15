@@ -1,0 +1,4 @@
+name = "install"
+version = "0.1.0"
+abi = "0.2.0"
+capabilities = ["term", "fs", "net", "update", "storage", "disk-write"]

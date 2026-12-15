@@ -77,6 +77,25 @@ pub(crate) fn fetch_to(io: &mut Io, url: &str, ms: u32, max_body: usize, sink: &
     }
 }
 
+pub(crate) type StorageSink<'a> = dyn FnMut(&mut dyn crate::StorageOps, &[u8]) -> Result<(), String> + 'a;
+
+/// Como [`fetch_to`], entregando os pedaços a um disco (`install`).
+pub(crate) fn fetch_to_storage(io: &mut Io, url: &str, ms: u32, max_body: usize, sink: &mut StorageSink) -> Result<u16, String> {
+    let tls = tls_for(io, url, true);
+    let (n, st) = io.net_and_storage()?;
+    let mut failure: Option<String> = None;
+    let r = http::get_stream(n, tls.as_ref(), url, ms, REDIRECTS, max_body, &mut |d| {
+        sink(&mut *st, d).map_err(|e| {
+            failure = Some(e.clone());
+            http::Error::Protocol(e)
+        })
+    });
+    match r {
+        Ok(r) => Ok(r.status),
+        Err(e) => Err(failure.unwrap_or_else(|| e.message())),
+    }
+}
+
 pub fn curl(io: &mut Io) -> u8 {
     let p = match opts::parse_or_fail(io, "om", "sSiILfO", false) {
         Ok(p) => p,

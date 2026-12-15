@@ -233,6 +233,12 @@ impl Index {
 /// Confere a assinatura do índice e o lê. Rejeita se `generation < min_generation`
 /// (anti-rollback; passe a maior já vista, ou 0).
 pub fn verify_index(bytes: &[u8], keys: &[[u8; 32]], min_generation: u64) -> Result<Index, Error> {
+    verify_index_max(bytes, keys, min_generation, HEADER_LEN + MAX_MANIFEST + MAX_WASM)
+}
+
+/// Como [`verify_index`], com outro teto para o tamanho de cada item (o índice do sistema traz a
+/// imagem inteira, que é maior que um pacote).
+pub fn verify_index_max(bytes: &[u8], keys: &[[u8; 32]], min_generation: u64, max_item: usize) -> Result<Index, Error> {
     if bytes.len() <= INDEX_TAG || bytes.len() > MAX_INDEX {
         return Err(Error::Malformed("índice com tamanho inválido"));
     }
@@ -243,14 +249,14 @@ pub fn verify_index(bytes: &[u8], keys: &[[u8; 32]], min_generation: u64) -> Res
     sig.copy_from_slice(&tag[32..]);
     verify_sig(body, &publisher, &sig, keys)?;
     let text = core::str::from_utf8(body).map_err(|_| Error::Malformed("índice não é UTF-8"))?;
-    let idx = parse_index(text)?;
+    let idx = parse_index(text, max_item)?;
     if idx.generation < min_generation {
         return Err(Error::Malformed("índice mais velho que o já visto (rollback)"));
     }
     Ok(idx)
 }
 
-fn parse_index(text: &str) -> Result<Index, Error> {
+fn parse_index(text: &str, max_item: usize) -> Result<Index, Error> {
     let mut lines = text.lines();
     if lines.next() != Some("SORAPKG-INDEX 1") {
         return Err(Error::Malformed("índice: cabeçalho"));
@@ -275,7 +281,7 @@ fn parse_index(text: &str) -> Result<Index, Error> {
                     return Err(Error::Malformed("índice: pacote repetido"));
                 }
                 let size: u64 = size.parse().map_err(|_| Error::Malformed("índice: tamanho"))?;
-                if size as usize > HEADER_LEN + MAX_MANIFEST + MAX_WASM {
+                if size as usize > max_item {
                     return Err(Error::Malformed("índice: tamanho acima do limite"));
                 }
                 entries.push(Entry {
@@ -479,6 +485,17 @@ mod tests {
         let mut forged = e.clone();
         forged.sha256 = [0; 32];
         assert_eq!(verify_against(&p, &forged, &keys()).unwrap_err(), Error::HashMismatch("pacote"));
+    }
+
+    #[test]
+    fn index_item_limit_is_a_parameter() {
+        // O índice do sistema traz a imagem inteira (maior que um pacote); o teto é de quem confere.
+        let big = alloc::vec![7u8; HEADER_LEN + MAX_MANIFEST + MAX_WASM + 1];
+        let idx = build_index("stable", 1, &[("sysimg", "0.0.1", "os.img", &big), ("kernel", "0.0.1", "k", b"kk")], &SEED);
+        assert!(verify_index(&idx, &keys(), 0).is_err(), "o teto de pacote deixou passar");
+        let i = verify_index_max(&idx, &keys(), 0, big.len()).unwrap();
+        assert_eq!(i.entries.len(), 2);
+        assert!(verify_index_max(&idx, &keys(), 0, big.len() - 1).is_err());
     }
 
     #[test]

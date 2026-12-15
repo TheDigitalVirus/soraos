@@ -664,6 +664,12 @@ interface update {
     /// é maior que a do sistema em uso). O canal pedido tem de ser o do índice.
     check: func(channel: string, index: list<u8>) -> result<string, string>;
 
+    /// Lista os arquivos do índice assinado do canal (instalador, I5f): uma linha por item,
+    /// `nome tamanho sha256 arquivo`. O índice passa pela mesma conferência de assinatura do
+    /// `check`; o app baixa cada arquivo e confere tamanho e SHA-256 contra estas linhas (o que
+    /// o kernel instalado não consegue verificar sozinho: bootloader e kernel ficam na ESP).
+    files: func(channel: string, index: list<u8>) -> result<string, string>;
+
     /// Começa a receber uma imagem de `size` bytes (descarta qualquer recebimento anterior).
     image-begin: func(size: u64) -> result<_, string>;
 

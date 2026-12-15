@@ -68,6 +68,8 @@ pub struct Images {
     /// Discos em branco (4 MiB) para os gates de escrita NVMe e SATA (I5d); `snapshot=on`.
     pub wnvme: PathBuf,
     pub wsata: PathBuf,
+    /// Disco em branco do gate `INSTALL write` (240 MiB, esparso).
+    pub inst: PathBuf,
 }
 
 /// Marcador do pendrive de teste (setor 0).
@@ -162,6 +164,7 @@ pub fn build_images() -> Result<Images> {
         usb: out.join("usb.img"),
         wnvme: out.join("wnvme.img"),
         wsata: out.join("wsata.img"),
+        inst: out.join("inst.img"),
     };
     let files = sysimg_files()?;
     let n = files.len() + 1;
@@ -223,10 +226,31 @@ pub fn build_images() -> Result<Images> {
     {
         let tiny: Vec<_> = files.iter().filter(|(p, b)| p.starts_with("/etc/") && b.len() < 4096).take(12).cloned().collect();
         anyhow::ensure!(!tiny.is_empty(), "sem arquivos pequenos para a imagem dos canais");
+        // Arquivos de boot do instalador (I5f): o que a ESP leva (bootloader UEFI, kernel e
+        // `boot.json`), sem ramdisk (o disco instalado sobe pelo volume A/B, não por ramdisk).
+        let boot_dir = images.updsrv.join("boot-files");
+        let _ = std::fs::remove_dir_all(&boot_dir);
+        bootloader::UefiBoot::new(&kernel)
+            .set_boot_config(&bootloader::BootConfig::default())
+            .create_pxe_tftp_folder(&boot_dir)
+            .context("criando os arquivos de boot do instalador")?;
+        let loader = std::fs::read(boot_dir.join("bootloader")).context("bootloader.efi ausente")?;
+        let kernel_bin = std::fs::read(boot_dir.join("kernel-x86_64")).context("kernel-x86_64 ausente")?;
+        let boot_json = std::fs::read(boot_dir.join("boot.json")).context("boot.json ausente")?;
+        std::fs::write(images.updsrv.join("bootloader"), &loader)?;
+        std::fs::write(images.updsrv.join("kernel-x86_64"), &kernel_bin)?;
+        std::fs::write(images.updsrv.join("boot.json"), &boot_json)?;
+        std::fs::remove_dir_all(&boot_dir)?;
         for (channel, name, generation) in [("stable", "gen5.img", GENERATION + 5), ("testing", "gen6.img", GENERATION + 6)] {
             let img = crate::sysimg::image(&tiny, generation, &seed);
             let version = format!("0.0.{generation}");
-            let index = sora_pkg::build_index(channel, generation, &[("sysimg", &version, name, &img)], &seed);
+            let mut items: Vec<(&str, &str, &str, &[u8])> = vec![("sysimg", &version, name, &img)];
+            if channel == "stable" {
+                items.push(("bootloader", &version, "bootloader", &loader));
+                items.push(("kernel", &version, "kernel-x86_64", &kernel_bin));
+                items.push(("boot-json", &version, "boot.json", &boot_json));
+            }
+            let index = sora_pkg::build_index(channel, generation, &items, &seed);
             std::fs::write(images.updsrv.join(name), img)?;
             std::fs::write(images.updsrv.join(format!("os-{channel}")), index)?;
         }
@@ -248,6 +272,11 @@ pub fn build_images() -> Result<Images> {
     std::fs::write(&images.usb, usb_image()).context("criando pendrive de teste")?;
     for blank in [&images.wnvme, &images.wsata] {
         std::fs::write(blank, vec![0u8; 4 * 1024 * 1024]).context("criando disco em branco de teste")?;
+    }
+    {
+        // Esparso: o QEMU só materializa o que o instalador grava (`snapshot=on`).
+        let f = std::fs::File::create(&images.inst).context("criando o disco do instalador")?;
+        f.set_len(240 * 1024 * 1024)?;
     }
     if crate::sysimg::data(&images.data, false)? {
         eprintln!(
@@ -274,7 +303,7 @@ pub fn sysimg_files() -> Result<Vec<(String, Vec<u8>)>> {
     // Apps de usuário na sysimg (`/sys/apps/<nome>`), usados pelos gates.
     for app in [
         "sysinfo", "echo", "cat", "ls", "put", "rm", "mkdir", "hexdump", "env", "date", "pkg", "head", "tail", "wc", "cut", "tr", "uniq", "sed", "diff", "patch", "gzip", "gunzip", "zcat", "tar", "unzip", "ping", "host", "ifconfig", "nc", "curl", "wget", "sort", "cksum", "grep", "find", "true", "false", "sh", "terminal", "shell", "edit", "disks",
-        "rescue", "paint", "calc", "clock", "monitor", "notes", "files", "photos", "settings", "editor", "degrade", "cube", "update", "h1e2e", "h1peer",
+        "rescue", "paint", "calc", "clock", "monitor", "notes", "files", "photos", "settings", "editor", "degrade", "cube", "update", "install", "h1e2e", "h1peer",
     ] {
         extra.extend(
             crate::apps::sysimg_files(app).with_context(|| format!("compilando apps/{app}"))?,
@@ -436,7 +465,7 @@ pub fn answer(conn: &mut (impl std::io::Read + std::io::Write), dir: &std::path:
         && !name.starts_with('.')
         && name
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b'_');
     let body = if safe {
         std::fs::read(dir.join(name)).ok()
     } else {
@@ -612,6 +641,12 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool, profile: Profile) -> R
         images.wsata.display()
     ));
     cmd.args(["-device", "ide-hd,drive=wsata,bus=ahci0.1"]);
+    // Disco em branco de 240 MiB para o instalador (I5f): `sd2`, na porta ahci0.2.
+    cmd.arg("-drive").arg(format!(
+        "if=none,id=inst,format=raw,snapshot=on,file={}",
+        images.inst.display()
+    ));
+    cmd.args(["-device", "ide-hd,drive=inst,bus=ahci0.2"]);
     cmd.arg("-drive").arg(format!(
         "if=none,id=wnvme,format=raw,snapshot=on,file={}",
         images.wnvme.display()

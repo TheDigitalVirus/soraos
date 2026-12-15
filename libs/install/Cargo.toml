@@ -11,6 +11,7 @@ sora-fat32 = { path = "../fat32" }
 sora-sysimg = { path = "../sysimg" }
 sora-host-common = { path = "../host-common" }
 vibe-fs = { path = "../../vendor/vibeos/fs" }
+sha2 = { version = "0.10", default-features = false }
 
 [dev-dependencies]
 sora-sysimg = { path = "../sysimg", features = ["sign"] }

@@ -2,6 +2,7 @@ use alloc::format;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use sha2::Digest;
 use sora_fat32::Fat32;
 use sora_host_common::settings::{Layout as KbLayout, Prefs};
 use sora_parts::layout::{self, PlanError, Role};
@@ -320,4 +321,32 @@ fn verify_catches_a_damaged_install() {
     let mut d2 = Mem::new(DISK_SECTORS);
     assert!(verify(&mut d2, &layout, &files(&p)).is_err());
     let _ = Header::parse(&img).unwrap();
+}
+
+#[test]
+fn finish_full_reports_hash_and_header_and_verify_slot_checks_the_disk() {
+    let img = image(11);
+    let layout = layout::plan(DISK_SECTORS, img.len() as u64).unwrap();
+    let mut d = Mem::new(DISK_SECTORS);
+    let mut w = SlotWriter::new(&layout).unwrap();
+    for c in img.chunks(1000) {
+        w.write(&mut d, c).unwrap();
+    }
+    let done = w.finish_full(&mut d).unwrap();
+    assert_eq!(done.len, img.len() as u64);
+    assert_eq!(done.header.map(|h| h.generation), Some(11));
+    assert_eq!(
+        done.sha256.as_slice(),
+        sha2::Sha256::digest(&img).as_slice()
+    );
+    verify_slot(&mut d, &layout, done.len, &done.sha256).unwrap();
+    // Um bit trocado no meio da imagem gravada.
+    let at = layout.get(Role::SlotA).unwrap().first_lba as usize * SECTOR + img.len() / 2;
+    d.bytes[at] ^= 1;
+    assert!(verify_slot(&mut d, &layout, done.len, &done.sha256).is_err());
+    // Menos de um setor: sem cabeçalho.
+    let mut d2 = Mem::new(DISK_SECTORS);
+    let mut w = SlotWriter::new(&layout).unwrap();
+    w.write(&mut d2, b"curto").unwrap();
+    assert_eq!(w.finish_full(&mut d2).unwrap().header, None);
 }

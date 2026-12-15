@@ -103,6 +103,17 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
             text_result(&mut c, ret, r)
         },
     )?;
+    linker.func_wrap(
+        m,
+        "files",
+        |mut c: Cx<'_, P>, cptr: i32, clen: i32, dptr: i32, dlen: i32, ret: i32| {
+            require(&mut c, Capability::Update)?;
+            let channel = read_string(&mut c, cptr, clen)?;
+            let data = read_bytes(&mut c, dptr, dlen, MAX_INDEX)?;
+            let r = c.data_mut().platform.update_files(&channel, &data);
+            text_result(&mut c, ret, r)
+        },
+    )?;
     linker.func_wrap(m, "image-begin", |mut c: Cx<'_, P>, size: i64, ret: i32| {
         require(&mut c, Capability::Update)?;
         let r = c.data_mut().platform.update_image_begin(size as u64);

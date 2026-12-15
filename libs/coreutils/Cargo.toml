@@ -11,3 +11,9 @@ sora-flate = { path = "../flate" }
 sora-archive = { path = "../archive" }
 sora-host-common = { path = "../host-common" }
 sora-tls = { path = "../tls" }
+sora-install = { path = "../install" }
+sha2 = { version = "0.10", default-features = false }
+
+[dev-dependencies]
+sora-sysimg = { path = "../sysimg", features = ["sign"] }
+sora-parts = { path = "../parts" }

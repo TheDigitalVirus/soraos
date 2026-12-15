@@ -99,7 +99,7 @@ static EXPECTED: Mutex<Option<(u64, [u8; 32])>> = Mutex::new(None);
 /// Confere o índice assinado do canal (`os-<canal>`): `canal geração tamanho sha256 arquivo
 /// novo|atual`.
 pub fn check(channel: &str, index: &[u8]) -> Result<String, String> {
-    let idx = sora_pkg::verify_index(index, SYSIMG_KEYS, 0).map_err(|e| alloc::format!("índice recusado: {e}"))?;
+    let idx = sora_pkg::verify_index_max(index, SYSIMG_KEYS, 0, sora_sysimg::MAX_IMAGE as usize).map_err(|e| alloc::format!("índice recusado: {e}"))?;
     if idx.channel != channel {
         return Err(alloc::format!("o índice é do canal {}, não de {channel}", idx.channel));
     }
@@ -119,6 +119,19 @@ pub fn check(channel: &str, index: &[u8]) -> Result<String, String> {
         sora_pkg::hex(&e.sha256),
         e.file
     ))
+}
+
+/// Lista os arquivos do índice assinado do canal: `nome tamanho sha256 arquivo` por linha (I5f).
+pub fn files(channel: &str, index: &[u8]) -> Result<String, String> {
+    let idx = sora_pkg::verify_index_max(index, SYSIMG_KEYS, 0, sora_sysimg::MAX_IMAGE as usize).map_err(|e| alloc::format!("índice recusado: {e}"))?;
+    if idx.channel != channel {
+        return Err(alloc::format!("o índice é do canal {}, não de {channel}", idx.channel));
+    }
+    let mut out = String::new();
+    for e in &idx.entries {
+        out.push_str(&alloc::format!("{} {} {} {}\n", e.name, e.size, sora_pkg::hex(&e.sha256), e.file));
+    }
+    Ok(out)
 }
 
 pub fn image_begin(size: u64) -> Result<(), String> {
