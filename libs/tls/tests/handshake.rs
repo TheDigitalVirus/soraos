@@ -112,3 +112,37 @@ fn config_without_roots_or_with_garbage_fails() {
     assert!(Config::new(&[], now).is_err());
     assert!(Config::new(&[b"nao e um certificado"], now).is_err());
 }
+
+#[test]
+fn roots_bin_roundtrip_and_limits() {
+    use sora_tls::roots;
+    setup();
+    let p = pki(&["localhost"]);
+    // âncora da CA de teste -> roots.bin -> Config -> handshake
+    let anchor = webpki_anchor(&p.ca_der);
+    let bin = roots::encode(&[anchor]);
+    let parsed = roots::parse(&bin).unwrap();
+    assert_eq!(parsed.len(), 1);
+    let (port, h) = serve_once(&p, b"ok\n".to_vec(), &[&rustls::version::TLS13]);
+    let cfg = Config::from_roots_bin(&bin, now).unwrap();
+    let mut s = connect(port, &cfg, "localhost").unwrap();
+    s.write_all(b"x\n").unwrap();
+    while !s.read().unwrap().is_empty() {}
+    let _ = h.join();
+    // malformados
+    assert!(roots::parse(&bin[..bin.len() - 1]).is_none());
+    let mut extra = bin.clone();
+    extra.push(0);
+    assert!(roots::parse(&extra).is_none());
+    assert!(roots::parse(b"").is_none());
+    assert!(roots::parse(b"SORAROOT\x02\0\0\0\0").is_none());
+    let mut huge = bin.clone();
+    huge[9..13].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(roots::parse(&huge).is_none());
+    assert!(Config::from_roots_bin(&roots::encode(&[]), now).is_err());
+}
+
+fn webpki_anchor(der: &[u8]) -> rustls::pki_types::TrustAnchor<'static> {
+    let cert = rustls::pki_types::CertificateDer::from(der.to_vec());
+    webpki::anchor_from_trusted_cert(&cert).unwrap().to_owned()
+}

@@ -10,3 +10,4 @@ sora-text = { path = "../text" }
 sora-flate = { path = "../flate" }
 sora-archive = { path = "../archive" }
 sora-host-common = { path = "../host-common" }
+sora-tls = { path = "../tls" }

@@ -53,6 +53,13 @@ pub type MakeDir<'a> = dyn FnMut(&str) -> Result<(), String> + 'a;
 pub type RenameFile<'a> = dyn FnMut(&str, &str) -> Result<(), String> + 'a;
 
 /// Entrada e saída de uma execução.
+/// Aleatório e relógio para o TLS (ver [`Io::with_tls`]).
+#[derive(Clone, Copy)]
+pub struct TlsEnv {
+    pub random: fn(&mut [u8]) -> bool,
+    pub now: fn() -> u64,
+}
+
 pub struct Io<'a> {
     /// `args[0]` é o nome da ferramenta.
     pub args: Vec<String>,
@@ -67,6 +74,8 @@ pub struct Io<'a> {
     rename_file: Option<&'a mut RenameFile<'a>>,
     /// Rede (`sora:app/net`): `ping`, `host`, `ifconfig`, `nc`, `curl`, `wget`.
     net: Option<&'a mut (dyn sora_host_common::net::Net + 'a)>,
+    /// Aleatório forte e relógio (segundos Unix) para o TLS: `curl`/`wget` em `https://`.
+    tls_env: Option<TlsEnv>,
     /// Entrega bytes: `1` saída, `2` erro.
     sink: &'a mut dyn FnMut(u8, &[u8]),
     out: Vec<u8>,
@@ -81,7 +90,7 @@ impl<'a> Io<'a> {
         read_file: &'a mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
         sink: &'a mut dyn FnMut(u8, &[u8]),
     ) -> Self {
-        Self { args, env, stdin, read_file, list_dir: None, write_file: None, remove_file: None, make_dir: None, rename_file: None, net: None, sink, out: Vec::new(), err: Vec::new() }
+        Self { args, env, stdin, read_file, list_dir: None, write_file: None, remove_file: None, make_dir: None, rename_file: None, net: None, tls_env: None, sink, out: Vec::new(), err: Vec::new() }
     }
 
     /// Liga a listagem de pastas (`find`, `grep -r`).
@@ -108,6 +117,17 @@ impl<'a> Io<'a> {
     pub fn with_net(mut self, n: &'a mut (dyn sora_host_common::net::Net + 'a)) -> Self {
         self.net = Some(n);
         self
+    }
+
+    /// Liga o que o TLS precisa do ambiente: aleatório que falha fechado (`false` = sem entropia) e
+    /// relógio de parede em segundos Unix.
+    pub fn with_tls(mut self, random: fn(&mut [u8]) -> bool, now: fn() -> u64) -> Self {
+        self.tls_env = Some(TlsEnv { random, now });
+        self
+    }
+
+    pub fn tls_env(&self) -> Option<TlsEnv> {
+        self.tls_env
     }
 
     /// A rede do host; erro se não foi ligada.
@@ -311,6 +331,19 @@ macro_rules! app {
     ($ty:ident, $tool:literal) => {
         /// Rede do app: `sora:app/net` pelo SDK (só funciona com a capability `net`).
         struct SdkNet;
+        /// Aleatório do TLS: `wasi:random` (o Core falha fechado sem entropia de hardware).
+        fn sdk_random(buf: &mut [u8]) -> bool {
+            let b = ::sora_sdk::random::bytes(buf.len());
+            if b.len() != buf.len() {
+                return false;
+            }
+            buf.copy_from_slice(&b);
+            true
+        }
+        /// Relógio de parede em segundos Unix (validade dos certificados).
+        fn sdk_now() -> u64 {
+            ::sora_sdk::time::wall().0
+        }
         impl $crate::net::Net for SdkNet {
             fn link(&mut self) -> Result<$crate::net::Link, String> {
                 ::sora_sdk::net::link().map(|l| $crate::net::Link {
@@ -352,6 +385,9 @@ macro_rules! app {
                 ::sora_sdk::net::calls::udp_recv_from(s, m, t)
                     .map(|d| $crate::net::Datagram { from: d.source, port: d.port, data: d.data })
             }
+            fn trust_roots(&mut self) -> Result<Vec<u8>, String> {
+                ::sora_sdk::net::trust_roots()
+            }
             fn close(&mut self, s: u32) {
                 ::sora_sdk::net::calls::close(s)
             }
@@ -378,6 +414,7 @@ macro_rules! app {
                 let mut sdk_net = SdkNet;
                 let mut io = $crate::Io::new(args, env, &mut stdin, &mut read_file, &mut sink)
                     .with_net(&mut sdk_net)
+                    .with_tls(sdk_random, sdk_now)
                     .with_list(&mut list_dir)
                     .with_write(&mut write_file, &mut remove_file)
                     .with_dirs(&mut make_dir, &mut rename_file);

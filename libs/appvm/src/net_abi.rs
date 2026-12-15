@@ -156,6 +156,12 @@ pub(crate) fn add_to_linker<P: Platform + 'static>(
         ret_list(&mut c, ret, r)
     })?;
 
+    linker.func_wrap(m, "trust-roots", |mut c: Cx<'_, P>, ret: i32| {
+        require(&mut c, Capability::Net)?;
+        let r = with_net(&mut c, |n| n.trust_roots());
+        ret_list(&mut c, ret, r)
+    })?;
+
     linker.func_wrap(m, "udp-bind", |mut c: Cx<'_, P>, port: i32, ret: i32| {
         require(&mut c, Capability::Net)?;
         let r = with_net(&mut c, |n| n.udp_bind(port as u16));

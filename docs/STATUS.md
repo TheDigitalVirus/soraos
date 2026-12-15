@@ -212,6 +212,14 @@ cliente, derivado do `rustls-rustcrypto` (AES-GCM, ChaCha20, X25519/P-256/P-384,
 12 testes) contra um servidor rustls/ring: todas as suítes e grupos, chaves ECDSA P-256/P-384, Ed25519 e RSA, nome errado, CA desconhecida, relógio fora da
 validade, servidor só TLS 1.2, fechamento no meio do handshake, sem entropia. Sem gate do Core ainda (regra 3: o app com TLS e o servidor HTTPS de teste vêm na U5c).
 Verificado só na nuvem (testes de host).
+2zw. **U5c — `https://` no `curl`/`wget` ✅ 2026-12-15:** `sora:app/net` ganhou `trust-roots` (raízes de confiança do sistema; wire op 13; no Core lê `/sys/etc/ssl/roots.bin`
+da sysimg assinada; no sorad lê `SORA_ROOTS_BIN` ou `/etc/ssl/sora-roots.bin`). `sora_tls::roots` (formato `roots.bin`, limites, `Config::from_roots_bin`). O xtask gera
+`/etc/ssl/roots.bin` (âncoras do bundle Mozilla via `webpki-roots`; **a CA de teste só entra em imagens assinadas com a chave de teste**, nunca com `SORA_SYSIMG_SEED`)
+e sobe três servidores HTTPS no host (rustls/ring, TLS 1.3): 47127 (CA de teste, `10.0.2.2`), 47128 (CA desconhecida), 47130 (nome errado). `libs/coreutils::http` fala
+`https://` (porta 443, `Host`, redirecionamento http→https); falhas viram `curl` 60 (certificado) / 35 (handshake) e `wget` 5. Aleatório e relógio vêm do app (`wasi:random`,
+que no Core falha fechado, e `wasi:clocks`). Gates `TLS ok` (`curl`/`wget` em `https://` e `-f` = 22) e `TLS reject` (CA desconhecida e nome errado: 60/60/5);
+fuzz `roots` (`roots.bin` + raiz inválida). Sysimg com 41,7 MiB de 64 (cada `curl`/`wget` ~750 KB). **Limites conhecidos:** só TLS 1.3, sem `-k`, sem SNI para IP, `https://` do
+sorad só compilado (sem teste com servidor real). Verificado só na nuvem: `gates uefi` 180/180.
 
 ## Problemas conhecidos / dívidas
 - virtio: INTx compartilhado (sem MSI-X); bounce buffer em todo I/O (uma cópia extra);

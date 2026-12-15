@@ -50,6 +50,10 @@ pub trait Net {
     fn udp_send_to(&mut self, sock: u32, host: &str, port: u16, data: &[u8]) -> Result<u32, String>;
     fn udp_recv_from(&mut self, sock: u32, max: u32, timeout_ms: u32) -> Result<Datagram, String>;
     fn close(&mut self, sock: u32);
+    /// Raízes de confiança do sistema para o TLS (formato `roots.bin` do `sora-tls`).
+    fn trust_roots(&mut self) -> Result<Vec<u8>, String> {
+        Err("este sistema não tem raízes de confiança para o TLS".to_string())
+    }
 }
 
 /// Lê `a.b.c.d` (cada parte 0..=255, sem zeros à esquerda estranhos).
@@ -331,6 +335,7 @@ pub mod wire {
     pub const UDP_SEND_TO: u8 = 10;
     pub const UDP_RECV_FROM: u8 = 11;
     pub const CLOSE: u8 = 12;
+    pub const TRUST_ROOTS: u8 = 13;
 
     fn put_str(out: &mut Vec<u8>, s: &str) {
         let n = s.len().min(u16::MAX as usize);
@@ -441,6 +446,7 @@ pub mod wire {
                 net.close(s);
                 Ok(Vec::new())
             }
+            TRUST_ROOTS => net.trust_roots(),
             op => Err(format!("operação de rede {op} desconhecida")),
         }
     }
@@ -532,6 +538,9 @@ pub mod wire {
         }
         fn close(&mut self, s: u32) {
             let _ = self.req(CLOSE, |o| o.extend_from_slice(&s.to_le_bytes()));
+        }
+        fn trust_roots(&mut self) -> Result<Vec<u8>, String> {
+            self.req(TRUST_ROOTS, |_| {})
         }
     }
 }

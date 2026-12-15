@@ -258,6 +258,8 @@ pub fn sysimg_files() -> Result<Vec<(String, Vec<u8>)>> {
     extra.extend(crate::apps::conformance("a5", &["triangle"])?);
     extra.extend(crate::apps::conformance("s1", &["settings"])?);
     extra.extend(crate::apps::conformance("y1", &["sysinfo"])?);
+    // Raízes de confiança do TLS (U5c): geradas aqui, nunca commitadas.
+    extra.push(("/etc/ssl/roots.bin".to_string(), crate::tls::roots_bin()));
     extra.push(crate::apps::runtime_elf().context("compilando o runtime de ring 3")?);
     extra.push(crate::apps::compositor_elf().context("compilando o compositor de ring 3")?);
     extra.push(crate::apps::runtime_aot_elf().context("compilando o runtime AOT de ring 3")?);
@@ -363,54 +365,59 @@ fn start_update_server(dir: PathBuf) {
 
 /// Atende `GET /<nome>` com os arquivos de `dir` (HTTP/1.0); o resto é 404.
 fn serve_dir(listener: std::net::TcpListener, dir: PathBuf) {
-    use std::io::{Read, Write};
-
     for mut conn in listener.incoming().flatten() {
         let dir = dir.clone();
         std::thread::spawn(move || {
             let _ = conn.set_read_timeout(Some(Duration::from_secs(10)));
-            let mut req = Vec::new();
-            let mut buf = [0u8; 1024];
-            while !req.windows(4).any(|w| w == b"\r\n\r\n") && req.len() < 16 * 1024 {
-                match conn.read(&mut buf) {
-                    Ok(0) | Err(_) => return,
-                    Ok(n) => req.extend_from_slice(&buf[..n]),
-                }
-            }
-            let text = String::from_utf8_lossy(&req);
-            let path = text
-                .lines()
-                .next()
-                .and_then(|l| l.strip_prefix("GET "))
-                .and_then(|l| l.split(' ').next())
-                .unwrap_or("");
-            let name = path.trim_start_matches('/');
-            let safe = !name.is_empty()
-                && !name.starts_with('.')
-                && name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
-            let body = if safe {
-                std::fs::read(dir.join(name)).ok()
-            } else {
-                None
-            };
-            let _ = match body {
-                Some(b) => conn
-                    .write_all(
-                        format!(
-                            "HTTP/1.0 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                            b.len()
-                        )
-                        .as_bytes(),
-                    )
-                    .and_then(|()| conn.write_all(&b)),
-                None => conn.write_all(
-                    b"HTTP/1.0 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                ),
-            };
+            answer(&mut conn, &dir);
         });
     }
+}
+
+/// Lê um `GET /<nome>` de `conn` e responde com o arquivo de `dir` (ou 404). Serve tanto o
+/// servidor HTTP quanto os HTTPS da U5c (`crate::tls`).
+pub fn answer(conn: &mut (impl std::io::Read + std::io::Write), dir: &std::path::Path) {
+    let mut req = Vec::new();
+    let mut buf = [0u8; 1024];
+    while !req.windows(4).any(|w| w == b"\r\n\r\n") && req.len() < 16 * 1024 {
+        match conn.read(&mut buf) {
+            Ok(0) | Err(_) => return,
+            Ok(n) => req.extend_from_slice(&buf[..n]),
+        }
+    }
+    let text = String::from_utf8_lossy(&req);
+    let path = text
+        .lines()
+        .next()
+        .and_then(|l| l.strip_prefix("GET "))
+        .and_then(|l| l.split(' ').next())
+        .unwrap_or("");
+    let name = path.trim_start_matches('/');
+    let safe = !name.is_empty()
+        && !name.starts_with('.')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
+    let body = if safe {
+        std::fs::read(dir.join(name)).ok()
+    } else {
+        None
+    };
+    let _ = match body {
+        Some(b) => conn
+            .write_all(
+                format!(
+                    "HTTP/1.0 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    b.len()
+                )
+                .as_bytes(),
+            )
+            .and_then(|()| conn.write_all(&b)),
+        None => conn.write_all(
+            b"HTTP/1.0 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        ),
+    };
+    let _ = conn.flush();
 }
 
 #[cfg(test)]
@@ -484,6 +491,7 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool, profile: Profile) -> R
     start_echo_server();
     start_udp_echo_server();
     start_sock_client();
+    crate::tls::start_servers(images.updsrv.clone());
     start_update_server(images.updsrv.clone());
     let mut cmd = Command::new("qemu-system-x86_64");
     cmd.args(["-m", "512M", "-serial", "stdio", "-no-reboot"]);

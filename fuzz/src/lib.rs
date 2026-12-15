@@ -453,10 +453,11 @@ pub enum Target {
     Flate,
     Tar,
     Zip,
+    Roots,
 }
 
 impl Target {
-    pub const ALL: [Target; 18] = [
+    pub const ALL: [Target; 19] = [
         Target::Fat32,
         Target::Ext4,
         Target::Ext2,
@@ -475,6 +476,7 @@ impl Target {
         Target::Flate,
         Target::Tar,
         Target::Zip,
+        Target::Roots,
     ];
 
     pub fn name(self) -> &'static str {
@@ -497,6 +499,7 @@ impl Target {
             Target::Flate => "flate",
             Target::Tar => "tar",
             Target::Zip => "zip",
+            Target::Roots => "roots",
         }
     }
 
@@ -1314,6 +1317,31 @@ fn run_tar(rng: &mut Rng) {
     }
 }
 
+/// `roots.bin` do TLS (U5c): arquivo externo; nunca pode dar pânico nem passar dos limites, e o
+/// que o leitor aceita volta idêntico ao ser reescrito.
+fn run_roots(rng: &mut Rng) {
+    use sora_tls::pki_types::{Der, TrustAnchor};
+    let n = rng.below(5);
+    let blobs: Vec<Vec<u8>> = (0..n * 3).map(|_| (0..1 + rng.below(80)).map(|_| rng.below(256) as u8).collect()).collect();
+    let anchors: Vec<TrustAnchor<'_>> = (0..n)
+        .map(|i| TrustAnchor {
+            subject: Der::from_slice(&blobs[i * 3]),
+            subject_public_key_info: Der::from_slice(&blobs[i * 3 + 1]),
+            name_constraints: (rng.chance(50)).then(|| Der::from_slice(&blobs[i * 3 + 2])),
+        })
+        .collect();
+    let good = sora_tls::roots::encode(&anchors);
+    assert_eq!(sora_tls::roots::parse(&good).map(|a| a.len()), Some(n), "ida e volta do roots.bin");
+    let bytes = small(rng, &good);
+    if let Some(parsed) = sora_tls::roots::parse(&bytes) {
+        accepted();
+        assert!(parsed.len() <= sora_tls::roots::MAX_ANCHORS, "âncoras demais");
+        assert_eq!(sora_tls::roots::encode(&parsed), bytes, "reescrita diferente");
+    }
+    // certificado qualquer como raiz: erro, nunca pânico
+    let _ = sora_tls::Config::new(&[&bytes[..]], || 0);
+}
+
 fn run_zip(rng: &mut Rng) {
     // zip montado à mão (stored), com nomes bons e maus
     let names = ["a.txt", "d/b.bin", "../x", "/abs", "C:/z", "ok/dir/"];
@@ -1528,6 +1556,7 @@ pub fn one(target: Target, seeds: &Seeds, seed: u64, iter: u64) {
         Target::Flate => run_flate(&mut rng),
         Target::Tar => run_tar(&mut rng),
         Target::Zip => run_zip(&mut rng),
+        Target::Roots => run_roots(&mut rng),
     }
 }
 

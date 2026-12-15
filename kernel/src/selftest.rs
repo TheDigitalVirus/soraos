@@ -5202,7 +5202,7 @@ pub fn u4c() {
     use crate::apps;
 
     if crate::net::config().is_none() {
-        for g in ["CLI host", "CLI ping", "CLI nc", "CLI curl"] {
+        for g in ["CLI host", "CLI ping", "CLI nc", "CLI curl", "TLS ok", "TLS reject"] {
             gate::fail(g, "a rede não está configurada (DHCP)");
         }
         return;
@@ -5265,6 +5265,23 @@ pub fn u4c() {
          wget -q -O - http://10.0.2.2:47124/ola.txt; curl -s -o got http://10.0.2.2:47124/ola.txt; cat got; rm got",
         "SORAOS-HTTP\nrc=22\nSORAOS-HTTP\nSORAOS-HTTP\n",
         "curl/wget divergiram do esperado contra o servidor do host",
+    );
+    // U5c: HTTPS com TLS 1.3 em ring 3. Servidores no host (xtask): 47127 com certificado da CA de
+    // teste para 10.0.2.2; 47128 com uma CA desconhecida; 47130 com a CA de teste mas outro nome.
+    check(
+        "TLS ok",
+        "curl -s https://10.0.2.2:47127/ola.txt; wget -q -O - https://10.0.2.2:47127/ola.txt; \\
+         curl -sf https://10.0.2.2:47127/nada.txt 2>/dev/null; echo rc=$?",
+        "SORAOS-HTTP\nSORAOS-HTTP\nrc=22\n",
+        "o HTTPS não chegou ao servidor de teste (handshake TLS 1.3 ou certificado)",
+    );
+    check(
+        "TLS reject",
+        "curl -s https://10.0.2.2:47128/ola.txt 2>/dev/null; echo rc=$?; \\
+         curl -s https://10.0.2.2:47130/ola.txt 2>/dev/null; echo rc=$?; \\
+         wget -q -O - https://10.0.2.2:47128/ola.txt 2>/dev/null; echo rc=$?",
+        "rc=60\nrc=60\nrc=5\n",
+        "o TLS aceitou uma CA desconhecida ou um nome errado",
     );
 }
 

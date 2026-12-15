@@ -13,6 +13,7 @@ sora-ntfs = { path = "../libs/ntfs" }
 sora-parts = { path = "../libs/parts" }
 sora-flate = { path = "../libs/flate" }
 sora-archive = { path = "../libs/archive" }
+sora-tls = { path = "../libs/tls" }
 sora-host-common = { path = "../libs/host-common" }
 sora-appvm = { path = "../libs/appvm" }
 sora-gpu = { path = "../libs/gpu" }

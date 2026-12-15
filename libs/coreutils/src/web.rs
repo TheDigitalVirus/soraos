@@ -28,13 +28,28 @@ fn timeout_of(io: &mut Io, v: Option<&str>, default_s: u32) -> Option<u32> {
 
 /// Nome de arquivo sugerido pela URL (último segmento do caminho).
 fn file_name(url: &str) -> String {
-    let rest = url.strip_prefix("http://").unwrap_or(url);
+    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or(url);
     let path = rest.find('/').map_or("", |i| &rest[i..]);
     let path = path.split(['?', '#']).next().unwrap_or("");
     match path.rsplit('/').next() {
         Some(n) if !n.is_empty() && n != "." && n != ".." && !n.contains('\\') => n.to_string(),
         _ => "index.html".to_string(),
     }
+}
+
+/// Contexto do TLS (aleatório e relógio do app) quando a URL é `https://` ou pode
+/// redirecionar para ela. `None` = sem TLS neste ambiente.
+fn tls_for(io: &mut Io, url: &str, may_redirect: bool) -> Option<http::Tls> {
+    if !url.starts_with("https://") && !may_redirect {
+        return None;
+    }
+    let env = io.tls_env()?;
+    Some(http::Tls { random: env.random, now: env.now })
+}
+
+/// Código de saída do `curl` para falha de TLS: 60 = problema no certificado, 35 = handshake.
+fn tls_exit_curl(msg: &str) -> u8 {
+    if msg.contains("certificate") || msg.contains("Certificate") { 60 } else { 35 }
 }
 
 pub fn curl(io: &mut Io) -> u8 {
@@ -49,7 +64,8 @@ pub fn curl(io: &mut Io) -> u8 {
     let Some(ms) = timeout_of(io, p.value('m'), 30) else { return 2 };
     let head_only = p.has('I');
     let follow = if p.has('L') { REDIRECTS } else { 0 };
-    let r = match io.net().map(|n| http::get(n, url, head_only, ms, follow)) {
+    let tls = tls_for(io, url, follow > 0);
+    let r = match io.net().map(|n| http::get(n, tls.as_ref(), url, head_only, ms, follow)) {
         Ok(r) => r,
         Err(e) => {
             io.fail(&e);
@@ -62,6 +78,7 @@ pub fn curl(io: &mut Io) -> u8 {
             io.fail(&e.message());
             return match e {
                 Error::Url(_) => 1,
+                Error::Tls(m) => tls_exit_curl(&m),
                 Error::Resolve(_) => 6,
                 Error::Connect(_) => 7,
                 Error::Timeout => 28,
@@ -103,7 +120,8 @@ pub fn wget(io: &mut Io) -> u8 {
         return 1;
     };
     let Some(ms) = timeout_of(io, p.value('T'), 30) else { return 1 };
-    let r = match io.net().map(|n| http::get(n, url, false, ms, REDIRECTS)) {
+    let tls = tls_for(io, url, true);
+    let r = match io.net().map(|n| http::get(n, tls.as_ref(), url, false, ms, REDIRECTS)) {
         Ok(r) => r,
         Err(e) => {
             io.fail(&e);
@@ -114,7 +132,11 @@ pub fn wget(io: &mut Io) -> u8 {
         Ok(r) => r,
         Err(e) => {
             io.fail(&e.message());
-            return if matches!(e, Error::Url(_)) { 1 } else { 4 };
+            return match e {
+                Error::Url(_) => 1,
+                Error::Tls(_) => 5,
+                _ => 4,
+            };
         }
     };
     if !(200..300).contains(&resp.status) {

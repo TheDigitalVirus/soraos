@@ -5,6 +5,7 @@
 mod apps;
 mod core;
 mod sysimg;
+mod tls;
 mod update;
 mod venus;
 

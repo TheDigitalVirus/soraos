@@ -21,6 +21,7 @@ pub mod entropy;
 mod hash;
 mod hmac;
 mod kx;
+pub mod roots;
 mod verify;
 
 pub use client::{Config, Error, Stream, Transport};

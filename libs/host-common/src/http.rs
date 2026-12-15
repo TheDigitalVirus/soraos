@@ -22,14 +22,22 @@ pub struct Url {
 
 /// `http://host[:porta][/caminho]`.
 pub fn parse_url(url: &str) -> Result<Url, String> {
-    let rest = if let Some(r) = url.strip_prefix("http://") {
-        r
-    } else if url.starts_with("https://") {
+    if url.starts_with("https://") {
         return Err(
             "https não é suportado: a atualização é conferida pela assinatura, use http://".into(),
         );
+    }
+    parse_url_any(url).map(|(_, u)| u)
+}
+
+/// `http://` ou `https://` (porta padrão 80 ou 443). Devolve se é seguro (`https`).
+pub fn parse_url_any(url: &str) -> Result<(bool, Url), String> {
+    let (secure, rest) = if let Some(r) = url.strip_prefix("http://") {
+        (false, r)
+    } else if let Some(r) = url.strip_prefix("https://") {
+        (true, r)
     } else {
-        return Err(format!("URL inválida (esperado http://...): {url}"));
+        return Err(format!("URL inválida (esperado http://... ou https://...): {url}"));
     };
     let (authority, path) = match rest.find('/') {
         Some(i) => (&rest[..i], &rest[i..]),
@@ -46,7 +54,7 @@ pub fn parse_url(url: &str) -> Result<Url, String> {
                 .filter(|&p| p != 0)
                 .ok_or_else(|| format!("porta inválida: {p}"))?,
         ),
-        None => (authority, 80),
+        None => (authority, if secure { 443 } else { 80 }),
     };
     let host_ok = !host.is_empty()
         && host.len() <= 253
@@ -59,11 +67,14 @@ pub fn parse_url(url: &str) -> Result<Url, String> {
     if path.bytes().any(|b| b <= b' ' || b == 0x7F) {
         return Err("caminho com espaço ou caractere de controle".into());
     }
-    Ok(Url {
-        host: host.to_string(),
-        port,
-        path: path.to_string(),
-    })
+    Ok((
+        secure,
+        Url {
+            host: host.to_string(),
+            port,
+            path: path.to_string(),
+        },
+    ))
 }
 
 /// O pedido `GET` (HTTP/1.0, conexão fechada no fim).

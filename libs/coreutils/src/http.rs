@@ -1,9 +1,9 @@
-//! Cliente HTTP/1.0 mínimo sobre `sora:app/net` (U4c): `GET` e `HEAD` em `http://`, com
-//! redirecionamentos opcionais. Sem TLS (chega na U5) e sem credenciais na URL. O pedido é
+//! Cliente HTTP/1.0 mínimo sobre `sora:app/net` (U4c): `GET` e `HEAD` em `http://` e, com TLS 1.3
+//! (`sora-tls`, U5c), em `https://`, com redirecionamentos opcionais. Sem credenciais na URL. O pedido é
 //! HTTP/1.0 com `Connection: close`: o servidor fecha ao terminar, então o corpo vai até o fim do
 //! fluxo (ou até o `Content-Length`); `Transfer-Encoding: chunked` também é entendido.
 
-use sora_host_common::http::parse_url;
+use sora_host_common::http::parse_url_any;
 use sora_host_common::net::{Net, TIMEOUT};
 
 /// Maior corpo aceito (proteção de memória do app).
@@ -11,8 +11,10 @@ pub const MAX_BODY: usize = 64 << 20;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
-    /// Esquema que ainda não existe (`https://`) ou URL inválida: mensagem.
+    /// URL inválida ou `https://` sem TLS disponível: mensagem.
     Url(String),
+    /// Falha do TLS (handshake, certificado, entropia, raízes): mensagem.
+    Tls(String),
     Resolve(String),
     Connect(String),
     Timeout,
@@ -23,7 +25,7 @@ pub enum Error {
 impl Error {
     pub fn message(&self) -> String {
         match self {
-            Error::Url(m) | Error::Resolve(m) | Error::Connect(m) | Error::Protocol(m) => m.clone(),
+            Error::Url(m) | Error::Tls(m) | Error::Resolve(m) | Error::Connect(m) | Error::Protocol(m) => m.clone(),
             Error::Timeout => "tempo esgotado".to_string(),
         }
     }
@@ -51,46 +53,138 @@ fn join(base: &str, loc: &str) -> String {
     if loc.starts_with("http://") || loc.starts_with("https://") {
         return loc.to_string();
     }
-    let rest = base.strip_prefix("http://").unwrap_or(base);
+    let (scheme, rest) = match base.strip_prefix("https://") {
+        Some(r) => ("https", r),
+        None => ("http", base.strip_prefix("http://").unwrap_or(base)),
+    };
     let (authority, path) = match rest.find('/') {
         Some(i) => (&rest[..i], &rest[i..]),
         None => (rest, "/"),
     };
     if loc.starts_with('/') {
-        return format!("http://{authority}{loc}");
+        return format!("{scheme}://{authority}{loc}");
     }
     let dir = &path[..path.rfind('/').map_or(0, |i| i + 1)];
-    format!("http://{authority}{dir}{loc}")
+    format!("{scheme}://{authority}{dir}{loc}")
+}
+
+/// O que o TLS precisa do ambiente: aleatório e relógio (as raízes vêm de `Net::trust_roots`).
+pub struct Tls {
+        pub random: fn(&mut [u8]) -> bool,
+    pub now: fn() -> u64,
+}
+
+/// Canal de bytes da conexão (TCP puro ou TLS por cima dele).
+trait Chan {
+    fn send_all(&mut self, data: &[u8]) -> Result<(), Error>;
+    /// Próximos bytes; vazio = o outro lado encerrou.
+    fn recv(&mut self) -> Result<Vec<u8>, Error>;
+}
+
+struct Plain<'a> {
+    net: &'a mut dyn Net,
+    s: u32,
+    ms: u32,
+}
+
+impl Chan for Plain<'_> {
+    fn send_all(&mut self, mut data: &[u8]) -> Result<(), Error> {
+        while !data.is_empty() {
+            let n = self.net.tcp_send(self.s, data).map_err(Error::Connect)? as usize;
+            if n == 0 {
+                return Err(Error::Protocol("conexão encerrada pelo outro lado".into()));
+            }
+            data = &data[n..];
+        }
+        Ok(())
+    }
+
+    fn recv(&mut self) -> Result<Vec<u8>, Error> {
+        self.net.tcp_recv(self.s, 32 * 1024, self.ms).map_err(|e| if e == TIMEOUT { Error::Timeout } else { Error::Protocol(e) })
+    }
+}
+
+/// Socket de `sora:app/net` como transporte do TLS.
+struct NetTransport<'a> {
+    net: &'a mut dyn Net,
+    s: u32,
+    ms: u32,
+}
+
+impl sora_tls::Transport for NetTransport<'_> {
+    fn send(&mut self, mut data: &[u8]) -> Result<(), String> {
+        while !data.is_empty() {
+            let n = self.net.tcp_send(self.s, data)? as usize;
+            if n == 0 {
+                return Err("conexão encerrada pelo outro lado".to_string());
+            }
+            data = &data[n..];
+        }
+        Ok(())
+    }
+
+    fn recv(&mut self, max: usize) -> Result<Vec<u8>, String> {
+        self.net.tcp_recv(self.s, max.min(32 * 1024) as u32, self.ms)
+    }
+}
+
+struct Secure<'a> {
+    stream: sora_tls::Stream<NetTransport<'a>>,
+}
+
+fn tls_error(e: sora_tls::Error) -> Error {
+    if e.0 == TIMEOUT { Error::Timeout } else { Error::Tls(e.0) }
+}
+
+impl Chan for Secure<'_> {
+    fn send_all(&mut self, data: &[u8]) -> Result<(), Error> {
+        self.stream.write_all(data).map_err(tls_error)
+    }
+
+    fn recv(&mut self) -> Result<Vec<u8>, Error> {
+        self.stream.read().map_err(tls_error)
+    }
 }
 
 /// Uma requisição (sem seguir redirecionamentos).
-pub fn once(net: &mut dyn Net, url: &str, head_only: bool, timeout_ms: u32) -> Result<Response, Error> {
-    if url.starts_with("https://") {
-        return Err(Error::Url("https:// ainda não é suportado (chega com o TLS da U5); use http://".to_string()));
-    }
-    let u = parse_url(url).map_err(Error::Url)?;
+pub fn once(net: &mut dyn Net, tls: Option<&Tls>, url: &str, head_only: bool, timeout_ms: u32) -> Result<Response, Error> {
+    let (secure, u) = parse_url_any(url).map_err(Error::Url)?;
+    let tls = match (secure, tls) {
+        (true, None) => return Err(Error::Url("https:// indisponível neste ambiente".to_string())),
+        (true, Some(t)) => Some(t),
+        _ => None,
+    };
     let ip = net.resolve(&u.host, timeout_ms).map_err(Error::Resolve)?;
     let s = net.tcp_connect(&ip, u.port, timeout_ms).map_err(|e| if e == TIMEOUT { Error::Timeout } else { Error::Connect(e) })?;
-    let r = exchange(net, s, &u.host, u.port, &u.path, head_only, timeout_ms);
+    let r = match tls {
+        None => exchange(&mut Plain { net, s, ms: timeout_ms }, &u.host, u.port, 80, &u.path, head_only),
+        Some(t) => secure_exchange(net, s, t, &u.host, u.port, &u.path, head_only, timeout_ms),
+    };
     net.close(s);
     let (head, headers, status, body) = r?;
     Ok(Response { status, head, headers, body, url: url.to_string() })
 }
 
+#[allow(clippy::too_many_arguments)]
+fn secure_exchange(net: &mut dyn Net, s: u32, t: &Tls, host: &str, port: u16, path: &str, head_only: bool, ms: u32) -> Result<Parsed, Error> {
+    let roots = net.trust_roots().map_err(|e| Error::Tls(format!("sem raízes confiáveis: {e}")))?;
+    let cfg = sora_tls::Config::from_roots_bin(&roots, t.now).map_err(tls_error)?;
+    // Aleatório que falha fechado: sem fonte forte, o handshake nem começa.
+    sora_tls::entropy::set_source(t.random);
+    let stream = sora_tls::Stream::connect(NetTransport { net, s, ms }, &cfg, host).map_err(tls_error)?;
+    let mut chan = Secure { stream };
+    let r = exchange(&mut chan, host, port, 443, path, head_only);
+    let _ = chan.stream.close();
+    r
+}
+
 type Parsed = (String, Vec<(String, String)>, u16, Vec<u8>);
 
-fn exchange(net: &mut dyn Net, s: u32, host: &str, port: u16, path: &str, head_only: bool, ms: u32) -> Result<Parsed, Error> {
-    let hostline = if port == 80 { host.to_string() } else { format!("{host}:{port}") };
+fn exchange(chan: &mut dyn Chan, host: &str, port: u16, default_port: u16, path: &str, head_only: bool) -> Result<Parsed, Error> {
+    let hostline = if port == default_port { host.to_string() } else { format!("{host}:{port}") };
     let method = if head_only { "HEAD" } else { "GET" };
     let req = format!("{method} {path} HTTP/1.0\r\nHost: {hostline}\r\nUser-Agent: SORAOS\r\nAccept: */*\r\nConnection: close\r\n\r\n");
-    let mut data = req.as_bytes();
-    while !data.is_empty() {
-        let n = net.tcp_send(s, data).map_err(Error::Connect)? as usize;
-        if n == 0 {
-            return Err(Error::Protocol("conexão encerrada pelo outro lado".into()));
-        }
-        data = &data[n..];
-    }
+    chan.send_all(req.as_bytes())?;
     let mut buf: Vec<u8> = Vec::new();
     let mut eof = false;
     let mut head_end = None;
@@ -123,11 +217,11 @@ fn exchange(net: &mut dyn Net, s: u32, host: &str, port: u16, path: &str, head_o
         if eof {
             break;
         }
-        match net.tcp_recv(s, 32 * 1024, ms) {
-            Ok(b) if b.is_empty() => eof = true,
-            Ok(b) => buf.extend_from_slice(&b),
-            Err(e) if e == TIMEOUT => return Err(Error::Timeout),
-            Err(e) => return Err(Error::Protocol(e)),
+        let b = chan.recv()?;
+        if b.is_empty() {
+            eof = true;
+        } else {
+            buf.extend_from_slice(&b);
         }
     }
     let he = head_end.ok_or_else(|| Error::Protocol("a conexão fechou antes da resposta".into()))?;
@@ -201,10 +295,10 @@ fn decode_chunked(mut b: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// Segue até `max_redirects` redirecionamentos (301/302/303/307/308).
-pub fn get(net: &mut dyn Net, url: &str, head_only: bool, timeout_ms: u32, max_redirects: u32) -> Result<Response, Error> {
+pub fn get(net: &mut dyn Net, tls: Option<&Tls>, url: &str, head_only: bool, timeout_ms: u32, max_redirects: u32) -> Result<Response, Error> {
     let mut url = url.to_string();
     for _ in 0..=max_redirects {
-        let mut r = once(net, &url, head_only, timeout_ms)?;
+        let mut r = once(net, tls, &url, head_only, timeout_ms)?;
         r.url = url.clone();
         let redirect = matches!(r.status, 301 | 302 | 303 | 307 | 308);
         match (redirect && max_redirects > 0, r.header("location")) {

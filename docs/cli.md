@@ -115,6 +115,8 @@ Links, tempos e hash de metadados respondem `unsupported`.
 | `CLI ping` | `ping -c 2` no gateway do QEMU |
 | `CLI nc` | `nc` cliente TCP (eco) e UDP no host, porta fechada = saída 1; sem entrada por pipe o `nc` espera EOF |
 | `CLI curl` | `curl -s`, `-f` (saída 22), `-o`, `wget -O -` no servidor HTTP do xtask |
+| `TLS ok` | `curl`/`wget` em `https://` (TLS 1.3, CA de teste), `-f` com 404 = 22 |
+| `TLS reject` | CA desconhecida e nome errado: `curl` 60, `wget` 5 |
 | `CLI sed` | `sed`: `s` com grupos/`&`, endereços, `y`, `q`, `-n`, `-E` |
 | `CLI diff-patch` | `diff` → `patch` → `patch -R`; bloco que não casa não grava nada |
 | `SH pipe` | pipelines e redirecionamentos do `sh` |

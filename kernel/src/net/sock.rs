@@ -40,6 +40,9 @@ enum Kind {
     Udp { handle: SocketHandle, port: u16 },
 }
 
+/// Raízes de confiança do TLS dentro da sysimg (`/etc/ssl/roots.bin` na árvore dos apps).
+const ROOTS_PATH: &str = "/sys/etc/ssl/roots.bin";
+
 static TABLE: Mutex<BTreeMap<u32, (usize, Kind)>> = Mutex::new(BTreeMap::new());
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 static NEXT_PING: AtomicU32 = AtomicU32::new(1);
@@ -458,5 +461,10 @@ impl Net for KernelNet {
             }
         });
         poll();
+    }
+
+    /// `/etc/ssl/roots.bin` da sysimg (assinada): raízes do TLS, geradas pelo xtask.
+    fn trust_roots(&mut self) -> Result<Vec<u8>, String> {
+        crate::fs::vfs::read(ROOTS_PATH).map_err(|_| "o sistema não tem /etc/ssl/roots.bin".to_string())
     }
 }

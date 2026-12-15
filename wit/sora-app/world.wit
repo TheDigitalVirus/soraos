@@ -724,6 +724,9 @@ interface net {
     udp-send-to: func(sock: u32, host: string, port: u16, data: list<u8>) -> result<u32, string>;
     udp-recv-from: func(sock: u32, max: u32, timeout-ms: u32) -> result<datagram, string>;
     close: func(sock: u32);
+    /// Raízes de confiança do sistema para o TLS (`roots.bin` de `sora-tls`, gerado pelo xtask).
+    /// Erro se o sistema não as tem.
+    trust-roots: func() -> result<list<u8>, string>;
 }
 
 world app {

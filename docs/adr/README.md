@@ -565,3 +565,7 @@ e patch no `rustls-pki-types` (patch a manter).
 
 **Consequências.** Só TLS 1.3 (servidores só com 1.2 são recusados). Um app com TLS pesa ~1,5 MB (`curl`/`wget`). A verificação de certificados é a do
 `rustls-webpki`; as raízes entram por `/etc/ssl/roots.bin` gerado pelo `xtask` (U5c), nunca commitadas. Testes de host contra um servidor rustls/ring (`libs/tls/tests`).
+
+**Adendo (U5c).** As raízes chegam ao app por `sora:app/net.trust-roots` (e não por arquivo): o `fs` dos apps só enxerga a pasta pessoal, e `/etc/ssl/roots.bin`
+vive na sysimg assinada (atualizada com o sistema). O xtask gera o arquivo a partir do `webpki-roots` (âncoras Mozilla, versão travada no `Cargo.lock`) e só
+inclui a CA de teste em imagens assinadas com a chave de teste do repositório.

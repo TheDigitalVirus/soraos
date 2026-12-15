@@ -674,8 +674,8 @@ pub mod net {
     /// As funções cruas da interface (por número de socket), para quem monta a sua abstração.
     pub mod calls {
         pub use crate::bindings::sora::app::net::{
-            close, tcp_accept, tcp_connect, tcp_listen, tcp_recv, tcp_send, udp_bind, udp_recv_from,
-            udp_send_to,
+            close, tcp_accept, tcp_connect, tcp_listen, tcp_recv, tcp_send, trust_roots, udp_bind,
+            udp_recv_from, udp_send_to,
         };
     }
 
@@ -685,6 +685,11 @@ pub mod net {
 
     pub fn resolve(name: &str, timeout_ms: u32) -> Result<String, String> {
         raw::resolve(name, timeout_ms)
+    }
+
+    /// Raízes de confiança do sistema para o TLS (arquivo `roots.bin`; ver `sora-tls`).
+    pub fn trust_roots() -> Result<Vec<u8>, String> {
+        raw::trust_roots()
     }
 
     /// Eco; devolve o tempo de ida e volta em ms.

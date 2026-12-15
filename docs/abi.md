@@ -116,7 +116,7 @@ até terminar. Erros com o motivo (`download: ...`, `hash não confere`,
 `tcp-connect(host, porta, prazo)`, `tcp-listen(porta)`, `tcp-accept(escuta, prazo)` → `result<u32>`;
 `tcp-send(sock, dados) -> result<u32>` (bytes aceitos, pode ser menos); `tcp-recv(sock, max, prazo) -> result<list<u8>>`
 (vazia = o outro lado fechou); `udp-bind(porta)`, `udp-send-to(sock, host, porta, dados)`,
-`udp-recv-from(sock, max, prazo) -> result<datagram>` (`source`, `port`, `data`); `close(sock)`. Erros em português
+`udp-recv-from(sock, max, prazo) -> result<datagram>` (`source`, `port`, `data`); `close(sock)`. `trust-roots() -> result<list<u8>>` (raízes de confiança do TLS, formato `roots.bin` do `sora-tls`; U5c). Erros em português
 (`tempo esgotado`, `conexão recusada`, ...). Sem rede no host: `rede indisponível neste sistema`. SDK: `sora_sdk::net`
 (`Stream`, `Listener`, `Udp`, fecham ao descartar). Conformance: `conformance/u4/net.wat`.
 

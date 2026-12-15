@@ -2,6 +2,10 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-15 — U5c: `https://`
+- `sora:app/net.trust-roots`, `roots.bin` (xtask + `sora_tls::roots`), `curl`/`wget` em `https://` (TLS 1.3, certificado e nome validados), servidores HTTPS de teste no xtask.
+- Gates `TLS ok` e `TLS reject` (180); fuzz `roots`. Verificado só na nuvem: `gates uefi` 180/180.
+
 ## 2026-12-15 — U5b: `libs/tls`
 - ADR-033; `sora-tls`: provedor TLS 1.3 de cliente (derivado do rustls-rustcrypto, aleatório que falha fechado), `Config` e `Stream` sobre a API unbuffered do rustls.
 - 12 testes de host contra servidor rustls/ring (suítes, grupos, ECDSA/Ed25519/RSA, erros). Verificado só na nuvem; sem gate novo.

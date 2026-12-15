@@ -236,3 +236,5 @@ CLI host
 CLI ping
 CLI nc
 CLI curl
+TLS ok
+TLS reject

@@ -69,6 +69,12 @@ impl Config {
         Self::with_store(store, now)
     }
 
+    /// Raízes no formato `roots.bin` ([`crate::roots`]).
+    pub fn from_roots_bin(data: &[u8], now: fn() -> u64) -> Result<Self, Error> {
+        let roots = crate::roots::parse(data).ok_or_else(|| Error("TLS: roots.bin inválido".to_string()))?;
+        Self::with_store(RootCertStore { roots }, now)
+    }
+
     /// Como `new`, com um `RootCertStore` pronto (testes e raízes embutidas).
     pub fn with_store(store: RootCertStore, now: fn() -> u64) -> Result<Self, Error> {
         if store.is_empty() {

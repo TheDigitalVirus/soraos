@@ -67,6 +67,7 @@ fn fuzz_tar() {
 #[test]
 fn fuzz_zip() {
     check(Target::Zip);
+    check(Target::Roots);
 }
 #[test]
 fn fuzz_keys() {

@@ -181,6 +181,12 @@ impl Net for StdNet {
     fn close(&mut self, id: u32) {
         self.socks.remove(&id);
     }
+
+    /// `roots.bin` de `SORA_ROOTS_BIN`, ou `/etc/ssl/sora-roots.bin` (gerado pelo xtask).
+    fn trust_roots(&mut self) -> Result<Vec<u8>, String> {
+        let path = std::env::var("SORA_ROOTS_BIN").unwrap_or_else(|_| "/etc/ssl/sora-roots.bin".to_string());
+        std::fs::read(&path).map_err(|e| format!("sem raízes de confiança ({path}: {e})"))
+    }
 }
 
 impl AppState {
@@ -232,5 +238,8 @@ impl wit::Host for AppState {
         self.require(Capability::Net, IFACE)?;
         self.net.close(s);
         Ok(())
+    }
+    fn trust_roots(&mut self) -> wasmtime::Result<Result<Vec<u8>, String>> {
+        self.net_call(|n| n.trust_roots())
     }
 }
