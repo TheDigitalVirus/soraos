@@ -11,7 +11,11 @@
 //!    pelo bloco de controle, gasta uma tentativa se o slot ainda não foi
 //!    confirmado e, se a imagem não verificar, marca o slot e tenta o outro;
 //! 2. o **ramdisk** do bootloader (PC de verdade, C11a): a mesma imagem
-//!    assinada, sem A/B (o pendrive de boot é só leitura).
+//!    assinada, sem A/B (o pendrive de boot é só leitura);
+//! 3. o **disco instalado** (I5e): sem ramdisk, qualquer disco (virtio, SATA, NVMe) com uma GPT
+//!    que tenha a partição `SORABOOT` com o bloco de controle; os slots (setores absolutos do
+//!    disco, tipicamente as partições `SORA-SLOT-A/B`) funcionam como no item 1. Com ramdisk o
+//!    kernel subiu de uma mídia removível e **ignora** o disco instalado.
 //!
 //! Atualização ([`install`]): uma imagem nova, conferida inteira (assinatura,
 //! índice, todos os arquivos, `generation` maior que a atual e que a de um slot pendente), é gravada no
@@ -26,6 +30,7 @@ use alloc::vec::Vec;
 use sora_sysimg::boot::{self, Control};
 use sora_sysimg::{Header, SECTOR as SECTOR_LEN};
 
+use crate::drivers::block::{self, Bus};
 use crate::drivers::virtio::{self, SECTOR};
 use crate::sync::IrqMutex;
 
@@ -37,7 +42,7 @@ pub use sora_sysimg::MAGIC;
 /// De onde vêm os bytes da imagem.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Source {
-    /// Disco virtio `disk`, a partir do byte `base` (um slot).
+    /// Disco `disk` (índice da camada de blocos), a partir do byte `base` (um slot).
     Disk { disk: usize, base: u64 },
     /// Ramdisk do bootloader.
     Ram(&'static [u8]),
@@ -55,6 +60,8 @@ pub enum Boot {
     /// Slot `slot` do disco A/B `disk`.
     Slot {
         disk: usize,
+        /// Setor do disco onde está o bloco de controle (0 no disco A/B dos gates).
+        control: u64,
         slot: usize,
         /// O slot preferido falhou e este é o outro (rollback).
         fell_back: bool,
@@ -146,13 +153,13 @@ fn read_disk(disk: usize, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
     let first = offset / SECTOR as u64;
     let last = (offset + len.max(1) - 1) / SECTOR as u64;
     let sectors = (last - first + 1) as usize;
-    if last >= virtio::disk_sectors(disk).ok_or(Error::Io)? {
+    if last >= block::sectors(disk).ok_or(Error::Io)? {
         return Err(Error::Corrupt("leitura além do fim do disco"));
     }
     let mut buf = vec![0u8; sectors * SECTOR];
     // Em pedaços (limita os bounce buffers do virtio).
     for (i, chunk) in buf.chunks_mut(64 * SECTOR).enumerate() {
-        virtio::read_sectors(disk, first + (i * 64) as u64, chunk).map_err(|_| Error::Io)?;
+        block::read(disk, first + (i * 64) as u64, chunk).map_err(|_| Error::Io)?;
     }
     let start = (offset - first * SECTOR as u64) as usize;
     Ok(buf[start..start + len as usize].to_vec())
@@ -195,21 +202,72 @@ impl Mounted {
 
 // --- disco A/B ------------------------------------------------------------------
 
-/// Disco virtio com o bloco de controle de boot no setor 0.
-pub fn ab_disk() -> Option<usize> {
-    (0..virtio::disk_count()).find(|&d| {
-        let mut s = [0u8; SECTOR];
-        virtio::read_sectors(d, 0, &mut s).is_ok() && &s[..8] == boot::MAGIC
+/// Onde está o bloco de controle de boot: o disco (índice da camada de blocos) e o setor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Volume {
+    pub disk: usize,
+    pub control: u64,
+}
+
+/// Disco virtio com o bloco de controle de boot no setor 0 (o disco A/B dos gates).
+fn legacy_volume() -> Option<Volume> {
+    (0..virtio::disk_count())
+        .find(|&d| {
+            let mut s = [0u8; SECTOR];
+            virtio::read_sectors(d, 0, &mut s).is_ok() && &s[..8] == boot::MAGIC
+        })
+        .map(|disk| Volume { disk, control: 0 })
+}
+
+/// Procura, na GPT do disco `disk`, a partição `SORABOOT` com um bloco de controle (I5e).
+/// Pendrives USB não valem (o de boot é um).
+pub fn locate_gpt_volume(disk: usize) -> Option<Volume> {
+    use sora_parts::layout::{self, Role};
+    use sora_parts::{Table, read_table};
+
+    if matches!(block::locate(disk)?, Bus::Usb(_)) {
+        return None;
+    }
+    let sectors = block::sectors(disk)?;
+    let table = read_table(sectors, |lba, n| {
+        let mut buf = vec![0u8; n as usize * SECTOR];
+        for (i, c) in buf.chunks_mut(64 * SECTOR).enumerate() {
+            block::read(disk, lba + (i * 64) as u64, c).map_err(|()| String::from("erro de leitura"))?;
+        }
+        Ok(buf)
+    })
+    .ok()?;
+    let Table::Gpt { partitions, .. } = table else {
+        return None;
+    };
+    let p = layout::find_role(&partitions, Role::Control)?;
+    let mut s = [0u8; SECTOR];
+    block::read(disk, p.first_lba, &mut s).ok()?;
+    (&s[..8] == boot::MAGIC).then_some(Volume { disk, control: p.first_lba })
+}
+
+/// O volume A/B: o disco dos gates e, sem ramdisk, o disco instalado (ver o topo do arquivo).
+pub fn ab_volume() -> Option<Volume> {
+    legacy_volume().or_else(|| {
+        if ramdisk().is_some() {
+            return None;
+        }
+        (0..block::count()).find_map(locate_gpt_volume)
     })
 }
 
-fn read_control(disk: usize) -> Result<Control, Error> {
+/// Disco do volume A/B.
+pub fn ab_disk() -> Option<usize> {
+    ab_volume().map(|v| v.disk)
+}
+
+pub fn read_control(v: Volume) -> Result<Control, Error> {
     let mut s = [0u8; SECTOR];
-    virtio::read_sectors(disk, 0, &mut s).map_err(|_| Error::Io)?;
+    block::read(v.disk, v.control, &mut s).map_err(|_| Error::Io)?;
     let c = Control::parse(&s)
         .map_err(Error::Corrupt)?
         .ok_or(Error::NotFound)?;
-    let total = virtio::disk_sectors(disk).ok_or(Error::Io)?;
+    let total = block::sectors(v.disk).ok_or(Error::Io)?;
     if c.slots.iter().any(|s| s.offset + s.size > total) {
         return Err(Error::Corrupt("slot além do fim do disco"));
     }
@@ -217,16 +275,16 @@ fn read_control(disk: usize) -> Result<Control, Error> {
 }
 
 /// Grava o bloco de controle (a única escrita fora de um slot).
-fn write_control(disk: usize, c: &Control) -> Result<(), Error> {
-    if ab_disk() != Some(disk) {
+fn write_control(v: Volume, c: &Control) -> Result<(), Error> {
+    if ab_volume() != Some(v) {
         return Err(Error::Corrupt("disco sem bloco de controle"));
     }
-    virtio::write_sectors(disk, 0, &c.encode()).map_err(|_| Error::Io)
+    block::write(v.disk, v.control, &c.encode()).map_err(|_| Error::Io)
 }
 
 /// Bloco de controle atual do disco A/B (diagnóstico e gates).
 pub fn control() -> Option<Control> {
-    read_control(ab_disk()?).ok()
+    read_control(ab_volume()?).ok()
 }
 
 fn slot_source(disk: usize, c: &Control, slot: usize) -> Source {
@@ -237,13 +295,14 @@ fn slot_source(disk: usize, c: &Control, slot: usize) -> Source {
 }
 
 /// Escolhe o slot e monta (ver o topo do arquivo).
-fn mount_ab(disk: usize) -> Result<(Mounted, Boot), Error> {
-    let mut c = read_control(disk)?;
+fn mount_ab(v: Volume) -> Result<(Mounted, Boot), Error> {
+    let disk = v.disk;
+    let mut c = read_control(v)?;
     let preferred = c.choose();
     let mut last = Error::Corrupt("nenhum slot pode dar boot");
     while let Some(slot) = c.choose() {
         c.begin_attempt(slot);
-        write_control(disk, &c)?;
+        write_control(v, &c)?;
         match open(slot_source(disk, &c, slot)) {
             Ok(m) => {
                 let s = c.slots[slot];
@@ -252,6 +311,7 @@ fn mount_ab(disk: usize) -> Result<(Mounted, Boot), Error> {
                 let skipped = c.slots[1 - slot].priority > s.priority;
                 let boot = Boot::Slot {
                     disk,
+                    control: v.control,
                     slot,
                     fell_back: preferred != Some(slot) || skipped,
                     tries: (!s.successful).then_some(s.tries),
@@ -265,7 +325,7 @@ fn mount_ab(disk: usize) -> Result<(Mounted, Boot), Error> {
                     e.message()
                 );
                 c.mark_unbootable(slot);
-                write_control(disk, &c)?;
+                write_control(v, &c)?;
                 last = e;
             }
         }
@@ -276,8 +336,8 @@ fn mount_ab(disk: usize) -> Result<(Mounted, Boot), Error> {
 /// Procura a `sysimg` (disco A/B, depois o ramdisk), verifica e monta.
 /// Retorna o número de arquivos e se veio do ramdisk.
 pub fn mount() -> Result<(usize, bool), Error> {
-    let (m, boot) = match ab_disk() {
-        Some(disk) => mount_ab(disk)?,
+    let (m, boot) = match ab_volume() {
+        Some(v) => mount_ab(v)?,
         None => (
             open(Source::Ram(ramdisk().ok_or(Error::NotFound)?))?,
             Boot::Ram,
@@ -302,15 +362,16 @@ pub fn header() -> Option<Header> {
 /// O sistema subiu inteiro: confirma o slot (para de gastar tentativas).
 /// Sem efeito no ramdisk ou se já confirmado.
 pub fn mark_successful() -> Result<(), Error> {
-    let Some(Boot::Slot { disk, slot, .. }) = boot_state() else {
+    let Some(Boot::Slot { disk, control, slot, .. }) = boot_state() else {
         return Ok(());
     };
-    let mut c = read_control(disk)?;
+    let v = Volume { disk, control };
+    let mut c = read_control(v)?;
     if c.slots[slot].successful {
         return Ok(());
     }
     c.mark_successful(slot);
-    write_control(disk, &c)?;
+    write_control(v, &c)?;
     if let Some(Boot::Slot { tries, .. }) = BOOT.lock().as_mut() {
         *tries = None;
     }
@@ -327,9 +388,10 @@ pub struct Installed {
 
 /// Instala `img` no slot que não está em uso (ver o topo do arquivo).
 pub fn install(img: &[u8]) -> Result<Installed, Error> {
-    let Some(Boot::Slot { disk, slot, .. }) = boot_state() else {
+    let Some(Boot::Slot { disk, control, slot, .. }) = boot_state() else {
         return Err(Error::Corrupt("o sistema não subiu de um disco A/B"));
     };
+    let v = Volume { disk, control };
     let current = header().ok_or(Error::NotMounted)?.generation;
     let (h, _) = sora_sysimg::verify_image(img, SYSIMG_KEYS)?;
     if h.generation <= current {
@@ -337,7 +399,7 @@ pub fn install(img: &[u8]) -> Result<Installed, Error> {
             "a atualização não é mais nova que o sistema atual",
         ));
     }
-    let mut c = read_control(disk)?;
+    let mut c = read_control(v)?;
     if h.generation <= c.newest_usable() {
         return Err(Error::Corrupt(
             "essa geração (ou uma mais nova) já está instalada à espera de boot",
@@ -352,11 +414,11 @@ pub fn install(img: &[u8]) -> Result<Installed, Error> {
     // O slot alvo deixa de ser escolhível antes de mudar (queda no meio =
     // continua no slot atual).
     c.mark_unbootable(target);
-    write_control(disk, &c)?;
+    write_control(v, &c)?;
     for (i, chunk) in img[..len].chunks(64 * SECTOR).enumerate() {
         let mut buf = chunk.to_vec();
         buf.resize(chunk.len().div_ceil(SECTOR) * SECTOR, 0);
-        virtio::write_sectors(disk, s.offset + (i * 64) as u64, &buf).map_err(|_| Error::Io)?;
+        block::write(disk, s.offset + (i * 64) as u64, &buf).map_err(|_| Error::Io)?;
     }
     // Relê do disco e confere tudo de novo.
     let written = open(slot_source(disk, &c, target))?;
@@ -365,7 +427,7 @@ pub fn install(img: &[u8]) -> Result<Installed, Error> {
     }
     let files = written.verify_all()?;
     c.stage(target, h.generation);
-    write_control(disk, &c)?;
+    write_control(v, &c)?;
     Ok(Installed {
         slot: target,
         generation: h.generation,

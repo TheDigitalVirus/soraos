@@ -1,6 +1,6 @@
 use alloc::vec::Vec;
 
-use crate::boot::{Control, MAX_TRIES};
+use crate::boot::{Control, FIRST_SLOT, MAX_TRIES};
 use crate::*;
 
 const SEED: [u8; 32] = [7; 32];
@@ -108,4 +108,15 @@ fn ab_update_and_rollback() {
         e.mark_successful(target);
         assert_eq!(e.candidates().next(), Some(target));
     }
+}
+
+#[test]
+fn control_with_slots_in_a_gpt_layout() {
+    // Slots em setores absolutos de um disco particionado, não logo depois do controle.
+    let c = Control::with_slots((300_000, 40_960), (341_000, 40_960), 7);
+    assert_eq!((c.slots[0].offset, c.slots[0].size, c.slots[0].generation), (300_000, 40_960, 7));
+    assert_eq!((c.slots[1].offset, c.slots[1].unbootable), (341_000, true));
+    assert_eq!(Control::parse(&c.encode()).unwrap(), Some(c));
+    assert_eq!(c.choose(), Some(0));
+    assert_eq!(Control::new(4096, 3), Control::with_slots((FIRST_SLOT, 4096), (FIRST_SLOT + 4096, 4096), 3));
 }

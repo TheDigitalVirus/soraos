@@ -1796,6 +1796,67 @@ fn i5d() {
         kprintln!("disk layout: conf={conf_layout} resc={resc_plain} nvme={layout_ok}");
         gate::fail("DISK layout", "a trava por layout SORAOS não se comportou como esperado");
     }
+
+    // I5e: o kernel acha o volume A/B dentro da GPT (partição `SORABOOT`, tipo e nome certos).
+    sysimg_gpt(nv);
+}
+
+/// I5e: com a GPT do instalador num disco NVMe, `sysimg::locate_gpt_volume` acha o bloco de
+/// controle e os slots (setores absolutos); tipo de partição errado ou o disco A/B dos gates à
+/// frente não enganam.
+fn sysimg_gpt(nv: Option<&sora_host_common::storage::DiskInfo>) {
+    use sora_parts::layout::{Role, SORA_DATA};
+    use sora_parts::{Guid, NewPartition, gpt_blocks};
+    use sora_sysimg::boot::Control;
+
+    use crate::fs::sysimg::{self, Volume};
+    use crate::storage;
+
+    let ok = nv.is_some_and(|d| {
+        let idx = d.id as usize;
+        let disk = Guid::parse("50524153-4F43-4E4F-4600-0000000000A2");
+        let part = |role: Role, first: u64, last: u64| NewPartition {
+            kind: role.kind(),
+            first_lba: first,
+            last_lba: last,
+            name: role.name(),
+        };
+        let write_gpt = |parts: &[NewPartition]| {
+            let g = gpt_blocks(d.sectors, disk, parts);
+            storage::write(d.id, 0, &g.mbr).is_ok()
+                && storage::write(d.id, 1, &g.primary).is_ok()
+                && storage::write(d.id, g.backup_lba, &g.backup).is_ok()
+        };
+        let layout = [
+            part(Role::Esp, 2048, 3071),
+            part(Role::Control, 4096, 4097),
+            part(Role::SlotA, 4608, 5631),
+            part(Role::SlotB, 5632, 6655),
+        ];
+        let c = Control::with_slots((4608, 1024), (5632, 1024), 1);
+        let wrote = write_gpt(&layout) && storage::write(d.id, 4096, &c.encode()).is_ok();
+        let vol = Volume { disk: idx, control: 4096 };
+        let found = sysimg::locate_gpt_volume(idx) == Some(vol);
+        let readback = sysimg::read_control(vol) == Ok(c);
+        // Sem bloco de controle na partição: não é um volume A/B.
+        let empty = storage::write(d.id, 4096, &[0u8; 512]).is_ok()
+            && sysimg::locate_gpt_volume(idx).is_none();
+        // `SORABOOT` com o GUID de tipo de outra coisa: também não.
+        let mut forged = layout;
+        forged[1].kind = SORA_DATA;
+        let forged_none = storage::write(d.id, 4096, &c.encode()).is_ok()
+            && write_gpt(&forged)
+            && sysimg::locate_gpt_volume(idx).is_none();
+        // O disco A/B dos gates continua à frente (o instalado só vale sem ramdisk).
+        let legacy = sysimg::ab_volume().is_some_and(|v| v.disk != idx && v.control == 0);
+        wrote && found && readback && empty && forged_none && legacy
+    });
+    if ok {
+        gate::pass("SYSIMG gpt");
+    } else {
+        kprintln!("sysimg gpt: nvme {nv:?}");
+        gate::fail("SYSIMG gpt", "o kernel não achou o volume A/B dentro da GPT");
+    }
 }
 
 // --- A3b ----------------------------------------------------------------------

@@ -113,6 +113,7 @@ CONF i5c
 DISK nvme write
 DISK sata write
 DISK layout
+SYSIMG gpt
 # A3b — resgate de arquivos (FAT32 com nomes longos)
 FAT32 lfn
 RESCUE fat32

@@ -3,8 +3,9 @@
 //! ```text
 //! GPT: [ESP FAT32 128 MiB][SORABOOT 1 MiB][SORA-SLOT-A][SORA-SLOT-B][SORA-DATA: o resto]
 //! ```
-//! A ESP leva o bootloader, o kernel e o ramdisk (a sysimg, para o boot sem A/B); `SORABOOT` leva o
-//! bloco de controle do boot A/B; cada slot recebe uma imagem do sistema; `SORA-DATA` é o `/data`
+//! A ESP leva o bootloader e o kernel (**sem** ramdisk: a sysimg vem dos slots; com ramdisk o
+//! kernel assume que subiu de uma mídia removível e ignora o disco instalado); `SORABOOT` leva o
+//! bloco de controle do boot A/B, com os slots em setores absolutos do disco; cada slot recebe uma imagem do sistema; `SORA-DATA` é o `/data`
 //! (vibe-fs). O kernel acha cada um pelo GUID de tipo e pelo nome.
 
 use alloc::vec::Vec;
@@ -95,6 +96,14 @@ impl Layout {
             .map(|p| NewPartition { kind: p.role.kind(), first_lba: p.first_lba, last_lba: p.last_lba, name: p.role.name() })
             .collect()
     }
+}
+
+/// Acha a partição de `role` entre as de uma GPT lida do disco: nome e GUID de tipo têm de bater.
+pub fn find_role(parts: &[crate::Partition], role: Role) -> Option<Planned> {
+    parts
+        .iter()
+        .find(|p| p.name == role.name() && p.kind == crate::Kind::Gpt(role.kind()))
+        .map(|p| Planned { role, first_lba: p.first_lba, last_lba: p.last_lba })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -278,5 +287,28 @@ mod tests {
         assert_eq!(p[88..92], b[88..92]);
         assert_eq!(u64::from_le_bytes(b[72..80].try_into().unwrap()), g.backup_lba);
         assert_eq!(&g.primary[512..], &g.backup[..g.backup.len() - 512]);
+    }
+
+    #[test]
+    fn find_role_reads_back_what_plan_wrote() {
+        let l = plan(600 * MIB, 20 << 20).unwrap();
+        let mut img = vec![0u8; (600 * MIB) as usize * SECTOR];
+        let n = img.len();
+        let g = gpt_blocks((n / SECTOR) as u64, Guid::parse("11111111-2222-3333-4444-555555555555"), &l.gpt_parts());
+        img[..512].copy_from_slice(&g.mbr);
+        img[512..512 + g.primary.len()].copy_from_slice(&g.primary);
+        let Table::Gpt { partitions, .. } = crate::read_table(l.total_sectors, |lba, c| {
+            Ok(img[lba as usize * SECTOR..(lba as usize + c as usize) * SECTOR].to_vec())
+        })
+        .unwrap() else {
+            panic!("esperava GPT")
+        };
+        for role in [Role::Esp, Role::Control, Role::SlotA, Role::SlotB, Role::Data] {
+            assert_eq!(find_role(&partitions, role), l.get(role).copied(), "{role:?}");
+        }
+        // Mesmo nome com outro tipo não vale.
+        let mut forged = partitions.clone();
+        forged[1].kind = crate::Kind::Gpt(SORA_DATA);
+        assert_eq!(find_role(&forged, Role::Control), None);
     }
 }

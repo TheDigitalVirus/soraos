@@ -2,6 +2,12 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-15 — I5e: o kernel acha o volume A/B na GPT
+
+- `fs/sysimg.rs`: camada de blocos (qualquer barramento) e `Volume`; sem ramdisk, procura a partição `SORABOOT` na GPT dos discos não-USB e monta o slot pelos setores do controle.
+- `Control::with_slots` (slots em setores absolutos) e `layout::find_role`.
+- Gate `SYSIMG gpt` (198/198). O boot completo do disco instalado fica para a I5f.
+
 ## 2026-12-15 — I5d: escrita em NVMe e SATA
 
 - Drivers: AHCI (`WRITE DMA EXT`, `FLUSH CACHE EXT`) e NVMe (`Write`, `Flush`); `block::write` cobre virtio, SATA e NVMe.

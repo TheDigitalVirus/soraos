@@ -105,7 +105,7 @@ dados : cada arquivo alinhado a 512 B
   de novo; o slot vira o próximo boot com 3 tentativas. A imagem pode vir de
   um disco à parte (C9) ou da rede (C9b: `update::install_url`, app
   `update`, interface `sora:app/update`; ADR-019). O kernel só grava no
-  disco com `SORABOOT`, no setor 0 e no slot inativo.
+  disco com `SORABOOT` (setor 0, ou a partição `SORABOOT` da GPT) e no slot inativo.
 - Origem da atualização, por enquanto: um disco virtio com uma sysimg solta
   (`update.img`, nome `upd` no `storage`). Uma ABI para apps instalarem
   atualizações (e baixá-las pela rede) fica para depois.
@@ -113,6 +113,11 @@ dados : cada arquivo alinhado a 512 B
   verificado do mesmo jeito (sem A/B). O gate `FS sysimg ramdisk` confere que
   ele é idêntico ao slot montado. Sem disco de dados, o `/data` é um vibe-fs
   de 40 MiB na memória (`vfs::mount_ram_data`).
+- **Disco instalado (I5e):** sem ramdisk, o kernel procura em qualquer disco não-USB uma GPT com a
+  partição `SORABOOT` (tipo `SORA_CONTROL`) cujo primeiro setor seja um bloco de controle; os
+  slots são setores absolutos do disco (as partições `SORA-SLOT-A/B`). Com ramdisk (pendrive de
+  instalação ou live) o disco instalado é ignorado. A trava de escrita de apps protege esse disco
+  (`SORA-*` na GPT).
 - Testes: `cargo test -p sora-sysimg` (assinatura, adulterações, A/B e
   rollback), `cargo test -p xtask` (imagem e disco gerados verificam), gates
   `UPD *` e `cargo xtask update-test` (11 boots, `UPD rollback`).

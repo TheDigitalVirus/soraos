@@ -73,12 +73,18 @@ impl Control {
     /// Disco novo: slot A com a imagem `generation` já confirmada, slot B
     /// vazio. `slot_size` em setores.
     pub fn new(slot_size: u64, generation: u64) -> Self {
+        Self::with_slots((FIRST_SLOT, slot_size), (FIRST_SLOT + slot_size, slot_size), generation)
+    }
+
+    /// Como [`Control::new`], com os slots em outro lugar: `(início, tamanho)` em setores
+    /// **absolutos do disco** (o layout GPT do instalador, I5).
+    pub fn with_slots(a: (u64, u64), b: (u64, u64), generation: u64) -> Self {
         Control {
             boots: 0,
             slots: [
                 Slot {
-                    offset: FIRST_SLOT,
-                    size: slot_size,
+                    offset: a.0,
+                    size: a.1,
                     generation,
                     priority: 1,
                     tries: 0,
@@ -86,8 +92,8 @@ impl Control {
                     unbootable: false,
                 },
                 Slot {
-                    offset: FIRST_SLOT + slot_size,
-                    size: slot_size,
+                    offset: b.0,
+                    size: b.1,
                     generation: 0,
                     priority: 0,
                     tries: 0,
