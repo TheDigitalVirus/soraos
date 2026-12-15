@@ -5638,6 +5638,29 @@ pub fn u4c() {
     );
 }
 
+/// `BOOT splash` (I2): a animação de boot desenha o último quadro (o planeta fica no centro da
+/// tela), termina e devolve o framebuffer: a tela volta limpa e o console segue escrevendo.
+pub fn splash() {
+    use crate::drivers::fb;
+
+    if !crate::splash::play(0) {
+        gate::fail("BOOT splash", "sem framebuffer");
+        return;
+    }
+    let (w, h) = fb::with_canvas(|c| (c.width(), c.height())).unwrap_or((0, 0));
+    let (px, py) = sora_splash::planet_center(w, h);
+    let center = fb::with_canvas(|c| c.get(px, py)).flatten();
+    let drawn = center.is_some_and(|p| p != sora_splash::BG);
+    crate::splash::finish();
+    let cleared = fb::with_canvas(|c| c.get(px, py)).flatten() == Some(sora_splash::BG);
+    kprintln!("splash: {w}x{h}, planeta {center:?}, limpa {cleared}");
+    if drawn && cleared {
+        gate::pass("BOOT splash");
+    } else {
+        gate::fail("BOOT splash", "a animação não desenhou o quadro final ou não devolveu a tela");
+    }
+}
+
 /// Gates `RNG closed` e `RNG virtio` (U5a): o aleatório "seguro" falha fechado sem entropia de
 /// hardware e o virtio-rng alimenta o gerador do kernel.
 pub fn u5a() {

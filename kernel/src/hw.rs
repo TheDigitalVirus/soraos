@@ -24,6 +24,11 @@ pub fn run(check: bool) -> ! {
         if check { " (verificação)" } else { "" }
     );
     gate::pass("HW boot");
+    if !check {
+        // I2: animação de boot só no uso real (a verificação roteirizada não espera por ela).
+        crate::splash::play(crate::splash::FRAME_NS);
+        crate::splash::finish();
+    }
 
     // Dispositivos.
     let devices = pci::init();

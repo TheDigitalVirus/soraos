@@ -197,6 +197,18 @@ pub fn init(buf: &'static mut [u8], info: FrameBufferInfo) {
     });
 }
 
+/// Limpa a tela e volta o cursor do console ao canto (depois da animação de boot).
+pub fn reset_console() {
+    without_interrupts(|| {
+        if let Some(c) = CONSOLE.lock().as_mut() {
+            let (w, h) = (c.canvas.width(), c.canvas.height());
+            c.canvas.fill_rect(0, 0, w, h, BG);
+            c.x = MARGIN;
+            c.y = MARGIN;
+        }
+    });
+}
+
 /// Para de escrever o console na tela (o compositor assumiu).
 pub fn suspend_console() {
     SUSPENDED.store(true, Ordering::SeqCst);

@@ -10,6 +10,7 @@ BOOT memory-map
 
 # C1 — núcleo
 FB console
+BOOT splash
 GDT load
 INT breakpoint
 MM frames

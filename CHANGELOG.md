@@ -2,6 +2,9 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-15 — I2: animação de boot
+- Crate `libs/splash` (desenho puro) + `kernel/src/splash.rs`; toca no `hw::run`. Gate `BOOT splash`. Verificado só na nuvem: `gates uefi` 192/192.
+
 ## 2026-12-15 — I6: atualização por canais e https
 - `sora:app/update`: `check`/`image-begin`/`image-write`/`image-commit` (ADR-038, syscall 80); canais `stable`/`testing` com índice assinado; `update` como ferramenta do coreutils (`channel`, `check`, `upgrade`, URL `https://` em partes); `pkg upgrade`; HTTP em streaming. Gates `UPD channel`, `UPD https`. Verificado só na nuvem: `gates uefi` 191/191.
 

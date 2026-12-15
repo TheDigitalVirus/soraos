@@ -27,6 +27,7 @@ mod rng;
 mod sched;
 mod selftest;
 mod serial;
+mod splash;
 mod settings;
 mod sysinfo;
 mod smp;
@@ -73,6 +74,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             info.pixel_format
         );
         gate::pass("FB console");
+        selftest::splash();
     } else {
         kprintln!("framebuffer: ausente (sem console gráfico)");
     }
