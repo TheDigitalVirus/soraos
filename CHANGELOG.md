@@ -2,6 +2,9 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-15 — I4a: formato de pacote
+- `libs/pkg`: `.sorapkg` assinado (ed25519), índice assinado com anti-rollback, política de capabilities; ADR-036 (proposto). Só testes de host, sem gate.
+
 ## 2026-12-15 — I3: AltGr, idioma e `date`
 - ABNT2 com camada AltGr; preferência `language` (pt-BR, en), `host_common::i18n`, página Idioma nas Configurações; app `date` (`-u`, `+FORMATO`).
 - Gates `KBD altgr`, `SET language`, `CLI date`. Verificado só na nuvem: `gates uefi` 184/184.
