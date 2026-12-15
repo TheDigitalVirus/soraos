@@ -27,6 +27,7 @@ mod proc_host;
 mod storage_host;
 mod term_fs;
 mod net_host;
+mod pkg_host;
 mod settings_host;
 mod sysinfo_host;
 mod update_host;
@@ -34,6 +35,7 @@ mod wasi_host;
 mod webgpu_host;
 mod wm_host;
 
+pub use pkg_host::default_pkg_dir;
 pub use settings_host::default_settings_file;
 pub use term_fs::{DiskFs, default_home};
 
@@ -339,6 +341,8 @@ pub struct Runtime {
     pub disks: Vec<PathBuf>,
     /// Arquivo das preferências (`sora:app/settings`); padrão: [`default_settings_file`].
     pub settings_file: PathBuf,
+    /// Raiz dos pacotes instalados (`sora:app/pkg`); padrão: [`default_pkg_dir`].
+    pub pkg_dir: PathBuf,
 }
 
 impl Runtime {
@@ -378,6 +382,7 @@ impl Runtime {
                 .unwrap_or_default(),
             disks: Vec::new(),
             settings_file: default_settings_file(),
+            pkg_dir: default_pkg_dir(),
         })
     }
 
@@ -403,9 +408,12 @@ impl Runtime {
             echo_logs: self.echo_logs,
             echo_term: self.echo_term,
             home: self.home.clone(),
-            apps_dirs: self.apps_dirs.clone(),
+            // Os pacotes instalados valem como apps (`<pkg_dir>/apps/<nome>`).
+            apps_dirs: self.apps_dirs.iter().cloned().chain([self.pkg_dir.join("apps")]).collect(),
             disks: self.disks.clone(),
             settings_file: self.settings_file.clone(),
+            pkg_dir: self.pkg_dir.clone(),
+            pkg: Mutex::new(pkg_host::new_repo(&self.pkg_dir, self.apps_dirs.clone())),
             ipc: Mutex::new(sora_host_common::ipc::Hub::new()),
             next_pid: AtomicU64::new(1),
             wm: Mutex::new(sora_host_common::wm::Registry::new()),
@@ -491,6 +499,9 @@ pub(crate) struct Ctx {
     apps_dirs: Vec<PathBuf>,
     disks: Vec<PathBuf>,
     settings_file: PathBuf,
+    pkg_dir: PathBuf,
+    /// Repositório de pacotes (`sora:app/pkg`).
+    pkg: Mutex<pkg_host::PkgRepo>,
     /// Canais entre os apps desta execução (`sora:app/ipc`).
     ipc: Mutex<sora_host_common::ipc::Hub>,
     next_pid: AtomicU64,

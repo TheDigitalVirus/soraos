@@ -650,6 +650,27 @@ interface update {
     install: func(url: string) -> result<installed, string>;
 }
 
+/// Pacotes instalados pelo usuário (I4b, ADR-037). Requer a capability `pkg` (na prática, só o
+/// app `pkg`). Quem baixa é o app (por `net`, `http://` ou `https://`); **quem confia é o host**:
+/// o índice e cada pacote passam por assinatura ed25519, hashes, política de capabilities e
+/// anti-rollback antes de qualquer gravação em `/data/apps`. Respostas são texto, uma linha por
+/// item, campos separados por espaço.
+interface pkg {
+    /// Confere o índice baixado (bytes do arquivo `index`) e o guarda para os `install`.
+    /// Resposta: `canal geração`, depois `nome versão tamanho sha256 arquivo` por pacote.
+    index: func(data: list<u8>) -> result<string, string>;
+
+    /// Confere o `.sorapkg` baixado contra o índice e instala em `/data/apps/<nome>`.
+    /// Só aceita versão mais nova; nunca substitui app do sistema. Resposta: `nome versão`.
+    install: func(name: string, data: list<u8>) -> result<string, string>;
+
+    /// Pacotes instalados: `nome versão` por linha.
+    installed: func() -> string;
+
+    /// Remove um pacote instalado.
+    remove: func(name: string) -> result<_, string>;
+}
+
 /// Árvore do sistema, volumes e estatísticas (ADR-026). Requer a capability `sysinfo`.
 ///
 /// `list`/`volume` enxergam a árvore **inteira** do sistema (`/`, `/bin`, `/etc`, `/data`,
@@ -785,6 +806,7 @@ world gui-app {
     import webgpu;
     import update;
     import settings;
+    import pkg;
     import sysinfo;
     import net;
 }

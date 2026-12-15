@@ -4550,6 +4550,134 @@ pub fn i0() {
     }
 }
 
+/// Conformance P1 e pacotes (I4b, ADR-037): `CONF p1` (caminhos de erro, iguais aos da Linux Edition),
+/// `PKG install` (índice e pacote assinados → `/data/apps/pkgecho`), `PKG signature` (adulterado,
+/// chave desconhecida, capability reservada, nome do sistema e rollback são recusados, sem deixar
+/// nada gravado) e `PKG run` (o app instalado roda por `app_dir` e some ao remover).
+pub fn p1() {
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    use sora_appvm::Status;
+    use sora_host_common::Manifest;
+
+    use crate::fs::vfs;
+    use crate::{apps, pkg};
+
+    const SEED: [u8; 32] = [0x5a; 32];
+    const OTHER: [u8; 32] = [0x6b; 32];
+
+    // 1. Conformance P1: só `log` e `pkg`, sem repositório.
+    let conf = (|| {
+        let wasm = vfs::read("/sys/conformance/p1/pkg.wasm").ok()?;
+        let m = Manifest::parse(
+            "name = \"conf-p1\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"log\", \"pkg\"]",
+        )
+        .ok()?;
+        let r = apps::wait(apps::spawn(m, wasm, 20_000_000).ok()?, 5000)?.result.ok()?;
+        (r.status == Status::Ok).then(|| r.logs.iter().map(|(_, m)| m.clone()).collect::<Vec<_>>())
+    })();
+    let want = ["index=erro", "install=erro", "installed=vazio", "remove=erro", "pkg ok"];
+    let denied = (|| {
+        let wasm = vfs::read("/sys/conformance/p1/pkg.wasm").ok()?;
+        let m = Manifest::parse(
+            "name = \"conf-p1\"\nversion = \"0.1.0\"\nabi = \"0.2.0\"\ncapabilities = [\"log\"]",
+        )
+        .ok()?;
+        let r = apps::wait(apps::spawn(m, wasm, 20_000_000).ok()?, 5000)?.result.ok()?;
+        Some(r.status == Status::CapabilityDenied("pkg"))
+    })();
+    if conf.as_deref() == Some(&want.map(String::from)[..]) && denied == Some(true) {
+        gate::pass("CONF p1");
+    } else {
+        kprintln!("conf p1: {conf:?} negada={denied:?}");
+        gate::fail("CONF p1", "a conformance P1 divergiu da Linux Edition");
+    }
+
+    // 2. Repositório de teste: a chave do editor vai para `/data/etc/pkg-keys`; o estado do
+    // anti-rollback começa limpo.
+    let _ = vfs::mkdir("/data/etc");
+    let _ = vfs::remove(sora_pkg::store::STATE_FILE);
+    let key_ok = vfs::write(pkg::KEYS_FILE, alloc::format!("{}\n", sora_pkg::hex(&sora_pkg::public_key(&SEED))).as_bytes()).is_ok();
+    let echo = vfs::read("/sys/apps/echo/echo.wasm").unwrap_or_default();
+    let toml = |name: &str, ver: &str, caps: &str| {
+        alloc::format!("name = \"{name}\"\nversion = \"{ver}\"\nabi = \"0.2.0\"\ncapabilities = [{caps}]\n")
+    };
+    let make = |name: &str, ver: &str, caps: &str, seed: &[u8; 32]| sora_pkg::build(&toml(name, ver, caps), &echo, seed);
+    let index = |gen_: u64, items: &[(&str, &str, &Vec<u8>)], seed: &[u8; 32]| {
+        let list: Vec<(&str, &str, String, &[u8])> =
+            items.iter().map(|(n, v, b)| (*n, *v, alloc::format!("{n}.sorapkg"), b.as_slice())).collect();
+        let refs: Vec<(&str, &str, &str, &[u8])> = list.iter().map(|(n, v, f, b)| (*n, *v, f.as_str(), *b)).collect();
+        sora_pkg::build_index("stable", gen_, &refs, seed)
+    };
+
+    // 3. PKG install.
+    let p1_ = make("pkgecho", "1.0.0", "\"term\"", &SEED);
+    let idx1 = index(1, &[("pkgecho", "1.0.0", &p1_)], &SEED);
+    let installed = key_ok
+        && !echo.is_empty()
+        && pkg::index(&idx1).is_ok_and(|t| t.starts_with("stable 1\npkgecho 1.0.0 "))
+        && pkg::install("pkgecho", &p1_).as_deref() == Ok("pkgecho 1.0.0")
+        && pkg::list() == "pkgecho 1.0.0\n"
+        && vfs::exists("/data/apps/pkgecho/app.toml").unwrap_or(false)
+        && vfs::exists("/data/apps/pkgecho/pkgecho.wasm").unwrap_or(false);
+    let again = pkg::install("pkgecho", &p1_).is_err();
+    if installed && again {
+        gate::pass("PKG install");
+    } else {
+        kprintln!("pkg install: chave={key_ok} instalou={installed} reinstalar-recusa={again}");
+        gate::fail("PKG install", "o pacote assinado não foi instalado como esperado");
+    }
+
+    // 4. PKG signature.
+    let evil = make("pkgevil", "1.0.0", "\"term\", \"update\"", &SEED);
+    let shell = make("shell", "9.0.0", "\"term\"", &SEED);
+    let p11 = make("pkgecho", "1.1.0", "\"term\"", &SEED);
+    let idx2 = index(2, &[("pkgevil", "1.0.0", &evil), ("shell", "9.0.0", &shell), ("pkgecho", "1.1.0", &p11)], &SEED);
+    let idx_other = index(3, &[("pkgecho", "1.1.0", &p11)], &OTHER);
+    let mut tampered = p11.clone();
+    let n = tampered.len() - 1;
+    tampered[n] ^= 1;
+    let unknown_key = pkg::index(&idx_other).is_err();
+    let index2 = pkg::index(&idx2).is_ok();
+    let rollback = pkg::index(&idx1).is_err_and(|e| e.contains("rollback"));
+    let forbidden = pkg::install("pkgevil", &evil).is_err_and(|e| e.contains("update"));
+    let system = pkg::install("shell", &shell).is_err_and(|e| e.contains("do sistema"));
+    let bad_hash = pkg::install("pkgecho", &tampered).is_err();
+    let nothing = !vfs::exists("/data/apps/pkgevil").unwrap_or(false)
+        && !vfs::exists("/data/apps/shell").unwrap_or(false)
+        && pkg::list() == "pkgecho 1.0.0\n";
+    // O pacote verdadeiro 1.1.0 atualiza o 1.0.0.
+    let upgrade = pkg::install("pkgecho", &p11).as_deref() == Ok("pkgecho 1.1.0");
+    if unknown_key && index2 && rollback && forbidden && system && bad_hash && nothing && upgrade {
+        gate::pass("PKG signature");
+    } else {
+        kprintln!(
+            "pkg signature: chave={unknown_key} idx2={index2} rollback={rollback} reservada={forbidden} sistema={system} hash={bad_hash} nada={nothing} upgrade={upgrade}"
+        );
+        gate::fail("PKG signature", "um pacote ou índice que deveria ser recusado passou (ou o contrário)");
+    }
+
+    // 5. PKG run: o app instalado roda pelo mesmo caminho do `proc.run` e some ao remover.
+    let ran = (|| {
+        let (m, w) = apps::load(&apps::app_dir("pkgecho")).ok()?;
+        let opts = apps::Opts { args: alloc::vec![String::from("do-pacote")], ..apps::Opts::default() };
+        let f = apps::wait(apps::spawn_opts(m, w, 200_000_000, opts).ok()?, 3000)?;
+        (f.result.ok()?.status == Status::Ok).then_some(f.term_output)
+    })();
+    let removed = pkg::remove("pkgecho").is_ok()
+        && apps::app_dir("pkgecho") == "/sys/apps/pkgecho"
+        && pkg::list().is_empty()
+        && pkg::remove("pkgecho").is_err();
+    let _ = vfs::remove(pkg::KEYS_FILE);
+    if ran.as_deref() == Some("do-pacote\n") && removed {
+        gate::pass("PKG run");
+    } else {
+        kprintln!("pkg run: saída={ran:?} removido={removed}");
+        gate::fail("PKG run", "o app instalado não rodou, ou não foi removido");
+    }
+}
+
 /// Medidas de partida de tamanho e desempenho (ADR-028): tempo até o primeiro quadro e RAM em uso.
 /// Só registram números no log (`[perf] ...`); os gates só exigem que a medida exista.
 pub fn perf() {

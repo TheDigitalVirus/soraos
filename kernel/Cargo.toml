@@ -22,6 +22,7 @@ sha2 = { version = "0.10", default-features = false }
 # de teste com uma chave descartável.
 sora-sysimg = { path = "../libs/sysimg", features = ["sign"] }
 sora-fat32 = { path = "../libs/fat32" }
+sora-pkg = { path = "../libs/pkg", features = ["sign"] }
 vibe-fs = { path = "../vendor/vibeos/fs" }
 sora-compositor = { path = "../libs/compositor" }
 sora-parts = { path = "../libs/parts" }

@@ -250,6 +250,7 @@ pub fn sysimg_files() -> Result<Vec<(String, Vec<u8>)>> {
     extra.extend(crate::apps::conformance_a2a()?);
     extra.extend(crate::apps::conformance_u0()?);
     extra.extend(crate::apps::conformance_i0()?);
+    extra.extend(crate::apps::conformance("p1", &["pkg"])?);
     extra.extend(crate::apps::conformance_h1()?);
     extra.extend(crate::apps::conformance_a2b()?);
     extra.extend(crate::apps::conformance_a4a()?);

@@ -33,6 +33,8 @@
 
 extern crate alloc;
 
+pub mod store;
+
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
@@ -49,9 +51,9 @@ pub const MAX_INDEX: usize = 256 * 1024;
 const INDEX_TAG: usize = 96;
 
 /// Capabilities que pacote nenhum recebe: são do sistema (atualizar, encerrar qualquer app,
-/// ler discos crus, gerenciar janelas).
-pub const FORBIDDEN: [Capability; 4] =
-    [Capability::Update, Capability::ProcAdmin, Capability::Storage, Capability::Wm];
+/// ler discos crus, gerenciar janelas, instalar outros pacotes).
+pub const FORBIDDEN: [Capability; 5] =
+    [Capability::Update, Capability::ProcAdmin, Capability::Storage, Capability::Wm, Capability::Pkg];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -190,6 +192,7 @@ fn capability_name(c: Capability) -> &'static str {
         Capability::ProcAdmin => "proc-admin",
         Capability::Storage => "storage",
         Capability::Wm => "wm",
+        Capability::Pkg => "pkg",
         _ => "?",
     }
 }
@@ -286,7 +289,7 @@ fn parse_index(text: &str) -> Result<Index, Error> {
     })
 }
 
-fn unhex(s: &str) -> Option<[u8; 32]> {
+pub(crate) fn unhex(s: &str) -> Option<[u8; 32]> {
     let b = s.as_bytes();
     if b.len() != 64 {
         return None;
@@ -426,7 +429,7 @@ mod tests {
     fn manifest_policy() {
         let bad_cap = TOML.replace("\"term\"", "\"update\"");
         assert_eq!(verify(&build(&bad_cap, WASM, &SEED), &keys()).unwrap_err(), Error::ForbiddenCapability("update"));
-        for c in ["proc-admin", "storage", "wm"] {
+        for c in ["proc-admin", "storage", "wm", "pkg"] {
             let t = TOML.replace("\"term\"", &alloc::format!("\"{c}\""));
             assert!(matches!(verify(&build(&t, WASM, &SEED), &keys()), Err(Error::ForbiddenCapability(_))), "{c}");
         }

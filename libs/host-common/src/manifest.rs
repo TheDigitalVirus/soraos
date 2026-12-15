@@ -48,6 +48,8 @@ pub enum Capability {
     Net,
     /// Encerrar qualquer app pelo pid (`proc.kill-pid`, I0): só o monitor e as ferramentas do sistema.
     ProcAdmin,
+    /// Instalar e remover pacotes (`sora:app/pkg`, I4b): só o app `pkg`.
+    Pkg,
 }
 
 impl Capability {
@@ -68,6 +70,7 @@ impl Capability {
             "sysinfo" => Some(Self::Sysinfo),
             "net" => Some(Self::Net),
             "proc-admin" => Some(Self::ProcAdmin),
+            "pkg" => Some(Self::Pkg),
             _ => None,
         }
     }
@@ -89,6 +92,7 @@ impl Capability {
             Self::Sysinfo => "sysinfo",
             Self::Net => "net",
             Self::ProcAdmin => "proc-admin",
+            Self::Pkg => "pkg",
         }
     }
 }
@@ -259,6 +263,8 @@ mod tests {
     fn proc_admin_capability_roundtrips() {
         assert_eq!(Capability::parse("proc-admin"), Some(Capability::ProcAdmin));
         assert_eq!(Capability::ProcAdmin.as_str(), "proc-admin");
+        assert_eq!(Capability::parse("pkg"), Some(Capability::Pkg));
+        assert_eq!(Capability::Pkg.as_str(), "pkg");
         let m = Manifest::parse(
             "name = \"x\"\nversion = \"1\"\nabi = \"0.2.0\"\ncapabilities = [\"proc\", \"proc-admin\"]",
         )

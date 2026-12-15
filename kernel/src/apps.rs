@@ -117,6 +117,20 @@ fn runtime_elf() -> Result<&'static [u8], &'static str> {
 }
 
 /// O `.cwasm` só vale se vier da `sysimg` assinada.
+/// Apps instalados pelo usuário (`sora:app/pkg`, I4b).
+pub const PKG_APPS: &str = "/data/apps";
+
+/// Pasta do app `name`: o do sistema (`/sys/apps`) tem prioridade sobre o instalado (`/data/apps`);
+/// o `pkg` já recusa nomes do sistema. Sem nenhum dos dois, devolve o do sistema (erro na carga).
+pub fn app_dir(name: &str) -> alloc::string::String {
+    let sys = alloc::format!("/sys/apps/{name}");
+    if vfs::exists(&alloc::format!("{sys}/app.toml")).unwrap_or(false) {
+        return sys;
+    }
+    let pkg = alloc::format!("{PKG_APPS}/{name}");
+    if vfs::exists(&alloc::format!("{pkg}/app.toml")).unwrap_or(false) { pkg } else { sys }
+}
+
 pub fn native_allowed(dir: &str) -> bool {
     dir.starts_with("/sys/")
 }

@@ -2,6 +2,10 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-15 — I4b: `sora:app/pkg`
+- Interface `sora:app/pkg` (capability `pkg`, ADR-037): o app entrega os bytes, o host confere e instala em `/data/apps`. Mesmo `Repo` no Core (syscall 79) e na Linux Edition; apps instalados rodam por `proc.run`/`spawn`.
+- Gates `CONF p1`, `PKG install`, `PKG signature`, `PKG run`. Verificado só na nuvem: `gates uefi` 188/188.
+
 ## 2026-12-15 — I4a: formato de pacote
 - `libs/pkg`: `.sorapkg` assinado (ed25519), índice assinado com anti-rollback, política de capabilities; ADR-036 (proposto). Só testes de host, sem gate.
 

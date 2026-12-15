@@ -12,6 +12,7 @@ getrandom = "0.2"
 libc = "0.2"
 crossterm = "0.29"
 sora-host-common = { path = "../../libs/host-common", features = ["std"] }
+sora-pkg = { path = "../../libs/pkg" }
 sora-gpu = { path = "../../libs/gpu" }
 
 [dev-dependencies]
@@ -19,3 +20,4 @@ wat.workspace = true
 wit-component.workspace = true
 wit-parser = "0.264"
 sora-parts = { path = "../../libs/parts" }
+sora-pkg = { path = "../../libs/pkg", features = ["sign"] }

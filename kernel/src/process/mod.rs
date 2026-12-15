@@ -987,7 +987,7 @@ pub(crate) fn proc_run(name: &str, args: Vec<String>) -> Result<(), String> {
         return Err(not_found(name));
     }
     let (manifest, wasm) =
-        crate::apps::load(&alloc::format!("/sys/apps/{name}")).map_err(|_| not_found(name))?;
+        crate::apps::load(&crate::apps::app_dir(name)).map_err(|_| not_found(name))?;
     let opts = crate::apps::Opts {
         args,
         term_owner: Some(owner),
@@ -1002,13 +1002,14 @@ pub(crate) fn proc_run(name: &str, args: Vec<String>) -> Result<(), String> {
     sora_appvm::proc_result(&done.result, name)
 }
 
-/// `proc.list-apps`: nomes em `/sys/apps`, um por linha, na resposta pendente.
+/// `proc.list-apps`: nomes em `/sys/apps` e `/data/apps` (pacotes, I4b), um por linha, na resposta pendente.
 pub(crate) fn proc_list() -> Result<usize, String> {
     use sora_host_common::proc::valid_name;
     with_current(|p| require(p, Capability::Proc)).unwrap_or_else(|| Err("sem processo".into()))?;
     let mut names: Vec<String> = crate::fs::vfs::list("/sys/apps")
         .map_err(|e| alloc::format!("{e:?}"))?
         .into_iter()
+        .chain(crate::fs::vfs::list(crate::apps::PKG_APPS).unwrap_or_default())
         .filter(|e| e.is_dir && valid_name(&e.name))
         .map(|e| e.name)
         .collect();
@@ -1609,7 +1610,7 @@ pub(crate) fn proc_spawn(
         return Err(not_found(name));
     }
     let (manifest, wasm) =
-        crate::apps::load(&alloc::format!("/sys/apps/{name}")).map_err(|_| not_found(name))?;
+        crate::apps::load(&crate::apps::app_dir(name)).map_err(|_| not_found(name))?;
     let moved = without_interrupts(|| IPC.lock().detach(id as u64, ends))?;
     let opts = crate::apps::Opts {
         args,
@@ -1687,6 +1688,19 @@ pub(crate) fn proc_kill_pid(pid: u32) -> Result<(), String> {
     }
     kill(task);
     Ok(())
+}
+
+/// `sora:app/pkg` (I4b): `op` 0 = index, 1 = install, 2 = list, 3 = remove. Devolve o texto da
+/// resposta (vazio em `remove`). Exige a capability `pkg`.
+pub(crate) fn pkg_call(op: u64, name: &str, data: &[u8]) -> Result<Vec<u8>, String> {
+    with_current(|p| require(p, Capability::Pkg)).unwrap_or_else(|| Err("sem processo".into()))?;
+    match op {
+        0 => crate::pkg::index(data).map(String::into_bytes),
+        1 => crate::pkg::install(name, data).map(String::into_bytes),
+        2 => Ok(crate::pkg::list().into_bytes()),
+        3 => crate::pkg::remove(name).map(|()| Vec::new()),
+        _ => Err("operação de pacotes desconhecida".into()),
+    }
 }
 
 fn ipc_require() -> Result<u64, String> {

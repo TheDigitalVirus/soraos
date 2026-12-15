@@ -243,3 +243,7 @@ TLS ok
 TLS reject
 # Encerrar processos (I0)
 CONF i0
+CONF p1
+PKG install
+PKG signature
+PKG run

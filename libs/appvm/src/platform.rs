@@ -197,6 +197,23 @@ pub trait Platform: Fs {
         Err(sora_host_common::proc::KILL_PID_UNSUPPORTED.into())
     }
 
+    /// `sora:app/pkg` (I4b, ADR-037): confere o índice baixado. A capability `pkg` já foi conferida.
+    fn pkg_index(&mut self, _data: &[u8]) -> Result<String, String> {
+        Err(NO_PKG.into())
+    }
+    /// `pkg.install`: confere e instala o `.sorapkg` baixado.
+    fn pkg_install(&mut self, _name: &str, _data: &[u8]) -> Result<String, String> {
+        Err(NO_PKG.into())
+    }
+    /// `pkg.list`: `nome versão` por linha.
+    fn pkg_list(&mut self) -> String {
+        String::new()
+    }
+    /// `pkg.remove`.
+    fn pkg_remove(&mut self, _name: &str) -> Result<(), String> {
+        Err(NO_PKG.into())
+    }
+
     /// `sora:app/ipc` (A4a; regras de `host_common::ipc`).
     fn ipc_channel(&mut self) -> Result<(u32, u32), String> {
         Err(NO_IPC.into())
@@ -249,8 +266,10 @@ pub trait Platform: Fs {
 /// Erro de `wm.desktop` num host sem tela.
 pub const NO_DESKTOP: &str = "área de trabalho indisponível neste host";
 
+/// Mensagem de hosts sem repositório de pacotes.
+pub const NO_PKG: &str = "pacotes indisponíveis neste host";
 /// Erro de `ipc` num host sem canais.
-pub const NO_IPC: &str = "canais indisponíveis neste host";
+const NO_IPC: &str = "canais indisponíveis neste host";
 /// Superfícies só são compartilhadas no SORAOS Core (H1, passo 4).
 pub const NO_SURFACE_SHARE: &str = "indisponível nesta edição";
 

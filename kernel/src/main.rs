@@ -33,6 +33,7 @@ mod smp;
 mod storage;
 mod sync;
 mod time;
+mod pkg;
 mod update;
 mod venus;
 
@@ -235,6 +236,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     selftest::u4();
     selftest::u4c();
     selftest::i0();
+    selftest::p1();
 
     // --- Um app inicia outro + shell (A2b) --------------------------------------
     selftest::a2b();

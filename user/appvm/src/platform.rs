@@ -317,6 +317,22 @@ impl Platform for Syscalls {
         sys::proc_kill_pid(pid)
     }
 
+    fn pkg_index(&mut self, data: &[u8]) -> Result<String, String> {
+        sys::pkg(0, "", data)
+    }
+
+    fn pkg_install(&mut self, name: &str, data: &[u8]) -> Result<String, String> {
+        sys::pkg(1, name, data)
+    }
+
+    fn pkg_list(&mut self) -> String {
+        sys::pkg(2, "", &[]).unwrap_or_default()
+    }
+
+    fn pkg_remove(&mut self, name: &str) -> Result<(), String> {
+        sys::pkg(3, name, &[]).map(|_| ())
+    }
+
     fn ipc_channel(&mut self) -> Result<(u32, u32), String> {
         sys::ipc_channel()
     }

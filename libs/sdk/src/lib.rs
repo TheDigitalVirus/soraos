@@ -908,6 +908,31 @@ pub mod gpu {
 /// let tema = settings::get("theme");       // "dark"
 /// settings::set("theme", "light")?;        // erro se o valor for inválido
 /// ```
+/// Pacotes instalados pelo usuário (`sora:app/pkg`, I4b; capability `pkg`, só o app `pkg`).
+/// Quem baixa é o app; o host confere assinatura, hashes e política antes de gravar.
+pub mod pkg {
+    use crate::bindings::sora::app::pkg as raw;
+
+    /// Confere o índice baixado; devolve `canal geração` e uma linha por pacote.
+    pub fn index(data: &[u8]) -> Result<String, String> {
+        raw::index(data)
+    }
+
+    /// Confere e instala o `.sorapkg` baixado; devolve `nome versão`.
+    pub fn install(name: &str, data: &[u8]) -> Result<String, String> {
+        raw::install(name, data)
+    }
+
+    /// Instalados: `nome versão` por linha.
+    pub fn installed() -> String {
+        raw::installed()
+    }
+
+    pub fn remove(name: &str) -> Result<(), String> {
+        raw::remove(name)
+    }
+}
+
 pub mod settings {
     use crate::bindings::sora::app::settings as raw;
 

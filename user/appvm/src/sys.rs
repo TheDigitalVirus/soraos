@@ -35,6 +35,7 @@ const SYS_PROC_SPAWN: u64 = 28;
 const SYS_PROC_WAIT: u64 = 29;
 const SYS_PROC_KILL: u64 = 77;
 const SYS_PROC_KILL_PID: u64 = 78;
+const SYS_PKG: u64 = 79;
 const SYS_IPC_CHANNEL: u64 = 30;
 const SYS_IPC_SEND: u64 = 31;
 const SYS_IPC_RECV: u64 = 32;
@@ -427,6 +428,12 @@ pub fn proc_kill_pid(pid: u32) -> Result<(), String> {
     } else {
         Err(last_error())
     }
+}
+
+/// `sora:app/pkg` (I4b): `op` 0 index, 1 install, 2 list, 3 remove; devolve o texto da resposta.
+pub fn pkg(op: u64, name: &str, data: &[u8]) -> Result<String, String> {
+    let n = syscall5(SYS_PKG, op, name.as_ptr() as u64, name.len() as u64, data.as_ptr() as u64, data.len() as u64);
+    reply_or_err(n).map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
 pub fn ipc_channel() -> Result<(u32, u32), String> {

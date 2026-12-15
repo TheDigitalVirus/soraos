@@ -28,6 +28,7 @@ mod proc_abi;
 mod rt;
 mod storage_abi;
 mod term_fs;
+mod pkg_abi;
 mod settings_abi;
 mod net_abi;
 mod sysinfo_abi;
@@ -697,6 +698,7 @@ fn linker<P: Platform + 'static>(engine: &Engine) -> Result<Linker<State<P>>, cr
     wm_abi::add_to_linker(&mut linker)?;
     update_abi::add_to_linker(&mut linker)?;
     settings_abi::add_to_linker(&mut linker)?;
+    pkg_abi::add_to_linker(&mut linker)?;
     sysinfo_abi::add_to_linker(&mut linker)?;
     net_abi::add_to_linker(&mut linker)?;
     #[cfg(feature = "gpu")]

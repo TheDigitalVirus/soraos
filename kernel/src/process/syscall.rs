@@ -44,6 +44,7 @@
 //! | 38 | `wm_desktop` | — | id da superfície da área de trabalho |
 //! | 76 | `net` | rdi = pedido (ptr), rsi = len (≤ 128 KiB) | bytes da resposta (lida com 21); exige `net` (ADR-032) |
 //! | 77 | `proc_kill` | rdi = id do filho (o de `proc_wait`) | 0 = ok; erro → `last_error` (I0) |
+//! | 79 | `pkg` | rdi = op (0 index, 1 install, 2 list, 3 remove), rsi/rdx = nome, r10/r8 = dados (≤ 16 MiB); exige `pkg` | bytes da resposta (lidos com 21); erro → `last_error` (I4b) |
 //! | 78 | `proc_kill_pid` | rdi = pid (de `sys_procs`); exige `proc-admin` | 0 = ok; erro → `last_error` (I0) |
 //! | 66 | `settings_get` | rdi/rsi = chave (ptr, len) | bytes do valor (lidos com 21); vazio se a chave não existe |
 //! | 67 | `settings_set` | rdi/rsi = chave, rdx/r10 = valor | 0; -1 + `last_error` se o valor é inválido (aplica na hora e grava em `/data/settings.cfg`) |
@@ -178,6 +179,8 @@ pub const SYS_STDIO_READ: u64 = 74;
 pub const SYS_NET: u64 = 76;
 pub const SYS_PROC_KILL: u64 = 77;
 pub const SYS_PROC_KILL_PID: u64 = 78;
+/// Pacotes (`sora:app/pkg`, I4b): `pkg(op, nome ptr/len, dados ptr/len)` → bytes da resposta (lidos com 21).
+pub const SYS_PKG: u64 = 79;
 /// Registra o diretório de trabalho do processo (UTF-8, até `MAX_CWD`); os filhos herdam.
 pub const SYS_CWD_SET: u64 = 75;
 const MAX_CWD: u64 = 1024;
@@ -521,6 +524,20 @@ pub fn handle(r: &mut Regs) -> i64 {
             }
             Err(e) => fail_or::<()>(Err(e), |()| 0),
         },
+        SYS_PKG => {
+            let name = copy_from_user(r.rsi, r.rdx, 64).and_then(|b| String::from_utf8(b).ok());
+            let data = copy_from_user(r.r10, r.r8, crate::pkg::MAX_DATA);
+            let res = match (name, data) {
+                (Some(n), Some(d)) => super::pkg_call(r.rdi, &n, &d),
+                (None, _) => Err("nome inválido".into()),
+                (_, None) => Err("pacote grande demais para o Core (máximo 16 MiB)".into()),
+            };
+            fail_or(res, |bytes| {
+                let n = bytes.len() as i64;
+                super::set_reply(bytes);
+                n
+            })
+        }
         SYS_PROC_KILL => fail_or(super::proc_kill(r.rdi as u32), |()| 0),
         SYS_PROC_KILL_PID => fail_or(super::proc_kill_pid(r.rdi as u32), |()| 0),
         SYS_STDIO_WRITE => {
