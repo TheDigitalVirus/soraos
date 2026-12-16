@@ -368,6 +368,12 @@ pub fn c3b() {
     }
     gate::pass("FS data mount");
     crate::settings::load();
+    // O disco de dados persiste entre execuções: uma execução interrompida no meio do gate de
+    // Configurações deixa o layout ABNT2 salvo, e as teclas dos gates de apps saem trocadas
+    // (`/` vira `0`, `|` vira `}`). Os gates sempre partem das preferências padrão.
+    for (k, v) in [("theme", "dark"), ("layout", "us"), ("utc-offset", "0"), ("clock-24h", "true"), ("language", "pt-BR")] {
+        let _ = crate::settings::set(k, v);
+    }
 
     // Escrita, leitura, listagem e remoção em /data.
     let rw = (|| -> Result<bool, Error> {
@@ -5904,9 +5910,11 @@ pub fn u4() {
         }
     }
     if why.is_empty() {
-        // Prazo largo: no Windows a recusa de loopback leva ~2 s (o SYN é reenviado antes do RST).
+        // Prazo largo. No host Windows o slirp não repassa o RST: lá "tempo esgotado" também vale.
         let r = net.tcp_connect(host, SOCK_CLOSED_PORT, 10_000);
-        if r.as_ref().err().map(alloc::string::String::as_str) != Some("conexão recusada") {
+        let err = r.as_ref().err().map(alloc::string::String::as_str);
+        let windows_timeout = crate::qemu::host_windows() && err == Some("tempo esgotado");
+        if err != Some("conexão recusada") && !windows_timeout {
             kprintln!("[net] sock tcp refused: {r:?}");
             why = "porta fechada não deu 'conexão recusada'";
         }

@@ -51,6 +51,11 @@ pub(crate) fn qemu_command(fw: Firmware, images: &Images, gui: bool, profile: Pr
     start_update_server(images.updsrv.clone());
     let mut cmd = Command::new("qemu-system-x86_64");
     cmd.args(["-m", "512M", "-serial", "stdio", "-no-reboot"]);
+    // No Windows o slirp do QEMU não repassa a recusa (RST) de uma porta fechada do loopback:
+    // o guest só vê "tempo esgotado". O kernel aceita isso no gate `NET sock tcp` (ver selftest).
+    if cfg!(windows) {
+        cmd.args(["-fw_cfg", "name=opt/soraos/host,string=windows"]);
+    }
     // SMP (C10e): 4 CPUs; o kernel acorda as outras três (gate `SMP boot`).
     cmd.args(["-smp", "4"]);
     // SMEP/SMAP para o gate `CPU smep smap` (o modelo padrão qemu64 não tem);

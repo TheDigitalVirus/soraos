@@ -70,6 +70,12 @@ pub fn fw_cfg_file(name: &str) -> Option<Vec<u8>> {
     None
 }
 
+/// O QEMU roda num host Windows (`opt/soraos/host` = `windows`)? Lá o slirp não repassa a
+/// recusa de porta fechada, então o gate `NET sock tcp` aceita "tempo esgotado".
+pub fn host_windows() -> bool {
+    fw_cfg_file("opt/soraos/host").is_some_and(|v| v.starts_with(b"windows"))
+}
+
 /// O `xtask qemu` pediu um boot interativo?
 pub fn interactive() -> bool {
     fw_cfg_file("opt/soraos/mode").is_some_and(|v| v.starts_with(b"interactive"))

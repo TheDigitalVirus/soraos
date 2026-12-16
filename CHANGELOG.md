@@ -2,6 +2,12 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-16 — Gates estáveis no Windows (calc, terminal, porta fechada)
+
+- Os gates partem sempre das preferências padrão (`selftest`: após montar `/data`, `settings::set` de tema/layout/fuso/relógio/idioma). O disco de dados persiste entre execuções, e uma execução interrompida no gate de Configurações deixava `layout=br-abnt2` salvo: `/` virava `0` na calculadora e `|`/`;` viravam `}`/`ç` no terminal (`APP calc`, `TERM app`).
+- `NET sock tcp`: o xtask avisa o kernel que o host é Windows (`fw_cfg opt/soraos/host`); nesse host a porta fechada pode devolver "tempo esgotado" (o slirp não repassa o RST) e o gate aceita. Em Linux continua exigindo "conexão recusada". Hipótese ainda **não confirmada** no Windows.
+- Verificado na nuvem: `cargo xtask gates uefi` 200/200 em 116 s. No Windows: pendente.
+
 ## 2026-12-16 — Animação de boot em paralelo (primeiro quadro 1659 → 1297 ms)
 
 - A animação toca numa tarefa (`splash::start`) enquanto o boot sonda PCI, virtio, AHCI, NVMe e xHCI; `splash::wait` a espera antes do desktop e devolve a tela ao console. Enquanto ela toca, o console fica calado na tela (`fb::set_quiet`); a serial segue. Gates 200/200 e `gates hw` 10/10 (UEFI e BIOS) na nuvem.
