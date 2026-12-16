@@ -4865,6 +4865,17 @@ pub fn sh() {
     } else {
         gate::fail("SH tools", "os comandos embutidos do sh (seq, printf, cp, mv, tee, ...) divergiram do esperado");
     }
+
+    // ps, mem, uptime (apps com a capability `sysinfo`) e uname (embutido): só a estrutura, os
+    // valores mudam a cada boot.
+    let sys = run("uname -s; uname -m; ps | grep -c NOME; mem | grep -c Mem:; uptime | grep -c 'ligado há'");
+    let sys_ok = sys.as_ref().is_some_and(|(s, o)| *s == Status::Ok && o == "SORAOS\nx86_64\n1\n1\n1\n");
+    kprintln!("sh sys → {} {:?}", if sys_ok { "ok" } else { "DIVERGIU" }, sys);
+    if sys_ok {
+        gate::pass("SH sys");
+    } else {
+        gate::fail("SH sys", "ps/mem/uptime/uname não mostraram o esperado");
+    }
 }
 
 /// Gates `CLI sed` e `CLI diff-patch` (U2): `sed`, `diff` e `patch` reais, em ring 3, com as mesmas

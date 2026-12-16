@@ -238,6 +238,7 @@ SH pipe
 SH script
 SH cd
 SH tools
+SH sys
 # sed, diff e patch (U2)
 CLI sed
 CLI diff-patch

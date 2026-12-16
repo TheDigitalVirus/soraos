@@ -2,6 +2,11 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-16 — ps, mem, uptime e uname
+
+- Apps novos `ps`, `mem` e `uptime` (capability `sysinfo`, ABI inalterada) e `uname [-a|-s|-n|-r|-v|-m]` embutido no `sh`. `ps` lista PID, estado, CPU e memória; `mem` mostra total/usado/livre; `uptime` o tempo ligado e as CPUs. `ajuda` atualizada. `poweroff` **não** foi feito: não há função de desligar na ABI dos apps (hoje só o menu do desktop desliga), então pede capability e função novas.
+- Novo gate `SH sys` (203 gates). Verificado na nuvem: `gates uefi` 203/203 e conformance U1 da Linux Edition (13). Máquina do usuário: pendente.
+
 ## 2026-12-16 — Comandos pequenos no sh: seq, printf, basename, dirname, clear, touch, cp, mv, rmdir, tee, mktemp, sleep
 
 - Embutidos no interpretador (`libs/sh/src/extra.rs`), sem um app WASM cada (imagem e boot não crescem). Novos métodos opcionais no `Host` do sh: `remove`, `mkdir`, `sleep_ms`, `now_ms`. `mv` copia e apaga a origem (o `fs::rename` do SDK exige a capability `sysinfo`, que o sh não tem). `cp -r` copia pastas; `printf` aceita `%s %d %i %u %x %X %o %c %b %%`, largura, `-`, `0`, `.N` e escapes.

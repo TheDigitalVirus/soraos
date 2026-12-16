@@ -230,6 +230,35 @@ impl Host for AppHost {
                 out(1, help_text(&proc::list()).as_bytes());
                 Some(0)
             }
+            "uname" => {
+                let edition = env::edition().unwrap_or_else(|| "?".into());
+                let version = env!("CARGO_PKG_VERSION");
+                let mut parts: Vec<String> = Vec::new();
+                let flags: Vec<&str> = argv[1..].iter().map(String::as_str).collect();
+                let all = flags.contains(&"-a");
+                if let Some(bad) = flags.iter().find(|f| !matches!(**f, "-a" | "-s" | "-n" | "-r" | "-v" | "-m")) {
+                    out(2, format!("uname: opção inválida: {bad}\nuso: uname [-a|-s|-n|-r|-v|-m]\n").as_bytes());
+                    return Some(2);
+                }
+                let want = |f: &str| all || flags.contains(&f) || (flags.is_empty() && f == "-s");
+                if want("-s") {
+                    parts.push("SORAOS".into());
+                }
+                if want("-n") {
+                    parts.push("soraos".into());
+                }
+                if want("-r") {
+                    parts.push(version.into());
+                }
+                if want("-v") {
+                    parts.push(edition.clone());
+                }
+                if want("-m") {
+                    parts.push("x86_64".into());
+                }
+                out(1, format!("{}\n", parts.join(" ")).as_bytes());
+                Some(0)
+            }
             "sair" => {
                 out(1, b"");
                 process::exit(argv.get(1).and_then(|a| a.parse().ok()).unwrap_or(0))
@@ -264,6 +293,8 @@ const HELP: &[(&str, &str, &str)] = &[
     ("", "a | b, a > f, a >> f, a < f", "pipes e redirecionamento"),
     ("Sistema", "date [-u]", "data e hora (respeita o fuso das Configurações)"),
     ("", "env, sysinfo, disks", "ambiente, informações do sistema, discos"),
+    ("", "ps, mem, uptime", "processos, memória, tempo ligado"),
+    ("", "uname [-a|-s|-n|-r|-v|-m]", "nome, versão, edição e arquitetura do sistema"),
     ("", "sleep <segundos>, clear", "espera; limpa a tela"),
     ("", "ifconfig, ping, host", "rede: interface, eco ICMP, DNS"),
     ("", "curl, wget, nc", "rede: HTTP(S) e conexão TCP"),
