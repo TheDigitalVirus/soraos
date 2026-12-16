@@ -4848,6 +4848,23 @@ pub fn sh() {
     } else {
         gate::fail("SH cd", "o cwd herdado do sh divergiu da Linux Edition");
     }
+
+    // Comandos pequenos embutidos no sh (seq, printf, basename, dirname, tee, touch, cp, mv,
+    // rmdir, sleep, mktemp): arquivos de verdade pelo VFS do kernel.
+    let tools = run(
+        "(seq 3; printf '%s-%03d\\n' a 7; basename /x/y.txt .txt; dirname /x/y.txt; \
+         echo hi | tee t1 >/dev/null; touch t2; cp t1 t3; mv t3 t4; cat t4; mkdir d9; rmdir d9; \
+         sleep 0; f=$(mktemp); cat $f; rm $f t1 t2 t4; echo fim) 2>&1",
+    );
+    let tools_ok = tools.as_ref().is_some_and(|(s, o)| {
+        *s == Status::Ok && o == "1\n2\n3\na-007\ny\n/x\nhi\nfim\n"
+    });
+    kprintln!("sh tools → {} {:?}", if tools_ok { "ok" } else { "DIVERGIU" }, tools);
+    if tools_ok {
+        gate::pass("SH tools");
+    } else {
+        gate::fail("SH tools", "os comandos embutidos do sh (seq, printf, cp, mv, tee, ...) divergiram do esperado");
+    }
 }
 
 /// Gates `CLI sed` e `CLI diff-patch` (U2): `sed`, `diff` e `patch` reais, em ring 3, com as mesmas

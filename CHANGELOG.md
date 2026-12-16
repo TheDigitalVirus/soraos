@@ -2,8 +2,14 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-16 — Comandos pequenos no sh: seq, printf, basename, dirname, clear, touch, cp, mv, rmdir, tee, mktemp, sleep
+
+- Embutidos no interpretador (`libs/sh/src/extra.rs`), sem um app WASM cada (imagem e boot não crescem). Novos métodos opcionais no `Host` do sh: `remove`, `mkdir`, `sleep_ms`, `now_ms`. `mv` copia e apaga a origem (o `fs::rename` do SDK exige a capability `sysinfo`, que o sh não tem). `cp -r` copia pastas; `printf` aceita `%s %d %i %u %x %X %o %c %b %%`, largura, `-`, `0`, `.N` e escapes.
+- `ajuda` lista os comandos novos. Novo gate `SH tools` (202 gates). Verificado na nuvem: testes de `sora-sh` (16), `gates uefi` 202/202, conformance U1 da Linux Edition (13, com `--test-threads=1`; em paralelo os testes se atropelam no mesmo diretório, problema que já existia). Máquina do usuário: pendente.
+
 ## 2026-12-16 — Sem shell aberto no fim do boot
 
+- Boot de hardware (`hw.rs`, o `desktop` e o PC real): também não abre mais o shell; só `gui::start` e fica ocioso (a primeira correção só cobria o boot interativo dos gates). Verificado na nuvem: `gates hw` 10/10, `perf` primeiro quadro 1279 ms. Máquina do usuário: pendente.
 - `shell_session` (boot interativo/`desktop`) só sobe o desktop (`gui::start`); não abre mais a janela do shell. Os terminais abrem pelo lançador. Verificado na nuvem: kernel compila (clippy); gates não reexecutados (o caminho só roda no boot interativo). Máquina do usuário: pendente.
 
 ## 2026-12-16 — Redimensionar janelas, rolagem no terminal, menu "Other apps", `ajuda` do vibeOS (ADR-041)

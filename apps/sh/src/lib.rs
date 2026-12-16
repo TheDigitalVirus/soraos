@@ -198,6 +198,32 @@ impl Host for AppHost {
         read_input_line()
     }
 
+    fn remove(&mut self, path: &str) -> Result<(), String> {
+        fs::remove(path)
+    }
+
+    fn mkdir(&mut self, path: &str) -> Result<(), String> {
+        fs::mkdir(path)
+    }
+
+    fn sleep_ms(&mut self, ms: u64) {
+        // Espera numa mensagem que nunca chega (canal sem escritor): `ipc::recv` volta no prazo.
+        if let Ok((a, b)) = ipc::channel() {
+            let mut left = ms;
+            while left > 0 {
+                let step = left.min(1000) as u32;
+                let _ = ipc::recv(a, step);
+                left -= u64::from(step);
+            }
+            ipc::close(a);
+            ipc::close(b);
+        }
+    }
+
+    fn now_ms(&mut self) -> u64 {
+        sora_sdk::time::monotonic_ns() / 1_000_000
+    }
+
     fn builtin(&mut self, argv: &[String], out: &mut dyn FnMut(u8, &[u8])) -> Option<i32> {
         match argv[0].as_str() {
             "ajuda" | "help" => {
@@ -221,6 +247,13 @@ const HELP: &[(&str, &str, &str)] = &[
     ("", "cd [pasta], pwd", "muda / mostra a pasta de trabalho"),
     ("", "mkdir <pasta>...", "cria pastas"),
     ("", "rm <caminho>...", "remove arquivos e pastas vazias"),
+    ("", "rmdir <pasta>...", "remove pastas vazias"),
+    ("", "touch <arquivo>...", "cria arquivos vazios que não existem"),
+    ("", "cp [-r] <origem>... <destino>", "copia arquivos (e pastas com -r)"),
+    ("", "mv <origem>... <destino>", "move ou renomeia"),
+    ("", "tee [-a] <arquivo>...", "copia a entrada para a saída e para arquivos"),
+    ("", "mktemp [-d] [modelo.XXXXXX]", "cria um arquivo (ou pasta) temporário"),
+    ("", "basename, dirname <caminho>", "nome e pasta de um caminho"),
     ("", "put <arquivo> [texto...]", "grava o texto no arquivo (sem texto: a entrada)"),
     ("", "head, tail, wc, cut, tr", "pedaços, contagem e troca de texto"),
     ("", "sort, uniq, cksum, hexdump", "ordena, tira repetidas, soma, mostra em hexa"),
@@ -231,10 +264,13 @@ const HELP: &[(&str, &str, &str)] = &[
     ("", "a | b, a > f, a >> f, a < f", "pipes e redirecionamento"),
     ("Sistema", "date [-u]", "data e hora (respeita o fuso das Configurações)"),
     ("", "env, sysinfo, disks", "ambiente, informações do sistema, discos"),
+    ("", "sleep <segundos>, clear", "espera; limpa a tela"),
     ("", "ifconfig, ping, host", "rede: interface, eco ICMP, DNS"),
     ("", "curl, wget, nc", "rede: HTTP(S) e conexão TCP"),
     ("", "pkg, update, rescue", "pacotes, atualização do sistema, resgate de discos"),
     ("Shell", "echo [-n] ...", "escreve os argumentos"),
+    ("", "printf <formato> [args...]", "saída formatada (%s %d %x %o %c, \\n)"),
+    ("", "seq [-s sep] [início [passo]] fim", "números em sequência"),
     ("", "NOME=valor, export, unset", "define uma variável; passa aos programas; remove"),
     ("", "shift [n], set, local", "argumentos posicionais, opções, variáveis de função"),
     ("", "read [-r] [var...]", "lê uma linha para variáveis"),

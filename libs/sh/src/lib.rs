@@ -2,6 +2,7 @@
 //! ([`Shell`]) sobre um [`Host`] abstrato (apps, arquivos, terminal).
 
 pub mod ast;
+pub mod extra;
 pub mod interp;
 pub mod parse;
 

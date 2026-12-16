@@ -237,6 +237,7 @@ CLI date
 SH pipe
 SH script
 SH cd
+SH tools
 # sed, diff e patch (U2)
 CLI sed
 CLI diff-patch

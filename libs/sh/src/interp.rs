@@ -40,6 +40,20 @@ pub trait Host {
     fn builtin(&mut self, _argv: &[String], _out: &mut dyn FnMut(u8, &[u8])) -> Option<i32> {
         None
     }
+    /// Apaga um arquivo ou uma pasta vazia (`rmdir`).
+    fn remove(&mut self, _path: &str) -> Result<(), String> {
+        Err("remoção não suportada".to_string())
+    }
+    /// Cria uma pasta (`mkdir` do `cp -r` e do `mktemp -d`).
+    fn mkdir(&mut self, _path: &str) -> Result<(), String> {
+        Err("criação de pastas não suportada".to_string())
+    }
+    /// Espera `ms` milissegundos (`sleep`).
+    fn sleep_ms(&mut self, _ms: u64) {}
+    /// Relógio em milissegundos (semente do `mktemp`).
+    fn now_ms(&mut self) -> u64 {
+        0
+    }
 }
 
 type Console<'a> = dyn FnMut(u8, &[u8]) + 'a;
@@ -507,6 +521,25 @@ impl Shell {
             self.positional = old;
         } else if self.builtin(run, &argv, io) {
             // feito
+        } else if let Some(done) = {
+            let rest: Option<Vec<u8>> = match &io.stdin {
+                Stdin::Terminal => None,
+                Stdin::Data(d, p) => Some(d[*p..].to_vec()),
+            };
+            crate::extra::run(&mut *run.host, &argv, rest.as_deref())
+        } {
+            if !done.out.is_empty() {
+                io.out.write(run.console, &done.out);
+            }
+            if !done.err.is_empty() {
+                io.err.write(run.console, &done.err);
+            }
+            if done.ate_stdin {
+                if let Stdin::Data(d, p) = &mut io.stdin {
+                    *p = d.len();
+                }
+            }
+            self.status = done.code;
         } else if let Some(code) = {
             let (out_t, err_t) = (io.out.clone(), io.err.clone());
             let Run { host, console } = &mut *run;

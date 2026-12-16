@@ -124,6 +124,29 @@ impl Host for Mock {
         format!("/{}", self.cwd)
     }
 
+    fn remove(&mut self, path: &str) -> Result<(), String> {
+        let p = path.trim_end_matches('/');
+        if self.files.remove(p).is_some() {
+            return Ok(());
+        }
+        match self.dirs.iter().position(|d| d == p) {
+            Some(i) => {
+                self.dirs.remove(i);
+                Ok(())
+            }
+            None => Err("não existe".into()),
+        }
+    }
+
+    fn mkdir(&mut self, path: &str) -> Result<(), String> {
+        self.dirs.push(path.trim_end_matches('/').to_string());
+        Ok(())
+    }
+
+    fn now_ms(&mut self) -> u64 {
+        12345
+    }
+
     fn read_line(&mut self) -> Option<String> {
         if self.term_lines.is_empty() { None } else { Some(self.term_lines.remove(0)) }
     }
@@ -193,7 +216,7 @@ fn atribuicao_temporaria_e_export() {
 fn pipes_e_substituicao() {
     assert_eq!(out("echo abc | upper"), "ABC\n");
     assert_eq!(out("echo abc | upper | upper | cat"), "ABC\n");
-    assert_eq!(out("printf 'a\\nb\\n' | count"), "0\n"); // printf do mock não interpreta \n
+    assert_eq!(out("printf 'a\\nb\\n' | count"), "2\n"); // printf embutido interpreta \n
     assert_eq!(out("X=$(echo oi); echo \"[$X]\""), "[oi]\n");
     assert_eq!(out("echo `echo a` $(echo b c)"), "a b c\n");
     assert_eq!(out("echo $(echo $(echo fundo))"), "fundo\n");
@@ -343,4 +366,39 @@ fn cd_e_pwd() {
     assert_eq!(r.out, "/\n/d\n/d /\n/\n/d\n");
     assert_eq!(r.status, 1);
     assert!(r.err.contains("cd: nada: não existe"), "{}", r.err);
+}
+
+#[test]
+fn comandos_embutidos_pequenos() {
+    assert_eq!(out("seq 3"), "1\n2\n3\n");
+    assert_eq!(out("printf '%s-%03d\\n' a 7 b 8"), "a-007\nb-008\n");
+    assert_eq!(out("basename /a/b/c.txt .txt; dirname /a/b/c.txt"), "c\n/a/b\n");
+    assert_eq!(out("clear"), "\x1b[2J\x1b[H");
+    assert_eq!(out("echo oi | tee a.txt; cat a.txt"), "oi\noi\n");
+    assert_eq!(out("echo oi | tee a.txt >/dev/null; echo mais | tee -a a.txt >/dev/null; cat a.txt"), "oi\nmais\n");
+    assert_eq!(out("touch novo; cat novo; echo fim"), "fim\n");
+    assert_eq!(out("echo x > f; cp f g; cat g; mv g h; cat h"), "x\nx\n");
+    let r = sh("echo x > f; mv f h; cat f");
+    assert_eq!((r.out.as_str(), r.status), ("", 1));
+    assert_eq!(out("sleep 0; echo ok"), "ok\n");
+    let t = out("mktemp");
+    assert!(t.starts_with("tmp.") && t.len() == 11, "{t:?}");
+    let t = out("mktemp -d dir.XXXXXX");
+    assert!(t.starts_with("dir.") && t.len() == 11, "{t:?}");
+}
+
+#[test]
+fn comandos_embutidos_erros() {
+    let mut h = Mock::default();
+    let o = run_in(&mut h, "cp nada outro");
+    assert_eq!(o.status, 1);
+    assert!(o.err.contains("cp: nada"), "{}", o.err);
+    let o = run_in(&mut h, "mv nada outro");
+    assert_eq!(o.status, 1);
+    let o = run_in(&mut h, "rmdir nada");
+    assert_eq!(o.status, 1);
+    let o = run_in(&mut h, "seq 1 0 5");
+    assert_eq!(o.status, 1);
+    let o = run_in(&mut h, "sleep abc");
+    assert_eq!(o.status, 1);
 }
