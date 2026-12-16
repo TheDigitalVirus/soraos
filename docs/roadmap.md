@@ -8,7 +8,7 @@ Este arquivo é o resumo operacional. Status atual em `STATUS.md`.
 Plano completo e justificativas: `SORAOS_plano.md` (Project), seções 3–6; decisões no ADR-020.
 Ordem: **V0 → W1 → F1 → H1 → V1 → G1** (F1 pode andar em paralelo depois da V0).
 Cada fase termina com os gates novos **e** todos os antigos verdes, rodados por quem implementou.
-Bibliotecas puras do vibeOS (MIT) entram inteiras, com os testes delas, em `vendor/vibeos/` (ADR-021).
+Bibliotecas puras do vibeOS (MIT) entram inteiras, com os testes delas, em `libs/` (ADR-021, ADR-040).
 
 | Fase | Entrega | Gates | Situação |
 |---|---|---|---|
@@ -81,7 +81,7 @@ os fluxos da U0 na própria U1.
 |---|---|---|---|
 | `abi` | `libs/abi` (novo) | números de syscall, structs e códigos de erro num só lugar, usados pelo kernel e por `user/*` (hoje duplicados em `process/syscall.rs` e `user/appvm/src/sys.rs`) | U0 |
 | `rt` | `libs/sdk` (crescer) | runtime dos apps: fluxos, arquivos por deslocamento, env, processos com E/S, sockets, segredos; com D1/D2, camada fina sobre a `std` do `wasm32-wasip2` | U0, U4, U6 |
-| `fs` | `vendor/vibeos/fs` + `host-common::fs` | diretórios, `stat`/mtime, escrita por deslocamento sem regravar, rename atômico entre pastas | U0 |
+| `fs` | `libs/fs` + `host-common::fs` | diretórios, `stat`/mtime, escrita por deslocamento sem regravar, rename atômico entre pastas | U0 |
 | `term` | `libs/term` (novo) | parser VT/ANSI, grade com rolagem e atributos, tamanho da janela, Ctrl-C; usado pelo `terminal`, pelo `sh` e pelo pty do `sshd` | U1 |
 | `text` | `libs/text` (novo) | regex linear (sem retrocesso, mais à esquerda e mais longo), diff, utilitários UTF-8; base de `grep`/`sed`/`diff`/`patch` e da busca do `editor` | U1, U2 |
 | `flate` | `libs/flate` (novo) | inflate/deflate, gzip, CRC32 (o de `libs/parts` passa a vir daqui) | U3 |
@@ -95,10 +95,10 @@ os fluxos da U0 na própria U1.
 | `html` | `libs/html` (novo) | tokenizador HTML, árvore simplificada e layout de texto/links/imagens para o `web` | U7 |
 | `agent` | `libs/agent` (novo) | cliente da API do agente: mensagens, ferramentas, streaming (SSE) sobre `http` + `tls` + `json` | U7 |
 | `app` | `libs/appkit` | widgets, fonte monoespaçada, seleção de texto, escala da interface | U7, U8 |
-| `ui` | `libs/ui` + `vendor/vibeos/ui` | juntar os dois toolkits em um só (hoje há dois) | U8 |
-| `wm` | `vendor/vibeos/wm` | redimensionar, maximizar, foco por API, layouts de teclado | U8 |
-| `gfx` | `vendor/vibeos/gfx` | escala da interface (100–200 %), fonte monoespaçada | U8 |
-| `proto` | `vendor/vibeos/proto` | decidir entre manter o protocolo próprio do `compd` (`bridge.rs`) e adotar o `vibe-proto` inteiro | U8 |
+| `ui` | `libs/ui` (`kit` + widgets) | juntar os dois toolkits em um só (hoje há dois) | U8 |
+| `wm` | `libs/wm` | redimensionar, maximizar, foco por API, layouts de teclado | U8 |
+| `gfx` | `libs/gfx` | escala da interface (100–200 %), fonte monoespaçada | U8 |
+| `proto` | `libs/proto` | decidir entre manter o protocolo próprio do `compd` (`bridge.rs`) e adotar o `vibe-proto` inteiro | U8 |
 | `fdt` | — | fora do escopo (D8) | — |
 
 Cada interface nova da ABI segue a regra 1 (WIT, `host-common`, `appvm`, `sorad`, SDK, conformance nas duas

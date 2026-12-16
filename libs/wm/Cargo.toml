@@ -1,0 +1,9 @@
+[package]
+name = "sora-wm"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+sora-gfx = { path = "../gfx" }
+sora-ui = { path = "../ui" }
+sora-proto = { path = "../proto" }

@@ -1860,7 +1860,7 @@ fn sysimg_gpt(nv: Option<&sora_host_common::storage::DiskInfo>) {
     }
 }
 
-/// I5f: a partição `SORA-DATA` de um disco instalado vira um vibe-fs (`VibeDisk::Part`): acha a
+/// I5f: a partição `SORA-DATA` de um disco instalado vira um sora-fs (`VibeDisk::Part`): acha a
 /// partição pela GPT, formata, grava um arquivo, remonta e relê.
 fn data_gpt(nv: Option<&sora_host_common::storage::DiskInfo>) {
     use sora_parts::layout::Role;
@@ -1883,30 +1883,30 @@ fn data_gpt(nv: Option<&sora_host_common::storage::DiskInfo>) {
             return false;
         };
         let part = || VibeDisk::Part { disk: idx, first: p.first_lba, sectors: p.sectors() };
-        let fmt = vibe_fs::FormatOptions { blocks: None, uuid: 0x1F5D, time: 0 };
-        let formatted = vibe_fs::format(&part(), &fmt).is_ok();
-        let wrote_file = vibe_fs::Fs::mount(part(), vibe_fs::MountOptions::default())
+        let fmt = sora_fs::FormatOptions { blocks: None, uuid: 0x1F5D, time: 0 };
+        let formatted = sora_fs::format(&part(), &fmt).is_ok();
+        let wrote_file = sora_fs::Fs::mount(part(), sora_fs::MountOptions::default())
             .and_then(|mut fs| {
                 fs.mkdir_all("/etc")?;
                 fs.write_file("/etc/locale.conf", b"LANG=pt_BR.UTF-8\n")?;
                 fs.sync()
             })
             .is_ok();
-        // Remonta do zero e relê; o vibe-fs só fica de pé se `probe` reconhece a partição.
-        let probed = matches!(vibe_fs::probe(&part()), Ok(vibe_fs::Probe::VibeFs));
-        let read_back = vibe_fs::Fs::mount(part(), vibe_fs::MountOptions::default())
+        // Remonta do zero e relê; o sora-fs só fica de pé se `probe` reconhece a partição.
+        let probed = matches!(sora_fs::probe(&part()), Ok(sora_fs::Probe::VibeFs));
+        let read_back = sora_fs::Fs::mount(part(), sora_fs::MountOptions::default())
             .and_then(|mut fs| fs.read_file("/etc/locale.conf"))
             .is_ok_and(|b| b == b"LANG=pt_BR.UTF-8\n");
         // Fora da partição o `VibeDisk::Part` não deixa passar.
         let mut one = [0u8; 4096];
-        let fenced = vibe_fs::BlockDevice::read_blocks(&part(), p.sectors(), &mut one).is_err();
+        let fenced = sora_fs::BlockDevice::read_blocks(&part(), p.sectors(), &mut one).is_err();
         wrote && p.first_lba == 2048 && formatted && wrote_file && probed && read_back && fenced
     });
     if ok {
         gate::pass("DATA gpt");
     } else {
         kprintln!("data gpt: nvme {nv:?}");
-        gate::fail("DATA gpt", "o vibe-fs não funcionou dentro da partição SORA-DATA");
+        gate::fail("DATA gpt", "o sora-fs não funcionou dentro da partição SORA-DATA");
     }
 }
 
@@ -2810,7 +2810,7 @@ pub fn a4b() {
 
 // --- A4b-2 --------------------------------------------------------------------
 
-/// O shell do sistema (vibe-wm): Alt+F1 abre o lançador, digitar "pai" filtra, Enter inicia o
+/// O shell do sistema (sora-wm): Alt+F1 abre o lançador, digitar "pai" filtra, Enter inicia o
 /// Paint (pelo `inputd`), o Paint aparece na lista de janelas e Alt+F4 o fecha.
 pub fn desktop() {
     use sora_host_common::gfx::EventKind::{KeyDown, KeyUp};
@@ -3384,10 +3384,10 @@ fn installed_on_disk(d: &sora_host_common::storage::DiskInfo, base: u64, want: (
     if fs.read_file("/EFI/BOOT/BOOTX64.EFI").ok()?.len() < 1000 || fs.read_file("/boot.json").ok()?.is_empty() {
         return None;
     }
-    // 3. O /data: vibe-fs com as escolhas do usuário.
+    // 3. O /data: sora-fs com as escolhas do usuário.
     let data = storage::partition(idx, Role::Data)?;
     let dev = VibeDisk::Part { disk: idx, first: data.first_lba, sectors: data.sectors() };
-    let mut vfs = vibe_fs::Fs::mount(dev, vibe_fs::MountOptions::default()).ok()?;
+    let mut vfs = sora_fs::Fs::mount(dev, sora_fs::MountOptions::default()).ok()?;
     let text = vfs.read_file("/settings.cfg").ok()?;
     let got = Prefs::from_text(core::str::from_utf8(&text).ok()?);
     ((got.language, got.layout, got.utc_offset_min) == want).then_some(())
@@ -3759,7 +3759,7 @@ pub fn w1b() {
     }
 }
 
-/// F1: o vibe-fs no kernel — queda de energia em cada fronteira de gravação deixa o volume
+/// F1: o sora-fs no kernel — queda de energia em cada fronteira de gravação deixa o volume
 /// montável, com `fsck` limpo e num dos estados já confirmados (commit atômico).
 pub fn f1() {
     use alloc::collections::BTreeMap;
@@ -3767,7 +3767,7 @@ pub fn f1() {
     use alloc::vec;
     use core::cell::RefCell;
 
-    use vibe_fs::{BlockDevice, FormatOptions, Fs, MemDevice, MountOptions};
+    use sora_fs::{BlockDevice, FormatOptions, Fs, MemDevice, MountOptions};
 
     /// Registra cada gravação (lba + dados) para reconstruir a imagem em qualquer corte.
     struct LogDev {
@@ -3784,14 +3784,14 @@ pub fn f1() {
         fn read_only(&self) -> bool {
             false
         }
-        fn read_blocks(&self, lba: u64, buf: &mut [u8]) -> vibe_fs::Result<()> {
+        fn read_blocks(&self, lba: u64, buf: &mut [u8]) -> sora_fs::Result<()> {
             self.inner.read_blocks(lba, buf)
         }
-        fn write_blocks(&self, lba: u64, buf: &[u8]) -> vibe_fs::Result<()> {
+        fn write_blocks(&self, lba: u64, buf: &[u8]) -> sora_fs::Result<()> {
             self.log.borrow_mut().push((lba, buf.to_vec()));
             self.inner.write_blocks(lba, buf)
         }
-        fn flush(&self) -> vibe_fs::Result<()> {
+        fn flush(&self) -> sora_fs::Result<()> {
             self.inner.flush()
         }
     }
@@ -3799,7 +3799,7 @@ pub fn f1() {
     type Snap = BTreeMap<String, usize>;
     fn snapshot<D: BlockDevice>(fs: &mut Fs<D>) -> Option<Snap> {
         let mut m = Snap::new();
-        for e in fs.read_dir(vibe_fs::ROOT_INO).ok()? {
+        for e in fs.read_dir(sora_fs::ROOT_INO).ok()? {
             let size = fs.stat(e.ino).ok()?.size as usize;
             m.insert(String::from(e.name()), size);
         }
@@ -3813,8 +3813,8 @@ pub fn f1() {
         uuid: 0xF1,
         time: 0,
     };
-    if vibe_fs::format(&base, &opts).is_err() {
-        gate::fail("FS powercut", "não formatou o volume vibe-fs");
+    if sora_fs::format(&base, &opts).is_err() {
+        gate::fail("FS powercut", "não formatou o volume sora-fs");
         return;
     }
     let base_image = base.image();
@@ -3823,7 +3823,7 @@ pub fn f1() {
         log: RefCell::new(Vec::new()),
     };
     let Ok(mut fs) = Fs::mount(dev, MountOptions::default()) else {
-        gate::fail("FS powercut", "não montou o volume vibe-fs");
+        gate::fail("FS powercut", "não montou o volume sora-fs");
         return;
     };
     let mut states = vec![Snap::new()];
@@ -4553,7 +4553,7 @@ pub fn conf_h1() {
     }
 }
 
-/// G1: o motor de janelas do vibeOS (`vibe-wm`, via `sora-compositor`) roda dentro do kernel:
+/// G1: o motor de janelas do vibeOS (`sora-wm`, via `sora-compositor`) roda dentro do kernel:
 /// uma janela de 200×100 vermelha é desenhada com moldura sobre o papel de parede, numa tela de
 /// memória (sem SSE, no heap do kernel).
 pub fn g1() {
@@ -4579,9 +4579,9 @@ pub fn g1() {
     .is_some();
     kprintln!("g1: {} ms", (crate::arch::apic::ticks() - t0) * crate::arch::apic::TICK_MS);
     if ok {
-        gate::pass("GUI vibe-wm");
+        gate::pass("GUI sora-wm");
     } else {
-        gate::fail("GUI vibe-wm", "o vibe-wm não desenhou a janela dentro do kernel");
+        gate::fail("GUI sora-wm", "o sora-wm não desenhou a janela dentro do kernel");
     }
 }
 

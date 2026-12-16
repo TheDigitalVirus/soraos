@@ -1,10 +1,10 @@
-//! `sora-compositor` — a cola do motor de janelas do vibeOS (`vibe-wm`) com o SORAOS (G1).
+//! `sora-compositor` — a cola do motor de janelas do vibeOS (`sora-wm`) com o SORAOS (G1).
 //!
 //! Não faz syscalls nem conhece o kernel: recebe entrada, tempo e pixels dos apps e entrega pixels
 //! e eventos. Os pixels dos apps chegam por cópia (`commit`), no lugar do `Vmo` compartilhado do
 //! vibeOS; as superfícies emprestadas da H1 serão a fonte disso no kernel.
 //!
-//! Formato dos pixels: `0xAARRGGBB` pré-multiplicado, como o `vibe-gfx`.
+//! Formato dos pixels: `0xAARRGGBB` pré-multiplicado, como o `sora-gfx`.
 #![no_std]
 extern crate alloc;
 #[cfg(test)]
@@ -16,21 +16,21 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vibe_gfx::{Canvas, Rect as GRect};
-use vibe_proto::{Damage, Request, WindowFlags, WindowKind};
-pub use vibe_proto::Event;
-pub use vibe_proto::Button;
-pub use vibe_wm::{AppEntry, ClientId, Config, Engine, HostAction, Icon};
-use vibe_wm::{ClientMemory, Fonts};
+use sora_gfx::{Canvas, Rect as GRect};
+use sora_proto::{Damage, Request, WindowFlags, WindowKind};
+pub use sora_proto::Event;
+pub use sora_proto::Button;
+pub use sora_wm::{AppEntry, ClientId, Config, Engine, HostAction, Icon};
+use sora_wm::{ClientMemory, Fonts};
 
-/// Fontes embutidas (Lato e Source Code Pro, OFL, em `vendor/assets/fonts`).
+/// Fontes embutidas (Lato e Source Code Pro, OFL, em `assets/fonts`).
 pub mod fonts {
     /// Lato Regular.
-    pub static UI: &[u8] = include_bytes!("../../../vendor/assets/fonts/Lato-Regular.ttf");
+    pub static UI: &[u8] = include_bytes!("../../../assets/fonts/Lato-Regular.ttf");
     /// Lato Light.
-    pub static LIGHT: &[u8] = include_bytes!("../../../vendor/assets/fonts/Lato-Light.ttf");
+    pub static LIGHT: &[u8] = include_bytes!("../../../assets/fonts/Lato-Light.ttf");
     /// Source Code Pro.
-    pub static MONO: &[u8] = include_bytes!("../../../vendor/assets/fonts/SourceCodePro-Regular.ttf");
+    pub static MONO: &[u8] = include_bytes!("../../../assets/fonts/SourceCodePro-Regular.ttf");
 }
 
 /// Memória dos clientes: o último quadro entregue por janela (cópia, não compartilhada).
@@ -135,10 +135,10 @@ pub struct Compositor {
 impl Compositor {
     /// Cria o compositor para uma tela `w`×`h`.
     pub fn new(mut cfg: Config, w: i32, h: i32) -> Option<Compositor> {
-        cfg.screen = vibe_gfx::Size::new(w, h);
-        let ui = vibe_ui::leak_font(fonts::UI)?;
-        let light = vibe_ui::leak_font(fonts::LIGHT).unwrap_or(ui);
-        let mono = vibe_ui::leak_font(fonts::MONO)?;
+        cfg.screen = sora_gfx::Size::new(w, h);
+        let ui = sora_ui::leak_font(fonts::UI)?;
+        let light = sora_ui::leak_font(fonts::LIGHT).unwrap_or(ui);
+        let mono = sora_ui::leak_font(fonts::MONO)?;
         let engine = Engine::new(cfg, Fonts { ui, light, mono });
         Some(Compositor { engine, mem: Buffers::default(), next_buffer: 1 })
     }
@@ -146,7 +146,7 @@ impl Compositor {
     /// Conecta um app (já com o `Hello`).
     pub fn connect(&mut self, now: u64, app: &str) -> Option<ClientId> {
         let id = self.engine.client_connected()?;
-        let hello = Request::Hello { version: vibe_proto::VERSION, app_name: String::from(app), icon: 0 };
+        let hello = Request::Hello { version: sora_proto::VERSION, app_name: String::from(app), icon: 0 };
         self.engine.client_request(now, id, hello, &self.mem);
         Some(id)
     }
@@ -184,7 +184,7 @@ impl Compositor {
         self.mem.map.insert((client.0, buffer), pixels.to_vec());
         let attach = Request::AttachBuffer { window, buffer, width: w, height: h, stride: w };
         self.engine.client_request(now, client, attach, &self.mem);
-        let damage = Damage::from_rect(vibe_proto::Rect::new(0, 0, w as i32, h as i32));
+        let damage = Damage::from_rect(sora_proto::Rect::new(0, 0, w as i32, h as i32));
         self.engine.client_request(now, client, Request::Commit { window, damage }, &self.mem);
         // O motor já copiou o que precisava: solta os buffers que não usa mais.
         while let Some(a) = self.engine.next_action() {

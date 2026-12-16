@@ -3,7 +3,7 @@
 //! A expressão é guardada em ASCII (`*` e `/`) e mostrada com `×` e `÷`. O resultado de `=` vira o
 //! início da próxima expressão se a próxima tecla for um operador; um dígito começa do zero.
 
-use sora_ui::{Align, Canvas, Color, Fonts, Rect, Theme, Weight};
+use sora_ui::kit::{Align, Canvas, Color, Fonts, Rect, Theme, Weight};
 
 use crate::host::Host;
 use crate::input::{Input, hid};

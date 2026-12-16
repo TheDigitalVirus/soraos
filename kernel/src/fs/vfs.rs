@@ -3,13 +3,13 @@
 //! | Ponto | Sistema | Escrita |
 //! |---|---|---|
 //! | `/sys`  | `sysimg` (verificada por hash) | não |
-//! | `/data` | vibe-fs (ou FAT32 `SORADATA` legado) | sim |
+//! | `/data` | sora-fs (ou FAT32 `SORADATA` legado) | sim |
 //!
-//! O FAT32 legado só é montado se o rótulo for `SORADATA`; o vibe-fs, pela assinatura do superbloco: o kernel nunca escreve em
+//! O FAT32 legado só é montado se o rótulo for `SORADATA`; o sora-fs, pela assinatura do superbloco: o kernel nunca escreve em
 //! discos que não foram preparados para o SORAOS (ver `docs/storage.md`).
 //!
 //! Sem disco de dados (um PC de verdade, C11a), `/data` é um FAT32 formatado
-//! na memória, em vibe-fs (`mount_ram_data`): funciona igual, mas some ao desligar.
+//! na memória, em sora-fs (`mount_ram_data`): funciona igual, mas some ao desligar.
 
 use alloc::collections::BTreeSet;
 use alloc::string::{String, ToString};
@@ -56,14 +56,14 @@ impl DataDisk {
     }
 }
 
-/// Volume de dados: vibe-fs (F1, com commit atômico e `flush`) ou o FAT32 legado.
+/// Volume de dados: sora-fs (F1, com commit atômico e `flush`) ou o FAT32 legado.
 pub enum DataFs {
     Fat(Fat32<DataDisk>),
-    Vibe(vibe_fs::Fs<VibeDisk>),
+    Vibe(sora_fs::Fs<VibeDisk>),
 }
 
-/// O disco de dados visto pelo vibe-fs: um disco virtio ou a memória (blocos de 512 bytes; o
-/// vibe-fs só pede múltiplos de 4 KiB).
+/// O disco de dados visto pelo sora-fs: um disco virtio ou a memória (blocos de 512 bytes; o
+/// sora-fs só pede múltiplos de 4 KiB).
 pub enum VibeDisk {
     Virtio { index: usize, sectors: u64 },
     /// Partição `SORA-DATA` de um disco instalado (I5f): setores `first..first + sectors` do disco
@@ -72,11 +72,11 @@ pub enum VibeDisk {
     Ram(Mutex<Vec<u8>>),
 }
 
-fn vibe_io<T>(r: Result<T, ()>) -> vibe_fs::Result<T> {
-    r.map_err(|()| vibe_fs::Error::Io)
+fn vibe_io<T>(r: Result<T, ()>) -> sora_fs::Result<T> {
+    r.map_err(|()| sora_fs::Error::Io)
 }
 
-impl vibe_fs::BlockDevice for VibeDisk {
+impl sora_fs::BlockDevice for VibeDisk {
     fn block_size(&self) -> usize {
         512
     }
@@ -89,30 +89,30 @@ impl vibe_fs::BlockDevice for VibeDisk {
     fn read_only(&self) -> bool {
         false
     }
-    fn read_blocks(&self, lba: u64, buf: &mut [u8]) -> vibe_fs::Result<()> {
+    fn read_blocks(&self, lba: u64, buf: &mut [u8]) -> sora_fs::Result<()> {
         match self {
             VibeDisk::Virtio { index, .. } => vibe_io(virtio::read_sectors(*index, lba, buf)),
             VibeDisk::Part { disk, first, sectors } => {
                 if lba + (buf.len() / 512) as u64 > *sectors {
-                    return Err(vibe_fs::Error::Io);
+                    return Err(sora_fs::Error::Io);
                 }
                 vibe_io(block::read(*disk, first + lba, buf))
             }
             VibeDisk::Ram(m) => {
                 let at = lba as usize * 512;
-                buf.copy_from_slice(m.lock().get(at..at + buf.len()).ok_or(vibe_fs::Error::Io)?);
+                buf.copy_from_slice(m.lock().get(at..at + buf.len()).ok_or(sora_fs::Error::Io)?);
                 Ok(())
             }
         }
     }
-    fn write_blocks(&self, lba: u64, buf: &[u8]) -> vibe_fs::Result<()> {
+    fn write_blocks(&self, lba: u64, buf: &[u8]) -> sora_fs::Result<()> {
         match self {
             VibeDisk::Virtio { index, .. } => vibe_io(virtio::write_sectors(*index, lba, buf)),
             VibeDisk::Part { disk, first, sectors } => {
                 if lba + (buf.len() / 512) as u64 > *sectors {
-                    return Err(vibe_fs::Error::Io);
+                    return Err(sora_fs::Error::Io);
                 }
-                // O vibe-fs chama `flush` quando precisa de durabilidade; `block::write` já
+                // O sora-fs chama `flush` quando precisa de durabilidade; `block::write` já
                 // esvazia o cache do disco, então aqui é só escrita.
                 vibe_io(block::write(*disk, first + lba, buf))
             }
@@ -120,13 +120,13 @@ impl vibe_fs::BlockDevice for VibeDisk {
                 let at = lba as usize * 512;
                 m.lock()
                     .get_mut(at..at + buf.len())
-                    .ok_or(vibe_fs::Error::Io)?
+                    .ok_or(sora_fs::Error::Io)?
                     .copy_from_slice(buf);
                 Ok(())
             }
         }
     }
-    fn flush(&self) -> vibe_fs::Result<()> {
+    fn flush(&self) -> sora_fs::Result<()> {
         match self {
             VibeDisk::Virtio { index, .. } => vibe_io(virtio::flush(*index)),
             VibeDisk::Part { .. } | VibeDisk::Ram(_) => Ok(()),
@@ -134,9 +134,9 @@ impl vibe_fs::BlockDevice for VibeDisk {
     }
 }
 
-fn vibe_err(e: vibe_fs::Error) -> Error {
+fn vibe_err(e: sora_fs::Error) -> Error {
     use sora_fat32::Error as F;
-    use vibe_fs::Error as V;
+    use sora_fs::Error as V;
     match e {
         V::NotFound => Error::NotFound,
         V::Exists => Error::Fat(F::AlreadyExists),
@@ -146,13 +146,13 @@ fn vibe_err(e: vibe_fs::Error) -> Error {
         V::NoSpace | V::FileTooLarge => Error::Fat(F::NoSpace),
         V::NameTooLong | V::InvalidName | V::Invalid => Error::Fat(F::InvalidName),
         V::ReadOnly => Error::ReadOnly,
-        V::Corrupt => Error::Fat(F::Corrupt("vibe-fs")),
+        V::Corrupt => Error::Fat(F::Corrupt("sora-fs")),
         _ => Error::Fat(F::Io),
     }
 }
 
-/// Relógio de parede (ns desde 1970) para as datas de modificação do vibe-fs.
-fn wall_clock() -> vibe_fs::Clock {
+/// Relógio de parede (ns desde 1970) para as datas de modificação do sora-fs.
+fn wall_clock() -> sora_fs::Clock {
     alloc::boxed::Box::new(|| {
         let (s, n) = crate::time::wall();
         s * 1_000_000_000 + n as u64
@@ -219,7 +219,7 @@ impl DataFs {
             DataFs::Fat(f) => Ok(f.exists(p)?),
             DataFs::Vibe(f) => match f.resolve(p) {
                 Ok(_) => Ok(true),
-                Err(vibe_fs::Error::NotFound) => Ok(false),
+                Err(sora_fs::Error::NotFound) => Ok(false),
                 Err(e) => Err(vibe_err(e)),
             },
         }
@@ -243,7 +243,7 @@ impl DataFs {
                     let st = f.stat(e.ino).map_err(vibe_err)?;
                     out.push(DirEntry {
                         name: e.name().into(),
-                        is_dir: e.kind == vibe_fs::Kind::Dir,
+                        is_dir: e.kind == sora_fs::Kind::Dir,
                         size: st.size,
                         mtime: st.mtime / 1_000_000_000,
                     });
@@ -328,15 +328,15 @@ pub fn mount_data() -> Result<(), Error> {
         let Some(sectors) = virtio::disk_sectors(index) else {
             continue;
         };
-        // vibe-fs primeiro (F1); senão o FAT32 `SORADATA` legado.
+        // sora-fs primeiro (F1); senão o FAT32 `SORADATA` legado.
         let vdisk = VibeDisk::Virtio { index, sectors };
-        if matches!(vibe_fs::probe(&vdisk), Ok(vibe_fs::Probe::VibeFs)) {
-            let opts = vibe_fs::MountOptions {
+        if matches!(sora_fs::probe(&vdisk), Ok(sora_fs::Probe::VibeFs)) {
+            let opts = sora_fs::MountOptions {
                 cache_bytes: 1 << 20,
                 clock: Some(wall_clock()),
-                ..vibe_fs::MountOptions::default()
+                ..sora_fs::MountOptions::default()
             };
-            if let Ok(fs) = vibe_fs::Fs::mount(vdisk, opts) {
+            if let Ok(fs) = sora_fs::Fs::mount(vdisk, opts) {
                 *DATA.lock() = Some(DataFs::Vibe(fs));
                 return Ok(());
             }
@@ -351,13 +351,13 @@ pub fn mount_data() -> Result<(), Error> {
     }
     // Disco instalado (I5f): a partição `SORA-DATA` do disco de onde o sistema subiu.
     if let Some(disk) = installed_data_partition() {
-        let opts = vibe_fs::MountOptions {
+        let opts = sora_fs::MountOptions {
             cache_bytes: 1 << 20,
             clock: Some(wall_clock()),
-            ..vibe_fs::MountOptions::default()
+            ..sora_fs::MountOptions::default()
         };
-        if matches!(vibe_fs::probe(&disk), Ok(vibe_fs::Probe::VibeFs))
-            && let Ok(fs) = vibe_fs::Fs::mount(disk, opts)
+        if matches!(sora_fs::probe(&disk), Ok(sora_fs::Probe::VibeFs))
+            && let Ok(fs) = sora_fs::Fs::mount(disk, opts)
         {
             *DATA.lock() = Some(DataFs::Vibe(fs));
             return Ok(());
@@ -379,23 +379,23 @@ fn installed_data_partition() -> Option<VibeDisk> {
     Some(VibeDisk::Part { disk, first: p.first_lba, sectors: p.sectors() })
 }
 
-/// Formata um vibe-fs na memória e o monta em `/data` (sem disco de
+/// Formata um sora-fs na memória e o monta em `/data` (sem disco de
 /// dados). O conteúdo some ao desligar.
 pub fn mount_ram_data() -> Result<(), Error> {
     let disk = VibeDisk::Ram(Mutex::new(alloc::vec![0u8; RAM_DATA_BYTES]));
-    let opts = vibe_fs::FormatOptions {
+    let opts = sora_fs::FormatOptions {
         blocks: None,
         uuid: 0x5241_4D30,
         time: 0,
     };
-    vibe_fs::format(&disk, &opts).map_err(vibe_err)?;
-    let mount = vibe_fs::MountOptions {
+    sora_fs::format(&disk, &opts).map_err(vibe_err)?;
+    let mount = sora_fs::MountOptions {
         cache_bytes: 1 << 20,
         clock: Some(wall_clock()),
-        ..vibe_fs::MountOptions::default()
+        ..sora_fs::MountOptions::default()
     };
     *DATA.lock() = Some(DataFs::Vibe(
-        vibe_fs::Fs::mount(disk, mount).map_err(vibe_err)?,
+        sora_fs::Fs::mount(disk, mount).map_err(vibe_err)?,
     ));
     RAM_DATA.store(true, core::sync::atomic::Ordering::Relaxed);
     Ok(())

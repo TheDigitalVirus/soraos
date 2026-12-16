@@ -9,7 +9,7 @@
 //! 1. [`plan_layout`] e [`write_gpt`]: tabela GPT (MBR protetora, primária e reserva);
 //! 2. [`write_esp`]: FAT32 com `EFI/BOOT/BOOTX64.EFI`, `kernel-x86_64` e `boot.json`;
 //! 3. [`SlotWriter`]: a imagem do sistema no slot A, em pedaços (cabe em qualquer memória);
-//! 4. [`write_data`]: vibe-fs em `SORA-DATA` com `/settings.cfg`;
+//! 4. [`write_data`]: sora-fs em `SORA-DATA` com `/settings.cfg`;
 //! 5. [`write_control`]: o bloco de controle (slot A confirmado, slot B vazio);
 //! 6. [`verify`]: relê tudo do disco.
 
@@ -49,7 +49,7 @@ pub enum Error {
     Io,
     /// Erro do FAT32 da ESP.
     Fat(sora_fat32::Error),
-    /// Erro do vibe-fs do `/data`.
+    /// Erro do sora-fs do `/data`.
     Data(String),
     /// A imagem do sistema não é válida ou não cabe no slot.
     Image(&'static str),
@@ -295,14 +295,14 @@ pub fn verify_slot<T: Target>(
     Ok(())
 }
 
-/// Uma partição como dispositivo do vibe-fs (que usa `&self`).
+/// Uma partição como dispositivo do sora-fs (que usa `&self`).
 struct VibePart<'a, T> {
     t: RefCell<&'a mut T>,
     first: u64,
     sectors: u64,
 }
 
-impl<T: Target> vibe_fs::BlockDevice for VibePart<'_, T> {
+impl<T: Target> sora_fs::BlockDevice for VibePart<'_, T> {
     fn block_size(&self) -> usize {
         SECTOR
     }
@@ -312,25 +312,25 @@ impl<T: Target> vibe_fs::BlockDevice for VibePart<'_, T> {
     fn read_only(&self) -> bool {
         false
     }
-    fn read_blocks(&self, lba: u64, buf: &mut [u8]) -> vibe_fs::Result<()> {
+    fn read_blocks(&self, lba: u64, buf: &mut [u8]) -> sora_fs::Result<()> {
         if lba + (buf.len() / SECTOR) as u64 > self.sectors {
-            return Err(vibe_fs::Error::Io);
+            return Err(sora_fs::Error::Io);
         }
         self.t
             .borrow_mut()
             .read(self.first + lba, buf)
-            .map_err(|_| vibe_fs::Error::Io)
+            .map_err(|_| sora_fs::Error::Io)
     }
-    fn write_blocks(&self, lba: u64, buf: &[u8]) -> vibe_fs::Result<()> {
+    fn write_blocks(&self, lba: u64, buf: &[u8]) -> sora_fs::Result<()> {
         if lba + (buf.len() / SECTOR) as u64 > self.sectors {
-            return Err(vibe_fs::Error::Io);
+            return Err(sora_fs::Error::Io);
         }
         self.t
             .borrow_mut()
             .write(self.first + lba, buf)
-            .map_err(|_| vibe_fs::Error::Io)
+            .map_err(|_| sora_fs::Error::Io)
     }
-    fn flush(&self) -> vibe_fs::Result<()> {
+    fn flush(&self) -> sora_fs::Result<()> {
         Ok(())
     }
 }
@@ -338,11 +338,11 @@ impl<T: Target> vibe_fs::BlockDevice for VibePart<'_, T> {
 /// Arquivo de preferências lido pelo kernel (`/data/settings.cfg`).
 pub const SETTINGS_FILE: &str = "/settings.cfg";
 
-fn data_err(e: vibe_fs::Error) -> Error {
+fn data_err(e: sora_fs::Error) -> Error {
     Error::Data(alloc::format!("{e:?}"))
 }
 
-/// Formata o `/data` (vibe-fs em `SORA-DATA`) e grava as preferências escolhidas na instalação.
+/// Formata o `/data` (sora-fs em `SORA-DATA`) e grava as preferências escolhidas na instalação.
 pub fn write_data<T: Target>(t: &mut T, layout: &Layout, prefs: &Prefs, uuid: u64) -> Result<()> {
     let p = part(layout, Role::Data)?;
     let dev = VibePart {
@@ -350,16 +350,16 @@ pub fn write_data<T: Target>(t: &mut T, layout: &Layout, prefs: &Prefs, uuid: u6
         first: p.first_lba,
         sectors: p.sectors(),
     };
-    vibe_fs::format(
+    sora_fs::format(
         &dev,
-        &vibe_fs::FormatOptions {
+        &sora_fs::FormatOptions {
             blocks: None,
             uuid,
             time: 0,
         },
     )
     .map_err(data_err)?;
-    let mut fs = vibe_fs::Fs::mount(dev, vibe_fs::MountOptions::default()).map_err(data_err)?;
+    let mut fs = sora_fs::Fs::mount(dev, sora_fs::MountOptions::default()).map_err(data_err)?;
     fs.write_file(SETTINGS_FILE, prefs.to_text().as_bytes())
         .map_err(data_err)?;
     fs.sync().map_err(data_err)

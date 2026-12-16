@@ -1,0 +1,8 @@
+[package]
+name = "sora-boot-efi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Carregador UEFI do SORAOS."
+
+[dependencies]

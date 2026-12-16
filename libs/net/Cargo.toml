@@ -1,0 +1,8 @@
+[package]
+name = "sora-net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pilha de rede: Ethernet, IP, TCP, UDP, DHCP e DNS."
+
+[dependencies]

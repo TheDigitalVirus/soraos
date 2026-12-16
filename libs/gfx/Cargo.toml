@@ -1,0 +1,6 @@
+[package]
+name = "sora-gfx"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

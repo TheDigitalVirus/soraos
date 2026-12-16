@@ -1,4 +1,4 @@
-//! Compositor do SORAOS Core (G1): o motor de janelas do vibeOS (`vibe-wm`, via `sora-compositor`)
+//! Compositor do SORAOS Core (G1): o motor de janelas do vibeOS (`sora-wm`, via `sora-compositor`)
 //! rodando dentro do kernel.
 //!
 //! - O motor cuida de tudo que é janela: moldura (barra de título, botões, cantos arredondados,

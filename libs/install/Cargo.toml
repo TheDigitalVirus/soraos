@@ -10,7 +10,7 @@ sora-parts = { path = "../parts" }
 sora-fat32 = { path = "../fat32" }
 sora-sysimg = { path = "../sysimg" }
 sora-host-common = { path = "../host-common" }
-vibe-fs = { path = "../../vendor/vibeos/fs" }
+sora-fs = { path = "../fs" }
 sha2 = { version = "0.10", default-features = false }
 
 [dev-dependencies]

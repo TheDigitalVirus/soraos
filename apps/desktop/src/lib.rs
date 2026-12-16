@@ -12,8 +12,8 @@ use sora_sdk::App;
 use sora_sdk::gfx::Surface;
 use sora_sdk::input::{self, EventKind};
 use sora_sdk::{proc, time, wm};
-use sora_ui::shell::{self, AppEntry, Hit, Task, Tray};
-use sora_ui::{Canvas, Color, Fonts, Icon, Rect, Theme};
+use sora_ui::kit::shell::{self, AppEntry, Hit, Task, Tray};
+use sora_ui::kit::{Canvas, Color, Fonts, Icon, Rect, Theme};
 
 struct Desktop;
 
@@ -130,7 +130,7 @@ impl State {
             hits = shell::draw_launcher(&mut cv, &mut self.fonts, &theme, r, &self.query, &list, sel, ("SORAOS", "Stellar Orbital"));
             if !self.status.is_empty() {
                 let st = self.status.clone();
-                self.fonts.draw(&mut cv, sora_ui::Weight::Regular, 12.0, r.x + 27, r.y + 120 + 2 * 104 + 8, &st, theme.danger);
+                self.fonts.draw(&mut cv, sora_ui::kit::Weight::Regular, 12.0, r.x + 27, r.y + 120 + 2 * 104 + 8, &st, theme.danger);
             }
         }
         // A barra por último: o lançador sobe por cima do papel de parede, a barra por cima de tudo.

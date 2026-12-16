@@ -205,7 +205,7 @@ CONF h1b
 CONF h1c
 CONF h1d
 CONF h1e
-GUI vibe-wm
+GUI sora-wm
 APP calc
 APP clock
 APP monitor

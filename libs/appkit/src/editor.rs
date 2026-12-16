@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use sora_ui::{Align, Canvas, Color, Fonts, Icon, Rect, Theme, Weight};
+use sora_ui::kit::{Align, Canvas, Color, Fonts, Icon, Rect, Theme, Weight};
 
 use crate::host::Host;
 use crate::input::{Input, hid};

@@ -1,6 +1,6 @@
 //! Peças de interface comuns: botão, campo de texto de uma linha e barra de rolagem.
 
-use sora_ui::{Align, Canvas, Color, Fonts, Rect, Theme, Weight};
+use sora_ui::kit::{Align, Canvas, Color, Fonts, Rect, Theme, Weight};
 
 use crate::input::{Input, hid};
 

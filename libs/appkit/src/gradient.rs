@@ -1,7 +1,7 @@
 //! Degradê animado: faixas verticais que mudam de cor com o tempo, em laço contínuo até fechar a
 //! janela (o app `gradient` original, de 8 quadros, continua sendo a amostra de conformidade).
 
-use sora_ui::{Canvas, Color, Fonts, Rect, Theme};
+use sora_ui::kit::{Canvas, Color, Fonts, Rect, Theme};
 
 use crate::host::Host;
 use crate::input::{Input, hid};

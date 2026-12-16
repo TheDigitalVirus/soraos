@@ -50,7 +50,7 @@ fn name(i: usize) -> String {
         if &s0[..8] == b"SORAUSB0" {
             return "usb".into();
         }
-        // vibe-fs (F1): assinatura do superbloco no setor 0.
+        // sora-fs (F1): assinatura do superbloco no setor 0.
         if &s0[..8] == b"VIBEFS\0\x01" {
             return "data".into();
         }

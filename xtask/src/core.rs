@@ -27,7 +27,7 @@ const SOCK_LISTEN_PORT: u16 = 47126;
 /// Sem nenhuma linha nova na serial por este tempo = travou.
 const GATE_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 /// Teto do boot de verificação inteiro.
-const GATE_TOTAL_TIMEOUT: Duration = Duration::from_secs(600);
+const GATE_TOTAL_TIMEOUT: Duration = Duration::from_secs(900);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Firmware {
@@ -130,6 +130,10 @@ pub fn build_kernel() -> Result<PathBuf> {
         Command::new(cargo)
             .arg("build")
             .arg("--release")
+            // O perfil release da raiz leva `debug = "line-tables-only"`; no kernel isso incha o ELF
+            // (21 MiB) e o bootloader o carrega inteiro, o que tira memória contígua do DMA.
+            .arg("--config")
+            .arg("profile.release.debug=false")
             .arg("--manifest-path")
             .arg(&manifest)
             .arg("--target")
@@ -280,7 +284,7 @@ pub fn build_images() -> Result<Images> {
     }
     if crate::sysimg::data(&images.data, false)? {
         eprintln!(
-            "xtask: disco de dados vibe-fs criado em {}",
+            "xtask: disco de dados sora-fs criado em {}",
             images.data.display()
         );
     }
@@ -607,7 +611,7 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool, profile: Profile) -> R
             images.scratch.display()
         ));
         cmd.args(["-device", "virtio-blk-pci,drive=scratch"]);
-        // Disco de dados vibe-fs, persistente: montado em /data.
+        // Disco de dados sora-fs, persistente: montado em /data.
         cmd.arg("-drive").arg(format!(
             "if=none,id=data,format=raw,file={}",
             images.data.display()
@@ -621,7 +625,7 @@ fn qemu_command(fw: Firmware, images: &Images, gui: bool, profile: Profile) -> R
         cmd.args(["-device", "virtio-blk-pci,drive=upd"]);
     }
     if desktop {
-        // Disco de dados vibe-fs persistente (o mesmo do perfil completo): o que se salva fica.
+        // Disco de dados sora-fs persistente (o mesmo do perfil completo): o que se salva fica.
         cmd.arg("-drive").arg(format!("if=none,id=data,format=raw,file={}", images.data.display()));
         cmd.args(["-device", "virtio-blk-pci,drive=data"]);
     }

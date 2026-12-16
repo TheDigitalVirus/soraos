@@ -9,7 +9,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 sora-sdk = { path = "../../libs/sdk" }
-sora-ui = { path = "../../libs/ui" }
+sora-ui = { path = "../../libs/ui", features = ["kit"] }
 
 [profile.release]
 opt-level = "s"

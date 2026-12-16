@@ -6,7 +6,7 @@
 //! A ESP leva o bootloader e o kernel (**sem** ramdisk: a sysimg vem dos slots; com ramdisk o
 //! kernel assume que subiu de uma mídia removível e ignora o disco instalado); `SORABOOT` leva o
 //! bloco de controle do boot A/B, com os slots em setores absolutos do disco; cada slot recebe uma imagem do sistema; `SORA-DATA` é o `/data`
-//! (vibe-fs). O kernel acha cada um pelo GUID de tipo e pelo nome.
+//! (sora-fs). O kernel acha cada um pelo GUID de tipo e pelo nome.
 
 use alloc::vec::Vec;
 
@@ -16,7 +16,7 @@ use crate::{GPT_FIRST_USABLE, Guid, NewPartition, SECTOR};
 pub const SORA_CONTROL: Guid = Guid::parse("59EE4F07-F4AE-4ABC-B180-096B45EC8FA5");
 /// Tipo GUID de um slot do sistema (A e B; o nome diz qual).
 pub const SORA_SLOT: Guid = Guid::parse("37BC3D8C-EA9F-4C7E-8DA4-FBAC607A3482");
-/// Tipo GUID do `/data` (vibe-fs).
+/// Tipo GUID do `/data` (sora-fs).
 pub const SORA_DATA: Guid = Guid::parse("8389E33F-E81F-4DB9-B3E4-F94EFF9F4ABF");
 
 /// Alinhamento das partições: 1 MiB.

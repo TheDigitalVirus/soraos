@@ -175,7 +175,7 @@ pub fn run(check: bool) -> ! {
                 crate::sched::sleep_ticks(1000);
             }
         }
-        // Sem desktop (o shell do vibe-wm não abriu): o shell na serial/teclado.
+        // Sem desktop (o shell do sora-wm não abriu): o shell na serial/teclado.
         shell(None);
         kprintln!("[desktop] terminou; tentando de novo (desligue pelo botão do PC)");
     }
@@ -210,7 +210,7 @@ fn perf_report() {
     kprintln!("PERF done");
 }
 
-/// Abre o desktop (o shell do `vibe-wm` com um terminal no teclado) e espera o terminal terminar; `false` se
+/// Abre o desktop (o shell do `sora-wm` com um terminal no teclado) e espera o terminal terminar; `false` se
 /// o terminal nem abriu.
 fn desktop() -> bool {
     crate::gui::start();

@@ -2,7 +2,7 @@
 
 Ficam fora do repositório (em `Documents\GitHub\rust\`). Todos MIT (KPIO: MIT/Apache).
 Regra: **ler e portar à mão**, nunca copiar em bloco; manter crédito no cabeçalho.
-Exceção: bibliotecas puras do vibeOS entram inteiras em `vendor/vibeos/` (ADR-021).
+Exceção: bibliotecas puras do vibeOS entram inteiras em `libs/` (ADR-021, movidas em ADR-040).
 
 | Projeto | Tamanho | Usar para | Não usar para |
 |---|---|---|---|

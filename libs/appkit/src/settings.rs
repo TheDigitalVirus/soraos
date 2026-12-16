@@ -1,7 +1,7 @@
 //! Configurações: informações do sistema, tema, fuso/relógio e layout do teclado. Tudo passa por
 //! `Host::set_pref` (a interface `sora:app/settings`), então vale para o sistema todo.
 
-use sora_ui::{Align, Canvas, Color, Fonts, Icon, Rect, Theme, Weight};
+use sora_ui::kit::{Align, Canvas, Color, Fonts, Icon, Rect, Theme, Weight};
 
 use crate::host::{Host, Language};
 use crate::input::{Input, hid};

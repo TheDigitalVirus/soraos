@@ -318,7 +318,7 @@ fn shell_session() -> ! {
             ""
         }
     );
-    // O shell do sistema (vibe-wm: barra, lançador, janelas) e um terminal aberto nele. O
+    // O shell do sistema (sora-wm: barra, lançador, janelas) e um terminal aberto nele. O
     // lançador inicia os outros apps; "desligar" no menu do shell encerra o QEMU.
     gui::start();
     match apps::load("/sys/apps/shell").and_then(|(m, w)| {

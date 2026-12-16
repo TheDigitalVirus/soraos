@@ -1,0 +1,8 @@
+[package]
+name = "sora-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Estrutura comum de apps do SORAOS."
+
+[dependencies]

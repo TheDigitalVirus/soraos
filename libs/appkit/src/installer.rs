@@ -10,7 +10,7 @@
 
 use std::collections::VecDeque;
 
-use sora_ui::{Align, Canvas, Fonts, Icon, Rect, Theme, Weight};
+use sora_ui::kit::{Align, Canvas, Fonts, Icon, Rect, Theme, Weight};
 
 use crate::host::{Host, Language};
 use crate::input::{Input, hid};

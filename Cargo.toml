@@ -1,15 +1,54 @@
 [workspace]
 resolver = "3"
-members = ["libs/host-common", "linux/sorad", "xtask", "libs/fat32", "libs/appvm", "libs/parts", "libs/ext4", "libs/ntfs", "libs/gpu", "libs/sysimg", "libs/pkg", "libs/splash", "libs/install", "fuzz", "vendor/vibeos/fs", "vendor/vibeos/gfx", "vendor/vibeos/ui", "vendor/vibeos/proto", "vendor/vibeos/wm", "libs/compositor", "libs/coreutils", "libs/flate", "libs/archive", "libs/text", "libs/sh", "libs/term", "libs/tls"]
+members = ["kernel", "boot/efi", "xtask", "libs/abi", "libs/gfx", "libs/ui", "libs/proto", "libs/wm", "libs/term", "libs/fs", "libs/fdt", "libs/http", "libs/html", "libs/json", "libs/agent", "libs/net", "libs/crypto", "libs/ssh", "libs/tls", "libs/flate", "libs/archive", "libs/text", "libs/rt", "libs/app", "user/*", "libs/host-common", "linux/sorad", "libs/fat32", "libs/appvm", "libs/parts", "libs/ext4", "libs/ntfs", "libs/gpu", "libs/sysimg", "libs/pkg", "libs/splash", "libs/install", "libs/compositor", "libs/coreutils", "libs/sh", "fuzz"]
+default-members = ["xtask"]
 # Fora do workspace principal, porque compilam para alvos próprios:
-# - kernel  → x86_64-unknown-none
-# - sdk, apps/*  → wasm32-unknown-unknown
-exclude = ["kernel", "user/appvm", "user/compositor", "user/aot", "libs/sdk", "libs/ui", "libs/appkit", "apps/hello", "apps/gradient", "apps/degrade", "apps/editor", "apps/sysinfo", "apps/echo", "apps/cat", "apps/ls", "apps/put", "apps/rm", "apps/mkdir", "apps/hexdump", "apps/shell", "apps/edit", "apps/disks", "apps/rescue", "apps/paint", "apps/calc", "apps/clock", "apps/monitor", "apps/notes", "apps/files", "apps/photos", "apps/settings", "apps/desktop", "apps/cube", "apps/update", "apps/install", "apps/installer", "apps/h1e2e", "apps/h1peer", "apps/env", "apps/date", "apps/pkg", "apps/head", "apps/tail", "apps/wc", "apps/cut", "apps/tr", "apps/uniq", "apps/sed", "apps/gzip", "apps/gunzip", "apps/zcat", "apps/tar", "apps/unzip", "apps/ping", "apps/host", "apps/ifconfig", "apps/nc", "apps/curl", "apps/wget", "apps/diff", "apps/patch", "apps/sort", "apps/cksum", "apps/sh", "apps/grep", "apps/find", "apps/true", "apps/false", "apps/terminal"]
+# - kernel, user/*  → x86_64-unknown-none
+# - libs/sdk, libs/appkit, apps/*  → wasm32-unknown-unknown
+exclude = ["user/appvm", "user/compositor", "user/aot", "libs/sdk", "libs/appkit", "apps/hello", "apps/gradient", "apps/degrade", "apps/editor", "apps/sysinfo", "apps/echo", "apps/cat", "apps/ls", "apps/put", "apps/rm", "apps/mkdir", "apps/hexdump", "apps/shell", "apps/edit", "apps/disks", "apps/rescue", "apps/paint", "apps/calc", "apps/clock", "apps/monitor", "apps/notes", "apps/files", "apps/photos", "apps/settings", "apps/desktop", "apps/cube", "apps/update", "apps/install", "apps/installer", "apps/h1e2e", "apps/h1peer", "apps/env", "apps/date", "apps/pkg", "apps/head", "apps/tail", "apps/wc", "apps/cut", "apps/tr", "apps/uniq", "apps/sed", "apps/gzip", "apps/gunzip", "apps/zcat", "apps/tar", "apps/unzip", "apps/ping", "apps/host", "apps/ifconfig", "apps/nc", "apps/curl", "apps/wget", "apps/diff", "apps/patch", "apps/sort", "apps/cksum", "apps/sh", "apps/grep", "apps/find", "apps/true", "apps/false", "apps/terminal"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+
+[workspace.dependencies]
+sora-abi = { path = "libs/abi" }
+sora-gfx = { path = "libs/gfx" }
+sora-ui = { path = "libs/ui" }
+sora-proto = { path = "libs/proto" }
+sora-wm = { path = "libs/wm" }
+sora-term = { path = "libs/term" }
+sora-fs = { path = "libs/fs" }
+sora-fdt = { path = "libs/fdt" }
+sora-http = { path = "libs/http" }
+sora-html = { path = "libs/html" }
+sora-json = { path = "libs/json" }
+sora-agent = { path = "libs/agent" }
+sora-net = { path = "libs/net" }
+sora-crypto = { path = "libs/crypto" }
+sora-ssh = { path = "libs/ssh" }
+sora-tls = { path = "libs/tls" }
+sora-flate = { path = "libs/flate" }
+sora-archive = { path = "libs/archive" }
+sora-text = { path = "libs/text" }
+sora-rt = { path = "libs/rt" }
+sora-app = { path = "libs/app" }
+anyhow = "1"
+wasmtime = { version = "51", default-features = false, features = ["runtime", "cranelift", "component-model", "std", "anyhow"] }
+wit-component = "0.264"
+wat = "1.264"
+
+[profile.dev]
+opt-level = 1
+panic = "abort"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = "line-tables-only"
 
 # Perfil do fuzzer (C10f): otimizado, mas com verificação de overflow e
 # debug_assert em todos os crates (acha aritmética que no kernel, em release,
@@ -20,8 +59,11 @@ overflow-checks = true
 debug-assertions = true
 debug = "line-tables-only"
 
-[workspace.dependencies]
-anyhow = "1"
-wasmtime = { version = "51", default-features = false, features = ["runtime", "cranelift", "component-model", "std", "anyhow"] }
-wit-component = "0.264"
-wat = "1.264"
+# O leitor web (extração de HTML, caminho do fetch) otimizado para tamanho: -76 KiB em /bin/agent,
+# -124 KiB em /bin/web, ao custo de extrair a ~130 MiB/s em vez de ~165 MiB/s (uma página de
+# 4 MiB em 30 ms em vez de 24).
+[profile.release.package.sora-html]
+opt-level = "s"
+
+[profile.release.package.web]
+opt-level = "s"

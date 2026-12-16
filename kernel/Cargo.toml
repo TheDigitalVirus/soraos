@@ -24,7 +24,7 @@ sora-sysimg = { path = "../libs/sysimg", features = ["sign"] }
 sora-fat32 = { path = "../libs/fat32" }
 sora-pkg = { path = "../libs/pkg", features = ["sign"] }
 sora-splash = { path = "../libs/splash" }
-vibe-fs = { path = "../vendor/vibeos/fs" }
+sora-fs = { path = "../libs/fs" }
 sora-compositor = { path = "../libs/compositor" }
 sora-parts = { path = "../libs/parts" }
 sora-ext4 = { path = "../libs/ext4" }

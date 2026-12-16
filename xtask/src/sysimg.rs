@@ -138,13 +138,13 @@ impl sora_fat32::BlockDevice for FileDisk {
 pub const DATA_SIZE: u64 = 64 * 1024 * 1024;
 pub const DATA_LABEL: &str = "SORADATA";
 
-/// Cria o disco de dados vibe-fs (F1) **só se ainda não existir**: o conteúdo de `/data`
+/// Cria o disco de dados sora-fs (F1) **só se ainda não existir**: o conteúdo de `/data`
 /// persiste entre boots. Retorna se criou.
 pub fn data(out: &Path, reset: bool) -> Result<bool> {
     if out.exists() && !reset {
         return Ok(false);
     }
-    vibe_fs::host::create_image(out, DATA_SIZE)
+    sora_fs::host::create_image(out, DATA_SIZE)
         .map_err(|e| anyhow::anyhow!("formatando o disco de dados: {e}"))?;
     Ok(true)
 }
@@ -193,11 +193,11 @@ mod tests {
     }
 
     #[test]
-    fn data_disk_is_vibe_fs() {
+    fn data_disk_is_sora_fs() {
         let out = std::env::temp_dir().join("soraos-data-test.img");
         assert!(data(&out, true).unwrap());
         assert!(!data(&out, false).unwrap(), "não recria disco existente");
-        let mut fs = vibe_fs::host::open_image(&out, false).unwrap();
+        let mut fs = sora_fs::host::open_image(&out, false).unwrap();
         fs.write_file("/x.txt", b"ok").unwrap();
         fs.sync().unwrap();
         assert_eq!(fs.read_file("/x.txt").unwrap(), b"ok");

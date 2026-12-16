@@ -1,0 +1,8 @@
+[package]
+name = "sora-http"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cliente e servidor HTTP/1.1 sobre sockets do SORAOS."
+
+[dependencies]

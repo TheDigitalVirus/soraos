@@ -122,14 +122,14 @@ dados : cada arquivo alinhado a 512 B
   rollback), `cargo test -p xtask` (imagem e disco gerados verificam), gates
   `UPD *` e `cargo xtask update-test` (11 boots, `UPD rollback`).
 
-## vibe-fs (`vendor/vibeos/fs`, F1; ADR-023)
+## vibe-fs (`libs/fs`, crate `sora-fs`, F1; ADR-023)
 Sistema de arquivos do `/data`: copy-on-write com dois superblocos, bitmap e CRC; cada commit é atômico (`sync()`: grava
 os blocos, `flush`, depois o superbloco, `flush`). O kernel chama `sync()` depois de cada `write`/`mkdir`/`remove` do VFS,
 então ao retornar o dado já está durável. Blocos de 4 KiB sobre setores de 512 bytes. `virtio::flush` envia
 `VIRTIO_BLK_T_FLUSH` (bloqueante). NVMe e AHCI do kernel são só de leitura (sem escrita não há o que descarregar), então o
-`flush` desses drivers entra junto com a escrita neles. Montagem: assinatura `VIBEFS` nos setores 0–8 (`vibe_fs::probe`);
+`flush` desses drivers entra junto com a escrita neles. Montagem: assinatura `VIBEFS` nos setores 0–8 (`sora_fs::probe`);
 senão FAT32 `SORADATA`. Gate `FS powercut`: 40 cortes de energia sobre 39 gravações, `fsck` limpo e estado em um dos commits;
-mais os testes do próprio vibe-fs no host (`cargo test -p vibe-fs`, corte em cada fronteira de gravação).
+mais os testes do próprio vibe-fs no host (`cargo test -p sora-fs`, corte em cada fronteira de gravação).
 
 ## FAT32 (`libs/fat32`, crate `sora-fat32`)
 - `no_std` + `alloc`, `#![forbid(unsafe_code)]`, testado no host (`cargo test -p sora-fat32`).

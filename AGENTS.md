@@ -19,7 +19,7 @@ o doc da área que a tarefa toca.
    não comentado. Nada de stub "para depois".
 4. Um subsistema por vez, portado à mão e entendido. Nunca copiar em bloco de MOROS/KPIO/KnoxOS (ver
    `docs/references.md`). Manter cabeçalhos de licença. Exceção (ADR-021): **bibliotecas puras do vibeOS**
-   (sem syscalls, sem dependências) podem entrar inteiras, com os testes delas, em `vendor/vibeos/<nome>`,
+   (sem syscalls, sem dependências) podem entrar inteiras, com os testes delas, em `libs/<nome>`,
    mantendo o `LICENSE` (MIT) e registrando a origem e cada mudança local no `README.md` da pasta. Kernel,
    drivers e programas do vibeOS: só leitura e porte à mão.
 5. `// SAFETY:` em todo `unsafe`. Laços de espera em hardware sempre com limite.
@@ -48,10 +48,12 @@ libs/sysimg/   sora-sysimg   formato da sysimg v2 (assinada, ed25519) e boot A/B
 libs/aotcfg/                 configuração AOT dos apps (W1, ADR-022)
 libs/fat32/, ext4/, ntfs/, parts/   leitura de discos para resgate (no_std, testados no host)
 libs/sdk/      sora-sdk      SDK Rust para apps: bindings wit-bindgen + wrappers por interface
-libs/ui/       sora-ui       desenho 2D dos apps: Canvas, fontes, tema, ícones (testável no host)
+libs/ui/       sora-ui       widgets retidos (no_std) e, com a feature `kit`, o desenho 2D dos apps (`sora_ui::kit`: Canvas, fontes, tema, ícones)
 libs/appkit/   sora-appkit   lógica e desenho dos apps de janela (calc, clock, files, editor, monitor,
                              notes, photos, settings, gradient), trait Host, widgets; glue.rs liga ao sdk
-vendor/vibeos/               bibliotecas puras do vibeOS (fs, gfx, proto, ui, wm), ADR-021
+libs/fs, gfx, proto, ui, wm  bibliotecas puras vindas do vibeOS (`sora-fs`, `sora-gfx`, `sora-proto`, `sora-ui`, `sora-wm`), ADR-021 e ADR-040
+libs/abi, fdt, http, html, json, agent, net, crypto, ssh, rt, app   crates reservados (só `Cargo.toml` e `lib.rs`), ADR-040
+boot/efi/      sora-boot-efi carregador UEFI (reservado)
 user/appvm/                  o runtime como processo de ring 3 (/sys/bin/appvm; appvm-aot para .cwasm)
 user/compositor/             compd: o compositor como processo de ring 3
 user/aot/                    sonda AOT em ring 3 (W1)
@@ -66,10 +68,12 @@ xtask/                       build, imagens, QEMU, gates, apps, servidores de te
 docs/                        arquitetura, roadmap, ADRs, status e um doc por área
 ```
 
-Bibliotecas puras (`libs/*`, `vendor/vibeos/*`) nunca fazem syscalls: o código de cola (kernel, `user/*`, apps,
+Bibliotecas puras (`libs/*`) nunca fazem syscalls: o código de cola (kernel, `user/*`, apps,
 sorad) alimenta eventos e tempo. Isso as mantém testáveis no host — mantenha assim. Os crates cujo alvo não é o
-host (`kernel`, `user/*`, `libs/sdk`, `libs/ui`, `libs/appkit`, `apps/*`) ficam em `exclude` no `Cargo.toml`
-raiz e são compilados pelo `xtask` ou por `cargo` dentro da própria pasta.
+host (`user/appvm`, `user/compositor`, `user/aot`, `libs/sdk`, `libs/appkit`, `apps/*`) ficam em `exclude` no
+`Cargo.toml` raiz e são compilados pelo `xtask` ou por `cargo` dentro da própria pasta. O `kernel` é membro do
+workspace (perfis no raiz), mas só compila para `x86_64-unknown-none`; `default-members = ["xtask"]`, então
+`cargo test` na raiz roda só o xtask: use `-p <crate>` ou `--workspace`.
 
 Doc por área: `abi.md` (ABI, manifesto, como adicionar interface) · `kernel.md` · `drivers.md` ·
 `gui.md` · `storage.md` · `network.md` · `hardware.md` · `linux-edition.md` · `testing.md` ·

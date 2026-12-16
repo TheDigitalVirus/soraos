@@ -204,15 +204,15 @@ fn installs_and_reads_back_independently() {
         "{names:?}"
     );
 
-    // /data: vibe-fs com as preferências escolhidas.
+    // /data: sora-fs com as preferências escolhidas.
     let data = by("SORA-DATA");
     let dev = VibePart {
         t: RefCell::new(&mut d),
         first: data.first_lba,
         sectors: data.sectors(),
     };
-    assert!(matches!(vibe_fs::probe(&dev), Ok(vibe_fs::Probe::VibeFs)));
-    let mut vfs = vibe_fs::Fs::mount(dev, vibe_fs::MountOptions::default()).unwrap();
+    assert!(matches!(sora_fs::probe(&dev), Ok(sora_fs::Probe::VibeFs)));
+    let mut vfs = sora_fs::Fs::mount(dev, sora_fs::MountOptions::default()).unwrap();
     let text = vfs.read_file(SETTINGS_FILE).unwrap();
     let got = Prefs::from_text(core::str::from_utf8(&text).unwrap());
     assert_eq!(got, prefs());

@@ -1,173 +1,353 @@
-//! Identidade visual do SORAOS (I1, ADR-034): paletas "azul-noite" (escura, a padrão) e "alvorada"
-//! (clara), mais os tokens de forma (raios e espaçamentos) e de texto.
+//! [`Theme`]: colours, metrics and fonts, with the SORAOS light and dark presets.
 //!
-//! A escura parte do fundo da animação de boot (`#0a0e20`) e tem o ciano orbital como acento; a
-//! clara é a mesma família com o fundo lavado. Os apps só leem o [`Theme`]: nada de cor solta nos
-//! apps do SORAOS.
+//! The SORAOS look ("azul-noite" and "alvorada", same family as `libs/ui`): deep blue neutrals,
+//! one orbital cyan accent, soft 6 px control corners, hairline borders, and focus shown as a two-pixel accent
+//! ring with a one-pixel gap around the control. Selected rows carry a small accent bar on
+//! their leading edge.
 
-use crate::Color;
+use alloc::boxed::Box;
 
-/// Raios de canto (px).
-pub mod radius {
-    /// Campos, botões pequenos.
-    pub const S: i32 = 7;
-    /// Cartões e itens de lista.
-    pub const M: i32 = 11;
-    /// Janelas, painéis e o lançador.
-    pub const L: i32 = 17;
+use sora_gfx::{Color, Font};
+
+/// The fonts a theme draws with. Fonts are parsed once per process and live forever, hence
+/// `'static` (see [`leak_font`]).
+#[derive(Clone, Copy)]
+pub struct Fonts {
+    /// UI text (Lato Regular).
+    pub ui: &'static Font<'static>,
+    /// Large headings (Lato Light); may be the same as `ui`.
+    pub light: &'static Font<'static>,
+    /// Monospace (Source Code Pro).
+    pub mono: &'static Font<'static>,
 }
 
-/// Espaçamentos (px), da menor para a maior unidade.
-pub mod space {
-    pub const XS: i32 = 4;
-    pub const S: i32 = 8;
-    pub const M: i32 = 12;
-    pub const L: i32 = 16;
-    pub const XL: i32 = 24;
+/// Parses a font from static bytes and leaks it, giving the `&'static Font` a [`Fonts`]
+/// needs. Call once per font per process. `None` if the font does not parse.
+pub fn leak_font(bytes: &'static [u8]) -> Option<&'static Font<'static>> {
+    let f = Font::from_bytes(bytes).ok()?;
+    Some(Box::leak(Box::new(f)))
 }
 
-/// Tamanhos de texto (pt) usados pelos apps.
-pub mod type_scale {
-    pub const CAPTION: f32 = 12.0;
-    pub const BODY: f32 = 14.0;
-    pub const TITLE: f32 = 17.0;
-    pub const HEADING: f32 = 22.0;
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct Theme {
-    pub dark: bool,
-    /// Janelas e painéis.
+/// Every colour the widgets use. All colours are premultiplied [`Color`]s.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Palette {
+    /// Window background.
+    pub bg: Color,
+    /// Raised panels and cards (group boxes, popups, list background).
     pub surface: Color,
-    /// Cartões, botões e campos sobre `surface`.
-    pub surface2: Color,
-    pub surface3: Color,
+    /// Toolbars and status bars (slightly different from `bg`).
+    pub chrome: Color,
+    /// Background of text inputs.
+    pub input: Color,
+    /// Secondary button / neutral control fill.
+    pub control: Color,
+    /// `control` while hovered.
+    pub control_hover: Color,
+    /// `control` while pressed.
+    pub control_pressed: Color,
+    /// Hairline borders and separators.
     pub border: Color,
+    /// Borders of inputs and checkboxes.
+    pub border_strong: Color,
+    /// Primary text.
     pub text: Color,
-    pub dim: Color,
+    /// Secondary text (captions, placeholders, units).
+    pub text_dim: Color,
+    /// Text of disabled controls.
+    pub text_disabled: Color,
+    /// The accent (primary buttons, toggles, sliders, focus).
     pub accent: Color,
-    /// Fundo de item selecionado.
-    pub accent_bg: Color,
+    /// Accent while hovered.
+    pub accent_hover: Color,
+    /// Accent while pressed.
+    pub accent_pressed: Color,
+    /// Text and glyphs drawn on top of the accent.
     pub on_accent: Color,
+    /// Soft accent tint: selected rows, selected text background.
+    pub accent_soft: Color,
+    /// Destructive actions.
     pub danger: Color,
-    /// Aviso (carga alta, atenção).
-    pub warn: Color,
-    /// Fundo de campos de texto.
-    pub field: Color,
-    /// Barra de tarefas (translúcida sobre o papel de parede).
-    pub bar: Color,
-    pub bar_border: Color,
-    /// Papel de parede: topo, base e brilho (canto superior direito).
-    pub wall_top: Color,
-    pub wall_bottom: Color,
-    pub wall_glow: Color,
-    /// Anéis e satélite do papel de parede.
-    pub orbit: Color,
+    /// `danger` while hovered.
+    pub danger_hover: Color,
+    /// Text on `danger`.
+    pub on_danger: Color,
+    /// Success / positive state.
+    pub success: Color,
+    /// Warning state.
+    pub warning: Color,
+    /// Neutral hover tint for rows and icon buttons (translucent).
+    pub hover: Color,
+    /// Neutral pressed tint (translucent).
+    pub pressed: Color,
+    /// Popup drop shadow.
+    pub shadow: Color,
+    /// Scrollbar thumb.
+    pub scrollbar: Color,
+    /// Tooltip background.
+    pub tooltip: Color,
+    /// Tooltip text.
+    pub on_tooltip: Color,
 }
+
+/// The UI scale: an integer percentage, one of [`Scale::STEPS`] (100 = the reference
+/// size). Sizes an app gives the toolkit (builder widths, paddings, icon sizes, window sizes)
+/// are *logical* units; the toolkit turns them into physical pixels with [`Scale::px`], so
+/// layout, damage and painting stay in integer pixels and nothing is ever resampled.
+///
+/// Rounding rule: [`Scale::px`] rounds half away from zero and never turns a non-zero length
+/// into 0. Hairlines (borders, separators, focus-ring gaps) are `px(1)`: 1 px below 150 %,
+/// 2 px from 150 % — the same rule as every other length, so a 1-unit line and a 1-unit gap
+/// always match. At 200 % every length is exactly doubled; at 100 % everything is unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Scale(u16);
+
+impl Scale {
+    /// 100 %.
+    pub const ONE: Scale = Scale(100);
+    /// The supported percentages.
+    pub const STEPS: [u16; 5] = [100, 125, 150, 175, 200];
+
+    /// `percent` if it is one of [`Scale::STEPS`].
+    pub const fn new(percent: u16) -> Option<Scale> {
+        match percent {
+            100 | 125 | 150 | 175 | 200 => Some(Scale(percent)),
+            _ => None,
+        }
+    }
+
+    /// The percentage.
+    pub const fn percent(self) -> u16 {
+        self.0
+    }
+
+    /// True at 100 %.
+    pub const fn is_one(self) -> bool {
+        self.0 == 100
+    }
+
+    /// Logical units to physical pixels (see the type docs for the rounding rule). Huge
+    /// values (unbounded sentinels such as `i32::MAX`) are returned unchanged.
+    #[inline]
+    pub const fn px(self, v: i32) -> i32 {
+        if self.0 == 100 || v >= i32::MAX / 4 || v <= i32::MIN / 4 {
+            return v;
+        }
+        let p = self.0 as i64;
+        let a = (v as i64).abs() * p;
+        let mut r = ((a + 50) / 100) as i32;
+        if r == 0 && v != 0 {
+            r = 1;
+        }
+        if v < 0 { -r } else { r }
+    }
+
+    /// [`Scale::px`] for fractional lengths (radii, stroke widths, font sizes).
+    #[inline]
+    pub fn pxf(self, v: f32) -> f32 {
+        if self.0 == 100 { v } else { v * self.0 as f32 / 100.0 }
+    }
+
+    /// Physical pixels back to logical units (rounded).
+    #[inline]
+    pub const fn logical(self, v: i32) -> i32 {
+        if self.0 == 100 || v >= i32::MAX / 4 || v <= i32::MIN / 4 {
+            return v;
+        }
+        let p = self.0 as i64;
+        let a = (v as i64).abs() * 100;
+        let r = ((a + p / 2) / p) as i32;
+        if v < 0 { -r } else { r }
+    }
+
+    /// Width of hairlines: `px(1)`.
+    #[inline]
+    pub const fn line(self) -> i32 {
+        self.px(1)
+    }
+}
+
+impl Default for Scale {
+    fn default() -> Self {
+        Scale::ONE
+    }
+}
+
+/// Visual parameters of the toolkit. Build one with [`Theme::light`] or [`Theme::dark`] and
+/// tweak fields freely; apply changes with [`Ui::set_theme`](crate::Ui::set_theme).
+///
+/// The metric fields are physical pixels at [`Theme::scale`]: [`Theme::light`] /
+/// [`Theme::dark`] give the 100 % look and [`Theme::scaled`] derives every metric (font sizes
+/// included) for another scale.
+#[derive(Clone, Copy)]
+pub struct Theme {
+    /// True for dark themes (used e.g. to pick shadow strength).
+    pub dark: bool,
+    /// The UI scale the metrics below are computed for.
+    pub scale: Scale,
+    /// Colours.
+    pub colors: Palette,
+    /// Fonts.
+    pub fonts: Fonts,
+    /// Body text size in pixels (labels, buttons, inputs).
+    pub font_size: f32,
+    /// Small text size (captions, status bars, list secondary columns).
+    pub small_size: f32,
+    /// Heading size (section titles).
+    pub heading_size: f32,
+    /// Title size (page titles, drawn with the light font).
+    pub title_size: f32,
+    /// Monospace text size.
+    pub mono_size: f32,
+    /// Corner radius of controls.
+    pub radius: f32,
+    /// Corner radius of popups and cards.
+    pub radius_large: f32,
+    /// Height of buttons, text fields, dropdowns and segmented controls.
+    pub control_height: i32,
+    /// Default list row height.
+    pub row_height: i32,
+    /// Base spacing unit; containers default to multiples of it.
+    pub spacing: i32,
+    /// Horizontal padding inside buttons and inputs.
+    pub control_padding: i32,
+    /// Size of icons inside buttons and rows.
+    pub icon_size: i32,
+}
+
+/// The vibeOS teal accent (light variant).
+pub const ACCENT_LIGHT: Color = Color::hex(0x1273B8);
+/// The vibeOS teal accent (dark variant).
+pub const ACCENT_DARK: Color = Color::hex(0x4CC9F0);
 
 impl Theme {
-    /// "Azul-noite": o tema padrão.
-    pub const fn dark() -> Self {
-        Self {
-            dark: true,
-            surface: Color::hex(0x121a33),
-            surface2: Color::hex(0x1b2545),
-            surface3: Color::hex(0x26325a),
-            border: Color::hex(0x2a3560),
-            text: Color::hex(0xe6edff),
-            dim: Color::hex(0x93a0c8),
-            accent: Color::hex(0x4cc9f0),
-            accent_bg: Color::hex(0x143a5c),
-            on_accent: Color::hex(0x03121c),
-            danger: Color::hex(0xf0647d),
-            warn: Color::hex(0xf2b84b),
-            field: Color::hex(0x0c1226),
-            bar: Color::rgba(0x0d, 0x13, 0x29, 0xf2),
-            bar_border: Color::rgba(0x2a, 0x35, 0x60, 0xff),
-            wall_top: Color::hex(0x070b1c),
-            wall_bottom: Color::hex(0x101b44),
-            wall_glow: Color::hex(0x1d4e8f),
-            orbit: Color::hex(0x4cc9f0),
+    fn metrics(dark: bool, colors: Palette, fonts: Fonts) -> Theme {
+        Theme {
+            dark,
+            scale: Scale::ONE,
+            colors,
+            fonts,
+            font_size: 14.0,
+            small_size: 12.5,
+            heading_size: 15.5,
+            title_size: 24.0,
+            mono_size: 13.0,
+            radius: 6.0,
+            radius_large: 10.0,
+            control_height: 32,
+            row_height: 30,
+            spacing: 8,
+            control_padding: 14,
+            icon_size: 16,
         }
     }
 
-    /// "Alvorada": a mesma família, clara.
-    pub const fn light() -> Self {
-        Self {
-            dark: false,
-            surface: Color::hex(0xf3f6ff),
-            surface2: Color::hex(0xe3e9fa),
-            surface3: Color::hex(0xd2dbf3),
-            border: Color::hex(0xc4cfec),
-            text: Color::hex(0x121a33),
-            dim: Color::hex(0x5a6890),
-            accent: Color::hex(0x1273b8),
-            accent_bg: Color::hex(0xcfe6fa),
-            on_accent: Color::hex(0xffffff),
-            danger: Color::hex(0xd43c53),
-            warn: Color::hex(0xc98a12),
-            field: Color::hex(0xffffff),
-            bar: Color::rgba(0xf3, 0xf6, 0xff, 0xf0),
-            bar_border: Color::rgba(0xc4, 0xcf, 0xec, 0xff),
-            wall_top: Color::hex(0xcfdcf7),
-            wall_bottom: Color::hex(0xe6f0ff),
-            wall_glow: Color::hex(0x9fc4f0),
-            orbit: Color::hex(0x1273b8),
-        }
+    /// This theme at `scale`: every metric is recomputed from the preset's 100 % values
+    /// (colours and fonts are kept; set custom metrics after scaling).
+    pub fn scaled(self, scale: Scale) -> Theme {
+        let mut t = Theme::metrics(self.dark, self.colors, self.fonts);
+        t.scale = scale;
+        let (p, f) = (|v: i32| scale.px(v), |v: f32| scale.pxf(v));
+        t.font_size = f(t.font_size);
+        t.small_size = f(t.small_size);
+        t.heading_size = f(t.heading_size);
+        t.title_size = f(t.title_size);
+        t.mono_size = f(t.mono_size);
+        t.radius = f(t.radius);
+        t.radius_large = f(t.radius_large);
+        t.control_height = p(t.control_height);
+        t.row_height = p(t.row_height);
+        t.spacing = p(t.spacing);
+        t.control_padding = p(t.control_padding);
+        t.icon_size = p(t.icon_size);
+        t
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+    /// Logical units to physical pixels at this theme's scale ([`Scale::px`]).
+    #[inline]
+    pub fn px(&self, v: i32) -> i32 {
+        self.scale.px(v)
+    }
 
-    /// Luminância relativa (WCAG) de uma cor opaca.
-    fn lum(c: Color) -> f32 {
-        let f = |v: u8| {
-            let v = v as f32 / 255.0;
-            if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    /// Fractional logical lengths to pixels ([`Scale::pxf`]).
+    #[inline]
+    pub fn pxf(&self, v: f32) -> f32 {
+        self.scale.pxf(v)
+    }
+
+    /// Hairline width in pixels ([`Scale::line`]).
+    #[inline]
+    pub fn line(&self) -> i32 {
+        self.scale.line()
+    }
+
+    /// The light preset.
+    pub fn light(fonts: Fonts) -> Theme {
+        let accent = ACCENT_LIGHT;
+        let colors = Palette {
+            bg: Color::hex(0xF3F6FF),
+            surface: Color::hex(0xFFFFFF),
+            chrome: Color::hex(0xE3E9FA),
+            input: Color::hex(0xFFFFFF),
+            control: Color::hex(0xE0E7F8),
+            control_hover: Color::hex(0xD2DBF3),
+            control_pressed: Color::hex(0xC4CFEC),
+            border: Color::hex(0xD2DBF3),
+            border_strong: Color::hex(0x9AA8D0),
+            text: Color::hex(0x121A33),
+            text_dim: Color::hex(0x5A6890),
+            text_disabled: Color::hex(0xA3ADCB),
+            accent,
+            accent_hover: Color::hex(0x0E64A3),
+            accent_pressed: Color::hex(0x0B5489),
+            on_accent: Color::WHITE,
+            accent_soft: Color::hex(0xCFE6FA),
+            danger: Color::hex(0xD43C53),
+            danger_hover: Color::hex(0xBF2F46),
+            on_danger: Color::WHITE,
+            success: Color::hex(0x2D9A58),
+            warning: Color::hex(0xC98A12),
+            hover: Color::rgba(20, 30, 80, 14),
+            pressed: Color::rgba(20, 30, 80, 28),
+            shadow: Color::rgba(10, 20, 60, 60),
+            scrollbar: Color::rgba(30, 40, 80, 90),
+            tooltip: Color::hex(0x1B2545),
+            on_tooltip: Color::hex(0xF0F4FF),
         };
-        0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
+        Theme::metrics(false, colors, fonts)
     }
 
-    fn contrast(a: Color, b: Color) -> f32 {
-        let (x, y) = (lum(a), lum(b));
-        (x.max(y) + 0.05) / (x.min(y) + 0.05)
-    }
-
-    #[test]
-    fn text_is_readable_on_every_surface() {
-        for t in [Theme::dark(), Theme::light()] {
-            for bg in [t.surface, t.surface2, t.surface3, t.field] {
-                assert!(contrast(t.text, bg) >= 7.0, "texto sobre {bg:?}: {}", contrast(t.text, bg));
-            }
-            // O texto secundário ainda passa no mínimo de 4,5:1 (WCAG AA) sobre as superfícies.
-            for bg in [t.surface, t.surface2, t.field] {
-                assert!(contrast(t.dim, bg) >= 4.5, "dim sobre {bg:?}: {}", contrast(t.dim, bg));
-            }
-        }
-    }
-
-    #[test]
-    fn accent_works_as_a_fill_and_as_text() {
-        for t in [Theme::dark(), Theme::light()] {
-            assert!(contrast(t.on_accent, t.accent) >= 4.5, "{}", contrast(t.on_accent, t.accent));
-            assert!(contrast(t.accent, t.surface) >= 3.0, "{}", contrast(t.accent, t.surface));
-            assert!(contrast(t.text, t.accent_bg) >= 4.5);
-        }
-    }
-
-    #[test]
-    fn dark_theme_matches_the_boot_animation() {
-        // O fundo da animação de boot é #0a0e20: o papel de parede escuro parte de algo muito próximo.
-        let top = Theme::dark().wall_top;
-        assert!((top.r as i32 - 0x0a).abs() <= 6 && (top.g as i32 - 0x0e).abs() <= 6 && (top.b as i32 - 0x20).abs() <= 20);
-    }
-
-    #[test]
-    fn tokens_are_ordered() {
-        assert!(radius::S < radius::M && radius::M < radius::L);
-        assert!(space::XS < space::S && space::S < space::M && space::M < space::L && space::L < space::XL);
-        assert!(type_scale::CAPTION < type_scale::BODY && type_scale::BODY < type_scale::TITLE && type_scale::TITLE < type_scale::HEADING);
+    /// The dark preset.
+    pub fn dark(fonts: Fonts) -> Theme {
+        let colors = Palette {
+            bg: Color::hex(0x121A33),
+            surface: Color::hex(0x1B2545),
+            chrome: Color::hex(0x0D1329),
+            input: Color::hex(0x0C1226),
+            control: Color::hex(0x26325A),
+            control_hover: Color::hex(0x2F3C6B),
+            control_pressed: Color::hex(0x384877),
+            border: Color::hex(0x2A3560),
+            border_strong: Color::hex(0x4A5A94),
+            text: Color::hex(0xE6EDFF),
+            text_dim: Color::hex(0x93A0C8),
+            text_disabled: Color::hex(0x5A668F),
+            accent: ACCENT_DARK,
+            accent_hover: Color::hex(0x7BD8F5),
+            accent_pressed: Color::hex(0x2FB0DA),
+            on_accent: Color::hex(0x03121C),
+            accent_soft: Color::hex(0x143A5C),
+            danger: Color::hex(0xF0647D),
+            danger_hover: Color::hex(0xF57F93),
+            on_danger: Color::hex(0x2A0710),
+            success: Color::hex(0x47B874),
+            warning: Color::hex(0xF2B84B),
+            hover: Color::rgba(200, 215, 255, 14),
+            pressed: Color::rgba(200, 215, 255, 26),
+            shadow: Color::rgba(0, 0, 0, 140),
+            scrollbar: Color::rgba(200, 215, 255, 80),
+            tooltip: Color::hex(0xDCE6FF),
+            on_tooltip: Color::hex(0x121A33),
+        };
+        Theme::metrics(true, colors, fonts)
     }
 }

@@ -22,7 +22,7 @@ pub mod widgets;
 
 pub use host::Host;
 pub use input::{Input, InputState};
-pub use sora_ui::{Canvas, Color, Fonts, Rect, Theme};
+pub use sora_ui::kit::{Canvas, Color, Fonts, Rect, Theme};
 
 /// O que fazer depois de um evento.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

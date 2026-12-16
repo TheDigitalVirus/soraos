@@ -1,0 +1,8 @@
+[package]
+name = "sora-html"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Extração de texto e links de HTML (leitor web)."
+
+[dependencies]

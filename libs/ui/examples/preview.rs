@@ -1,8 +1,8 @@
 //! Gera PNGs do desktop (papel de parede, barra, lançador) para conferir o visual.
 //! `cargo run --example preview -- /tmp/out`
 
-use sora_ui::shell::{self, AppEntry, Task, Tray};
-use sora_ui::{Canvas, Color, Fonts, Icon, Theme};
+use sora_ui::kit::shell::{self, AppEntry, Task, Tray};
+use sora_ui::kit::{Canvas, Color, Fonts, Icon, Theme};
 
 fn save(path: &str, px: &[u8], w: u32, h: u32) {
     let mut rgb = Vec::with_capacity(px.len() / 4 * 3);

@@ -3,7 +3,7 @@
 //! ordenável com filtro e detalhes). Os números vêm de `sora:app/sysinfo` (ADR-026); as janelas e
 //! os apps instalados, de `wm`/`proc`. Encerrar processo ainda não tem ABI: o botão fica inativo.
 
-use sora_ui::{Align, Canvas, Color, Fonts, Rect, Theme, Weight};
+use sora_ui::kit::{Align, Canvas, Color, Fonts, Rect, Theme, Weight};
 
 use crate::host::{Host, ProcInfo, Stats, WinInfo};
 use crate::input::{Input, hid};

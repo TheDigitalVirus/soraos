@@ -9,7 +9,7 @@
 //! aqui; sem seleção/cópia com o mouse; a fonte é a Inter (proporcional) centrada em células fixas.
 
 use sora_term::{Attr, Cell, DEFAULT_COLOR, Term, palette};
-use sora_ui::{Canvas, Color, Fonts, Rect, Theme, Weight};
+use sora_ui::kit::{Canvas, Color, Fonts, Rect, Theme, Weight};
 
 use crate::host::Host;
 use crate::input::{Input, hid};
@@ -354,7 +354,7 @@ impl Window for Terminal {
             let r = Rect::new(W - 150, PAD, 142, 20);
             cv.fill_rrect(r, 6, Color::rgba(0x42, 0x42, 0x42, 230));
             let msg = format!("↑ {} linhas acima", self.term.view_offset());
-            fonts.draw_in(cv, r, sora_ui::Align::Center, Weight::Regular, 12.0, &msg, fg_default);
+            fonts.draw_in(cv, r, sora_ui::kit::Align::Center, Weight::Regular, 12.0, &msg, fg_default);
         }
     }
 }

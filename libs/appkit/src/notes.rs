@@ -1,7 +1,7 @@
 //! Notas: várias notas em `notas/nNNNN.txt` (pasta pessoal), lista à esquerda, editor à direita.
 //! Salva sozinho (ao parar de digitar, ao trocar de nota e ao fechar).
 
-use sora_ui::{Align, Canvas, Fonts, Rect, Theme, Weight};
+use sora_ui::kit::{Align, Canvas, Fonts, Rect, Theme, Weight};
 
 use crate::host::Host;
 use crate::input::{Input, hid};

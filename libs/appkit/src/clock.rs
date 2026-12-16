@@ -1,6 +1,6 @@
 //! Relógio: hora local (analógico + digital + data), cronômetro com voltas e temporizador.
 
-use sora_ui::{Align, Canvas, Color, Fonts, Rect, Theme, Weight};
+use sora_ui::kit::{Align, Canvas, Color, Fonts, Rect, Theme, Weight};
 
 use crate::host::{Host, Language, civil};
 use crate::input::{Input, hid};

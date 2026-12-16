@@ -3,7 +3,7 @@
 //! ordenáveis (Nome/Tamanho/Tipo/Modificado) e barra de estado com o espaço do volume.
 //! Só a pasta pessoal é gravável; o resto é somente leitura (ADR-026).
 
-use sora_ui::{Align, Canvas, Color, Fonts, Icon, Rect, Theme, Weight};
+use sora_ui::kit::{Align, Canvas, Color, Fonts, Icon, Rect, Theme, Weight};
 
 use crate::host::{Host, VEntry, Volume};
 use crate::input::{Input, hid};

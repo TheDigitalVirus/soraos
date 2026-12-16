@@ -2,6 +2,12 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-16 — Layout do workspace (ADR-040)
+
+- `Cargo.toml` raiz e pastas no layout pedido: `vendor/vibeos/{fs,gfx,proto,wm}` → `libs/*` (`vibe-*` → `sora-*`), `vibe-ui` → `libs/ui` (`sora-ui`; o toolkit antigo dos apps virou `sora_ui::kit`, feature `kit`), `vendor/assets` → `assets/`.
+- Crates reservados e vazios: `libs/{abi,fdt,http,html,json,agent,net,crypto,ssh,rt,app}` e `boot/efi`. `default-members = ["xtask"]`; `kernel` é membro; perfis `dev`/`release` únicos.
+- xtask: o kernel compila com `debug=false` (o `line-tables-only` do release inflava o ELF para 21 MiB e faltava memória para DMA) e o teto do boot de verificação subiu para 900 s. Gates 202/202 na nuvem (571 s).
+
 ## 2026-12-15 — `xtask desktop` e × do terminal
 
 - `cargo xtask desktop [uefi|bios] [--sem-janela]`: QEMU sem gates, direto no desktop (caminho de PC comum), com o disco `/data` persistente, rede e mouse absoluto.

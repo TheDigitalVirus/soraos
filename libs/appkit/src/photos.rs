@@ -1,7 +1,7 @@
 //! Fotos: abre BMP, PNG e PPM/PGM da pasta pessoal; ajusta à janela (ou 1:1) e passa para a
 //! imagem anterior/próxima da mesma pasta.
 
-use sora_ui::{Align, Canvas, Color, Fonts, Rect, Theme, Weight};
+use sora_ui::kit::{Align, Canvas, Color, Fonts, Rect, Theme, Weight};
 
 
 /// Junta `dir` e `name` (caminhos relativos à pasta pessoal; `dir` vazio = raiz dela).
