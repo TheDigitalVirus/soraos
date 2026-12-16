@@ -31,7 +31,15 @@ const REPEAT_RATE_TICKS: u64 = 5;
 
 const EV_SYN: u16 = 0;
 const EV_KEY: u16 = 1;
+const EV_REL: u16 = 2;
 const EV_ABS: u16 = 3;
+/// Roda do mouse: eixo relativo (mouse) ou, no tablet do QEMU, os "botões" de marcha.
+const REL_HWHEEL: u16 = 6;
+const REL_WHEEL: u16 = 8;
+const BTN_GEAR_DOWN: u16 = 0x150;
+const BTN_GEAR_UP: u16 = 0x151;
+/// Pixels de rolagem por clique da roda (o mesmo que o motor espera: ~48 px).
+const SCROLL_STEP: i32 = 48;
 const ABS_X: u16 = 0;
 const ABS_Y: u16 = 1;
 const BTN_LEFT: u16 = 0x110;
@@ -126,6 +134,15 @@ pub fn inject_move(x: usize, y: usize) {
         return;
     }
     deliver(gui::pointer_move(x, y));
+}
+
+/// Rolagem da roda, em pixels (positivo = para o fim do conteúdo).
+pub fn inject_scroll(dx: i32, dy: i32) {
+    if let Some(pid) = sink() {
+        raw(pid, EventKind::Scroll, 0, dx, dy);
+        return;
+    }
+    deliver(gui::pointer_scroll(dx, dy));
 }
 
 /// Simula um botão do ponteiro (autotestes).
@@ -405,6 +422,27 @@ fn inputd() {
                     inject_move(px, py);
                 }
                 inject_button(b, ev.value != 0);
+            } else if ev.event_type == EV_REL && ev.code == REL_WHEEL {
+                // Positivo = roda para cima (para o começo): rolagem negativa.
+                if core::mem::take(&mut moved) {
+                    inject_move(px, py);
+                }
+                inject_scroll(0, -(ev.value as i32) * SCROLL_STEP);
+            } else if ev.event_type == EV_REL && ev.code == REL_HWHEEL {
+                if core::mem::take(&mut moved) {
+                    inject_move(px, py);
+                }
+                inject_scroll(ev.value as i32 * SCROLL_STEP, 0);
+            } else if ev.event_type == EV_KEY && ev.value == 1 && ev.code == BTN_GEAR_UP {
+                if core::mem::take(&mut moved) {
+                    inject_move(px, py);
+                }
+                inject_scroll(0, -SCROLL_STEP);
+            } else if ev.event_type == EV_KEY && ev.value == 1 && ev.code == BTN_GEAR_DOWN {
+                if core::mem::take(&mut moved) {
+                    inject_move(px, py);
+                }
+                inject_scroll(0, SCROLL_STEP);
             } else if ev.event_type == EV_SYN {
                 // Fim de um pacote: aplica o movimento acumulado abaixo.
             } else if ev.event_type == EV_KEY

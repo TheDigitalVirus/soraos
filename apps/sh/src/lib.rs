@@ -201,7 +201,7 @@ impl Host for AppHost {
     fn builtin(&mut self, argv: &[String], out: &mut dyn FnMut(u8, &[u8])) -> Option<i32> {
         match argv[0].as_str() {
             "ajuda" | "help" => {
-                out(1, format!("comandos internos: ajuda, sair (exit), export, read, test, eval, . ...\napps: {}\n", proc::list().join(" ")).as_bytes());
+                out(1, help_text(&proc::list()).as_bytes());
                 Some(0)
             }
             "sair" => {
@@ -211,6 +211,60 @@ impl Host for AppHost {
             _ => None,
         }
     }
+}
+
+/// Linhas da ajuda: (seção, comando, descrição). Mesmo formato do `help` do vibeOS, só com o que o
+/// `sh` e os apps do SORAOS têm de verdade.
+const HELP: &[(&str, &str, &str)] = &[
+    ("Arquivos", "ls [pasta]", "lista uma pasta (pastas terminam em /)"),
+    ("", "cat [arquivo...]", "mostra arquivos (sem argumento: copia a entrada)"),
+    ("", "cd [pasta], pwd", "muda / mostra a pasta de trabalho"),
+    ("", "mkdir <pasta>...", "cria pastas"),
+    ("", "rm <caminho>...", "remove arquivos e pastas vazias"),
+    ("", "put <arquivo> [texto...]", "grava o texto no arquivo (sem texto: a entrada)"),
+    ("", "head, tail, wc, cut, tr", "pedaços, contagem e troca de texto"),
+    ("", "sort, uniq, cksum, hexdump", "ordena, tira repetidas, soma, mostra em hexa"),
+    ("", "grep, sed, diff, patch, find", "busca, edita fluxos, compara e aplica"),
+    ("", "gzip, gunzip, zcat, tar, unzip", "arquivos compactados"),
+    ("", "edit <arquivo>", "editor de texto de tela cheia"),
+    ("Programas", "<app> [args]", "roda um app do sistema (veja a lista abaixo)"),
+    ("", "a | b, a > f, a >> f, a < f", "pipes e redirecionamento"),
+    ("Sistema", "date [-u]", "data e hora (respeita o fuso das Configurações)"),
+    ("", "env, sysinfo, disks", "ambiente, informações do sistema, discos"),
+    ("", "ifconfig, ping, host", "rede: interface, eco ICMP, DNS"),
+    ("", "curl, wget, nc", "rede: HTTP(S) e conexão TCP"),
+    ("", "pkg, update, rescue", "pacotes, atualização do sistema, resgate de discos"),
+    ("Shell", "echo [-n] ...", "escreve os argumentos"),
+    ("", "NOME=valor, export, unset", "define uma variável; passa aos programas; remove"),
+    ("", "shift [n], set, local", "argumentos posicionais, opções, variáveis de função"),
+    ("", "read [-r] [var...]", "lê uma linha para variáveis"),
+    ("", "test / [ ], true, false, :", "condições e comandos de status"),
+    ("", "eval, . arquivo (source)", "roda texto ou script no shell atual"),
+    ("", "return, break, continue", "controle de funções e laços"),
+    ("", "ajuda (help), sair (exit [n])", "esta ajuda; fecha o shell"),
+];
+
+/// Linhas de sintaxe (rótulo só na primeira).
+const SYNTAX: &[&str] = &[
+    "\"a b\", 'a b' e \\ aspas; $NOME ${NOME} $? $# $@ $*; * e ? casam arquivos",
+    "$0 nome, $1..$9 argumentos, $# quantos, $@ cada um, $* juntos",
+    "if/elif/else/fi, while/until/for ... do ... done, case ... esac, { ...; }",
+    "f() { ...; }  (local, return), $(...) e `...`, ${x:-padrão} ${#x}",
+    "a && b, a || b, a; b, # comentário",
+];
+
+/// Texto do `ajuda`: seções em colunas, como o `help` do vibeOS.
+fn help_text(apps: &[String]) -> String {
+    let mut s = String::new();
+    for (section, cmd, desc) in HELP {
+        s.push_str(&format!("{section:<10}{cmd:<41}{desc}\n"));
+    }
+    s.push_str(&format!("{:<10}{}\n", "Sintaxe", SYNTAX[0]));
+    for line in &SYNTAX[1..] {
+        s.push_str(&format!("{:<10}{line}\n", ""));
+    }
+    s.push_str(&format!("\nApps: {}\n", apps.join(" ")));
+    s
 }
 
 fn console(fd: u8, bytes: &[u8]) {

@@ -207,3 +207,10 @@ sora_sdk::export_app!(Hello);
 | A3 | `sora:storage` (discos brutos, só com capability) + apps de resgate |
 | A4 | `sora:ipc` + desktop shell em WASM |
 | A5 | `wasi:webgpu` (subset) |
+
+
+## Redimensionar e rolagem (ADR-041)
+
+- Evento `resize` (`EventKind::Resize = 6`, x=largura, y=altura): o app deve chamar `surface.resize(surface, w, h)` e apresentar um quadro do tamanho novo. Função nova no WIT; syscall 82 (`SYS_GFX_RESIZE`). Recusada com swapchain ou superfície emprestada.
+- Evento `scroll` (`EventKind::Scroll = 7`, x/y em pixels, positivo = para o fim do conteúdo).
+- ABI continua 0.2.0 (mudança aditiva).

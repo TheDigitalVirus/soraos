@@ -13,6 +13,8 @@ pub enum Input {
     /// `button`: 1 esquerdo, 2 direito, 3 meio.
     PointerDown { x: i32, y: i32, button: u32 },
     PointerUp { x: i32, y: i32, button: u32 },
+    /// Rolagem da roda, em pixels (positivo = para o fim do conteúdo).
+    Scroll { dx: i32, dy: i32 },
     /// O usuário pediu para fechar a janela.
     Close,
 }

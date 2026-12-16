@@ -20,7 +20,7 @@ use alloc::vec::Vec;
 
 use sora_compositor::bridge::{FromComp, ToComp, WinGeom};
 use sora_compositor::{
-    AppEntry, Button, ClientId, Compositor, Config, Event, HostAction, LAUNCHER, evdev_from_hid,
+    AppEntry, Button, ClientId, Compositor, Config, Event, HostAction, evdev_from_hid, launcher_entry,
 };
 
 /// Tipos de evento de entrada (`EventKind` do kernel).
@@ -30,6 +30,8 @@ const POINTER_MOVE: u32 = 2;
 const POINTER_DOWN: u32 = 3;
 const POINTER_UP: u32 = 4;
 const CLOSE: u8 = 5;
+/// Rolagem da roda (`EventKind::Scroll`): `x` horizontal, `y` vertical, em pixels.
+const SCROLL: u32 = 7;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn _start() -> ! {
@@ -49,6 +51,8 @@ struct Win {
     /// Buffers escritos direto pelo app (BGRA), em vez de copiados pelo kernel.
     #[allow(dead_code)]
     mapped: bool,
+    /// Último tamanho que o compositor já pediu ao app (evita repetir o aviso de `Resize`).
+    asked: (u32, u32),
 }
 
 struct Screen {
@@ -156,7 +160,7 @@ impl State {
                     self.clients.insert(key, c);
                 }
             }
-            ToComp::Create { key, window, width, height, title, count } => {
+            ToComp::Create { key, window, width, height, title, count, resizable } => {
                 let n = count as usize;
                 if self.pending.len() < n || n == 0 {
                     self.pending.clear();
@@ -170,8 +174,8 @@ impl State {
                     }
                     return;
                 };
-                self.wins.insert((key, window), Win { bufs, w: width, h: height, mapped: false });
-                self.comp.create_window(now, c, window, &title, width, height);
+                self.wins.insert((key, window), Win { bufs, w: width, h: height, mapped: false, asked: (width, height) });
+                self.comp.create_window_with(now, c, window, &title, width, height, resizable);
             }
             ToComp::Rebuffer { key, window, count } => {
                 let n = count as usize;
@@ -183,6 +187,31 @@ impl State {
                 match self.wins.get_mut(&(key, window)) {
                     Some(w) => {
                         w.mapped = true;
+                        for (handle, addr) in core::mem::replace(&mut w.bufs, bufs) {
+                            sys::handle_unmap(addr);
+                            sys::handle_close(handle);
+                        }
+                    }
+                    None => {
+                        for (handle, addr) in bufs {
+                            sys::handle_unmap(addr);
+                            sys::handle_close(handle);
+                        }
+                    }
+                }
+            }
+            ToComp::Resize { key, window, width, height, count } => {
+                let n = count as usize;
+                if self.pending.len() < n || n == 0 {
+                    self.pending.clear();
+                    return;
+                }
+                let bufs: Vec<(u64, u64)> = self.pending.drain(..n).collect();
+                match self.wins.get_mut(&(key, window)) {
+                    Some(w) => {
+                        w.w = width;
+                        w.h = height;
+                        w.asked = (width, height);
                         for (handle, addr) in core::mem::replace(&mut w.bufs, bufs) {
                             sys::handle_unmap(addr);
                             sys::handle_close(handle);
@@ -301,6 +330,7 @@ impl State {
                 };
                 self.comp.engine.pointer_button(now, b, kind == POINTER_DOWN);
             }
+            SCROLL => self.comp.engine.pointer_scroll(now, x, y),
             KEY_DOWN | KEY_UP => {
                 let down = kind == KEY_DOWN;
                 let Some(evdev) = evdev_from_hid(code) else { return };
@@ -414,6 +444,21 @@ impl State {
                     (window, if pressed { POINTER_DOWN } else { POINTER_UP } as u8, code, x, y)
                 }
                 Event::CloseRequested { window } => (window, CLOSE, 0, 0, 0),
+                Event::Scroll { window, dx, dy, .. } => (window, SCROLL as u8, 0, dx, dy),
+                Event::Configure { window, width, height, .. } => {
+                    // Tamanho novo do conteúdo (maximizar, restaurar, arrastar a borda): o app
+                    // responde com `surface.resize` e um quadro desse tamanho.
+                    if let Some(w) = self.wins.get_mut(&(key, window))
+                        && width > 0
+                        && height > 0
+                        && (width, height) != (w.w, w.h)
+                        && (width, height) != w.asked
+                    {
+                        w.asked = (width, height);
+                        self.send(FromComp::Resize { key, window, width, height });
+                    }
+                    continue;
+                }
                 _ => continue,
             };
             self.send(FromComp::Deliver { key, window, kind, code, x, y });
@@ -458,8 +503,7 @@ fn main() -> ! {
                 if let Some(ToComp::Init { apps: idx }) = ToComp::decode(&b) {
                     apps = idx
                         .iter()
-                        .filter_map(|&i| LAUNCHER.get(i as usize))
-                        .map(|(n, ic, c)| AppEntry::new(n, *ic, c))
+                        .filter_map(|&i| launcher_entry(i as usize))
                         .collect();
                     break;
                 }

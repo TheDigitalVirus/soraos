@@ -54,23 +54,39 @@ impl ClientMemory for Buffers {
 }
 
 /// Apps que o lançador oferece: (nome, ícone, comando). O kernel manda os índices dos instalados.
+/// Os primeiros são os da primeira página (a mesma lista do vibeOS que o SORAOS tem); o resto fica
+/// atrás do ícone "Other apps" ([`is_primary`]).
 pub const LAUNCHER: &[(&str, Icon, &str)] = &[
     ("Terminal", Icon::Terminal, "terminal"),
+    ("Arquivos", Icon::Folder, "files"),
     ("Editor", Icon::FileText, "editor"),
+    ("Calculadora", Icon::Calculator, "calc"),
+    ("Monitor", Icon::Cpu, "monitor"),
+    ("Configurações", Icon::Settings, "settings"),
     ("Paint", Icon::Image, "paint"),
     ("Gradiente", Icon::Image, "degrade"),
     ("Cubo 3D", Icon::Cpu, "cube"),
     ("Discos", Icon::Folder, "disks"),
     ("Sistema", Icon::Info, "sysinfo"),
-    ("Arquivos", Icon::Folder, "files"),
     ("Notas", Icon::FileText, "notes"),
-    ("Calculadora", Icon::Calculator, "calc"),
     ("Fotos", Icon::Image, "photos"),
-    ("Monitor", Icon::Cpu, "monitor"),
     ("Relógio", Icon::Clock, "clock"),
-    ("Configurações", Icon::Settings, "settings"),
     ("Instalador", Icon::Folder, "installer"),
 ];
+
+/// Quantos apps de [`LAUNCHER`] ficam na primeira página.
+pub const PRIMARY_APPS: usize = 6;
+
+/// O app de índice `i` de [`LAUNCHER`] está na primeira página do lançador?
+pub fn is_primary(i: usize) -> bool {
+    i < PRIMARY_APPS
+}
+
+/// Entrada do lançador do shell para o app de índice `i` de [`LAUNCHER`].
+pub fn launcher_entry(i: usize) -> Option<AppEntry> {
+    let (name, icon, command) = LAUNCHER.get(i)?;
+    Some(if is_primary(i) { AppEntry::new(name, *icon, command) } else { AppEntry::other(name, *icon, command) })
+}
 
 /// Uso HID → código evdev (o motor trata layout, modificadores e atalhos a partir do evdev).
 pub fn evdev_from_hid(hid: u32) -> Option<u16> {
@@ -153,11 +169,18 @@ impl Compositor {
 
     /// Cria uma janela (`w`×`h` é o tamanho do **conteúdo**; a moldura é do compositor).
     pub fn create_window(&mut self, now: u64, client: ClientId, window: u32, title: &str, w: u32, h: u32) {
+        self.create_window_with(now, client, window, title, w, h, true);
+    }
+
+    /// Como [`Compositor::create_window`]; `resizable = false` tira o botão de maximizar e as bordas
+    /// de arrastar (o app tem tamanho fixo).
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_window_with(&mut self, now: u64, client: ClientId, window: u32, title: &str, w: u32, h: u32, resizable: bool) {
         let req = Request::CreateWindow {
             window,
             kind: WindowKind::Normal,
             parent: 0,
-            flags: WindowFlags::RESIZABLE,
+            flags: if resizable { WindowFlags::RESIZABLE } else { WindowFlags::NONE },
             title: String::from(title),
             width: w,
             height: h,

@@ -37,6 +37,10 @@ pub trait Platform: Fs {
         damage: &[(u32, u32, u32, u32)],
     ) -> Result<(), String>;
     fn destroy(&mut self, id: u32);
+    /// Muda o tamanho da superfície `id` (o app recebeu o evento `resize`). Padrão: recusa.
+    fn resize(&mut self, _id: u32, _width: u32, _height: u32) -> Result<(), String> {
+        Err("esta plataforma não redimensiona superfícies".into())
+    }
 
     /// Memória dos buffers de um swapchain, compartilhada com o compositor (o app escreve direto
     /// nela). `None` = a plataforma não tem (os buffers ficam no runtime e `present` copia).
@@ -679,6 +683,9 @@ impl Platform for Headless {
         damage: &[(u32, u32, u32, u32)],
     ) -> Result<(), String> {
         self.surfaces.present(id, pixels, damage)
+    }
+    fn resize(&mut self, id: u32, width: u32, height: u32) -> Result<(), String> {
+        self.surfaces.resize(id, width, height)
     }
     fn destroy(&mut self, id: u32) {
         self.surfaces.destroy(id);

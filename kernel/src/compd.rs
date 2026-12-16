@@ -187,7 +187,7 @@ fn as_bytes(px: &[u32]) -> &[u8] {
 const LEGACY_BUFFERS: usize = 2;
 
 /// Cria a janela `window` do cliente `key` (`w`×`h`, preta). Os buffers são do kernel.
-pub fn create_window(key: u32, window: u32, w: u32, h: u32, title: &str) -> bool {
+pub fn create_window(key: u32, window: u32, w: u32, h: u32, title: &str, resizable: bool) -> bool {
     let len = w as usize * h as usize * 4;
     let black = alloc::vec![0xFF00_0000u32; w as usize * h as usize];
     let mut bufs = Vec::new();
@@ -207,6 +207,7 @@ pub fn create_window(key: u32, window: u32, w: u32, h: u32, title: &str) -> bool
             height: h,
             title: title.into(),
             count: bufs.len() as u8,
+            resizable,
         }));
         b.wins.push(WinBufs {
             key,
@@ -221,6 +222,38 @@ pub fn create_window(key: u32, window: u32, w: u32, h: u32, title: &str) -> bool
         push(out);
     })
     .is_some()
+}
+
+/// A janela passou a ter `w`×`h` (o app respondeu ao `Resize` do compositor): troca os buffers por
+/// outros desse tamanho (pretos) e avisa o compositor. Os buffers antigos que ele ainda segura têm
+/// o `Released` ignorado (`stale`), e o quadro que esperava buffer livre se perde (era do tamanho
+/// velho).
+pub fn resize_window(key: u32, window: u32, w: u32, h: u32) -> bool {
+    let len = w as usize * h as usize * 4;
+    let black = alloc::vec![0xFF00_0000u32; w as usize * h as usize];
+    let mut bufs = Vec::new();
+    for _ in 0..LEGACY_BUFFERS {
+        let Ok(obj) = Object::shared(len) else { return false };
+        if obj.write(0, as_bytes(&black)).is_err() {
+            return false;
+        }
+        bufs.push(obj);
+    }
+    with(|b| {
+        let Some(wb) = b.wins.iter_mut().find(|x| (x.key, x.window) == (key, window)) else {
+            return false;
+        };
+        let mut out: Vec<Out> = bufs.iter().cloned().map(Out::Obj).collect();
+        out.push(msg(ToComp::Resize { key, window, width: w, height: h, count: bufs.len() as u8 }));
+        wb.stale += wb.busy.iter().filter(|x| **x).count();
+        wb.busy = alloc::vec![false; bufs.len()];
+        wb.bufs = bufs;
+        wb.latest = None;
+        wb.released.clear();
+        push(out);
+        true
+    })
+    .unwrap_or(false)
 }
 
 /// Escreve `pixels` no buffer `i` da janela `wb` e manda o `Commit`.

@@ -121,6 +121,10 @@ impl Platform for Syscalls {
         sys::gfx_present(id, &pixels, &raw)
     }
 
+    fn resize(&mut self, id: u32, width: u32, height: u32) -> Result<(), String> {
+        sys::gfx_resize(id, width, height)
+    }
+
     fn destroy(&mut self, id: u32) {
         sys::gfx_destroy(id);
     }

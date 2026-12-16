@@ -127,3 +127,10 @@ interface surface {
 ```
 Pendências de desenho: evitar cópia (memória compartilhada), vsync/frame
 callbacks, DPI.
+
+
+## Redimensionar, roda e lançador (ADR-041)
+
+- Fluxo do resize: WM `Configure` → `compd` → `FromComp::Resize` → kernel entrega `resize` ao app → `surface.resize` → `compd::resize_window` (2 buffers novos, `ToComp::Resize`) → quadro novo. Só apps em `resizable_app` (`terminal`) têm o botão de maximizar e as bordas (`ToComp::Create.resizable`).
+- Roda: virtio-input `REL_WHEEL`/`REL_HWHEEL` e `BTN_GEAR_UP/DOWN`, 48 px por clique → `ToComp` raw `SCROLL` → `Event::Scroll` → evento `scroll`.
+- Lançador: apps principais primeiro (`PRIMARY_APPS = 6` em `libs/compositor`), o resto na página "Other apps" (`AppEntry::other`); a busca cobre todos.

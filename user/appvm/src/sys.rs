@@ -31,6 +31,7 @@ const SYS_TERM_READ_KEY: u64 = 24;
 const SYS_STORAGE_DISKS: u64 = 25;
 const SYS_STORAGE_READ: u64 = 26;
 const SYS_STORAGE_WRITE: u64 = 81;
+const SYS_GFX_RESIZE: u64 = 82;
 const SYS_INPUT_WAIT: u64 = 27;
 const SYS_PROC_SPAWN: u64 = 28;
 const SYS_PROC_WAIT: u64 = 29;
@@ -131,6 +132,14 @@ pub fn gfx_present(id: u32, pixels: &[u8], damage: &[u8]) -> Result<(), alloc::s
         (damage.len() / 16) as u64,
     );
     if r == 0 { Ok(()) } else { Err(last_error()) }
+}
+
+pub fn gfx_resize(id: u32, width: u32, height: u32) -> Result<(), alloc::string::String> {
+    if syscall5(SYS_GFX_RESIZE, id as u64, width as u64, height as u64, 0, 0) == 0 {
+        Ok(())
+    } else {
+        Err(last_error())
+    }
 }
 
 pub fn gfx_destroy(id: u32) {

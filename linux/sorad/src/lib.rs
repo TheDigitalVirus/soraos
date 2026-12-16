@@ -178,6 +178,18 @@ impl sora::app::surface::Host for AppState {
         Ok(self.surfaces.present(surface, pixels, &damage))
     }
 
+    fn resize(&mut self, surface: u32, width: u32, height: u32) -> wasmtime::Result<Result<(), String>> {
+        self.require(Capability::Gfx, "sora:app/surface")?;
+        if self.swaps.has_chain(surface) {
+            return Ok(Err("a superfície tem swapchain: não muda de tamanho".into()));
+        }
+        let r = self.surfaces.resize(surface, width, height);
+        if r.is_ok() {
+            self.swaps.resized(surface, width, height);
+        }
+        Ok(r)
+    }
+
     fn destroy(&mut self, surface: u32) -> wasmtime::Result<()> {
         self.require(Capability::Gfx, "sora:app/surface")?;
         self.surfaces.destroy(surface);

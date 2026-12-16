@@ -4212,7 +4212,7 @@ pub fn g1_compd() {
     let ready = compd::ready();
     compd::connect(KEY, "red");
     let pixels = alloc::vec![0xFFFF_0000u32; W * H];
-    let created = compd::create_window(KEY, 1, W as u32, H as u32, "vermelha");
+    let created = compd::create_window(KEY, 1, W as u32, H as u32, "vermelha", false);
     compd::commit(KEY, 1, &pixels, Vec::new());
 
     // Espera a janela aparecer na tela.
@@ -4311,7 +4311,7 @@ pub fn g1_fences() {
     const H: usize = 100;
     gui::prepare();
     compd::connect(KEY, "fences");
-    let created = compd::create_window(KEY, 1, W as u32, H as u32, "fences");
+    let created = compd::create_window(KEY, 1, W as u32, H as u32, "fences", false);
     let colors = [(0xFFu8, 0u8, 0u8), (0, 0xFF, 0), (0, 0, 0xFF), (0xFF, 0xFF, 0), (0xFF, 0, 0xFF)];
     let mut max_in_flight = 0;
     for &(r, g, b) in &colors {
@@ -5627,6 +5627,33 @@ pub fn desktop_apps() {
         } else {
             kprintln!("terminal: {:?}", term.as_ref().map(app_logs));
             gate::fail("TERM app", "o terminal de janela não rodou o sh por pipes como esperado");
+        }
+    }
+
+    // Terminal: redimensionar a janela (`Resize` → `surface.resize` → quadro no tamanho novo) e a
+    // rolagem da roda / PageUp (`Scroll`) chegam ao app; o histórico ganha linhas e o quadro final
+    // tem o tamanho pedido.
+    {
+        use sora_host_common::gfx::{EventKind, InputEvent};
+        let mut events = typed("for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do echo l$i; done\n");
+        events.push(InputEvent { kind: EventKind::Resize, surface: 1, code: 0, x: 480, y: 300 });
+        events.push(InputEvent { kind: EventKind::Scroll, surface: 1, code: 0, x: 0, y: -96 });
+        events.push(InputEvent { kind: EventKind::Scroll, surface: 1, code: 0, x: 0, y: 96 });
+        events.push(InputEvent { kind: EventKind::Close, surface: 1, code: 0, x: 0, y: 0 });
+        let term = (|| {
+            let (m, w) = crate::apps::load("/sys/apps/terminal").ok()?;
+            let opts = crate::apps::Opts { args: alloc::vec![alloc::string::String::from("--selftest")], events, ..crate::apps::Opts::default() };
+            crate::apps::wait(crate::apps::spawn_opts(m, w, 3_000_000_000, opts).ok()?, 6000)
+        })();
+        let ok = term.as_ref().is_some_and(|f| {
+            f.result.as_ref().ok().map(|r| r.status.clone()) == Some(Status::Ok)
+                && f.frames.first().is_some_and(|fr| (fr.width, fr.height) == (480, 300))
+        });
+        if ok {
+            gate::pass("TERM resize");
+        } else {
+            kprintln!("terminal resize: {:?}", term.as_ref().map(|f| (f.frames.first().map(|fr| (fr.width, fr.height)), app_logs(f))));
+            gate::fail("TERM resize", "o terminal não redimensionou a superfície ao receber `Resize`");
         }
     }
 }

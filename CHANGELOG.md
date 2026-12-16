@@ -2,6 +2,14 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-16 — Redimensionar janelas, rolagem no terminal, menu "Other apps", `ajuda` do vibeOS (ADR-041)
+
+- Redimensionar: `Event::Configure` → `FromComp::Resize` → evento `resize` no app → `surface.resize` (syscall 82) → buffers novos no compositor. O terminal refaz a grade (linhas/colunas) e mantém o prompt visível. Só o `terminal` é redimensionável por ora; os outros apps têm layout fixo e perdem o botão de maximizar.
+- Terminal: PageUp/PageDown (uma página), Shift+Home/End, roda do mouse (≈3 linhas por clique) e barra de rolagem fina. Roda: virtio-input `REL_WHEEL`/`BTN_GEAR_*` → evento `scroll`.
+- Lançador: primeira página só com Terminal, Arquivos, Editor, Calculadora, Monitor e Configurações, mais o ícone "Other apps" (Paint, Gradiente, Cubo 3D, Discos, Sistema, Notas, Fotos, Relógio, Instalador); a busca procura em todos. Esc/Voltar retornam à primeira página.
+- `ajuda`: mesmo formato do vibeOS (Arquivos/Programas/Sistema/Shell/Sintaxe), em português, só com comandos que existem.
+- Novo gate `TERM resize` (201 gates). Verificado na nuvem: `gates uefi` 201/201, `gates hw` 10/10, testes de host (`sora-wm`, `sora-compositor`, `sora-appvm`, `sorad`, `sora-host-common`, `sora-term`, appkit). Máquina do usuário: pendente.
+
 ## 2026-12-16 — Gates estáveis no Windows (calc, terminal, porta fechada)
 
 - Os gates partem sempre das preferências padrão (`selftest`: após montar `/data`, `settings::set` de tema/layout/fuso/relógio/idioma). O disco de dados persiste entre execuções, e uma execução interrompida no gate de Configurações deixava `layout=br-abnt2` salvo: `/` virava `0` na calculadora e `|`/`;` viravam `}`/`ç` no terminal (`APP calc`, `TERM app`).

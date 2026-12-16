@@ -213,6 +213,7 @@ APP editor
 APP degrade
 APP photos
 TERM app
+TERM resize
 # Preferências (settings)
 CONF s1
 APP settings

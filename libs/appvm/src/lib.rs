@@ -481,6 +481,26 @@ fn linker<P: Platform + 'static>(engine: &Engine) -> Result<Linker<State<P>>, cr
         },
     )?;
 
+    // surface.resize(id, width, height) -> result<_, string>
+    linker.func_wrap(
+        "sora:app/surface@0.2.0",
+        "resize",
+        |mut caller: Cx<'_, P>, id: i32, w: i32, h: i32, ret: i32| -> Result<(), crate::rt::Error> {
+            require(&mut caller, Capability::Gfx)?;
+            if caller.data().swaps.has_chain(id as u32) {
+                return write_result(&mut caller, ret, Err("a superfície tem swapchain: não muda de tamanho"));
+            }
+            let r = caller.data_mut().platform.resize(id as u32, w as u32, h as u32);
+            match r {
+                Ok(()) => {
+                    caller.data_mut().swaps.resized(id as u32, w as u32, h as u32);
+                    write_result(&mut caller, ret, Ok(&[]))
+                }
+                Err(e) => write_result(&mut caller, ret, Err(&e)),
+            }
+        },
+    )?;
+
     // surface.destroy(id)
     linker.func_wrap(
         "sora:app/surface@0.2.0",

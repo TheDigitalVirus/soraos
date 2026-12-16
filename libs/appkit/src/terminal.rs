@@ -33,6 +33,9 @@ pub const H: i32 = ROWS as i32 * CELL_H + 2 * PAD;
 
 pub struct Terminal {
     term: Term,
+    /// Tamanho do conteúdo em pixels (muda quando o usuário redimensiona a janela).
+    width: i32,
+    height: i32,
     /// Linha em edição (ainda não enviada).
     line: String,
     history: Vec<String>,
@@ -60,6 +63,8 @@ impl Terminal {
     pub fn new() -> Self {
         Self {
             term: Term::new(COLS, ROWS, HISTORY_LINES),
+            width: W,
+            height: H,
             line: String::new(),
             history: Vec::new(),
             browse: None,
@@ -76,6 +81,18 @@ impl Terminal {
     /// A grade (para testes).
     pub fn term(&self) -> &Term {
         &self.term
+    }
+
+    /// Linhas de uma página de rolagem (a tela menos uma, para dar contexto).
+    fn page(&self) -> isize {
+        (self.term.rows() as isize - 1).max(1)
+    }
+
+    /// Cabem `cols`×`rows` células numa janela de `width`×`height` pixels.
+    fn grid_for(width: i32, height: i32) -> (usize, usize) {
+        let cols = ((width - 2 * PAD) / CELL_W).max(10) as usize;
+        let rows = ((height - 2 * PAD) / CELL_H).max(3) as usize;
+        (cols, rows)
     }
 
     fn echo(&mut self, s: &str) {
@@ -146,12 +163,22 @@ impl Terminal {
         if self.exited {
             return if code == hid::ENTER || code == hid::KEYPAD_ENTER { Flow::Quit } else { Flow::Idle };
         }
-        if shift && code == hid::PAGE_UP {
-            self.term.scroll_view(ROWS as isize / 2);
+        // PageUp/PageDown rolam uma página do histórico (com ou sem Shift); Shift+Home/End vão ao
+        // começo e ao fim.
+        if code == hid::PAGE_UP {
+            self.term.scroll_view(self.page());
             return Flow::Redraw;
         }
-        if shift && code == hid::PAGE_DOWN {
-            self.term.scroll_view(-(ROWS as isize / 2));
+        if code == hid::PAGE_DOWN {
+            self.term.scroll_view(-self.page());
+            return Flow::Redraw;
+        }
+        if shift && code == hid::HOME {
+            self.term.scroll_view(isize::MAX / 2);
+            return Flow::Redraw;
+        }
+        if shift && code == hid::END {
+            self.term.scroll_to_bottom();
             return Flow::Redraw;
         }
         if ctrl {
@@ -225,11 +252,11 @@ impl Terminal {
     }
 
     fn selftest_done(&self) -> bool {
-        (0..ROWS).any(|r| self.term.row_text(r) == "fim")
+        (0..self.term.rows()).any(|r| self.term.row_text(r) == "fim")
     }
 
     fn selftest_dump(&self, host: &dyn Host) {
-        for r in 0..ROWS {
+        for r in 0..self.term.rows() {
             let t = self.term.row_text(r);
             if !t.is_empty() {
                 host.log(&format!("term: {t}"));
@@ -253,7 +280,14 @@ impl Window for Terminal {
     }
 
     fn size(&self) -> (u32, u32) {
-        (W as u32, H as u32)
+        (self.width as u32, self.height as u32)
+    }
+
+    fn resize(&mut self, width: u32, height: u32) {
+        self.width = width as i32;
+        self.height = height as i32;
+        let (cols, rows) = Self::grid_for(self.width, self.height);
+        self.term.resize(cols, rows);
     }
 
     fn tick_ms(&self) -> Option<u32> {
@@ -285,6 +319,13 @@ impl Window for Terminal {
                     Flow::Quit
                 }
             }
+            // Roda do mouse: ~3 linhas por clique (48 px); para cima mostra o histórico.
+            Input::Scroll { dy, .. } if dy != 0 => {
+                let lines = (-(dy as isize) / 16).clamp(-200, 200);
+                let lines = if lines == 0 { -(dy.signum() as isize) } else { lines };
+                self.term.scroll_view(lines);
+                Flow::Redraw
+            }
             // O ponteiro ainda não faz nada (sem seleção).
             _ => Flow::Idle,
         }
@@ -292,7 +333,7 @@ impl Window for Terminal {
 
     fn tick(&mut self, host: &mut dyn Host) -> Flow {
         let mut changed = self.pump(host);
-        if self.selftest && !self.prompt_seen && (0..ROWS).rev().map(|r| self.term.row_text(r)).find(|t| !t.is_empty()).is_some_and(|t| t.ends_with('$')) {
+        if self.selftest && !self.prompt_seen && (0..self.term.rows()).rev().map(|r| self.term.row_text(r)).find(|t| !t.is_empty()).is_some_and(|t| t.ends_with('$')) {
             self.prompt_seen = true;
             for ev in std::mem::take(&mut self.held) {
                 if let Input::Key { code, ch, shift, ctrl, alt } = ev {
@@ -318,14 +359,16 @@ impl Window for Terminal {
     fn draw(&mut self, cv: &mut Canvas, fonts: &mut Fonts, _theme: &Theme, _host: &dyn Host) {
         let bg_default = Color::rgb(0x1e, 0x1e, 0x1e);
         let fg_default = Color::rgb(0xd4, 0xd4, 0xd4);
-        cv.fill_rect(Rect::new(0, 0, W, H), bg_default);
+        let (width, height) = (self.width, self.height);
+        cv.fill_rect(Rect::new(0, 0, width, height), bg_default);
         let (cx, cy) = self.term.cursor();
         let show_cursor = self.term.cursor_visible() && self.term.view_offset() == 0 && !self.exited;
         let mut buf = [0u8; 4];
-        for row in 0..ROWS {
+        let cols = self.term.cols();
+        for row in 0..self.term.rows() {
             let cells: &[Cell] = self.term.view_row(row);
             let y = PAD + row as i32 * CELL_H;
-            for (col, cell) in cells.iter().enumerate() {
+            for (col, cell) in cells.iter().enumerate().take(cols) {
                 let x = PAD + col as i32 * CELL_W;
                 let cursor_here = show_cursor && row == cy && col == cx;
                 let Attr { fg, bg, bold, underline, inverse } = cell.attr;
@@ -350,8 +393,18 @@ impl Window for Terminal {
                 }
             }
         }
+        // Barra de rolagem fina na borda direita quando há histórico.
+        let hist = self.term.history_len();
+        if hist > 0 {
+            let track = height - 2 * PAD;
+            let total = (hist + self.term.rows()) as i32;
+            let thumb = (track * self.term.rows() as i32 / total).clamp(16, track);
+            let above = (hist - self.term.view_offset()) as i32;
+            let y = PAD + (track - thumb) * above / hist as i32;
+            cv.fill_rrect(Rect::new(width - 6, y, 4, thumb), 2, Color::rgba(0x80, 0x80, 0x80, 160));
+        }
         if self.term.view_offset() > 0 {
-            let r = Rect::new(W - 150, PAD, 142, 20);
+            let r = Rect::new(width - 160, PAD, 142, 20);
             cv.fill_rrect(r, 6, Color::rgba(0x42, 0x42, 0x42, 230));
             let msg = format!("↑ {} linhas acima", self.term.view_offset());
             fonts.draw_in(cv, r, sora_ui::kit::Align::Center, Weight::Regular, 12.0, &msg, fg_default);
@@ -526,6 +579,67 @@ mod tests {
         assert!(t.term().view_offset() > 0);
         key(&mut t, &mut h, 0, Some('x'));
         assert_eq!(t.term().view_offset(), 0, "digitar volta ao fim");
+    }
+
+    fn fill_history(t: &mut Terminal, h: &mut Fake) {
+        for i in 0..80 {
+            type_text(t, h, &format!("c{i}"));
+            key(t, h, hid::ENTER, None);
+            t.tick(h);
+        }
+    }
+
+    #[test]
+    fn page_keys_scroll_one_page_without_shift() {
+        let (mut t, mut h) = started();
+        fill_history(&mut t, &mut h);
+        let page = t.term().rows() - 1;
+        let up = Input::Key { code: hid::PAGE_UP, ch: None, shift: false, ctrl: false, alt: false };
+        let down = Input::Key { code: hid::PAGE_DOWN, ch: None, shift: false, ctrl: false, alt: false };
+        assert_eq!(t.event(up, &mut h), Flow::Redraw);
+        assert_eq!(t.term().view_offset(), page);
+        t.event(up, &mut h);
+        assert_eq!(t.term().view_offset(), 2 * page);
+        t.event(down, &mut h);
+        assert_eq!(t.term().view_offset(), page);
+        t.event(Input::Key { code: hid::END, ch: None, shift: true, ctrl: false, alt: false }, &mut h);
+        assert_eq!(t.term().view_offset(), 0);
+        t.event(Input::Key { code: hid::HOME, ch: None, shift: true, ctrl: false, alt: false }, &mut h);
+        assert_eq!(t.term().view_offset(), t.term().history_len(), "Shift+Home vai ao começo");
+    }
+
+    #[test]
+    fn mouse_wheel_scrolls_content_up_and_down() {
+        let (mut t, mut h) = started();
+        fill_history(&mut t, &mut h);
+        // Roda para cima (dy negativo): mostra linhas mais antigas, 3 por clique.
+        assert_eq!(t.event(Input::Scroll { dx: 0, dy: -48 }, &mut h), Flow::Redraw);
+        assert_eq!(t.term().view_offset(), 3);
+        t.event(Input::Scroll { dx: 0, dy: -48 }, &mut h);
+        assert_eq!(t.term().view_offset(), 6);
+        t.event(Input::Scroll { dx: 0, dy: 48 }, &mut h);
+        assert_eq!(t.term().view_offset(), 3);
+        t.event(Input::Scroll { dx: 0, dy: 480 }, &mut h);
+        assert_eq!(t.term().view_offset(), 0, "não passa do fim");
+        assert_eq!(t.event(Input::Scroll { dx: 0, dy: 0 }, &mut h), Flow::Idle);
+    }
+
+    #[test]
+    fn resize_changes_the_grid_and_keeps_the_prompt_visible() {
+        let (mut t, mut h) = started();
+        fill_history(&mut t, &mut h);
+        assert_eq!((t.term().cols(), t.term().rows()), (COLS, ROWS));
+        t.resize(1260, 700);
+        assert_eq!(t.size(), (1260, 700));
+        assert_eq!((t.term().cols(), t.term().rows()), (((1260 - 2 * PAD) / CELL_W) as usize, ((700 - 2 * PAD) / CELL_H) as usize));
+        t.resize(400, 200);
+        let last = t.term().screen_text().into_iter().rev().find(|l| !l.is_empty()).unwrap();
+        assert!(last.ends_with('$'), "o prompt continua na tela: {last:?}");
+        let mut px = vec![0u8; 400 * 200 * 4];
+        let mut cv = Canvas::new(&mut px, 400, 200);
+        let mut fonts = Fonts::new();
+        t.draw(&mut cv, &mut fonts, &Theme::dark(), &h);
+        assert!(px.chunks_exact(4).any(|p| p[0] > 0x60), "desenhou texto no tamanho novo");
     }
 
     #[test]

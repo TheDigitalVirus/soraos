@@ -177,20 +177,34 @@ impl Term {
             .collect()
     }
 
-    /// Muda o tamanho da grade, mantendo o canto superior esquerdo (sem reflow).
+    /// Muda o tamanho da grade, mantendo o canto superior esquerdo (sem reflow). Se a grade perde
+    /// linhas e o cursor ficaria fora dela, as linhas do topo vão para o histórico e o cursor
+    /// continua na tela.
     pub fn resize(&mut self, cols: usize, rows: usize) {
         let (cols, rows) = (cols.max(1), rows.max(1));
+        let top = (self.cy + 1).saturating_sub(rows).min(self.rows);
+        if self.max_scrollback > 0 {
+            for r in 0..top {
+                if self.scrollback.len() == self.max_scrollback {
+                    self.scrollback.pop_front();
+                }
+                self.scrollback.push_back(self.cells[r * self.cols..(r + 1) * self.cols].to_vec());
+            }
+        }
         let mut cells = vec![Cell::BLANK; cols * rows];
-        for r in 0..rows.min(self.rows) {
+        for r in top..self.rows {
+            if r - top >= rows {
+                break;
+            }
             for c in 0..cols.min(self.cols) {
-                cells[r * cols + c] = self.cells[r * self.cols + c];
+                cells[(r - top) * cols + c] = self.cells[r * self.cols + c];
             }
         }
         self.cells = cells;
         self.cols = cols;
         self.rows = rows;
         self.cx = self.cx.min(cols - 1);
-        self.cy = self.cy.min(rows - 1);
+        self.cy = (self.cy - top).min(rows - 1);
         self.wrap_pending = false;
         self.view_up = self.view_up.min(self.scrollback.len());
     }
@@ -769,6 +783,22 @@ mod tests {
         t.resize(3, 2);
         assert_eq!(t.screen_text(), ["abc", "xyz"]);
         assert!(t.cursor().0 < 3 && t.cursor().1 < 2);
+    }
+
+    #[test]
+    fn resize_shorter_pushes_top_lines_to_history() {
+        let mut t = t(4, 4);
+        t.feed(b"a
+b
+c
+d");
+        assert_eq!(t.cursor(), (1, 3));
+        t.resize(4, 2);
+        assert_eq!(t.screen_text(), ["c", "d"]);
+        assert_eq!(t.cursor(), (1, 1));
+        assert_eq!(t.history_len(), 2);
+        t.resize(4, 5);
+        assert_eq!(t.screen_text(), ["c", "d", "", "", ""]);
     }
 
     #[test]

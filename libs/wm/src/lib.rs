@@ -193,12 +193,20 @@ pub struct AppEntry {
     pub icon: Icon,
     /// What the host runs ([`HostAction::Launch`]), e.g. a path in the initramfs.
     pub command: String,
+    /// Listed behind the launcher's "Other apps" tile instead of on the first page (searching
+    /// still finds it).
+    pub other: bool,
 }
 
 impl AppEntry {
     /// Convenience constructor.
     pub fn new(name: &str, icon: Icon, command: &str) -> AppEntry {
-        AppEntry { name: String::from(name), icon, command: String::from(command) }
+        AppEntry { name: String::from(name), icon, command: String::from(command), other: false }
+    }
+
+    /// Same, but listed behind the "Other apps" tile.
+    pub fn other(name: &str, icon: Icon, command: &str) -> AppEntry {
+        AppEntry { other: true, ..AppEntry::new(name, icon, command) }
     }
 }
 

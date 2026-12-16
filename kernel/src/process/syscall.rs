@@ -186,6 +186,8 @@ pub const SYS_PKG: u64 = 79;
 pub const SYS_UPDATE_IMAGE: u64 = 80;
 /// `storage.write` (I5c): `rdi` = disco, `rsi` = lba, `rdx`/`r10` = dados (ptr, len) → 0.
 pub const SYS_STORAGE_WRITE: u64 = 81;
+/// `surface.resize`: `rdi` = superfície, `rsi` = largura, `rdx` = altura → 0 (ou -1 + `last_error`).
+pub const SYS_GFX_RESIZE: u64 = 82;
 /// Registra o diretório de trabalho do processo (UTF-8, até `MAX_CWD`); os filhos herdam.
 pub const SYS_CWD_SET: u64 = 75;
 const MAX_CWD: u64 = 1024;
@@ -390,6 +392,7 @@ pub fn handle(r: &mut Regs) -> i64 {
             super::gfx_destroy(r.rdi as u32);
             0
         }
+        SYS_GFX_RESIZE => fail_or(super::gfx_resize(r.rdi as u32, r.rsi as u32, r.rdx as u32), |()| 0),
         SYS_INPUT_POLL | SYS_INPUT_WAIT => match if r.rax == SYS_INPUT_WAIT {
             super::input_wait(r.rsi.min(u32::MAX as u64) as u32)
         } else {

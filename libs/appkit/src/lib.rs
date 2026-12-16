@@ -47,6 +47,9 @@ pub trait Window {
     }
     /// Chamado uma vez antes do primeiro quadro.
     fn start(&mut self, _host: &mut dyn Host) {}
+    /// A janela passou a ter `width`×`height` de conteúdo: refaça o layout. Só é chamado em apps
+    /// que o kernel lista como redimensionáveis (hoje o terminal); o redesenho vem em seguida.
+    fn resize(&mut self, _width: u32, _height: u32) {}
     fn event(&mut self, ev: Input, host: &mut dyn Host) -> Flow;
     /// Passou o tempo de `tick_ms` sem eventos.
     fn tick(&mut self, _host: &mut dyn Host) -> Flow {

@@ -433,8 +433,15 @@ pub(crate) enum LauncherHit {
     Inside,
 }
 
+/// `matches` entry for the "Other apps" tile (opens the second page).
+pub(crate) const OTHERS: usize = usize::MAX;
+/// `matches` entry for the "Back" tile of the second page.
+pub(crate) const BACK: usize = usize::MAX - 1;
+
 pub(crate) struct Launcher {
     pub open: bool,
+    /// Showing the "Other apps" page (only when the query is empty).
+    pub other_page: bool,
     /// Open/close fade: (start, opening).
     pub anim: Option<(u64, bool)>,
     pub rect: Rect,
@@ -461,6 +468,7 @@ impl Launcher {
     pub fn new() -> Launcher {
         Launcher {
             open: false,
+            other_page: false,
             anim: None,
             rect: Rect::EMPTY,
             query: String::new(),
@@ -494,12 +502,21 @@ impl Launcher {
     pub fn filter(&mut self, apps: &[AppEntry]) {
         self.matches.clear();
         let q = self.query.as_str();
-        for (i, a) in apps.iter().enumerate() {
-            if q.is_empty() || contains_ci(&a.name, q) {
-                self.matches.push(i);
+        let cap = (L_COLS * L_ROWS) as usize;
+        if !q.is_empty() {
+            // Searching looks at every app, on either page.
+            self.matches.extend(apps.iter().enumerate().filter(|(_, a)| contains_ci(&a.name, q)).map(|(i, _)| i));
+        } else if self.other_page {
+            self.matches.push(BACK);
+            self.matches.extend(apps.iter().enumerate().filter(|(_, a)| a.other).map(|(i, _)| i));
+        } else {
+            self.matches.extend(apps.iter().enumerate().filter(|(_, a)| !a.other).map(|(i, _)| i));
+            if apps.iter().any(|a| a.other) {
+                self.matches.truncate(cap - 1);
+                self.matches.push(OTHERS);
             }
         }
-        self.matches.truncate((L_COLS * L_ROWS) as usize);
+        self.matches.truncate(cap);
         self.sel = self.sel.min(self.matches.len().saturating_sub(1));
         self.dirty = true;
     }
@@ -598,7 +615,13 @@ pub(crate) fn render_launcher(l: &mut Launcher, apps: &[AppEntry], look: &Look, 
     c.fill_rect(Rect::new(tx + w as i32 + lw, field.y + m12, px(2), field.h - 2 * m12), colors.accent);
     // Section caption.
     let cap = style(look, 12.0, colors.text_dim);
-    let caption = if l.query.is_empty() { "Applications" } else { "Results" };
+    let caption = if !l.query.is_empty() {
+        "Results"
+    } else if l.other_page {
+        "Other apps"
+    } else {
+        "Applications"
+    };
     draw_text(&mut c, g, &cap, Point::new(px(L_PAD + 2), px(98)), caption);
     // Grid.
     if matches.is_empty() {
@@ -608,7 +631,12 @@ pub(crate) fn render_launcher(l: &mut Launcher, apps: &[AppEntry], look: &Look, 
         text_centered(&mut c, g, &style(look, 14.0, colors.text_dim), r, msg.as_str());
     }
     for (k, (&app, t)) in matches.iter().zip(&tiles).enumerate() {
-        let Some(a) = apps.get(app) else { continue };
+        let special = match app {
+            OTHERS => Some(("Other apps", Icon::Grid)),
+            BACK => Some(("Back", Icon::ArrowLeft)),
+            _ => None,
+        };
+        let Some((label, icon)) = special.or_else(|| apps.get(app).map(|a| (a.name.as_str(), a.icon))) else { continue };
         let i4 = px(4);
         let cell = t.inset(i4, i4);
         if k == sel {
@@ -617,13 +645,13 @@ pub(crate) fn render_launcher(l: &mut Launcher, apps: &[AppEntry], look: &Look, 
         } else if hover == Some(LauncherHit::App(k)) {
             c.fill_rounded_rect(cell, pxf(14.0), look.btn_hover);
         }
-        let (bg, fg) = tint(app, look.dark);
+        let (bg, fg) = tint(if special.is_some() { 7 } else { app }, look.dark);
         let bs = px(52);
         let badge = Rect::new(cell.x + (cell.w - bs) / 2, cell.y + px(10), bs, bs);
         c.fill_rounded_rect(badge, pxf(15.0), bg);
-        icons.draw_centered(&mut c, a.icon, badge, px(26), fg);
+        icons.draw_centered(&mut c, icon, badge, px(26), fg);
         let name = Rect::new(cell.x + i4, badge.bottom() + px(6), cell.w - 2 * i4, px(20));
-        text_centered(&mut c, g, &style(look, 13.0, colors.text), name, &a.name);
+        text_centered(&mut c, g, &style(look, 13.0, colors.text), name, label);
     }
     // Footer.
     let foot = px(L_FOOT);

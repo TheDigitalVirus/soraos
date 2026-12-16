@@ -96,6 +96,19 @@ impl Surfaces {
         Ok(())
     }
 
+    /// Muda o tamanho de uma superfície viva (`MAX_DIM` no máximo). O conteúdo anterior é
+    /// descartado: o app precisa apresentar um quadro novo do tamanho novo.
+    pub fn resize(&mut self, id: u32, width: u32, height: u32) -> Result<(), String> {
+        if !(1..=MAX_DIM).contains(&width) || !(1..=MAX_DIM).contains(&height) {
+            return Err(format!("dimensões inválidas: {width}x{height}"));
+        }
+        let f = self.live(id).ok_or_else(|| format!("superfície inválida: {id}"))?;
+        f.width = width;
+        f.height = height;
+        f.pixels = vec![0; (width * height * 4) as usize];
+        Ok(())
+    }
+
     /// Quadro atual de uma superfície viva.
     pub fn frame(&self, id: u32) -> Option<&Frame> {
         let f = self.all.get((id as usize).checked_sub(1)?)?;
@@ -232,6 +245,13 @@ impl Swapchains {
     /// Registra o tamanho de uma superfície recém-criada.
     pub fn note(&mut self, id: u32, width: u32, height: u32) {
         self.dims.insert(id, (width, height));
+    }
+
+    /// A superfície mudou de tamanho: o swapchain antigo (buffers do tamanho velho) deixa de valer
+    /// e o app cria outro se quiser.
+    pub fn resized(&mut self, id: u32, width: u32, height: u32) {
+        self.dims.insert(id, (width, height));
+        self.chains.remove(&id);
     }
 
     /// Esquece a superfície (e o swapchain) ao destruí-la.
@@ -524,6 +544,11 @@ pub enum EventKind {
     PointerDown = 3,
     PointerUp = 4,
     Close = 5,
+    /// A janela mudou de tamanho: `x`×`y` é o tamanho novo do conteúdo. O app responde com
+    /// `surface.resize` e apresenta um quadro desse tamanho.
+    Resize = 6,
+    /// Rolagem em pixels (positivo = para o fim do conteúdo): `x` horizontal, `y` vertical.
+    Scroll = 7,
 }
 
 impl EventKind {
@@ -535,6 +560,8 @@ impl EventKind {
             3 => Self::PointerDown,
             4 => Self::PointerUp,
             5 => Self::Close,
+            6 => Self::Resize,
+            7 => Self::Scroll,
             _ => return None,
         })
     }
@@ -566,6 +593,24 @@ mod tests {
         assert!(s.create("x".into(), 1, 1).is_err());
         s.destroy(1);
         assert!(s.create("x".into(), 1, 1).is_ok(), "destruir libera vaga");
+    }
+
+    #[test]
+    fn resize_changes_size_and_rejects_old_frames() {
+        let mut s = Surfaces::default();
+        let id = s.create("x".into(), 4, 4).unwrap();
+        s.present(id, vec![1; 4 * 4 * 4], &[]).unwrap();
+        assert!(s.resize(id, 0, 4).is_err());
+        assert!(s.resize(id, 4, MAX_DIM + 1).is_err());
+        assert!(s.resize(99, 4, 4).is_err());
+        s.resize(id, 8, 3).unwrap();
+        let f = s.frame(id).unwrap();
+        assert_eq!((f.width, f.height, f.pixels.len()), (8, 3, 8 * 3 * 4));
+        assert!(s.present(id, vec![0; 4 * 4 * 4], &[]).is_err(), "quadro do tamanho velho");
+        s.present(id, vec![0; 8 * 3 * 4], &[]).unwrap();
+        assert_eq!(EventKind::from_u8(6), Some(EventKind::Resize));
+        assert_eq!(EventKind::from_u8(7), Some(EventKind::Scroll));
+        assert_eq!(EventKind::from_u8(8), None);
     }
 
     #[test]

@@ -16,7 +16,12 @@ pub enum ToComp {
     Connect { key: u32, app: String },
     /// Nova janela do cliente `key`; os `count` objetos compartilhados (um por buffer, pixels
     /// `0xAARRGGBB`, `width*height` palavras) vieram antes, em ordem.
-    Create { key: u32, window: u32, width: u32, height: u32, title: String, count: u8 },
+    /// `resizable`: o usuário pode redimensionar/maximizar (só apps que tratam o evento `resize`).
+    Create { key: u32, window: u32, width: u32, height: u32, title: String, count: u8, resizable: bool },
+    /// A janela passou a ter `width`×`height` (o app respondeu ao `Resize` do compositor): troca os
+    /// buffers por `count` objetos novos desse tamanho (enviados antes, como em `Create`). Os
+    /// buffers antigos são descartados.
+    Resize { key: u32, window: u32, width: u32, height: u32, count: u8 },
     /// O conteúdo da janela mudou: está no buffer `buffer`, que passa a ser do compositor até o
     /// `Released` correspondente (o kernel não escreve nele nesse intervalo). `samples` (até 64) pedem ao
     /// compositor que, logo depois de desenhar, confira no framebuffer os pixels `(x, y)` do
@@ -42,6 +47,9 @@ pub enum FromComp {
     Ready { width: u32, height: u32 },
     /// Evento para o app (tipos como `EventKind` do kernel: 2 ponteiro move, 3 botão, 4 solta, 5 fechar).
     Deliver { key: u32, window: u32, kind: u8, code: u32, x: i32, y: i32 },
+    /// O compositor deu à janela um tamanho novo de conteúdo (maximizar, restaurar, arrastar a
+    /// borda): o kernel avisa o app, que responde com `surface.resize` e um quadro do tamanho novo.
+    Resize { key: u32, window: u32, width: u32, height: u32 },
     /// O lançador pediu para iniciar o app.
     Launch { name: String },
     /// O menu pediu para desligar.
@@ -132,8 +140,11 @@ impl ToComp {
             ToComp::Connect { key, app } => {
                 w.u8(2).u32(*key).str(app);
             }
-            ToComp::Create { key, window, width, height, title, count } => {
-                w.u8(3).u32(*key).u32(*window).u32(*width).u32(*height).str(title).u8(*count);
+            ToComp::Create { key, window, width, height, title, count, resizable } => {
+                w.u8(3).u32(*key).u32(*window).u32(*width).u32(*height).str(title).u8(*count).u8(u8::from(*resizable));
+            }
+            ToComp::Resize { key, window, width, height, count } => {
+                w.u8(10).u32(*key).u32(*window).u32(*width).u32(*height).u8(*count);
             }
             ToComp::Commit { key, window, buffer, samples } => {
                 w.u8(4).u32(*key).u32(*window).u8(*buffer);
@@ -179,7 +190,9 @@ impl ToComp {
                 height: r.u32()?,
                 title: r.str()?,
                 count: r.u8()?,
+                resizable: r.u8()? != 0,
             },
+            10 => ToComp::Resize { key: r.u32()?, window: r.u32()?, width: r.u32()?, height: r.u32()?, count: r.u8()? },
             4 => {
                 let (key, window, buffer, n) = (r.u32()?, r.u32()?, r.u8()?, r.u8()? as usize);
                 let mut samples = Vec::with_capacity(n);
@@ -211,6 +224,9 @@ impl FromComp {
             }
             FromComp::Launch { name } => {
                 w.u8(3).str(name);
+            }
+            FromComp::Resize { key, window, width, height } => {
+                w.u8(8).u32(*key).u32(*window).u32(*width).u32(*height);
             }
             FromComp::PowerOff => {
                 w.u8(4);
@@ -251,6 +267,7 @@ impl FromComp {
                 y: r.u32()? as i32,
             },
             3 => FromComp::Launch { name: r.str()? },
+            8 => FromComp::Resize { key: r.u32()?, window: r.u32()?, width: r.u32()?, height: r.u32()? },
             4 => FromComp::PowerOff,
             7 => FromComp::Released { key: r.u32()?, window: r.u32()?, buffer: r.u8()? },
             6 => FromComp::Verified { key: r.u32()?, window: r.u32()?, ok: r.u32()?, bad: r.u32()? },
@@ -294,7 +311,8 @@ mod tests {
         let to = [
             ToComp::Init { apps: vec![0, 2, 5] },
             ToComp::Connect { key: 7, app: "paint".to_string() },
-            ToComp::Create { key: 7, window: 3, width: 200, height: 100, title: "Olá".to_string(), count: 3 },
+            ToComp::Create { key: 7, window: 3, width: 200, height: 100, title: "Olá".to_string(), count: 3, resizable: true },
+            ToComp::Resize { key: 7, window: 3, width: 640, height: 480, count: 2 },
             ToComp::Commit { key: 7, window: 3, buffer: 2, samples: vec![5 | 9 << 16, 1] },
             ToComp::Rebuffer { key: 7, window: 3, count: 3 },
             ToComp::Settings { dark: false, tz_minutes: -180, clock_24h: true },
@@ -310,6 +328,7 @@ mod tests {
             FromComp::Deliver { key: 1, window: 2, kind: 3, code: 1, x: -4, y: 99 },
             FromComp::Launch { name: "shell".to_string() },
             FromComp::PowerOff,
+            FromComp::Resize { key: 2, window: 1, width: 1270, height: 700 },
             FromComp::Verified { key: 3, window: 1, ok: 12, bad: 0 },
             FromComp::Released { key: 3, window: 1, buffer: 1 },
             FromComp::Frame {

@@ -60,6 +60,12 @@ interface surface {
     /// Cria uma superfície `width`×`height` (1..=8192). Retorna o identificador.
     create: func(title: string, width: u32, height: u32) -> result<u32, string>;
 
+    /// Muda o tamanho da superfície (1..=8192) para acompanhar a janela: o app
+    /// chama quando recebe o evento `resize`. O conteúdo e o swapchain
+    /// anteriores são descartados; o próximo `present` (ou novo swapchain) já
+    /// tem o tamanho novo.
+    resize: func(surface: u32, width: u32, height: u32) -> result<_, string>;
+
     /// Entrega o conteúdo inteiro da superfície (`width * height * 4` bytes) e
     /// as regiões que mudaram (lista vazia = superfície inteira).
     present: func(surface: u32, pixels: list<u8>, damage: list<rect>) -> result<_, string>;
@@ -112,6 +118,12 @@ interface input {
         pointer-up,
         /// O usuário pediu para fechar a superfície.
         close,
+        /// A janela mudou de tamanho: `x` e `y` são a largura e a altura novas
+        /// do conteúdo. O app responde com `surface.resize` e redesenha.
+        resize,
+        /// Rolagem (roda do mouse), em pixels: `x` horizontal e `y` vertical;
+        /// positivo = para o fim do conteúdo.
+        scroll,
     }
 
     record event {

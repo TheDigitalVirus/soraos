@@ -770,6 +770,25 @@ pub(crate) fn gfx_present(
     .unwrap_or_else(|| Err("sem processo".into()))
 }
 
+/// `surface.resize` do processo atual: muda o tamanho da superfície e da janela. Superfície com
+/// swapchain compartilhado ou emprestada não muda de tamanho.
+pub(crate) fn gfx_resize(id: u32, w: u32, h: u32) -> Result<(), String> {
+    let owner = sched::current();
+    with_current(|p| {
+        require(p, Capability::Gfx)?;
+        if id & sora_host_common::gfx::BORROWED_BIT != 0 {
+            return Err("superfície emprestada não muda de tamanho".into());
+        }
+        if p.swaps.contains_key(&id) {
+            return Err("a superfície usa swapchain compartilhado: não muda de tamanho".into());
+        }
+        p.surfaces.resize(id, w, h)?;
+        crate::gui::resize(owner, id, w, h);
+        Ok(())
+    })
+    .unwrap_or_else(|| Err("sem processo".into()))
+}
+
 pub(crate) fn gfx_destroy(id: u32) {
     let owner = sched::current();
     let foreign = with_current(|p| {

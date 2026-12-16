@@ -307,22 +307,23 @@ fn layout_for(code: &str) -> Layout {
 /// Laço de eventos de um app de janela: cria a superfície, desenha, traduz eventos, segue o tema e
 /// o layout de teclado das Configurações.
 fn run_window<W: Window>(mut win: W, caps: Caps) -> Result<(), String> {
-    let (w, h) = win.size();
-    let surface = Surface::new(&win.title(), w, h)?;
+    let (mut w, mut h) = win.size();
+    let mut surface = Surface::new(&win.title(), w, h)?;
     let mut host = SdkHost { caps, prefs: RefCell::new(Prefs::default()), pty: None };
     host.refresh_prefs();
     let mut fonts = Fonts::new();
     let mut state = InputState::default();
     state.set_layout(layout_for(&host.layout()));
     let mut px = surface.buffer();
-    let mut redraw = |win: &mut W, host: &SdkHost, fonts: &mut Fonts| -> Result<(), String> {
+    // `redraw` recebe o estado do quadro (superfície, pixels e tamanho) para o `resize` poder trocá-lo.
+    let redraw = |win: &mut W, host: &SdkHost, fonts: &mut Fonts, surface: &Surface, px: &mut Vec<u8>, w: u32, h: u32| -> Result<(), String> {
         let theme = theme_for(host.dark());
-        let mut cv = Canvas::new(&mut px, w, h);
+        let mut cv = Canvas::new(px, w, h);
         win.draw(&mut cv, fonts, &theme, host);
-        surface.present(&px, &[])
+        surface.present(px, &[])
     };
     win.start(&mut host);
-    redraw(&mut win, &host, &mut fonts)?;
+    redraw(&mut win, &host, &mut fonts, &surface, &mut px, w, h)?;
     let mut last_tick = host.monotonic_ms();
     let mut last_prefs = last_tick;
     loop {
@@ -331,6 +332,21 @@ fn run_window<W: Window>(mut win: W, caps: Caps) -> Result<(), String> {
         let mut flow = Flow::Idle;
         if let Some(ev) = ev {
             let mapped: Vec<Input> = match ev.kind {
+                // A janela mudou de tamanho: a superfície acompanha e o app refaz o layout.
+                EventKind::Resize => {
+                    let (nw, nh) = (ev.x.max(1) as u32, ev.y.max(1) as u32);
+                    if (nw, nh) != (w, h)
+                        && let Ok(buf) = surface.resize(nw, nh)
+                    {
+                        px = buf;
+                        w = nw;
+                        h = nh;
+                        win.resize(w, h);
+                        flow = Flow::Redraw;
+                    }
+                    Vec::new()
+                }
+                EventKind::Scroll => vec![Input::Scroll { dx: ev.x, dy: ev.y }],
                 EventKind::KeyDown => state.key(ev.code, true),
                 EventKind::KeyUp => state.key(ev.code, false),
                 EventKind::PointerMove => vec![Input::PointerMove { x: ev.x, y: ev.y }],
@@ -374,7 +390,7 @@ fn run_window<W: Window>(mut win: W, caps: Caps) -> Result<(), String> {
         }
         match flow {
             Flow::Quit => return Ok(()),
-            Flow::Redraw => redraw(&mut win, &host, &mut fonts)?,
+            Flow::Redraw => redraw(&mut win, &host, &mut fonts, &surface, &mut px, w, h)?,
             Flow::Idle => {}
         }
     }

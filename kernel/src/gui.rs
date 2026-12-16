@@ -460,7 +460,7 @@ fn activate(g: &mut Gui) {
     let apps = INSTALLED
         .lock()
         .as_ref()
-        .map(|v| v.iter().map(|&i| &LAUNCHER[i]).map(|(n, ic, c)| AppEntry::new(n, *ic, c)).collect())
+        .map(|v| v.iter().filter_map(|&i| sora_compositor::launcher_entry(i)).collect())
         .unwrap_or_default();
     let cfg = Config {
         dark: true,
@@ -601,6 +601,7 @@ fn pump() -> Deliveries {
                         3 => EventKind::PointerDown,
                         4 => EventKind::PointerUp,
                         5 => EventKind::Close,
+                        7 => EventKind::Scroll,
                         _ => continue,
                     };
                     let pointer = !matches!(k, EventKind::KeyDown | EventKind::KeyUp);
@@ -609,6 +610,15 @@ fn pump() -> Deliveries {
                         continue;
                     }
                     out.push((key as TaskId, ev(k, surface, code, x, y)));
+                }
+                FromComp::Resize { key, window, width, height } => {
+                    // O compositor quer um tamanho novo: avisa o app, que responde com `surface.resize`.
+                    if key < TEST_KEY_BASE {
+                        out.push((
+                            key as TaskId,
+                            ev(EventKind::Resize, window.saturating_sub(1), 0, width as i32, height as i32),
+                        ));
+                    }
                 }
                 FromComp::Launch { name } => g.launches.push(name),
                 FromComp::PowerOff => g.power_off = true,
@@ -759,6 +769,12 @@ fn find(g: &Gui, owner: TaskId, id: u32) -> Option<usize> {
     g.wins.iter().position(|w| w.owner == owner && w.id == id)
 }
 
+/// Apps que tratam o evento `resize` (refazem o layout no tamanho novo): só estes ganham o botão de
+/// maximizar e as bordas de arrastar. Os demais têm tamanho fixo (layout em constantes).
+fn resizable_app(app: &str) -> bool {
+    matches!(app, "terminal")
+}
+
 #[allow(clippy::too_many_arguments)]
 fn open(g: &mut Gui, owner: TaskId, id: u32, app: &str, title: &str, w: usize, h: usize, grid: Option<Grid>) {
     if g.remote {
@@ -773,7 +789,7 @@ fn open(g: &mut Gui, owner: TaskId, id: u32, app: &str, title: &str, w: usize, h
         g.sent_ops = g.sent_ops.wrapping_add(1);
         let last_seq = g.sent_ops;
         g.wins.push(Meta { owner, id, wid, app: app.into(), w, h, pixels, grid, last_seq, title: title.into(), commits: 0 });
-        crate::compd::create_window(key, cid(id), w as u32, h as u32, title);
+        crate::compd::create_window(key, cid(id), w as u32, h as u32, title, resizable_app(app));
         g.created += 1;
         return;
     }
@@ -784,7 +800,7 @@ fn open(g: &mut Gui, owner: TaskId, id: u32, app: &str, title: &str, w: usize, h
     let pixels = if grid.is_some() { alloc::vec![0; w * h * 4] } else { Vec::new() };
     g.wins.push(Meta { owner, id, wid, app: app.into(), w, h, pixels, grid, last_seq: 0, title: title.into(), commits: 0 });
     if let Some(comp) = g.comp.as_mut() {
-        comp.create_window(now_ms(), client, cid(id), title, w as u32, h as u32);
+        comp.create_window_with(now_ms(), client, cid(id), title, w as u32, h as u32, resizable_app(app));
     }
     g.created += 1;
 }
@@ -792,6 +808,21 @@ fn open(g: &mut Gui, owner: TaskId, id: u32, app: &str, title: &str, w: usize, h
 /// Nova janela para a superfície `id` do processo `owner`.
 pub fn create(owner: TaskId, id: u32, app: &str, title: &str, w: u32, h: u32) {
     without_interrupts(|| open(&mut GUI.lock(), owner, id, app, title, w as usize, h as usize, None));
+}
+
+/// `surface.resize`: a janela `id` de `owner` passa a ter `w`×`h` de conteúdo. No compositor de
+/// ring 3 troca os buffers; no motor local só guarda o tamanho (o próximo quadro já vem do tamanho novo).
+pub fn resize(owner: TaskId, id: u32, w: u32, h: u32) {
+    without_interrupts(|| {
+        let mut g = GUI.lock();
+        let g = &mut *g;
+        let Some(i) = find(g, owner, id) else { return };
+        g.wins[i].w = w as usize;
+        g.wins[i].h = h as usize;
+        if g.remote {
+            crate::compd::resize_window(owner as u32, cid(id), w, h);
+        }
+    });
 }
 
 /// A conferência de pixels custa um quadro forçado no `compd`: só os dois primeiros quadros de uma
@@ -1200,6 +1231,19 @@ pub fn pointer_move(x: usize, y: usize) -> Deliveries {
         g.py = y;
         if let Some(comp) = g.comp.as_mut() {
             comp.engine.pointer_motion(now_ms(), x as i32, y as i32);
+        }
+        frame(g, true);
+        collect(g)
+    })
+}
+
+/// Rolagem da roda (pixels; positivo = para o fim) para a janela sob o cursor (motor local).
+pub fn pointer_scroll(dx: i32, dy: i32) -> Deliveries {
+    without_interrupts(|| {
+        let mut g = GUI.lock();
+        let g = &mut *g;
+        if let Some(comp) = g.comp.as_mut() {
+            comp.engine.pointer_scroll(now_ms(), dx, dy);
         }
         frame(g, true);
         collect(g)

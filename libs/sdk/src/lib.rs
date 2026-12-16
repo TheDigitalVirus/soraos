@@ -99,6 +99,15 @@ pub mod gfx {
             raw::present(self.id, pixels, damage)
         }
 
+        /// Muda o tamanho da superfície (depois do evento `resize`) e devolve um buffer BGRA8
+        /// zerado do tamanho novo. Descarta o conteúdo e o swapchain anteriores.
+        pub fn resize(&mut self, width: u32, height: u32) -> Result<Vec<u8>, String> {
+            raw::resize(self.id, width, height)?;
+            self.width = width;
+            self.height = height;
+            Ok(self.buffer())
+        }
+
         /// Cria o swapchain (ADR-024) com `count` buffers (2..=4).
         pub fn create_swapchain(&self, count: u32) -> Result<(), String> {
             raw::create_swapchain(self.id, count)
