@@ -319,8 +319,8 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     gate::done();
 }
 
-/// Boot interativo (`cargo xtask qemu`): depois dos gates, o shell no teclado.
-/// Quando ele termina (`sair`), o QEMU desliga.
+/// Boot interativo (`cargo xtask qemu`): depois dos gates, o desktop vazio.
+/// "Desligar" no menu encerra o QEMU.
 fn shell_session() -> ! {
     kprintln!(
         "GATES DONE{} — abrindo o desktop (modo interativo)",
@@ -330,19 +330,9 @@ fn shell_session() -> ! {
             ""
         }
     );
-    // O shell do sistema (sora-wm: barra, lançador, janelas) e um terminal aberto nele. O
-    // lançador inicia os outros apps; "desligar" no menu do shell encerra o QEMU.
+    // Só o desktop (sora-wm: barra, lançador, janelas): nenhuma janela abre sozinha no fim do
+    // boot. O lançador inicia os apps; "desligar" no menu do shell encerra o QEMU.
     gui::start();
-    match apps::load("/sys/apps/shell").and_then(|(m, w)| {
-        let opts = apps::Opts {
-            term_input: None, // teclado
-            ..apps::Opts::default()
-        };
-        apps::spawn_opts(m, w, u64::MAX / 4, opts)
-    }) {
-        Ok(_) => {}
-        Err(e) => kprintln!("[shell] não abriu: {e}"),
-    }
     loop {
         sched::sleep_ticks(100);
     }

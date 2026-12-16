@@ -2,6 +2,10 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-16 — Sem shell aberto no fim do boot
+
+- `shell_session` (boot interativo/`desktop`) só sobe o desktop (`gui::start`); não abre mais a janela do shell. Os terminais abrem pelo lançador. Verificado na nuvem: kernel compila (clippy); gates não reexecutados (o caminho só roda no boot interativo). Máquina do usuário: pendente.
+
 ## 2026-12-16 — Redimensionar janelas, rolagem no terminal, menu "Other apps", `ajuda` do vibeOS (ADR-041)
 
 - Redimensionar: `Event::Configure` → `FromComp::Resize` → evento `resize` no app → `surface.resize` (syscall 82) → buffers novos no compositor. O terminal refaz a grade (linhas/colunas) e mantém o prompt visível. Só o `terminal` é redimensionável por ora; os outros apps têm layout fixo e perdem o botão de maximizar.
