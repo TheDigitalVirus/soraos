@@ -173,19 +173,11 @@ pub fn run(check: bool) -> ! {
     kprintln!("SORAOS pronto: abrindo o desktop.");
     gate::mark("desktop: abrindo");
     let _ = crate::sched::spawn("perfd", perf_report);
+    // Só o desktop (sora-wm: barra, lançador, janelas); nenhuma janela abre sozinha. Os apps abrem
+    // pelo lançador e o PC desliga pelo menu ou pelo botão.
+    crate::gui::start();
     loop {
-        // O desktop (A4b-2); se ele não abrir ou terminar, o shell.
-        if desktop() {
-            // O terminal fechou (× ou `sair`): o desktop segue sem ele, e o Terminal se abre de novo
-            // pelo menu. Reabrir o shell aqui desfaria o fechar. O PC desliga pelo menu ou pelo botão.
-            kprintln!("[desktop] o terminal fechou; o desktop segue (abra o Terminal pelo menu)");
-            loop {
-                crate::sched::sleep_ticks(1000);
-            }
-        }
-        // Sem desktop (o shell do sora-wm não abriu): o shell na serial/teclado.
-        shell(None);
-        kprintln!("[desktop] terminou; tentando de novo (desligue pelo botão do PC)");
+        crate::sched::sleep_ticks(1000);
     }
 }
 
@@ -220,27 +212,6 @@ fn perf_report() {
         s.mem_apps / 1024
     );
     kprintln!("PERF done");
-}
-
-/// Abre o desktop (o shell do `sora-wm` com um terminal no teclado) e espera o terminal terminar; `false` se
-/// o terminal nem abriu.
-fn desktop() -> bool {
-    crate::gui::start();
-    let opts = apps::Opts {
-        term_input: None, // teclado
-        ..apps::Opts::default()
-    };
-    match apps::load("/sys/apps/shell").and_then(|(m, w)| apps::spawn_opts(m, w, u64::MAX / 4, opts)) {
-        Ok(job) => {
-            let done = apps::wait(job, 1 << 40);
-            kprintln!("[desktop] {:?}", done.map(|f| f.result.map(|r| r.status)));
-            true
-        }
-        Err(e) => {
-            kprintln!("[desktop] não abriu: {e}");
-            false
-        }
-    }
 }
 
 fn shell(script: Option<Vec<String>>) -> Option<String> {
