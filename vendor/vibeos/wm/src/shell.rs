@@ -354,7 +354,10 @@ pub(crate) fn render_panel(p: &mut Panel, st: &PanelState<'_>, look: &Look, g: &
     if let Some(bg) = bg_for(PanelHit::Launcher, st.launcher_open) {
         c.fill_rounded_rect(lb, pxf(11.0), bg);
     }
-    icons.draw_centered(&mut c, Icon::Grid, lb, px(20), colors.accent);
+    {
+        let (cx, cy) = (lb.x as f32 + lb.w as f32 / 2.0, lb.y as f32 + lb.h as f32 / 2.0);
+        crate::look::orbit_mark(&mut c, cx, cy, pxf(4.2), colors.accent, colors.accent, colors.text);
+    }
     // Separator between launcher and tasks.
     c.fill_rect(Rect::new(lb.right() + px(5), px(14), l, px(PANEL_H - 28)), look.border);
     // Taskbar.
@@ -625,7 +628,7 @@ pub(crate) fn render_launcher(l: &mut Launcher, apps: &[AppEntry], look: &Look, 
     // Footer.
     let foot = px(L_FOOT);
     let fy = size.h - foot;
-    let foot_bg = if look.dark { Color::rgba(0, 0, 0, 40) } else { Color::rgba(20, 60, 60, 10) };
+    let foot_bg = if look.dark { Color::rgba(0, 0, 0, 40) } else { Color::rgba(20, 40, 110, 12) };
     c.set_clip(Rect::new(0, fy, size.w, foot));
     c.fill_rounded_rect(full, pxf(18.0), foot_bg);
     c.reset_clip();
@@ -634,10 +637,18 @@ pub(crate) fn render_launcher(l: &mut Launcher, apps: &[AppEntry], look: &Look, 
     let avatar = Rect::new(px(L_PAD - 4), fy + (foot - av) / 2, av, av);
     let ar = av as f32 * 0.5;
     c.fill_circle(avatar.x as f32 + ar, avatar.y as f32 + ar, ar, colors.accent);
-    icons.draw_centered(&mut c, Icon::User, avatar, px(18), colors.on_accent);
+    crate::look::orbit_mark(
+        &mut c,
+        avatar.x as f32 + ar,
+        avatar.y as f32 + ar,
+        pxf(4.4),
+        colors.on_accent,
+        colors.on_accent,
+        colors.on_accent,
+    );
     let n1 = style(look, 14.0, colors.text);
-    draw_text(&mut c, g, &n1, Point::new(avatar.right() + px(10), fy + px(26)), "vibeOS");
-    draw_text(&mut c, g, &style(look, 11.5, colors.text_dim), Point::new(avatar.right() + px(10), fy + px(43)), "Lagoon desktop");
+    draw_text(&mut c, g, &n1, Point::new(avatar.right() + px(10), fy + px(26)), "SORAOS");
+    draw_text(&mut c, g, &style(look, 11.5, colors.text_dim), Point::new(avatar.right() + px(10), fy + px(43)), "Orbital desktop");
     if hover == Some(LauncherHit::Power) {
         c.fill_rounded_rect(power, pxf(10.0), look.btn_hover);
     }
