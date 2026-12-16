@@ -26,10 +26,8 @@ pub fn run(check: bool) -> ! {
     gate::pass("HW boot");
     if !check {
         // I2: animação de boot só no uso real (a verificação roteirizada não espera por ela).
-        crate::splash::play(crate::splash::FRAME_NS);
-        crate::splash::finish();
+        crate::splash::start(crate::splash::FRAME_NS);
     }
-    gate::mark("hw: animação de boot");
 
     // Dispositivos.
     let devices = pci::init();
@@ -170,6 +168,8 @@ pub fn run(check: bool) -> ! {
         gate::done();
     }
 
+    crate::splash::wait();
+    gate::mark("hw: animação de boot (espera)");
     kprintln!("SORAOS pronto: abrindo o desktop.");
     gate::mark("desktop: abrindo");
     let _ = crate::sched::spawn("perfd", perf_report);
@@ -262,6 +262,7 @@ fn shell(script: Option<Vec<String>>) -> Option<String> {
 }
 
 fn halt(why: &str) -> ! {
+    crate::splash::wait();
     kprintln!("SORAOS parado: {why}");
     gate::done();
 }

@@ -186,6 +186,18 @@ struct Console {
 
 static CONSOLE: Mutex<Option<Console>> = Mutex::new(None);
 static SUSPENDED: AtomicBool = AtomicBool::new(false);
+/// Console calado na tela (a animação de boot desenha no mesmo framebuffer); a serial segue.
+static QUIET: AtomicBool = AtomicBool::new(false);
+
+/// Desliga o silêncio e diz se ele estava ligado.
+pub fn set_quiet_was_on() -> bool {
+    QUIET.swap(false, Ordering::SeqCst)
+}
+
+/// Liga/desliga o silêncio do console na tela.
+pub fn set_quiet(on: bool) {
+    QUIET.store(on, Ordering::SeqCst);
+}
 
 pub fn init(buf: &'static mut [u8], info: FrameBufferInfo) {
     let mut canvas = Canvas { buf, info };
@@ -233,7 +245,7 @@ pub fn with_canvas<R>(f: impl FnOnce(&mut Canvas) -> R) -> Option<R> {
 /// para nunca travar se o console já estiver em uso (ex.: pânico no meio
 /// de uma escrita).
 pub fn print(args: fmt::Arguments) {
-    if SUSPENDED.load(Ordering::Relaxed) {
+    if SUSPENDED.load(Ordering::Relaxed) || QUIET.load(Ordering::Relaxed) {
         return;
     }
     if let Some(mut guard) = CONSOLE.try_lock()

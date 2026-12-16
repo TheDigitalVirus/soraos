@@ -2,6 +2,10 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-16 — Animação de boot em paralelo (primeiro quadro 1659 → 1297 ms)
+
+- A animação toca numa tarefa (`splash::start`) enquanto o boot sonda PCI, virtio, AHCI, NVMe e xHCI; `splash::wait` a espera antes do desktop e devolve a tela ao console. Enquanto ela toca, o console fica calado na tela (`fb::set_quiet`); a serial segue. Gates 200/200 e `gates hw` 10/10 (UEFI e BIOS) na nuvem.
+
 ## 2026-12-16 — Boot real mais rápido (primeiro quadro 2586 → 1659 ms)
 
 - Boot de uso real (`Boot::Hardware`, PC ou `xtask desktop`): sem os testes de sono/preempção/fila de trabalho (`c2_fast`) e de tarefas nas APs (`smp_fast`); as CPUs extras sobem do mesmo jeito. O boot de verificação (gates, `hwcheck`) segue completo.
