@@ -32,6 +32,7 @@ const LAUNCH: &[(&str, &str, Icon, u32)] = &[
     ("Monitor", "monitor", Icon::Grid, 0x6cf0a8),
     ("Relógio", "clock", Icon::Sun, 0xf0986c),
     ("Configurações", "settings", Icon::Gear, 0x9aa8b8),
+    ("Instalador", "installer", Icon::Storage, 0x4cc8f0),
 ];
 
 // Teclas (códigos HID).

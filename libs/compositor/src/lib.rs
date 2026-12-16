@@ -69,6 +69,7 @@ pub const LAUNCHER: &[(&str, Icon, &str)] = &[
     ("Monitor", Icon::Cpu, "monitor"),
     ("Relógio", Icon::Clock, "clock"),
     ("Configurações", Icon::Settings, "settings"),
+    ("Instalador", Icon::Folder, "installer"),
 ];
 
 /// Uso HID → código evdev (o motor trata layout, modificadores e atalhos a partir do evdev).
