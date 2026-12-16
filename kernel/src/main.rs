@@ -182,10 +182,20 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     sched::init();
     gate::pass("SCHED init");
     x86_64::instructions::interrupts::enable();
-    selftest::c2();
+    // Uso real (PC ou `xtask desktop`): sem os testes de agendador/SMP, que custam ~600 ms de boot.
+    let fast_boot = matches!(qemu::boot(), qemu::Boot::Hardware);
+    if fast_boot {
+        selftest::c2_fast();
+    } else {
+        selftest::c2();
+    }
 
     // --- Outras CPUs (C10e-1) -----------------------------------------------------
-    selftest::smp();
+    if fast_boot {
+        selftest::smp_fast();
+    } else {
+        selftest::smp();
+    }
 
     // --- Tempo e aleatório (fonte de wasi:clocks e wasi:random) ---------------
     let (tsc_hz, rtc) = time::init();

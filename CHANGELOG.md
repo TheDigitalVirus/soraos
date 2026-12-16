@@ -2,6 +2,12 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-16 — Boot real mais rápido (primeiro quadro 2586 → 1659 ms)
+
+- Boot de uso real (`Boot::Hardware`, PC ou `xtask desktop`): sem os testes de sono/preempção/fila de trabalho (`c2_fast`) e de tarefas nas APs (`smp_fast`); as CPUs extras sobem do mesmo jeito. O boot de verificação (gates, `hwcheck`) segue completo.
+- Animação de boot: quadros de 25 ms para 10 ms (1,5 s → 0,6 s). Para voltar, `FRAME_NS` em `kernel/src/splash.rs`.
+- Restam: animação 630 ms, `xhci` 235 ms, primeiro quadro do compositor 521 ms. Gates 200/200 (125 s) e `gates hw` 10/10 (UEFI e BIOS) na nuvem.
+
 ## 2026-12-16 — Gates de instalação desativados e linha do tempo do boot
 
 - Gates `INSTALL write` e `INSTALL gui` desativados a pedido (chamadas comentadas em `kernel/src/main.rs`, linhas removidas de `kernel/gates.txt`; o instalador, o app e os testes de host continuam). Gates 200/200 em 120 s na nuvem.

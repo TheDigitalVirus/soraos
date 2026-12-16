@@ -29,6 +29,7 @@ pub fn run(check: bool) -> ! {
         crate::splash::play(crate::splash::FRAME_NS);
         crate::splash::finish();
     }
+    gate::mark("hw: animação de boot");
 
     // Dispositivos.
     let devices = pci::init();
@@ -41,10 +42,15 @@ pub fn run(check: bool) -> ! {
             pci::class_name(d.info.class, d.info.subclass)
         );
     }
+    gate::mark("hw: pci");
     let v = virtio::probe(&devices);
+    gate::mark("hw: virtio");
     let a = ahci::probe(&devices);
+    gate::mark("hw: ahci");
     let n = nvme::probe(&devices);
+    gate::mark("hw: nvme");
     let u = xhci::probe(&devices);
+    gate::mark("hw: xhci");
     kprintln!(
         "discos: {} virtio, {} SATA, {} NVMe, {} USB",
         v.blk,
@@ -77,6 +83,7 @@ pub fn run(check: bool) -> ! {
         }
     }
 
+    gate::mark("hw: sysimg (mount)");
     // /data: disco SORADATA, ou na memória.
     let data = vfs::mount_data().or_else(|_| vfs::mount_ram_data());
     if data.is_ok() {

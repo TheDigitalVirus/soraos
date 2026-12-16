@@ -7,8 +7,8 @@ use sora_splash::{FRAMES, Rgb, Surface};
 
 use crate::drivers::fb::{self, Canvas};
 
-/// Duração de um quadro no hardware (60 quadros ≈ 1,5 s).
-pub const FRAME_NS: u64 = 25_000_000;
+/// Duração de um quadro no hardware (60 quadros ≈ 0,6 s; eram 25 ms e 1,5 s, que dominavam o boot).
+pub const FRAME_NS: u64 = 10_000_000;
 
 struct Screen<'a>(&'a mut Canvas);
 

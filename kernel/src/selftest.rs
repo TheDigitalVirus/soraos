@@ -37,6 +37,13 @@ pub fn heap() {
 // --- C2 -----------------------------------------------------------------------
 
 /// Roda com o escalonador inicializado e interrupções ligadas.
+/// Boot de uso real (sem gates): só o que o sistema precisa (calibração e timer do APIC); os testes
+/// de sono, preempção, pilha-guarda e fila de trabalho ficam para o boot de verificação.
+pub fn c2_fast() {
+    calibration();
+    timer();
+}
+
 pub fn c2() {
     calibration();
     timer();
@@ -2905,6 +2912,12 @@ pub fn wx() {
 
 /// Acorda as CPUs de aplicação: todas as da MADT têm de subir, com APIC ids
 /// distintos. (O xtask roda o QEMU com 4 CPUs.)
+/// Boot de uso real: sobe as outras CPUs, sem o teste de tarefas nelas (`smp_sched`).
+pub fn smp_fast() {
+    let r = crate::smp::start_aps();
+    kprintln!("smp: {} CPU(s) na MADT, {} AP(s) no ar", r.cpus, r.online);
+}
+
 pub fn smp() {
     let r = crate::smp::start_aps();
     kprintln!(
