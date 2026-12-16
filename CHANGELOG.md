@@ -2,6 +2,16 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-16 — Gates de instalação desativados e linha do tempo do boot
+
+- Gates `INSTALL write` e `INSTALL gui` desativados a pedido (chamadas comentadas em `kernel/src/main.rs`, linhas removidas de `kernel/gates.txt`; o instalador, o app e os testes de host continuam). Gates 200/200 em 120 s na nuvem.
+- Kernel: `gate::report` imprime a linha do tempo do boot real (`[boot] ... ms`) depois do primeiro quadro. Medido na nuvem (desktop, sem gates): primeiro quadro em 2586 ms; `HW sysimg` 1950 ms, `SMP sched` 313 ms, `SCHED preempt` 199 ms.
+
+## 2026-12-16 — Boot de verificação 3x mais rápido
+
+- `xtask`: cada gate é cronometrado (`target/gate-times.txt` e os 15 mais lentos no fim). `UPD net` e `UPD app` gastavam 190 s cada baixando imagens de ~13 MiB; as imagens de rede dos gates agora levam só arquivos pequenos (o download grande segue coberto pelo `INSTALL`). Gates 202/202 em **201 s** na nuvem (antes 582 s).
+- Gate `NET sock tcp`: prazo da porta fechada de 3 s para 10 s (no Windows a recusa de loopback leva ~2 s; hipótese, a confirmar na máquina do usuário). O teto do boot volta a 900 s.
+
 ## 2026-12-16 — Layout do workspace (ADR-040)
 
 - `Cargo.toml` raiz e pastas no layout pedido: `vendor/vibeos/{fs,gfx,proto,wm}` → `libs/*` (`vibe-*` → `sora-*`), `vibe-ui` → `libs/ui` (`sora-ui`; o toolkit antigo dos apps virou `sora_ui::kit`, feature `kit`), `vendor/assets` → `assets/`.

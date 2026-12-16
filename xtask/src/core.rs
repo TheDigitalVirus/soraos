@@ -74,6 +74,8 @@ fn run_gates(fw: Firmware, profile: Profile) -> Result<()> {
     });
 
     let mut passed = BTreeSet::new();
+    // (gate, instante em que chegou): o custo de um gate é o intervalo desde o anterior.
+    let mut stamps: Vec<(String, Duration)> = Vec::new();
     let mut failed = Vec::new();
     let mut done = false;
     let started = Instant::now();
@@ -95,6 +97,7 @@ fn run_gates(fw: Firmware, profile: Profile) -> Result<()> {
                 if let Some(rest) = line.strip_prefix("GATE ") {
                     if let Some(name) = rest.strip_suffix(" ok") {
                         passed.insert(name.to_string());
+                        stamps.push((name.to_string(), started.elapsed()));
                     } else if let Some((name, reason)) = rest.split_once(" FAIL: ") {
                         failed.push(format!("{name}: {reason}"));
                     }
@@ -116,6 +119,7 @@ fn run_gates(fw: Firmware, profile: Profile) -> Result<()> {
     // Espera o QEMU sair sozinho (isa-debug-exit); se não sair, mata.
     let exit = wait_or_kill(&mut child, Duration::from_secs(5))?;
 
+    report_times(&stamps);
     let missing: Vec<_> = expected.difference(&passed).cloned().collect();
     println!(
         "\n== gates {fw:?} {profile:?}: {}/{} ok (em {:.0?})",
@@ -204,4 +208,25 @@ pub fn perf(fw: Firmware) -> Result<()> {
         bail!("o kernel não terminou as medidas em 300 s");
     }
     Ok(())
+}
+
+/// Tempo gasto por gate (intervalo desde o gate anterior): grava `target/gate-times.txt` e mostra
+/// os 15 mais lentos, para saber onde está o tempo do boot de verificação.
+fn report_times(stamps: &[(String, Duration)]) {
+    let mut rows: Vec<(Duration, &str, Duration)> = Vec::new();
+    let mut prev = Duration::ZERO;
+    for (name, at) in stamps {
+        rows.push((at.saturating_sub(prev), name, *at));
+        prev = *at;
+    }
+    let mut txt = String::new();
+    for (cost, name, at) in &rows {
+        txt.push_str(&format!("{:>7.1}s  em {:>6.1}s  {name}\n", cost.as_secs_f64(), at.as_secs_f64()));
+    }
+    let _ = std::fs::write(root().join("target/gate-times.txt"), txt);
+    rows.sort_by(|a, b| b.0.cmp(&a.0));
+    println!("\n== gates mais lentos (intervalo desde o gate anterior; tudo em target/gate-times.txt)");
+    for (cost, name, at) in rows.iter().take(15) {
+        println!("   {:>6.1}s  (em {:>5.0}s)  {name}", cost.as_secs_f64(), at.as_secs_f64());
+    }
 }

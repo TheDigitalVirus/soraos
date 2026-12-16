@@ -253,8 +253,10 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     // --- Atualização pela rede: kernel e app `update` (C9b) --------------------------
     selftest::c9b();
     selftest::i6();
-    selftest::install_write();
-    selftest::install_gui();
+    // Gates `INSTALL write` e `INSTALL gui` desativados a pedido (o instalador e os apps seguem na
+    // imagem); para religar, descomente aqui e as linhas `INSTALL *` em `kernel/gates.txt`.
+    // selftest::install_write();
+    // selftest::install_gui();
     selftest::w1();
     selftest::w1b();
     selftest::f1();

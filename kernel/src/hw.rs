@@ -164,6 +164,7 @@ pub fn run(check: bool) -> ! {
     }
 
     kprintln!("SORAOS pronto: abrindo o desktop.");
+    gate::mark("desktop: abrindo");
     let _ = crate::sched::spawn("perfd", perf_report);
     loop {
         // O desktop (A4b-2); se ele não abrir ou terminar, o shell.
@@ -193,7 +194,11 @@ fn perf_report() {
         crate::sched::sleep_ticks(2);
     }
     match crate::gui::first_frame_ns() {
-        Some(ns) => kprintln!("[perf] primeiro quadro do desktop: {} ms", ns / 1_000_000),
+        Some(ns) => {
+            gate::mark("primeiro quadro");
+            kprintln!("[perf] primeiro quadro do desktop: {} ms", ns / 1_000_000);
+            gate::report();
+        }
         None => kprintln!("[perf] primeiro quadro do desktop: não apareceu"),
     }
     crate::sched::sleep_ticks(500);

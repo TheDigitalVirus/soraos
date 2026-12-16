@@ -16,6 +16,16 @@ static TSC_HZ: AtomicU64 = AtomicU64::new(0);
 /// Relógio de parede no instante `monotonic_ns() == 0`.
 static BOOT_UNIX: AtomicU64 = AtomicU64::new(0);
 
+/// Contador de ciclos bruto (para a linha do tempo do boot, `gate::report`).
+pub fn rdtsc_raw() -> u64 {
+    rdtsc()
+}
+
+/// Ciclos de TSC por segundo (0 antes da calibração, ou sem TSC utilizável).
+pub fn tsc_hz() -> u64 {
+    TSC_HZ.load(Ordering::Relaxed)
+}
+
 fn rdtsc() -> u64 {
     // SAFETY: `rdtsc` só lê o contador.
     unsafe { core::arch::x86_64::_rdtsc() }

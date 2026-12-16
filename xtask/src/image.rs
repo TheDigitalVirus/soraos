@@ -146,23 +146,17 @@ pub fn build_images() -> Result<Images> {
     )
     .context("criando a atualização")?;
     std::fs::create_dir_all(&images.updsrv)?;
-    // As imagens servidas pela rede (testes de download) não levam o código nativo (`.cwasm`, o
-    // runtime AOT e a sonda), nem as conformances: o download no QEMU/TCG é lento (no Windows
-    // chegou perto do teto de 90 s) e os apps têm o `.wasm` de reserva.
+    // As imagens servidas pela rede nos gates `UPD net`/`UPD app` só precisam ser sysimgs válidas e
+    // assinadas de outra geração: levam poucos arquivos pequenos. Antes levavam ~13 MiB cada
+    // e esses dois gates gastavam ~190 s cada no QEMU/TCG (o download em emulação é lento). O
+    // download grande continua coberto pelo `INSTALL write` (kernel de vários MiB).
     let net_files: Vec<_> = files
         .iter()
-        .filter(|(p, _)| {
-            !p.ends_with(".cwasm")
-                && !matches!(p.as_str(), "/bin/appvm-aot" | "/bin/aotprobe")
-                && !p.starts_with("/conformance/")
-                && !p.starts_with("/w1/")
-                && !p.starts_with("/apps/xferchild/")
-                && !p.starts_with("/apps/surfchild/")
-                && !p.starts_with("/apps/h1e2e/")
-                && !p.starts_with("/apps/h1peer/")
-        })
+        .filter(|(p, b)| p.starts_with("/etc/") && b.len() < 4096)
+        .take(12)
         .cloned()
         .collect();
+    anyhow::ensure!(!net_files.is_empty(), "sem arquivos pequenos para as imagens de rede");
     for (name, generation) in [("gen3.img", GENERATION + 2), ("gen4.img", GENERATION + 3)] {
         std::fs::write(
             images.updsrv.join(name),

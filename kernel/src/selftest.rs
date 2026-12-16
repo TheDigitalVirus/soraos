@@ -3397,6 +3397,7 @@ fn installed_on_disk(d: &sora_host_common::storage::DiskInfo, base: u64, want: (
 /// + kernel + `boot.json` + imagem do canal `stable`) e instala num disco SATA em branco; o kernel
 /// confere o resultado **lendo o disco**: o volume A/B achado pela GPT (I5e), a imagem do slot A, a
 /// ESP com os três arquivos e o `/data` com as escolhas feitas (idioma, teclado, fuso).
+#[allow(dead_code)] // gate desativado (ver `main.rs`)
 pub fn install_write() {
     use alloc::string::String;
 
@@ -3456,6 +3457,7 @@ pub fn install_write() {
 /// Gate `INSTALL gui` (I5g, ADR-039): o instalador de janela, dirigido por cliques e teclas reais,
 /// instala no disco em branco `sd2` (já instalado pelo `INSTALL write`, então as escolhas são
 /// outras: pt-BR, teclado US, Tóquio). A janela roda o `install` como filho e acompanha a saída.
+#[allow(dead_code)] // gate desativado (ver `main.rs`)
 pub fn install_gui() {
     use sora_host_common::gfx::{EventKind, InputEvent};
     use sora_host_common::settings::{Language, Layout};
@@ -5889,7 +5891,8 @@ pub fn u4() {
         }
     }
     if why.is_empty() {
-        let r = net.tcp_connect(host, SOCK_CLOSED_PORT, 3000);
+        // Prazo largo: no Windows a recusa de loopback leva ~2 s (o SYN é reenviado antes do RST).
+        let r = net.tcp_connect(host, SOCK_CLOSED_PORT, 10_000);
         if r.as_ref().err().map(alloc::string::String::as_str) != Some("conexão recusada") {
             kprintln!("[net] sock tcp refused: {r:?}");
             why = "porta fechada não deu 'conexão recusada'";

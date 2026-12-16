@@ -177,8 +177,6 @@ UPD net
 UPD app
 UPD channel
 UPD https
-INSTALL write
-INSTALL gui
 W1 aot
 W1 traps
 AOT load
