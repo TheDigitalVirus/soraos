@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
-use crate::core::{self, Firmware};
+use crate::uefi::{self, Firmware};
+use crate::image;
 
 /// Telas tentadas, em ordem: perfil core, GLES (ANGLE no Windows), GTK e o
 /// contexto de compatibilidade.
@@ -35,7 +36,7 @@ const ATTEMPT_SECS: u64 = 90;
 type Attempt = (Option<String>, Option<i32>, Vec<String>);
 
 pub fn run(fw: Firmware) -> Result<()> {
-    let images = core::build_images()?;
+    let images = image::build_images()?;
     let kernel = match fw {
         Firmware::Uefi => images.uefi.clone(),
         Firmware::Bios => images.bios.clone(),
@@ -75,7 +76,7 @@ fn attempt(fw: Firmware, kernel: &std::path::Path, display: &str) -> Result<Atte
     ));
     cmd.args(["-device", "ide-hd,drive=boot,bus=ide.0,bootindex=0"]);
     cmd.args(["-fw_cfg", "name=opt/soraos/mode,string=venus"]);
-    core::add_firmware(&mut cmd, fw)?;
+    uefi::add_firmware(&mut cmd, fw)?;
     if cfg!(target_os = "linux") && std::env::var_os("LIBGL_ALWAYS_SOFTWARE").is_none() {
         cmd.env("LIBGL_ALWAYS_SOFTWARE", "1");
     }

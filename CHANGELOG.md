@@ -7,6 +7,8 @@ Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 - `Cargo.toml` raiz e pastas no layout pedido: `vendor/vibeos/{fs,gfx,proto,wm}` → `libs/*` (`vibe-*` → `sora-*`), `vibe-ui` → `libs/ui` (`sora-ui`; o toolkit antigo dos apps virou `sora_ui::kit`, feature `kit`), `vendor/assets` → `assets/`.
 - Crates reservados e vazios: `libs/{abi,fdt,http,html,json,agent,net,crypto,ssh,rt,app}` e `boot/efi`. `default-members = ["xtask"]`; `kernel` é membro; perfis `dev`/`release` únicos.
 - xtask: o kernel compila com `debug=false` (o `line-tables-only` do release inflava o ELF para 21 MiB e faltava memória para DMA) e o teto do boot de verificação subiu para 900 s. Gates 202/202 na nuvem (571 s).
+- `xtask/src`: o `core.rs` foi separado em `uefi.rs` (firmware), `image.rs` (kernel, imagens, sysimg), `netserve.rs` (servidores de teste) e `qemu.rs` (linha de comando e execução); o `core.rs` ficou com os gates e o `perf`. Gates 202/202 na nuvem (572 s).
+- `xtask/src`: módulos reservados e vazios (`e2e*.rs`, `qmp`, `gpt`, `fat`, `disk`, `ssh`, `relay`, `tlsfront`, `tlsserve`, `fakemodel`, `screenshot`, `consolecheck`, `userland`, `agentkey`, `fstest`), ainda não declarados no `main.rs`.
 
 ## 2026-12-15 — `xtask desktop` e × do terminal
 

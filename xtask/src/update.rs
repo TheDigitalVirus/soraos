@@ -20,7 +20,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 
-use crate::core::{self, Firmware, GENERATION};
+use crate::image::{self, GENERATION};
+use crate::uefi::{self, Firmware};
 use crate::root;
 
 struct Step {
@@ -65,7 +66,7 @@ fn boot(
         cmd.args(["-device", "virtio-blk-pci,drive=upd"]);
     }
     cmd.args(["-fw_cfg", "name=opt/soraos/mode,string=upd"]);
-    core::add_firmware(&mut cmd, fw)?;
+    uefi::add_firmware(&mut cmd, fw)?;
     cmd.stdout(Stdio::piped()).stderr(Stdio::inherit());
     let mut child = cmd
         .spawn()
@@ -113,8 +114,8 @@ pub(crate) fn tamper(img: &mut [u8], key: &[u8; 32]) -> Result<()> {
 }
 
 pub fn run(fw: Firmware) -> Result<()> {
-    let images = core::build_images()?;
-    let files = core::sysimg_files()?;
+    let images = image::build_images()?;
+    let files = image::sysimg_files()?;
     let seed = crate::sysimg::seed()?;
     let key = sora_sysimg::public_key(&seed);
     let dir = root().join("target/soraos/updtest");

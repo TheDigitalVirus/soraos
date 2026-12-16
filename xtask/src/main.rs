@@ -4,6 +4,10 @@
 
 mod apps;
 mod core;
+mod image;
+mod netserve;
+mod qemu;
+mod uefi;
 mod install;
 mod sysimg;
 mod tls;
@@ -67,36 +71,36 @@ fn run(args: &[String]) -> Result<()> {
     let cmd = args.first().map(String::as_str).unwrap_or("help");
     let arg1 = args.get(1).map(String::as_str);
     match cmd {
-        "kernel" => core::build_kernel().map(|_| ()),
-        "image" => core::build_images().map(|_| ()),
-        "qemu" => core::qemu(
-            core::Firmware::parse(arg1.unwrap_or("uefi"))?,
+        "kernel" => image::build_kernel().map(|_| ()),
+        "image" => image::build_images().map(|_| ()),
+        "qemu" => qemu::qemu(
+            uefi::Firmware::parse(arg1.unwrap_or("uefi"))?,
             true,
-            core::Profile::Full,
+            qemu::Profile::Full,
         ),
-        "hw" => core::qemu(
-            core::Firmware::parse(arg1.unwrap_or("uefi"))?,
+        "hw" => qemu::qemu(
+            uefi::Firmware::parse(arg1.unwrap_or("uefi"))?,
             true,
-            core::Profile::Hardware,
+            qemu::Profile::Hardware,
         ),
         // Só para ver: sem gates, vai direto ao desktop, com /data persistente. `--sem-janela` roda sem
         // janela (para conferir o boot por script).
-        "desktop" => core::qemu(
-            core::Firmware::parse(arg1.filter(|a| !a.starts_with("--")).unwrap_or("uefi"))?,
+        "desktop" => qemu::qemu(
+            uefi::Firmware::parse(arg1.filter(|a| !a.starts_with("--")).unwrap_or("uefi"))?,
             !args.iter().any(|a| a == "--sem-janela"),
-            core::Profile::Desktop,
+            qemu::Profile::Desktop,
         ),
-        "perf" => core::perf(core::Firmware::parse(arg1.unwrap_or("uefi"))?),
+        "perf" => core::perf(uefi::Firmware::parse(arg1.unwrap_or("uefi"))?),
         "gates" => match arg1.unwrap_or("all") {
             "all" => {
-                core::gates(core::Firmware::Uefi)?;
-                core::gates(core::Firmware::Bios)
+                core::gates(uefi::Firmware::Uefi)?;
+                core::gates(uefi::Firmware::Bios)
             }
             "hw" => {
-                core::gates_hw(core::Firmware::Uefi)?;
-                core::gates_hw(core::Firmware::Bios)
+                core::gates_hw(uefi::Firmware::Uefi)?;
+                core::gates_hw(uefi::Firmware::Bios)
             }
-            fw => core::gates(core::Firmware::parse(fw)?),
+            fw => core::gates(uefi::Firmware::parse(fw)?),
         },
         "reset-data" => {
             let path = root().join("target/soraos/data-vibe.img");
@@ -143,16 +147,16 @@ fn run(args: &[String]) -> Result<()> {
                 "-p",
                 "sora-compositor",
             ])?;
-            core::gates(core::Firmware::Uefi)?;
-            core::gates(core::Firmware::Bios)?;
-            core::gates_hw(core::Firmware::Uefi)?;
-            core::gates_hw(core::Firmware::Bios)?;
-            update::run(core::Firmware::Uefi)?;
-            install::run(core::Firmware::Uefi)
+            core::gates(uefi::Firmware::Uefi)?;
+            core::gates(uefi::Firmware::Bios)?;
+            core::gates_hw(uefi::Firmware::Uefi)?;
+            core::gates_hw(uefi::Firmware::Bios)?;
+            update::run(uefi::Firmware::Uefi)?;
+            install::run(uefi::Firmware::Uefi)
         }
-        "install-test" => install::run(core::Firmware::parse(arg1.unwrap_or("uefi"))?),
-        "update-test" => update::run(core::Firmware::parse(arg1.unwrap_or("uefi"))?),
-        "venus-probe" => venus::run(core::Firmware::parse(arg1.unwrap_or("uefi"))?),
+        "install-test" => install::run(uefi::Firmware::parse(arg1.unwrap_or("uefi"))?),
+        "update-test" => update::run(uefi::Firmware::parse(arg1.unwrap_or("uefi"))?),
+        "venus-probe" => venus::run(uefi::Firmware::parse(arg1.unwrap_or("uefi"))?),
         "sysimg-key" => {
             // Chave pública de release a partir de uma semente (fora do repo).
             let Some(path) = arg1 else {

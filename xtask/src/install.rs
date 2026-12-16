@@ -15,7 +15,8 @@ use anyhow::{Context, Result, bail};
 use sora_host_common::settings::{Language, Layout, Prefs};
 use sora_install::{Files, Guid, Target};
 
-use crate::core::{self, Firmware, GENERATION};
+use crate::image::{self, GENERATION};
+use crate::uefi::{self, Firmware};
 use crate::root;
 
 /// Disco como arquivo (esparso: só o que o instalador grava ocupa espaço).
@@ -42,8 +43,8 @@ pub fn run(fw: Firmware) -> Result<()> {
     if !matches!(fw, Firmware::Uefi) {
         bail!("install-test só existe em UEFI (a ESP é parte do que se testa)");
     }
-    let images = core::build_images()?;
-    let kernel = core::build_kernel()?;
+    let images = image::build_images()?;
+    let kernel = image::build_kernel()?;
     let dir = root().join("target/soraos/installtest");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;
@@ -82,7 +83,7 @@ pub fn run(fw: Firmware) -> Result<()> {
     cmd.args(["-device", "ahci,id=ahci0"]);
     cmd.args(["-device", "ide-hd,drive=inst,bus=ahci0.0,bootindex=0"]);
     cmd.args(["-fw_cfg", "name=opt/soraos/mode,string=inst"]);
-    core::add_firmware(&mut cmd, fw)?;
+    uefi::add_firmware(&mut cmd, fw)?;
     cmd.stdout(Stdio::piped()).stderr(Stdio::inherit());
     let mut child = cmd.spawn().context("iniciando qemu-system-x86_64 (está instalado?)")?;
     let out = child.stdout.take().expect("stdout");
