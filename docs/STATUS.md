@@ -1,6 +1,10 @@
 # STATUS — onde o SORAOS está
 
-*Atualize este arquivo ao fim de toda tarefa.* Última atualização: 2026-12-16.
+*Atualize este arquivo ao fim de toda tarefa.* Última atualização: 2026-12-17.
+
+**`sora-rt` (ADR-044), 2026-12-17:** runtime dos processos nativos de ring 3 escrito sobre a ABI x86_64 (syscalls, heap, `entry!`, pânico, processo, E/S, canais, handles, arquivos, relógio, aleatório, framebuffer, entrada; `lineedit` e `msg` do vibeOS). 13 testes no host e clippy, com Rust 1.97 estável (sem o nightly fixado). **Não rodou `cargo xtask test`** e nenhum binário usa a lib ainda; a parte específica do alvo só foi conferida com `cargo check` num alvo substituto (Linux x86_64). Próximo: migrar o `compd` para ela, com os gates `COMPD *`.
+
+**`sora-app` (ADR-045), 2026-12-17:** importado do vibeOS; só `convert` e `format` compilam (2 testes); `conn`/`context`/`run`/`dialogs` ficam na feature `native`, que não compila até o `sora-rt` ter serviços, VMO, `wait_many`, timers e futex. Nada usa a lib.
 
 ## Fase atual
 | Trilha | Fase | Situação |

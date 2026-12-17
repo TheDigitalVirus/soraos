@@ -91,7 +91,7 @@ fn start(port: u16, ca: &Ca, san: SanType, dir: PathBuf) {
                         let _ = tcp.set_read_timeout(Some(Duration::from_secs(10)));
                         let Ok(conn) = rustls::ServerConnection::new(cfg) else { return };
                         let mut tls = rustls::StreamOwned::new(conn, tcp);
-                        crate::core::answer(&mut tls, &dir);
+                        crate::netserve::answer(&mut tls, &dir);
                         tls.conn.send_close_notify();
                         let _ = std::io::Write::flush(&mut tls);
                     });

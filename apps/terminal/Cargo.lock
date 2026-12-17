@@ -244,6 +244,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "sora-gfx"
+version = "0.1.0"
+
+[[package]]
 name = "sora-host-common"
 version = "0.1.0"
 
@@ -263,6 +267,7 @@ name = "sora-ui"
 version = "0.1.0"
 dependencies = [
  "fontdue",
+ "sora-gfx",
 ]
 
 [[package]]

@@ -146,6 +146,12 @@ fn run(args: &[String]) -> Result<()> {
                 "sora-wm",
                 "-p",
                 "sora-compositor",
+                "-p",
+                "sora-abi",
+                "-p",
+                "sora-rt",
+                "-p",
+                "sora-app",
             ])?;
             core::gates(uefi::Firmware::Uefi)?;
             core::gates(uefi::Firmware::Bios)?;

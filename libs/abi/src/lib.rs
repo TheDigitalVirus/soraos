@@ -3,7 +3,7 @@
 //! erro, dos direitos de handle e dos limites.
 //!
 //! # Convenção de chamada
-//! `syscall`; número em `rax`; argumentos em `rdi`, `rsi`, `rdx`, `r10`, `r8`, `r9`; resultado em
+//! `int 0x80`; número em `rax`; argumentos em `rdi`, `rsi`, `rdx`, `r10`, `r8`, `r9`; resultado em
 //! `rax`. Um resultado negativo é um erro ([`err`]); o resto é sucesso (muitas chamadas devolvem um
 //! tamanho, um id ou um handle). A mensagem do último erro, em texto, vem de [`syscall::SYS_LAST_ERROR`].
 //! Os argumentos e retornos de cada chamada estão na tabela de `kernel/src/process/syscall.rs`.
@@ -321,6 +321,8 @@ pub mod fs_op {
     pub const LIST: u64 = 2;
     pub const MKDIR: u64 = 3;
     pub const REMOVE: u64 = 4;
+    /// `path` = origem; dados = destino (UTF-8).
+    pub const RENAME: u64 = 5;
 }
 
 /// Operações de `pkg` (`rdi`).

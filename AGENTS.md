@@ -52,7 +52,11 @@ libs/ui/       sora-ui       widgets retidos (no_std) e, com a feature `kit`, o 
 libs/appkit/   sora-appkit   lógica e desenho dos apps de janela (calc, clock, files, editor, monitor,
                              notes, photos, settings, gradient), trait Host, widgets; glue.rs liga ao sdk
 libs/fs, gfx, proto, ui, wm  bibliotecas puras vindas do vibeOS (`sora-fs`, `sora-gfx`, `sora-proto`, `sora-ui`, `sora-wm`), ADR-021 e ADR-040
-libs/abi, fdt, http, html, json, agent, net, crypto, ssh, rt, app   crates reservados (só `Cargo.toml` e `lib.rs`), ADR-040
+libs/abi/      sora-abi      números das syscalls, erros, direitos e limites (kernel e user-space), ADR-043
+libs/rt/       sora-rt       runtime dos processos nativos de ring 3 (syscalls, heap, entrada, panic), ADR-044
+libs/crypto, http  sora-crypto e sora-http, vindas do vibeOS (só testes no host), ADR-043
+libs/app       sora-app      cola de apps nativos com o compositor; só `convert`/`format` ligados, resto na feature `native` (ADR-045)
+libs/fdt, html, json, agent, net, ssh   crates reservados (só `Cargo.toml` e `lib.rs`), ADR-040
 boot/efi/      sora-boot-efi carregador UEFI (reservado)
 user/appvm/                  o runtime como processo de ring 3 (/sys/bin/appvm; appvm-aot para .cwasm)
 user/compositor/             compd: o compositor como processo de ring 3

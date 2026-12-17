@@ -247,8 +247,13 @@ version = "0.1.0"
 dependencies = [
  "miniz_oxide",
  "sora-host-common",
+ "sora-term",
  "sora-ui",
 ]
+
+[[package]]
+name = "sora-gfx"
+version = "0.1.0"
 
 [[package]]
 name = "sora-host-common"
@@ -262,10 +267,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sora-term"
+version = "0.1.0"
+
+[[package]]
 name = "sora-ui"
 version = "0.1.0"
 dependencies = [
  "fontdue",
+ "sora-gfx",
 ]
 
 [[package]]

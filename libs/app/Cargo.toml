@@ -3,6 +3,15 @@ name = "sora-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Estrutura comum de apps do SORAOS."
+description = "Cola entre um programa nativo e o compositor: protocolo, toolkit e laço de eventos. Só a parte pura compila hoje (ADR-045)."
+
+[features]
+# Conexão, laço de eventos e diálogos. NÃO compila no Core: precisa de `sora-rt` com serviços,
+# VMO, espera em vários handles, timers e futex (ver README.md e ADR-045).
+native = ["dep:sora-rt"]
 
 [dependencies]
+sora-proto = { workspace = true }
+sora-ui = { workspace = true }
+sora-gfx = { workspace = true }
+sora-rt = { workspace = true, optional = true }
