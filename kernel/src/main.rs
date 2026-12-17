@@ -243,6 +243,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     selftest::a2a();
     selftest::u0();
     selftest::u1();
+    selftest::abi();
     selftest::sh();
     selftest::u2();
     selftest::u3();

@@ -30,6 +30,7 @@ sora-parts = { path = "../libs/parts" }
 sora-ext4 = { path = "../libs/ext4" }
 sora-ntfs = { path = "../libs/ntfs" }
 sora-appvm = { path = "../libs/appvm", default-features = false }
+sora-abi = { path = "../libs/abi" }
 sora-host-common = { path = "../libs/host-common" }
 smoltcp = { version = "0.14", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "proto-dns", "socket-tcp", "socket-udp", "socket-dhcpv4", "socket-dns", "socket-icmp", "auto-icmp-echo-reply"] }
 noto-sans-mono-bitmap = { version = "0.3", default-features = false, features = ["regular", "size_16", "unicode-basic-latin", "unicode-latin-1-supplement", "unicode-specials"] }

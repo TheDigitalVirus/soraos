@@ -4,65 +4,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::arch::asm;
 
-const SYS_EXIT: u64 = 0;
-const SYS_LOG: u64 = 1;
-const SYS_TICKS: u64 = 4;
-const SYS_MEM_GROW: u64 = 5;
-const SYS_INPUT_LEN: u64 = 6;
-const SYS_INPUT_READ: u64 = 7;
-const SYS_RESULT: u64 = 8;
-const SYS_GFX_CREATE: u64 = 9;
-const SYS_GFX_PRESENT: u64 = 10;
-const SYS_GFX_DESTROY: u64 = 11;
-const SYS_INPUT_POLL: u64 = 12;
-const SYS_LAST_ERROR: u64 = 13;
-const SYS_CLOCK_MONOTONIC: u64 = 14;
-const SYS_CLOCK_WALL: u64 = 15;
-const SYS_RANDOM: u64 = 16;
-
-const SYS_TERM_WRITE: u64 = 17;
-const SYS_TERM_READ_LINE: u64 = 18;
-const SYS_TERM_SIZE: u64 = 19;
-const SYS_FS: u64 = 20;
-const SYS_FS_REPLY: u64 = 21;
-const SYS_PROC_RUN: u64 = 22;
-const SYS_PROC_LIST: u64 = 23;
-const SYS_TERM_READ_KEY: u64 = 24;
-const SYS_STORAGE_DISKS: u64 = 25;
-const SYS_STORAGE_READ: u64 = 26;
-const SYS_STORAGE_WRITE: u64 = 81;
-const SYS_GFX_RESIZE: u64 = 82;
-const SYS_INPUT_WAIT: u64 = 27;
-const SYS_PROC_SPAWN: u64 = 28;
-const SYS_PROC_WAIT: u64 = 29;
-const SYS_PROC_KILL: u64 = 77;
-const SYS_PROC_KILL_PID: u64 = 78;
-const SYS_PKG: u64 = 79;
-const SYS_POWER_OFF: u64 = 83;
-const SYS_UPDATE_IMAGE: u64 = 80;
-const SYS_IPC_CHANNEL: u64 = 30;
-const SYS_IPC_SEND: u64 = 31;
-const SYS_IPC_RECV: u64 = 32;
-const SYS_IPC_CLOSE: u64 = 33;
-const SYS_IPC_INHERITED: u64 = 34;
-const SYS_IPC_SEND_HANDLE: u64 = 52;
-const SYS_IPC_RECV_HANDLE: u64 = 53;
-const SYS_IPC_SEND_SURFACE: u64 = 54;
-const SYS_IPC_RECV_SURFACE: u64 = 55;
-const SYS_WM_WINDOWS: u64 = 35;
-const SYS_WM_FOCUS: u64 = 36;
-const SYS_WM_SCREEN: u64 = 37;
-const SYS_WM_DESKTOP: u64 = 38;
-const SYS_UPDATE_STATUS: u64 = 39;
-const SYS_UPDATE_INSTALL: u64 = 40;
-#[cfg(feature = "aot")]
-const SYS_MEM_MAP: u64 = 41;
-#[cfg(feature = "aot")]
-const SYS_MEM_PROTECT: u64 = 42;
-#[cfg(feature = "aot")]
-const SYS_MEM_UNMAP: u64 = 43;
-/// `SYS_IPC_RECV`: nada chegou no prazo.
-const IPC_NONE: i64 = -3;
+// Números das syscalls e códigos de erro: fonte única em `sora-abi`.
+use sora_abi::err::{EOF, IPC_NONE, STDIO_UNBOUND};
+use sora_abi::syscall::*;
 
 /// Operações de `SYS_FS`.
 pub const FS_READ: u64 = 0;
@@ -622,26 +566,6 @@ pub fn mem_unmap(addr: *mut u8, len: usize) -> bool {
 
 // --- Swapchain com memória compartilhada (G1, degrau 4) -----------------------------
 
-const SYS_HANDLE_CLOSE: u64 = 46;
-const SYS_HANDLE_MAP: u64 = 57;
-const SYS_HANDLE_UNMAP: u64 = 58;
-const SYS_SWAP_CREATE: u64 = 63;
-const SYS_SWAP_COMMIT: u64 = 64;
-const SYS_SWAP_POLL: u64 = 65;
-const SYS_SETTINGS_GET: u64 = 66;
-const SYS_SETTINGS_SET: u64 = 67;
-const SYS_VFS_LIST: u64 = 68;
-const SYS_VFS_VOLUME: u64 = 69;
-const SYS_VFS_RENAME: u64 = 70;
-const SYS_SYS_STATS: u64 = 71;
-const SYS_SYS_PROCS: u64 = 72;
-const SYS_STDIO_WRITE: u64 = 73;
-const SYS_STDIO_READ: u64 = 74;
-const SYS_CWD_SET: u64 = 75;
-const SYS_NET: u64 = 76;
-/// O fluxo padrão não está ligado a um pipe (o runtime usa o terminal).
-const STDIO_UNBOUND: i64 = -4;
-const EOF: i64 = -2;
 const ENOSYS: i64 = -38;
 
 /// Cria os buffers do swapchain da superfície `id` e devolve um handle por buffer.

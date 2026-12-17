@@ -2,6 +2,13 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-17 — `sora-crypto`, `sora-http` e `sora-abi` (ADR-043)
+
+- `libs/crypto` (`sora-crypto`) e `libs/http` (`sora-http`) vêm do vibeOS, sem mudança de código: crypto `no_std` sem `alloc` (SHA-2, HMAC, HKDF, ChaCha20-Poly1305, AES-GCM, X25519, Ed25519, verificação ECDSA P-256/P-384 e RSA, CSPRNG) e http com URL, DNS, `net.conf`, cliente HTTP/1.1, push e SSE. Só com testes no host por enquanto (ainda não ligados a nada no Core nem em app). Vieram os vetores pequenos (RFCs, Wycheproof de hash/MAC/KDF/ChaCha/X25519/Ed25519, speccheck); os grandes (NIST CAVP, AES-GCM/ECDSA/RSA, ~28 MB) ficaram no vibeOS.
+- `libs/abi` (`sora-abi`), escrito para o x86_64: números das 84 syscalls, erros, direitos de handle e limites. O kernel e o `user/appvm` passam a usar essas constantes (fonte única). Novo gate `ABI table` (206 gates).
+- `libs/tls` continua o cliente TLS 1.3 sobre rustls (ADR-033); o `sora-tls` do vibeOS não entrou.
+- Verificado na nuvem: `gates uefi` 206/206, `gates hw` 10/10, `cargo test` de `sora-abi`, `sora-crypto` e `sora-http`, clippy limpo. Máquina do usuário: pendente.
+
 ## 2026-12-17 — `$((..))` e heredocs no sh
 
 - `sh`: aritmética inteira `$((..))` (`+ - * / %`, comparações, `&& || !`, `& | ^ ~ << >>`, parênteses, variáveis sem `$`, `0x`/octal; divisão por zero vira mensagem e `0`) e heredocs `<<`, `<<-` (tira tabs) e `<<'FIM'` (sem expansão). Corpo com `$var`, `$(..)` e `$((..))` expandidos; vários heredocs por linha; no terminal o `sh` pede mais linhas até o delimitador. `<<<` (here-string) segue sem suporte e dá erro de sintaxe. Vale também na Linux Edition (mesma `libs/sh`).

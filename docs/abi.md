@@ -219,3 +219,7 @@ sora_sdk::export_app!(Hello);
 ## Desligar (ADR-042)
 
 - Interface `power` (`off: func() -> result<_, string>`), capability `power`, syscall 83 (`SYS_POWER_OFF`). Só o app `poweroff` a tem; pacote não pode pedi-la. A Linux Edition responde com um erro definido (não desliga a máquina).
+
+## Syscalls (`sora-abi`)
+
+- Os números das syscalls do Core (0..=83), os códigos de erro, os direitos de handle e os limites moram em `libs/abi` (crate `sora-abi`, ADR-043): o kernel e o `user/appvm` usam as mesmas constantes. A tabela com argumentos e retornos de cada chamada continua em `kernel/src/process/syscall.rs`. Número nunca muda nem é reaproveitado; chamada nova = próximo livre (o gate `ABI table` e os testes do crate conferem).

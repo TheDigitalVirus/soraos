@@ -4779,6 +4779,30 @@ pub fn u1() {
     }
 }
 
+/// Gate `ABI table` (ADR-043): a tabela de `sora-abi` (fonte única dos números de syscall, dos
+/// erros e dos limites) está inteira e bate com o que o kernel de fato impõe.
+pub fn abi() {
+    use sora_abi::{limits, rights, syscall};
+
+    let table = syscall::ALL.iter().enumerate().all(|(i, (n, _))| *n == i as u64)
+        && syscall::name(syscall::SYS_POWER_OFF) == Some("power_off")
+        && syscall::name(syscall::ALL.len() as u64).is_none();
+    let kernel = limits::MAX_HANDLES == crate::handle::MAX_HANDLES
+        && limits::MAX_BLOB == crate::handle::MAX_BLOB
+        && limits::MAX_SHARED == crate::handle::MAX_SHARED
+        && rights::READ == crate::handle::READ
+        && rights::WRITE == crate::handle::WRITE
+        && rights::DUP == crate::handle::DUP
+        && rights::TRANSFER == crate::handle::TRANSFER
+        && rights::ALL == crate::handle::ALL;
+    kprintln!("abi → tabela {} kernel {}", if table { "ok" } else { "DIVERGIU" }, if kernel { "ok" } else { "DIVERGIU" });
+    if table && kernel {
+        gate::pass("ABI table");
+    } else {
+        gate::fail("ABI table", "a tabela de sora-abi não bate com a do kernel");
+    }
+}
+
 /// Gates `SH pipe` e `SH script` (U1): o `sh` real, em ring 3, ligando programas por pipes
 /// (`proc.spawn-io`) e rodando um roteiro com laços, funções e `$(...)`.
 pub fn sh() {

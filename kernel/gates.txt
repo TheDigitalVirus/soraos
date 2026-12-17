@@ -234,6 +234,7 @@ CONF u0
 # Utilitários de texto (U1)
 CLI text
 CLI date
+ABI table
 SH pipe
 SH script
 SH cd

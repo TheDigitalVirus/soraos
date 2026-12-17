@@ -90,118 +90,14 @@ use super::{USER_END, USER_START};
 use crate::arch::syscall::Regs;
 use crate::{mm, sched};
 
-pub const SYS_EXIT: u64 = 0;
-pub const SYS_LOG: u64 = 1;
-pub const SYS_YIELD: u64 = 2;
-pub const SYS_GETPID: u64 = 3;
-pub const SYS_TICKS: u64 = 4;
-pub const SYS_MEM_GROW: u64 = 5;
-pub const SYS_INPUT_LEN: u64 = 6;
-pub const SYS_INPUT_READ: u64 = 7;
-pub const SYS_RESULT: u64 = 8;
-pub const SYS_GFX_CREATE: u64 = 9;
-pub const SYS_GFX_PRESENT: u64 = 10;
-pub const SYS_GFX_DESTROY: u64 = 11;
-pub const SYS_INPUT_POLL: u64 = 12;
-pub const SYS_LAST_ERROR: u64 = 13;
-pub const SYS_CLOCK_MONOTONIC: u64 = 14;
-pub const SYS_CLOCK_WALL: u64 = 15;
-pub const SYS_RANDOM: u64 = 16;
+// Números das syscalls e códigos de erro: fonte única em `sora-abi`.
+pub use sora_abi::OPEN_CREATE;
+pub use sora_abi::err::{EINVAL, EOF, IPC_NONE, STDIO_UNBOUND, ENOMEM, ENOSYS};
+pub use sora_abi::syscall::*;
 
-pub const SYS_TERM_WRITE: u64 = 17;
-pub const SYS_TERM_READ_LINE: u64 = 18;
-pub const SYS_TERM_SIZE: u64 = 19;
-pub const SYS_FS: u64 = 20;
-pub const SYS_FS_REPLY: u64 = 21;
-pub const SYS_PROC_RUN: u64 = 22;
-pub const SYS_PROC_LIST: u64 = 23;
-pub const SYS_TERM_READ_KEY: u64 = 24;
-pub const SYS_STORAGE_DISKS: u64 = 25;
-pub const SYS_STORAGE_READ: u64 = 26;
-pub const SYS_INPUT_WAIT: u64 = 27;
-pub const SYS_PROC_SPAWN: u64 = 28;
-pub const SYS_PROC_WAIT: u64 = 29;
-pub const SYS_IPC_CHANNEL: u64 = 30;
-pub const SYS_IPC_SEND: u64 = 31;
-pub const SYS_IPC_RECV: u64 = 32;
-pub const SYS_IPC_CLOSE: u64 = 33;
-pub const SYS_IPC_INHERITED: u64 = 34;
-pub const SYS_WM_WINDOWS: u64 = 35;
-pub const SYS_WM_FOCUS: u64 = 36;
-pub const SYS_WM_SCREEN: u64 = 37;
-pub const SYS_WM_DESKTOP: u64 = 38;
-pub const SYS_UPDATE_STATUS: u64 = 39;
-pub const SYS_UPDATE_INSTALL: u64 = 40;
-pub const SYS_MEM_MAP: u64 = 41;
-pub const SYS_MEM_PROTECT: u64 = 42;
-pub const SYS_MEM_UNMAP: u64 = 43;
-pub const SYS_HANDLE_BLOB: u64 = 44;
-pub const SYS_HANDLE_DUP: u64 = 45;
-pub const SYS_HANDLE_CLOSE: u64 = 46;
-pub const SYS_HANDLE_INFO: u64 = 47;
-pub const SYS_HANDLE_READ: u64 = 48;
-pub const SYS_HANDLE_WRITE: u64 = 49;
-pub const SYS_HANDLE_OPEN: u64 = 50;
-pub const SYS_HANDLE_SIZE: u64 = 51;
-pub const SYS_IPC_SEND_HANDLE: u64 = 52;
-pub const SYS_IPC_RECV_HANDLE: u64 = 53;
-pub const SYS_IPC_SEND_SURFACE: u64 = 54;
-pub const SYS_IPC_RECV_SURFACE: u64 = 55;
-pub const SYS_HANDLE_SHARED: u64 = 56;
-pub const SYS_HANDLE_MAP: u64 = 57;
-pub const SYS_HANDLE_UNMAP: u64 = 58;
-pub const SYS_IPC_SEND_OBJECT: u64 = 59;
-pub const SYS_IPC_RECV_OBJECT: u64 = 60;
-pub const SYS_FB_MAP: u64 = 61;
-pub const SYS_INPUT_GRAB: u64 = 62;
-/// Swapchain com buffers compartilhados: `(id, count, out_ptr)` → handles; `(id, buffer)`; `(id)`.
-pub const SYS_SWAP_CREATE: u64 = 63;
-pub const SYS_SWAP_COMMIT: u64 = 64;
-pub const SYS_SWAP_POLL: u64 = 65;
-/// Preferências (`sora:app/settings`): `get(key ptr, len)` → bytes do valor (lidos com 21);
-/// `set(key ptr, len, value ptr, len)` → 0, ou -1 com a mensagem em `last_error`.
-pub const SYS_SETTINGS_GET: u64 = 66;
-pub const SYS_SETTINGS_SET: u64 = 67;
-/// Árvore do sistema e estatísticas (`sora:app/sysinfo`, ADR-026): `vfs_list(path ptr, len)` e
-/// `vfs_volume(path ptr, len)` devolvem bytes (lidos com 21), `vfs_rename(from, to)` → 0 ou -1 +
-/// `last_error`, `sys_stats()` e `sys_procs()` devolvem bytes. Formatos em `host_common::sysinfo`.
-pub const SYS_VFS_LIST: u64 = 68;
-pub const SYS_VFS_VOLUME: u64 = 69;
-pub const SYS_VFS_RENAME: u64 = 70;
-pub const SYS_SYS_STATS: u64 = 71;
-pub const SYS_SYS_PROCS: u64 = 72;
-/// Fluxos padrão ligados a pipes (U0, ADR-028): `stdio_write(fd, ptr, len)` → 0;
-/// `stdio_read(block)` → bytes da resposta (lida com 21) ou `EOF`. Sem pipe: `STDIO_UNBOUND`
-/// (o runtime usa o terminal).
-pub const SYS_STDIO_WRITE: u64 = 73;
-pub const SYS_STDIO_READ: u64 = 74;
-/// Rede (`sora:app/net`, ADR-032): `net(ptr, len)` com o pedido codificado por
-/// `host_common::net::wire` (≤ 128 KiB) → bytes da resposta (lida com 21); -1 + `last_error`.
-pub const SYS_NET: u64 = 76;
-pub const SYS_PROC_KILL: u64 = 77;
-pub const SYS_PROC_KILL_PID: u64 = 78;
-/// Pacotes (`sora:app/pkg`, I4b): `pkg(op, nome ptr/len, dados ptr/len)` → bytes da resposta (lidos com 21).
-pub const SYS_PKG: u64 = 79;
-/// Atualização em partes (`sora:app/update`, I6): `update_image(op, nome ptr/len, dados ptr/len)` → resposta (lida com 21).
-pub const SYS_UPDATE_IMAGE: u64 = 80;
-/// `storage.write` (I5c): `rdi` = disco, `rsi` = lba, `rdx`/`r10` = dados (ptr, len) → 0.
-pub const SYS_STORAGE_WRITE: u64 = 81;
-/// `surface.resize`: `rdi` = superfície, `rsi` = largura, `rdx` = altura → 0 (ou -1 + `last_error`).
-pub const SYS_GFX_RESIZE: u64 = 82;
-/// `power.off` (ADR-042): pede o desligamento (capability `power`) → 0 (ou -1 + `last_error`).
-pub const SYS_POWER_OFF: u64 = 83;
-/// Registra o diretório de trabalho do processo (UTF-8, até `MAX_CWD`); os filhos herdam.
-pub const SYS_CWD_SET: u64 = 75;
+
 const MAX_CWD: u64 = 1024;
-/// O fluxo padrão não está ligado a um pipe.
-const STDIO_UNBOUND: i64 = -4;
-/// Bit de `handle_open`: cria o arquivo vazio se não existir.
-pub const OPEN_CREATE: u64 = 0x100;
-/// `ipc_recv`: nada chegou no prazo.
-const IPC_NONE: i64 = -3;
 
-/// "Fim da entrada" de `term_read_line`.
-const EOF: i64 = -2;
 const MAX_TERM_WRITE: u64 = 64 * 1024;
 
 /// Maior pedido de `random` por syscall.
@@ -211,9 +107,6 @@ const MAX_RANDOM: u64 = 1024 * 1024;
 const MAX_PIXELS: u64 = 64 * 1024 * 1024;
 const MAX_RECTS: u64 = 4096;
 
-const EINVAL: i64 = -1;
-const ENOMEM: i64 = -12;
-const ENOSYS: i64 = -38;
 const MAX_LOG: u64 = 1024;
 
 pub fn handle(r: &mut Regs) -> i64 {
