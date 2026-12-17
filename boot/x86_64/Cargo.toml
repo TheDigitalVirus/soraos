@@ -1,0 +1,16 @@
+[package]
+name = "sora-efi-x64"
+version.workspace = true
+edition.workspace = true
+
+# The x86_64 UEFI loader (`EFI/BOOT/BOOTX64.EFI`), built for x86_64-unknown-uefi by
+# `cargo xtask boot-x86`. The decisions live in `sora-boot` (host-tested); this binary only talks
+# to the firmware and the serial port. It reuses the UEFI bindings of the aarch64 loader.
+[[bin]]
+name = "sora-efi-x64"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+sora-boot = { workspace = true }

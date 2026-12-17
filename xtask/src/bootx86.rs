@@ -1,0 +1,367 @@
+//! `cargo xtask boot-x86`: builds the x86_64 UEFI loader (`BOOTX64.EFI`, crate `sora-efi-x64`),
+//! boots it under QEMU + OVMF and checks what it prints on COM1. This is the gate `BOOT x86_64`.
+//!
+//! The ESP is a QEMU `fat:` directory (no image to write yet); the kernel hand-off comes with
+//! P1.5b and then moves this onto the normal image path.
+//!
+//! OVMF: `SORA_OVMF_CODE` + `SORA_OVMF_VARS`, else the usual distribution paths, else (with the
+//! `ovmf` cargo feature, ADR-049) the `ovmf-prebuilt` crate downloads and caches a pinned build.
+
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+const TARGET: &str = "x86_64-unknown-uefi";
+const BANNER: &str = "SORAOS boot (x86_64 UEFI)";
+
+const USAGE: &str = "\
+usage: cargo xtask boot-x86 [options]
+
+Builds BOOTX64.EFI, boots it in QEMU (q35 + OVMF) and checks the serial log.
+
+options:
+  --debug         debug profile of the loader (default: release)
+  --tcg           force TCG emulation (default: KVM when /dev/kvm exists)
+  --timeout S     seconds to wait for `boot: ok` (default 90)
+  --keep          leave the QEMU log in target/boot-x86/serial.log (always written)
+";
+
+struct Opts {
+    release: bool,
+    tcg: bool,
+    timeout: u64,
+}
+
+fn parse(args: &[String]) -> Result<Opts, String> {
+    let mut o = Opts {
+        release: true,
+        tcg: false,
+        timeout: 90,
+    };
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--debug" => o.release = false,
+            "--tcg" => o.tcg = true,
+            "--keep" => {}
+            "--timeout" => {
+                o.timeout = it
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .ok_or("--timeout needs a number of seconds")?
+            }
+            "--help" | "-h" => return Err(USAGE.into()),
+            other => return Err(format!("unknown option '{other}'\n\n{USAGE}")),
+        }
+    }
+    Ok(o)
+}
+
+fn build_loader(release: bool) -> Result<PathBuf, String> {
+    let root = crate::root();
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let mut c = Command::new(cargo);
+    c.current_dir(&root).args([
+        "build",
+        "-p",
+        "sora-efi-x64",
+        "--bin",
+        "sora-efi-x64",
+        "--target",
+        TARGET,
+    ]);
+    if release {
+        c.arg("--release");
+    }
+    let st = c.status().map_err(|e| format!("cargo: {e}"))?;
+    if !st.success() {
+        return Err(format!(
+            "x86_64 UEFI loader build failed (is the target installed? `rustup target add {TARGET}`)"
+        ));
+    }
+    let p = root
+        .join("target")
+        .join(TARGET)
+        .join(if release { "release" } else { "debug" })
+        .join("sora-efi-x64.efi");
+    if p.exists() {
+        Ok(p)
+    } else {
+        Err(format!("{} was not produced", p.display()))
+    }
+}
+
+/// OVMF code and variable-store template.
+fn firmware(root: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    if let (Some(c), Some(v)) = (env("SORA_OVMF_CODE"), env("SORA_OVMF_VARS")) {
+        return Ok((c, v));
+    }
+    const PAIRS: [(&str, &str); 6] = [
+        (
+            "/usr/share/OVMF/OVMF_CODE_4M.fd",
+            "/usr/share/OVMF/OVMF_VARS_4M.fd",
+        ),
+        (
+            "/usr/share/OVMF/OVMF_CODE.fd",
+            "/usr/share/OVMF/OVMF_VARS.fd",
+        ),
+        (
+            "/usr/share/edk2/ovmf/OVMF_CODE.fd",
+            "/usr/share/edk2/ovmf/OVMF_VARS.fd",
+        ),
+        (
+            "/usr/share/edk2/x64/OVMF_CODE.4m.fd",
+            "/usr/share/edk2/x64/OVMF_VARS.4m.fd",
+        ),
+        (
+            "/usr/share/qemu/edk2-x86_64-code.fd",
+            "/usr/share/qemu/edk2-i386-vars.fd",
+        ),
+        (
+            "/opt/homebrew/share/qemu/edk2-x86_64-code.fd",
+            "/opt/homebrew/share/qemu/edk2-i386-vars.fd",
+        ),
+    ];
+    for (c, v) in PAIRS {
+        if Path::new(c).exists() && Path::new(v).exists() {
+            return Ok((c.into(), v.into()));
+        }
+    }
+    prebuilt(root)
+}
+
+#[cfg(feature = "ovmf")]
+fn prebuilt(root: &Path) -> Result<(PathBuf, PathBuf), String> {
+    use ovmf_prebuilt::{Arch, FileType, Prebuilt, Source};
+    let p = Prebuilt::fetch(Source::EDK2_STABLE202611_R1, root.join("target/ovmf"))
+        .map_err(|e| format!("ovmf-prebuilt: {e}"))?;
+    Ok((
+        p.get_file(Arch::X64, FileType::Code),
+        p.get_file(Arch::X64, FileType::Vars),
+    ))
+}
+
+#[cfg(not(feature = "ovmf"))]
+fn prebuilt(_: &Path) -> Result<(PathBuf, PathBuf), String> {
+    Err(
+        "no OVMF found: install it (Ubuntu: `sudo apt install ovmf`), set SORA_OVMF_CODE and \
+         SORA_OVMF_VARS, or build xtask with `--features ovmf` to download a pinned one"
+            .into(),
+    )
+}
+
+/// Strips terminal escape sequences (OVMF colours its console) and carriage returns.
+fn clean(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        match c {
+            '\x1b' => {
+                if it.peek() == Some(&'[') {
+                    it.next();
+                    for d in it.by_ref() {
+                        if d.is_ascii_alphabetic() {
+                            break;
+                        }
+                    }
+                }
+            }
+            '\r' => {}
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Checks the serial log of a boot; returns the lines worth showing.
+pub fn check_log(log: &str) -> Result<Vec<String>, String> {
+    let log = clean(log);
+    let line = |prefix: &str| log.lines().find(|l| l.trim_start().starts_with(prefix));
+    let mut shown = Vec::new();
+    if !log.contains(BANNER) {
+        return Err(format!("banner {BANNER:?} not seen"));
+    }
+    shown.push(BANNER.to_string());
+    let mem = line("memory:").ok_or("no `memory:` line")?;
+    let usable_mib: u64 = mem
+        .split(" MiB usable")
+        .next()
+        .and_then(|h| h.rsplit(' ').next())
+        .and_then(|n| n.parse().ok())
+        .ok_or_else(|| format!("cannot read the usable memory from {mem:?}"))?;
+    if usable_mib == 0 {
+        return Err(format!("no usable memory: {mem:?}"));
+    }
+    shown.push(mem.trim().to_string());
+    let acpi = line("acpi:").ok_or("no `acpi:` line")?;
+    if !acpi.contains("revision") {
+        return Err(format!("no valid ACPI RSDP: {acpi:?}"));
+    }
+    shown.push(acpi.trim().to_string());
+    if let Some(g) = line("gop:") {
+        shown.push(g.trim().to_string());
+    }
+    if line("boot: FAILED").is_some() {
+        return Err("the loader reported a failure".into());
+    }
+    if line("boot: ok").is_none() {
+        return Err("`boot: ok` (after ExitBootServices) not seen".into());
+    }
+    shown.push("boot: ok".into());
+    Ok(shown)
+}
+
+pub fn main(args: &[String]) -> Result<ExitCode, String> {
+    let o = match parse(args) {
+        Ok(o) => o,
+        Err(e) => {
+            print!("{e}");
+            return Ok(ExitCode::FAILURE);
+        }
+    };
+    let root = crate::root();
+    let efi = build_loader(o.release)?;
+    let (code, vars_tpl) = firmware(&root)?;
+
+    let work = root.join("target/boot-x86");
+    let esp = work.join("esp/EFI/BOOT");
+    std::fs::create_dir_all(&esp).map_err(|e| format!("{}: {e}", esp.display()))?;
+    std::fs::copy(&efi, esp.join("BOOTX64.EFI")).map_err(|e| e.to_string())?;
+    let vars = work.join("vars.fd");
+    std::fs::copy(&vars_tpl, &vars).map_err(|e| format!("{}: {e}", vars_tpl.display()))?;
+
+    let kvm = !o.tcg && Path::new("/dev/kvm").exists();
+    let mut q = Command::new("qemu-system-x86_64");
+    q.args([
+        "-machine",
+        if kvm {
+            "q35,accel=kvm"
+        } else {
+            "q35,accel=tcg"
+        },
+    ])
+    .args(["-cpu", if kvm { "host" } else { "max" }])
+    .args([
+        "-m", "256", "-smp", "1", "-display", "none", "-serial", "stdio",
+    ])
+    .args(["-monitor", "none", "-no-reboot"])
+    .arg("-drive")
+    .arg(format!(
+        "if=pflash,format=raw,unit=0,readonly=on,file={}",
+        code.display()
+    ))
+    .arg("-drive")
+    .arg(format!(
+        "if=pflash,format=raw,unit=1,file={}",
+        vars.display()
+    ))
+    .arg("-drive")
+    .arg(format!(
+        "format=raw,file=fat:rw:{}",
+        work.join("esp").display()
+    ))
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::inherit());
+    let mut child = q.spawn().map_err(|e| {
+        format!("qemu-system-x86_64: {e} (Ubuntu: `sudo apt install qemu-system-x86`)")
+    })?;
+    let out = child.stdout.take().ok_or("no QEMU stdout")?;
+    let (tx, rx) = mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for l in BufReader::new(out).split(b'\n').map_while(Result::ok) {
+            if tx.send(String::from_utf8_lossy(&l).into_owned()).is_err() {
+                break;
+            }
+        }
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(o.timeout);
+    let mut log = String::new();
+    let mut done = false;
+    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok(l) => {
+                log.push_str(&l);
+                log.push('\n');
+                if clean(&l).contains("boot: ok") || clean(&l).contains("boot: FAILED") {
+                    done = true;
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::write(work.join("serial.log"), &log);
+
+    match check_log(&log) {
+        Ok(lines) => {
+            for l in lines {
+                println!("  {l}");
+            }
+            println!("BOOT x86_64: ok ({})", if kvm { "kvm" } else { "tcg" });
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(e) => {
+            eprintln!(
+                "BOOT x86_64: FAILED: {e}{}\nserial log: {}",
+                if done { "" } else { " (timeout)" },
+                work.join("serial.log").display()
+            );
+            Ok(ExitCode::FAILURE)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GOOD: &str = "\x1b[2JBdsDxe: starting\r\nSORAOS boot (x86_64 UEFI)\r\n\
+gop: 1280x800 stride 1280 px format 1 base 0xc0000000 size 4000 KiB\r\n\
+acpi: rsdp at 0x7fb7014, revision 2, rsdt 0x7fb2000, xsdt 0x7fb2090\r\n\
+memory: 61 descriptors, 241 MiB usable, 12 MiB reserved, 4 MiB mmio, ram top 0x10000000\r\n\
+boot: ok\r\n";
+
+    #[test]
+    fn good_log_passes() {
+        let l = check_log(GOOD).unwrap();
+        assert_eq!(l.last().unwrap(), "boot: ok");
+        assert!(l.iter().any(|x| x.starts_with("memory: 61")));
+    }
+
+    #[test]
+    fn bad_logs_fail() {
+        assert!(check_log("").unwrap_err().contains("banner"));
+        assert!(
+            check_log(&GOOD.replace("boot: ok", ""))
+                .unwrap_err()
+                .contains("boot: ok")
+        );
+        assert!(
+            check_log(&GOOD.replace("241 MiB", "0 MiB"))
+                .unwrap_err()
+                .contains("no usable")
+        );
+        assert!(
+            check_log(&GOOD.replace("revision 2", "is invalid"))
+                .unwrap_err()
+                .contains("ACPI")
+        );
+        assert!(
+            check_log(&GOOD.replace("memory:", "mem:"))
+                .unwrap_err()
+                .contains("memory")
+        );
+    }
+
+    #[test]
+    fn escapes_are_stripped() {
+        assert_eq!(clean("\x1b[1;31mab\x1b[0m\r\n"), "ab\n");
+    }
+}

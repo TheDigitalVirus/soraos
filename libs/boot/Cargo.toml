@@ -1,0 +1,9 @@
+[package]
+name = "sora-boot"
+version.workspace = true
+edition.workspace = true
+
+# The pure half of the x86_64 boot path (ADR-048): memory map summary, ACPI RSDP checks.
+# No allocator, no firmware calls: the UEFI loader (`boot/x86_64`) feeds it and it is tested on
+# the host.
+[dependencies]

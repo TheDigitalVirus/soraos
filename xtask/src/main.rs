@@ -1,6 +1,7 @@
 //! vibeOS build tool: `cargo xtask <build|run|test> [options]`.
 
 mod agentkey;
+mod bootx86;
 mod consolecheck;
 mod disk;
 mod e2e;
@@ -82,6 +83,8 @@ commands:
   relay                 the agent's relay to the model providers on 127.0.0.1:8787 (plain HTTP
                         from the guest, HTTPS upstream through the host's curl; keys from
                         ANTHROPIC_API_KEY / DEEPSEEK_API_KEY; `--port N`, `--upstream URL`)
+  boot-x86              build the x86_64 UEFI loader (BOOTX64.EFI), boot it in QEMU + OVMF and
+                        check the serial log (gate `BOOT x86_64`; `--help` for options)
   disk <cmd> [args]     inspect/modify the persistent disk image from the host (`vibefs`
                         tool: ls, cat, put, get, fsck, mkfs, ...; `cargo xtask disk help`)
 
@@ -945,6 +948,7 @@ fn main() -> ExitCode {
         "disk" => Some(disk::main(&args[1..])),
         "image" => Some(image_cmd(&args[1..])),
         "relay" => Some(relay::main(&args[1..])),
+        "boot-x86" => Some(bootx86::main(&args[1..])),
         _ => None,
     };
     if let Some(r) = own {

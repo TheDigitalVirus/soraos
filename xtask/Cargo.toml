@@ -13,3 +13,8 @@ sora-ssh = { workspace = true }
 sora-tls = { workspace = true }
 sora-crypto = { workspace = true }
 sora-flate = { workspace = true }
+ovmf-prebuilt = { version = "=0.2.10", optional = true }
+
+[features]
+# ADR-049: download and cache a pinned OVMF for `cargo xtask boot-x86` when the system has none.
+ovmf = ["dep:ovmf-prebuilt"]
