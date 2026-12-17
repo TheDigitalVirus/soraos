@@ -1,0 +1,22 @@
+[package]
+name = "tests"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "tests"
+test = false
+bench = false
+
+[dependencies]
+sora-rt = { workspace = true }
+sora-gfx = { workspace = true }
+sora-proto = { workspace = true }
+sora-app = { workspace = true }
+sora-term = { workspace = true }
+sora-http = { workspace = true }
+sora-agent = { workspace = true }
+sora-crypto = { workspace = true, features = ["testing"] }
+sora-ssh = { workspace = true, features = ["client", "testing"] }
+sora-tls = { workspace = true, features = ["testing"] }
+sora-flate = { workspace = true }

@@ -1,275 +1,181 @@
-//! Dispositivos virtio sobre PCI (crate `virtio-drivers`).
+//! virtio: device discovery on both buses, the transports (virtio-mmio, virtio-pci), split
+//! virtqueues and device drivers.
 //!
-//! blk, net e input são inicializados; gpu é só detectada (uso na C6).
-//! Desde a C5b, blk e net esperam por **interrupção** (INTx, ver `irq`),
-//! com polling como reserva se a IRQ não chegar.
+//! Adding a device type = one file with a `DRIVER: Driver` entry (device ID + probe function)
+//! and one line in [`DRIVERS`]. A probe function receives a [`Transport`] for its device and
+//! typically: `negotiate` features, `setup_queue`s, register the slot's IRQ, `driver_ok`, then
+//! publish the device through the matching kernel API (`display`, `input`, `block`, ...).
+//! Drivers live for the lifetime of the kernel (`Box::leak`), which keeps IRQ contexts simple.
 
-pub mod gpu3d;
-mod hal;
-pub mod irq;
+pub mod blk;
+pub mod dma;
+pub mod gpu;
+pub mod input;
+pub mod mmio;
+pub mod net;
+pub mod pci;
+pub mod queue;
+pub mod rng;
+#[cfg(feature = "selftest")]
+mod tests;
+pub mod transport;
 
-use alloc::string::String;
+use alloc::boxed::Box;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicUsize, Ordering};
 
-use spin::{Mutex, MutexGuard};
-use virtio_drivers::device::blk::{BlkReq, BlkResp, SECTOR_SIZE, VirtIOBlk};
-use virtio_drivers::device::input::VirtIOInput;
-use virtio_drivers::device::net::VirtIONet;
-use virtio_drivers::device::rng::VirtIORng;
-use virtio_drivers::transport::DeviceType;
-use virtio_drivers::transport::pci::bus::{Command, DeviceFunction};
-use virtio_drivers::transport::pci::{PciTransport, virtio_device_type};
+pub use queue::{Buf, Virtqueue};
+pub use transport::Transport;
 
-pub use hal::KernelHal;
+use crate::drivers::pci as pcibus;
+use crate::time::Instant;
+use crate::{bootargs, dtb, info, irq, warn};
 
-use super::pci::{self, Device};
-use crate::{kprintln, sched};
-
-pub type Blk = VirtIOBlk<KernelHal, PciTransport>;
-pub type Net = VirtIONet<KernelHal, PciTransport, 16>;
-pub type Input = VirtIOInput<KernelHal, PciTransport>;
-pub type Entropy = VirtIORng<KernelHal, PciTransport>;
-
-pub const SECTOR: usize = SECTOR_SIZE;
-const NET_BUF_LEN: usize = 2048;
-/// Prazo máximo de uma operação de disco (5 s).
-const IO_TIMEOUT_TICKS: u64 = 500;
-
-pub struct BlkDevice {
-    pub dev: Blk,
-    pub sectors: u64,
-    /// Slot em `irq` (None = só polling).
-    pub irq: Option<usize>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VirtioError {
+    NotVirtio,
+    /// Legacy (version 1) interface: QEMU needs `-global virtio-mmio.force-legacy=false`.
+    Legacy,
+    FeaturesRejected,
+    QueueUnavailable,
+    NoMemory,
+    /// The device returned an error or behaved out of spec.
+    DeviceError,
+    Irq,
 }
 
-pub static BLK: Mutex<Vec<BlkDevice>> = Mutex::new(Vec::new());
-pub static NET: Mutex<Option<Net>> = Mutex::new(None);
-pub static INPUT: Mutex<Vec<Input>> = Mutex::new(Vec::new());
-static ENTROPY: Mutex<Option<Entropy>> = Mutex::new(None);
-static NET_IRQ: AtomicUsize = AtomicUsize::new(usize::MAX);
-
-#[derive(Default, Debug)]
-pub struct Summary {
-    pub blk: usize,
-    pub net: usize,
-    pub input: usize,
-    pub gpu: usize,
-    pub rng: usize,
-    pub failed: usize,
-    pub irq_lines: usize,
-    pub mac: Option<[u8; 6]>,
-    pub input_names: Vec<String>,
+/// A device driver: virtio device ID and probe function (each driver file exports a `const DRIVER`).
+pub struct Driver {
+    pub device_id: u32,
+    pub name: &'static str,
+    pub probe: fn(Transport) -> Result<(), VirtioError>,
 }
 
-/// Slot de IRQ do virtio-net, se houver.
-pub fn net_irq() -> Option<usize> {
-    match NET_IRQ.load(Ordering::SeqCst) {
-        usize::MAX => None,
-        s => Some(s),
-    }
+/// Every virtio driver in the kernel.
+static DRIVERS: &[Driver] = &[
+    blk::DRIVER,
+    gpu::DRIVER,
+    input::DRIVER,
+    net::DRIVER,
+    rng::DRIVER,
+];
+
+pub mod device_id {
+    pub const NET: u32 = 1;
+    pub const BLOCK: u32 = 2;
+    pub const CONSOLE: u32 = 3;
+    pub const RNG: u32 = 4;
+    pub const GPU: u32 = 16;
+    pub const INPUT: u32 = 18;
+    pub const SOUND: u32 = 25;
 }
 
-/// Lock dos discos que **cede a CPU** em vez de girar: o dono pode estar
-/// dormindo à espera de uma interrupção.
-pub fn lock_blk() -> MutexGuard<'static, Vec<BlkDevice>> {
-    loop {
-        if let Some(g) = BLK.try_lock() {
-            return g;
-        }
-        sched::yield_now();
-    }
+/// Registers `handler` for the device's interrupt with `dev` (a leaked, `'static` driver
+/// object holding `t`) as context.
+pub fn register_irq<T>(
+    t: &'static Transport,
+    handler: irq::Handler,
+    dev: &'static T,
+) -> Result<(), VirtioError> {
+    t.register_irq(handler, dev as *const T as usize)
 }
 
-fn wait_used(dev: &mut Blk, token: u16, irq: Option<usize>) -> Result<(), ()> {
-    for _ in 0..IO_TIMEOUT_TICKS {
-        if dev.peek_used() == Some(token) {
-            return Ok(());
-        }
-        irq::wait(irq, 1);
-    }
-    kprintln!("[virtio] blk: operação {token} não terminou em 5 s");
-    Err(())
-}
-
-fn check_range(d: &BlkDevice, lba: u64, len: usize) -> Result<(), ()> {
-    if !len.is_multiple_of(SECTOR) || lba + (len / SECTOR) as u64 > d.sectors {
-        return Err(());
-    }
-    Ok(())
-}
-
-/// Lê setores do disco `disk` (índice em `BLK`). Dorme até a interrupção.
+/// Recovers the driver object registered by [`register_irq`].
 ///
-/// Se o dispositivo não responder no prazo, os bounce buffers da requisição
-/// ficam vazados de propósito: o dispositivo ainda pode escrever neles.
-pub fn read_sectors(disk: usize, lba: u64, buf: &mut [u8]) -> Result<(), ()> {
-    let mut blk = lock_blk();
-    let d = blk.get_mut(disk).ok_or(())?;
-    check_range(d, lba, buf.len())?;
-    let (mut req, mut resp) = (BlkReq::default(), BlkResp::default());
-    // SAFETY: `req`, `resp` e `buf` vivem até `complete_read_blocks`; o driver
-    // entrega ao dispositivo cópias (bounce buffers) via `KernelHal::share`.
-    let token =
-        unsafe { d.dev.read_blocks_nb(lba as usize, &mut req, buf, &mut resp) }.map_err(|_| ())?;
-    wait_used(&mut d.dev, token, d.irq)?;
-    // SAFETY: mesmos buffers da submissão; o token está na fila de usados.
-    unsafe { d.dev.complete_read_blocks(token, &req, buf, &mut resp) }.map_err(|_| ())
+/// # Safety
+/// `ctx` must be the context passed to `register_irq` for a `T`.
+pub unsafe fn irq_ctx<T>(ctx: usize) -> &'static T {
+    // SAFETY: guaranteed by the caller: `ctx` is a pointer to a leaked (permanent) `T`.
+    unsafe { &*(ctx as *const T) }
 }
 
-/// Grava setores no disco `disk`. Só use em discos autorizados
-/// (ver `docs/storage.md`).
-pub fn write_sectors(disk: usize, lba: u64, buf: &[u8]) -> Result<(), ()> {
-    let mut blk = lock_blk();
-    let d = blk.get_mut(disk).ok_or(())?;
-    check_range(d, lba, buf.len())?;
-    let (mut req, mut resp) = (BlkReq::default(), BlkResp::default());
-    // SAFETY: idem `read_sectors`.
-    let token = unsafe {
-        d.dev
-            .write_blocks_nb(lba as usize, &mut req, buf, &mut resp)
+/// Leaks a driver object so it can serve as a `'static` IRQ context.
+pub fn leak<T>(v: T) -> &'static T {
+    Box::leak(Box::new(v))
+}
+
+/// Hands `t` to the driver for its device type.
+fn attach(t: Transport) {
+    let (id, at) = (t.device_id(), t.location());
+    match DRIVERS.iter().find(|d| d.device_id == id) {
+        Some(d) => {
+            let ts = Instant::now();
+            match (d.probe)(t) {
+                Ok(()) => crate::debug!(
+                    "virtio: {} at {} ready in {} us",
+                    d.name,
+                    at,
+                    ts.elapsed().as_micros()
+                ),
+                Err(e) => warn!("virtio: {} at {} failed: {:?}", d.name, at, e),
+            }
+        }
+        None => info!("virtio: no driver for device type {} at {}", id, at),
     }
-    .map_err(|_| ())?;
-    wait_used(&mut d.dev, token, d.irq)?;
-    // SAFETY: idem.
-    unsafe { d.dev.complete_write_blocks(token, &req, buf, &mut resp) }.map_err(|_| ())
 }
 
-/// Torna duráveis as gravações já concluídas (`VIRTIO_BLK_T_FLUSH`; sem efeito se o dispositivo
-/// não negociou a feature). Bloqueia até o dispositivo responder.
-pub fn flush(disk: usize) -> Result<(), ()> {
-    let mut blk = lock_blk();
-    let d = blk.get_mut(disk).ok_or(())?;
-    d.dev.flush().map_err(|_| ())
-}
-
-pub fn disk_sectors(disk: usize) -> Option<u64> {
-    lock_blk().get(disk).map(|d| d.sectors)
-}
-
-pub fn disk_count() -> usize {
-    lock_blk().len()
-}
-
-/// Soma das interrupções recebidas pelos discos.
-pub fn blk_irq_count() -> u64 {
-    lock_blk().iter().map(|d| irq::count(d.irq)).sum()
-}
-
-/// Cria o transporte PCI e registra a IRQ do dispositivo.
-fn transport(df: DeviceFunction) -> Option<(PciTransport, Option<usize>)> {
-    let mut guard = pci::PCI.lock();
-    let root = guard.as_mut()?;
-    // Firmware atribui as BARs, mas nem sempre liga bus master.
-    let (_, cmd) = root.get_status_command(df);
-    root.set_command(df, cmd | Command::MEMORY_SPACE | Command::BUS_MASTER);
-    match PciTransport::new::<KernelHal, _>(root, df) {
-        Ok(t) => Some((t, irq::register(root, df))),
-        Err(e) => {
-            kprintln!("[virtio] {df}: transporte falhou: {e:?}");
-            None
+/// Late-init stage: probes every virtio-mmio slot in the device tree, then the virtio
+/// functions on PCI (stage `pci` ran before). Within each bus, discovery order follows the
+/// QEMU command line (vda = first -drive, ...); MMIO devices come first.
+pub fn init() {
+    let t0 = Instant::now();
+    let fdt = dtb::get();
+    let mut found = 0;
+    // QEMU fills slots from the highest address down, in command-line order: probing in
+    // descending address order makes discovery order match the command line.
+    let mut slots: Vec<_> = fdt
+        .find_compatible("virtio,mmio")
+        .filter_map(|n| Some((n.reg().next()?, n.interrupts().next()?)))
+        .collect();
+    slots.sort_unstable_by_key(|&((pa, _), _)| core::cmp::Reverse(pa));
+    for ((pa, len), irq) in slots {
+        match mmio::MmioTransport::probe(pa, len, irq) {
+            Ok(Some(t)) => {
+                found += 1;
+                attach(t);
+            }
+            Ok(None) => {}
+            Err(VirtioError::Legacy) => warn!(
+                "virtio: legacy device at {:#x} ignored (QEMU: -global virtio-mmio.force-legacy=false)",
+                pa
+            ),
+            Err(e) => warn!("virtio: {:#x}: {:?}", pa, e),
         }
     }
-}
-
-/// Inicializa todos os dispositivos virtio encontrados no PCI e roteia as IRQs.
-pub fn probe(devices: &[Device]) -> Summary {
-    let mut s = Summary::default();
-    for d in devices {
-        let Some(kind) = virtio_device_type(&d.info) else {
+    for d in pcibus::devices() {
+        let Some(id) = pci::device_type(d) else {
             continue;
         };
-        match kind {
-            DeviceType::Block => match transport(d.df).map(|(t, i)| (Blk::new(t), i)) {
-                Some((Ok(mut dev), irq)) => {
-                    dev.enable_interrupts();
-                    let sectors = dev.capacity();
-                    kprintln!(
-                        "[virtio] {}: blk, {} setores ({} KiB), irq {:?}",
-                        d.df,
-                        sectors,
-                        sectors / 2,
-                        irq
-                    );
-                    BLK.lock().push(BlkDevice { dev, sectors, irq });
-                    s.blk += 1;
-                }
-                _ => s.failed += 1,
-            },
-            DeviceType::Network => {
-                match transport(d.df).map(|(t, i)| (Net::new(t, NET_BUF_LEN), i)) {
-                    Some((Ok(mut dev), irq)) => {
-                        dev.enable_interrupts();
-                        if let Some(slot) = irq {
-                            NET_IRQ.store(slot, Ordering::SeqCst);
-                        }
-                        let mac = dev.mac_address();
-                        kprintln!(
-                            "[virtio] {}: net, MAC {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}, irq {:?}",
-                            d.df,
-                            mac[0],
-                            mac[1],
-                            mac[2],
-                            mac[3],
-                            mac[4],
-                            mac[5],
-                            irq
-                        );
-                        s.mac = Some(mac);
-                        *NET.lock() = Some(dev);
-                        s.net += 1;
-                    }
-                    _ => s.failed += 1,
-                }
+        let Some(drv) = DRIVERS.iter().find(|x| x.device_id == id) else {
+            info!(
+                "virtio: no driver for device type {} at pci {}",
+                id, d.address
+            );
+            continue;
+        };
+        if d.claim(drv.name).is_err() {
+            continue;
+        }
+        match pci::PciTransport::probe(d, id) {
+            Ok(t) => {
+                found += 1;
+                attach(t);
             }
-            DeviceType::Input => match transport(d.df).map(|(t, _)| Input::new(t)) {
-                // A IRQ fica registrada (o handler desarma a linha compartilhada);
-                // os eventos são lidos quando `sora:input` existir.
-                Some(Ok(mut dev)) => {
-                    let name = dev.name().unwrap_or_else(|_| "?".into());
-                    kprintln!("[virtio] {}: input \"{name}\"", d.df);
-                    s.input_names.push(name);
-                    INPUT.lock().push(dev);
-                    s.input += 1;
-                }
-                _ => s.failed += 1,
-            },
-            DeviceType::EntropySource => match transport(d.df).map(|(t, _)| Entropy::new(t)) {
-                Some(Ok(dev)) => {
-                    kprintln!("[virtio] {}: rng", d.df);
-                    *ENTROPY.lock() = Some(dev);
-                    s.rng += 1;
-                }
-                _ => s.failed += 1,
-            },
-            DeviceType::GPU => {
-                kprintln!("[virtio] {}: gpu (detectada; uso na fase C6)", d.df);
-                s.gpu += 1;
+            Err(VirtioError::Legacy) => {
+                warn!("virtio: pci {}: legacy-only device ignored", d.address)
             }
-            other => kprintln!("[virtio] {}: {other:?} (sem driver)", d.df),
+            Err(e) => warn!("virtio: pci {}: {:?}", d.address, e),
         }
     }
-    s.irq_lines = irq::route_all();
-    // Semeia o gerador do kernel com a entropia do virtio-rng (o `RNG virtio` confere).
-    let mut seed = [0u8; 32];
-    if s.rng > 0 && entropy(&mut seed) {
-        crate::rng::mix(&seed);
+    pcibus::log_devices();
+    info!(
+        "virtio: {} device(s) probed in {} us",
+        found,
+        t0.elapsed().as_micros()
+    );
+    if bootargs::has("gfxdemo") {
+        #[cfg(feature = "selftest")]
+        super::gfxdemo::start();
+        #[cfg(not(feature = "selftest"))]
+        warn!("gfxdemo: not built into this kernel (built without the `selftest` feature)");
     }
-    s
-}
-
-/// Pede `buf.len()` bytes ao virtio-rng. `false` se não há dispositivo ou ele falhou.
-pub fn entropy(buf: &mut [u8]) -> bool {
-    let mut g = ENTROPY.lock();
-    let Some(dev) = g.as_mut() else {
-        return false;
-    };
-    let mut got = 0;
-    while got < buf.len() {
-        match dev.request_entropy(&mut buf[got..]) {
-            Ok(n) if n > 0 => got += n,
-            _ => return false,
-        }
-    }
-    true
 }

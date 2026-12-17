@@ -1,65 +1,109 @@
-//! `sora-rt` — runtime de user-space dos processos **nativos** de ring 3 do SORAOS Core (x86_64).
+//! `sora-rt`: the vibeOS userspace runtime (`#![no_std]` + `alloc`, target
+//! `aarch64-unknown-none`).
 //!
-//! Apps WASM não usam este crate (falam a ABI `sora:app`, via `libs/sdk`). Ele é para os poucos
-//! binários nativos da sysimg assinada, como o `compd`.
+//! Provides the process entry point, a global allocator, `print!`/`println!`, a panic handler
+//! (logs message + location, exits with `sora_abi::EXIT_PANIC`) and safe, RAII wrappers around
+//! every system call.
 //!
-//! | módulo | o quê |
+//! | module | what |
 //! |---|---|
-//! | [`sys`] | syscalls cruas (`int 0x80`) |
-//! | [`error`] | [`Error`] e [`Result`] |
-//! | [`process`] | sair, pid, ceder, iniciar e esperar apps, entrada anexada pelo kernel |
-//! | [`io`] | `print!`/`println!`, registro do kernel, terminal, fluxos padrão |
-//! | [`ipc`] | [`ipc::Channel`]: mensagens e objetos entre processos |
-//! | [`handle`] | [`handle::Handle`] (fecha no drop) e [`handle::Mapping`] (desmapeia no drop) |
-//! | [`fs`] | arquivos da pasta pessoal e diretório de trabalho |
-//! | [`time`] | relógios monotônico e de parede |
-//! | [`random`] | aleatório do kernel (falha fechado) |
-//! | [`display`] | framebuffer (só processo de exibição) |
-//! | [`input`] | eventos de entrada |
-//! | [`msg`] | codificador/decodificador little-endian para protocolos |
-//! | [`lineedit`] | editor de linha (máquina de estados pura) |
+//! | [`process`] | `Command` (spawn with args + handles), `Process` (wait/kill/info), `exit`, `args`, startup handles |
+//! | [`thread`] | `spawn`, `Builder` (stack size, CPU pinning), `JoinHandle::join`, `yield_now`, `sleep` |
+//! | [`sync`] | futex `Mutex`, `Condvar`, `Once` |
+//! | [`handle`] | `Handle` (closes on drop), `wait_many`, `AsHandle` |
+//! | [`channel`] | `Channel` (bytes + handles; typed `send`/`receive` via [`msg`]) |
+//! | [`msg`] | tiny little-endian `Encoder`/`Decoder` + `Message` trait for protocols |
+//! | [`service`] | `register(name) -> Listener`, `connect(name) -> Channel` |
+//! | [`vmo`] | `Vmo` (anonymous / file memory), `Mapping` (unmaps on drop) |
+//! | [`fs`] | std-like files: `File` (`open`/`create`/`options`, read/write/seek/`set_len`/`sync_all`/`metadata`), `read`, `read_to_string`, `write`, `append`, `copy`, `create_dir_all`, `remove_*`, `rename`, `metadata`, `read_dir`, `statfs`, `sync`, `BufReader`/`BufWriter`, `path` helpers; zero-copy `File::vmo` / `map_static` |
+//! | [`display`] | `Display` (info, `map_framebuffer`, `present`, pacing, cursor), `Framebuffer` |
+//! | [`input`] | `InputQueue` (`read`, `devices`), `InputEvent`, evdev codes, US keymap |
+//! | [`time`] | `Instant`, `Duration`, `sleep`, wall clock (`wall_clock_ns`, `DateTime`) |
+//! | [`sysinfo`] | `system()`, `processes()`, `threads()`, `Timer`, `poweroff` |
+//! | [`io`] | `print!`, `println!`, `Stream` (byte stream over console / channel), `Read` / `Write` traits |
+//! | [`random`] | cryptographically secure random bytes from the kernel CSPRNG (`fill`, `u64`, `available`; fails closed) |
+//! | [`tls`] | TLS 1.3 client streams over TCP (`TlsStream`), the system trust store, `HttpsConnector` for `sora_http` |
+//! | [`net`] | std-like sockets: `TcpStream`, `TcpListener`, `UdpSocket`, `PingSocket`, addresses, `ToSocketAddrs`, DNS resolver, interface info |
+//! | [`tty`] | terminal control channel: window size, Ctrl-C (`Control`, `Notice`) |
+//! | [`session`] | the terminal side: run a program on streams + control channel (`Session`, `Child`), or to completion (`capture`) |
+//! | [`env`] | working directory and environment variables, inherited by children (`current_dir`, `var`, ...) |
+//! | [`lineedit`] | line editor state machine (keys in, edited line and terminal output out; history, completion) |
+//! | [`cli`] | command-line programs: standard streams, buffered output, catching Ctrl-C |
+//! | [`sys`] | raw syscalls |
 //!
-//! Um programa:
+//! # Writing a program
 //!
-//! ```ignore
-//! #![no_std]
-//! #![no_main]
-//! sora_rt::entry!(main);
-//! fn main() -> i64 {
-//!     sora_rt::println!("pid {}", sora_rt::process::pid());
-//!     0
-//! }
-//! ```
+//! 1. `cargo new --vcs none user/hello` and set in `user/hello/Cargo.toml`:
+//!    ```toml
+//!    [package]
+//!    name = "hello"
+//!    version.workspace = true
+//!    edition.workspace = true
 //!
-//! O alocador global e o tratador de pânico só entram no alvo sem sistema (`target_os = "none"`).
-//! No host as syscalls devolvem `ENOSYS` (nos testes, um kernel simulado), para a lib ser testável.
+//!    [[bin]]
+//!    name = "hello"
+//!    test = false
+//!    bench = false
 //!
-//! Partes adaptadas do `vibe-rt` (vibeOS, MIT): ver `README.md`.
+//!    [dependencies]
+//!    sora-rt = { workspace = true }
+//!    ```
+//! 2. `user/hello/src/main.rs`:
+//!    ```ignore
+//!    #![no_std]
+//!    #![no_main]
+//!    extern crate alloc;
+//!    use sora_rt::println;
+//!
+//!    sora_rt::entry!(main);
+//!
+//!    fn main() {
+//!        println!("hello from pid {}", sora_rt::process::pid());
+//!    }
+//!    ```
+//!    `main` may return `()`, `i32` (exit code) or `Result<(), E: Debug>`.
+//! 3. That's it: every crate under `user/` is a workspace member, built by `cargo xtask build`
+//!    for `aarch64-unknown-none` and installed as `/bin/<name>` in the system image. Run it
+//!    with `Command::new("/bin/hello").spawn()`.
+//!
+//! The linker flags (static, page-separated segments so text is mapped zero-copy and W^X
+//! holds) come from `.cargo/config.toml` for the `aarch64-unknown-none` target.
+
 #![no_std]
 
 extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+pub mod channel;
+pub mod cli;
 pub mod display;
+pub mod env;
 pub mod error;
 pub mod fs;
 pub mod handle;
-#[cfg(target_os = "none")]
-mod heap;
+pub mod heap;
+pub mod initctl;
 pub mod input;
 pub mod io;
-pub mod ipc;
 pub mod lineedit;
 pub mod msg;
+pub mod net;
 pub mod process;
 pub mod random;
-mod start;
+pub mod secret;
+pub mod service;
+pub mod session;
+pub mod start;
+pub mod sync;
 pub mod sys;
+pub mod sysinfo;
+pub mod thread;
 pub mod time;
+pub mod tls;
+pub mod tty;
+pub mod vmo;
 
 pub use error::{Error, Result};
+pub use handle::{AsHandle, Handle};
 pub use sora_abi as abi;
-
-#[cfg(test)]
-mod tests;

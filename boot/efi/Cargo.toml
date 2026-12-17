@@ -1,8 +1,19 @@
 [package]
-name = "sora-boot-efi"
+name = "sora-efi"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
-description = "Carregador UEFI do SORAOS."
+
+# The pure part (boot info -> device tree patching, memory map conversion, placement) is a
+# library tested on the host; the UEFI application is the binary, built for
+# aarch64-unknown-uefi by `cargo xtask image` (EFI/BOOT/BOOTAA64.EFI).
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "sora-efi"
+path = "src/main.rs"
+test = false
+bench = false
 
 [dependencies]
+sora-fdt = { workspace = true }

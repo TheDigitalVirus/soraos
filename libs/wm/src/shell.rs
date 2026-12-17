@@ -354,10 +354,7 @@ pub(crate) fn render_panel(p: &mut Panel, st: &PanelState<'_>, look: &Look, g: &
     if let Some(bg) = bg_for(PanelHit::Launcher, st.launcher_open) {
         c.fill_rounded_rect(lb, pxf(11.0), bg);
     }
-    {
-        let (cx, cy) = (lb.x as f32 + lb.w as f32 / 2.0, lb.y as f32 + lb.h as f32 / 2.0);
-        crate::look::orbit_mark(&mut c, cx, cy, pxf(4.2), colors.accent, colors.accent, colors.text);
-    }
+    icons.draw_centered(&mut c, Icon::Grid, lb, px(20), colors.accent);
     // Separator between launcher and tasks.
     c.fill_rect(Rect::new(lb.right() + px(5), px(14), l, px(PANEL_H - 28)), look.border);
     // Taskbar.
@@ -433,15 +430,8 @@ pub(crate) enum LauncherHit {
     Inside,
 }
 
-/// `matches` entry for the "Other apps" tile (opens the second page).
-pub(crate) const OTHERS: usize = usize::MAX;
-/// `matches` entry for the "Back" tile of the second page.
-pub(crate) const BACK: usize = usize::MAX - 1;
-
 pub(crate) struct Launcher {
     pub open: bool,
-    /// Showing the "Other apps" page (only when the query is empty).
-    pub other_page: bool,
     /// Open/close fade: (start, opening).
     pub anim: Option<(u64, bool)>,
     pub rect: Rect,
@@ -468,7 +458,6 @@ impl Launcher {
     pub fn new() -> Launcher {
         Launcher {
             open: false,
-            other_page: false,
             anim: None,
             rect: Rect::EMPTY,
             query: String::new(),
@@ -502,21 +491,12 @@ impl Launcher {
     pub fn filter(&mut self, apps: &[AppEntry]) {
         self.matches.clear();
         let q = self.query.as_str();
-        let cap = (L_COLS * L_ROWS) as usize;
-        if !q.is_empty() {
-            // Searching looks at every app, on either page.
-            self.matches.extend(apps.iter().enumerate().filter(|(_, a)| contains_ci(&a.name, q)).map(|(i, _)| i));
-        } else if self.other_page {
-            self.matches.push(BACK);
-            self.matches.extend(apps.iter().enumerate().filter(|(_, a)| a.other).map(|(i, _)| i));
-        } else {
-            self.matches.extend(apps.iter().enumerate().filter(|(_, a)| !a.other).map(|(i, _)| i));
-            if apps.iter().any(|a| a.other) {
-                self.matches.truncate(cap - 1);
-                self.matches.push(OTHERS);
+        for (i, a) in apps.iter().enumerate() {
+            if q.is_empty() || contains_ci(&a.name, q) {
+                self.matches.push(i);
             }
         }
-        self.matches.truncate(cap);
+        self.matches.truncate((L_COLS * L_ROWS) as usize);
         self.sel = self.sel.min(self.matches.len().saturating_sub(1));
         self.dirty = true;
     }
@@ -615,13 +595,7 @@ pub(crate) fn render_launcher(l: &mut Launcher, apps: &[AppEntry], look: &Look, 
     c.fill_rect(Rect::new(tx + w as i32 + lw, field.y + m12, px(2), field.h - 2 * m12), colors.accent);
     // Section caption.
     let cap = style(look, 12.0, colors.text_dim);
-    let caption = if !l.query.is_empty() {
-        "Results"
-    } else if l.other_page {
-        "Other apps"
-    } else {
-        "Applications"
-    };
+    let caption = if l.query.is_empty() { "Applications" } else { "Results" };
     draw_text(&mut c, g, &cap, Point::new(px(L_PAD + 2), px(98)), caption);
     // Grid.
     if matches.is_empty() {
@@ -631,12 +605,7 @@ pub(crate) fn render_launcher(l: &mut Launcher, apps: &[AppEntry], look: &Look, 
         text_centered(&mut c, g, &style(look, 14.0, colors.text_dim), r, msg.as_str());
     }
     for (k, (&app, t)) in matches.iter().zip(&tiles).enumerate() {
-        let special = match app {
-            OTHERS => Some(("Other apps", Icon::Grid)),
-            BACK => Some(("Back", Icon::ArrowLeft)),
-            _ => None,
-        };
-        let Some((label, icon)) = special.or_else(|| apps.get(app).map(|a| (a.name.as_str(), a.icon))) else { continue };
+        let Some(a) = apps.get(app) else { continue };
         let i4 = px(4);
         let cell = t.inset(i4, i4);
         if k == sel {
@@ -645,18 +614,18 @@ pub(crate) fn render_launcher(l: &mut Launcher, apps: &[AppEntry], look: &Look, 
         } else if hover == Some(LauncherHit::App(k)) {
             c.fill_rounded_rect(cell, pxf(14.0), look.btn_hover);
         }
-        let (bg, fg) = tint(if special.is_some() { 7 } else { app }, look.dark);
+        let (bg, fg) = tint(app, look.dark);
         let bs = px(52);
         let badge = Rect::new(cell.x + (cell.w - bs) / 2, cell.y + px(10), bs, bs);
         c.fill_rounded_rect(badge, pxf(15.0), bg);
-        icons.draw_centered(&mut c, icon, badge, px(26), fg);
+        icons.draw_centered(&mut c, a.icon, badge, px(26), fg);
         let name = Rect::new(cell.x + i4, badge.bottom() + px(6), cell.w - 2 * i4, px(20));
-        text_centered(&mut c, g, &style(look, 13.0, colors.text), name, label);
+        text_centered(&mut c, g, &style(look, 13.0, colors.text), name, &a.name);
     }
     // Footer.
     let foot = px(L_FOOT);
     let fy = size.h - foot;
-    let foot_bg = if look.dark { Color::rgba(0, 0, 0, 40) } else { Color::rgba(20, 40, 110, 12) };
+    let foot_bg = if look.dark { Color::rgba(0, 0, 0, 40) } else { Color::rgba(20, 60, 60, 10) };
     c.set_clip(Rect::new(0, fy, size.w, foot));
     c.fill_rounded_rect(full, pxf(18.0), foot_bg);
     c.reset_clip();
@@ -665,18 +634,10 @@ pub(crate) fn render_launcher(l: &mut Launcher, apps: &[AppEntry], look: &Look, 
     let avatar = Rect::new(px(L_PAD - 4), fy + (foot - av) / 2, av, av);
     let ar = av as f32 * 0.5;
     c.fill_circle(avatar.x as f32 + ar, avatar.y as f32 + ar, ar, colors.accent);
-    crate::look::orbit_mark(
-        &mut c,
-        avatar.x as f32 + ar,
-        avatar.y as f32 + ar,
-        pxf(4.4),
-        colors.on_accent,
-        colors.on_accent,
-        colors.on_accent,
-    );
+    icons.draw_centered(&mut c, Icon::User, avatar, px(18), colors.on_accent);
     let n1 = style(look, 14.0, colors.text);
-    draw_text(&mut c, g, &n1, Point::new(avatar.right() + px(10), fy + px(26)), "SORAOS");
-    draw_text(&mut c, g, &style(look, 11.5, colors.text_dim), Point::new(avatar.right() + px(10), fy + px(43)), "Orbital desktop");
+    draw_text(&mut c, g, &n1, Point::new(avatar.right() + px(10), fy + px(26)), "vibeOS");
+    draw_text(&mut c, g, &style(look, 11.5, colors.text_dim), Point::new(avatar.right() + px(10), fy + px(43)), "Lagoon desktop");
     if hover == Some(LauncherHit::Power) {
         c.fill_rounded_rect(power, pxf(10.0), look.btn_hover);
     }

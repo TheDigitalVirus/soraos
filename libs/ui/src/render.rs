@@ -4,7 +4,7 @@ use sora_gfx::{Canvas, GlyphCache, Rect, Region, ShadowCache};
 
 use crate::core::{Core, Stats};
 use crate::icons::IconCache;
-use crate::node::{flag, Node};
+use crate::node::{Node, flag};
 use crate::paint::Painter;
 use crate::theme::Theme;
 use crate::widgets::State;
@@ -93,10 +93,19 @@ fn paint_rec(r: &mut Refs<'_>, canvas: &mut Canvas<'_>, i: usize, d: Rect, paren
         active: r.active,
     };
     let clip = d.intersect(&n.clip);
-    if n.paint_rect(crate::node::overdraw(r.theme)).intersects(&clip) {
+    if n.paint_rect(crate::node::overdraw(r.theme))
+        .intersects(&clip)
+    {
         r.stats.painted += 1;
         canvas.set_clip(clip);
-        let mut p = Painter { c: canvas, t: r.theme, glyphs: r.glyphs, icons: r.icons, shadows: r.shadows, now: r.now };
+        let mut p = Painter {
+            c: canvas,
+            t: r.theme,
+            glyphs: r.glyphs,
+            icons: r.icons,
+            shadows: r.shadows,
+            now: r.now,
+        };
         n.kind.paint(&mut p, n.rect, state);
     }
     for &c in &n.children {
@@ -104,7 +113,14 @@ fn paint_rec(r: &mut Refs<'_>, canvas: &mut Canvas<'_>, i: usize, d: Rect, paren
     }
     if !n.children.is_empty() {
         canvas.set_clip(clip);
-        let mut p = Painter { c: canvas, t: r.theme, glyphs: r.glyphs, icons: r.icons, shadows: r.shadows, now: r.now };
+        let mut p = Painter {
+            c: canvas,
+            t: r.theme,
+            glyphs: r.glyphs,
+            icons: r.icons,
+            shadows: r.shadows,
+            now: r.now,
+        };
         n.kind.paint_over(&mut p, n.rect);
     }
 }

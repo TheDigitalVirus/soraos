@@ -247,7 +247,7 @@ fn fuzz_mount() {
         let mut bad = img.clone();
         let slot = rng.below(2) as usize * 4096;
         let sb = &mut bad[slot..slot + 4096];
-        sb[..8].copy_from_slice(b"VIBEFS\0\x01");
+        sb[..8].copy_from_slice(b"vibeFS\0\x01");
         for _ in 0..1 + rng.below(4) {
             let o = 12 + rng.below(110) as usize;
             sb[o] = rng.next() as u8;

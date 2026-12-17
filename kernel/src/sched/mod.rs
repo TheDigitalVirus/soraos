@@ -1,719 +1,912 @@
-//! Escalonador de tarefas de kernel (fase C2; por CPU desde a C10e-2).
+//! Preemptive, tickless SMP scheduler: per-CPU run queues, fair share by virtual runtime,
+//! placement at wake-up and stealing by idle CPUs.
 //!
-//! - Round-robin preemptivo: a cada tick do timer (10 ms) a tarefa atual cede
-//!   a CPU para a próxima pronta. Cada CPU tem o próprio timer do LAPIC; só o
-//!   tick do BSP avança o relógio e acorda quem está dormindo.
-//! - Tabela global fixa de `MAX_TASKS`, sem alocação no caminho do timer (o
-//!   handler não pode tocar no heap: a tarefa interrompida pode estar com o
-//!   lock dele). O lock `SCHED` só é tomado com interrupções desligadas, então
-//!   numa mesma CPU ele nunca é disputado por um handler; entre CPUs é um
-//!   spinlock comum.
-//! - Uma tarefa atual **por CPU** (`CURRENT`). Cada CPU escolhe a próxima
-//!   tarefa pronta que não esteja em outra CPU (`ON_CPU`) e que possa rodar
-//!   nela (afinidade: as tarefas ociosas são fixas). Sem nenhuma, roda a
-//!   tarefa ociosa dela.
-//! - Troca entre CPUs: `ON_CPU[próxima]` é marcado sob o lock; o da anterior só
-//!   é limpo **depois** do `switch_context` (`finish_switch`, já na pilha da
-//!   próxima). Até lá nenhuma outra CPU pega a anterior, cujo `rsp` ainda não
-//!   foi salvo.
-//! - `wake` numa tarefa que ainda não dormiu deixa um aviso (`woken`): o
-//!   próximo `block_if`/`sleep_if` volta na hora. Sem isso, um `wake` vindo de
-//!   outra CPU entre o teste e o bloqueio se perderia.
-//! - TLB: todo desmapeamento de memória do kernel incrementa
-//!   `paging::tlb_gen`; cada CPU recarrega o CR3 ao escalonar quando a
-//!   geração mudou (pilhas de tarefas mortas são reaproveitadas por outras).
-//! - Tarefa 0 = `kmain` (o fluxo de boot, na pilha do bootloader). Cada CPU
-//!   tem uma tarefa ociosa sempre pronta: libera tarefas mortas e faz `hlt`.
-//!   A do BSP é criada aqui; a de cada AP é o próprio fluxo de boot dela
-//!   ([`ap_main`]).
+//! # Policy
+//! * **Fair share.** A CPU's queue ([`rq::RunQueue`]) is ordered by virtual runtime: CPU time
+//!   used, in counter ticks, relative to the CPU's `min_vruntime`. The lowest runs next (but
+//!   see woken threads under Preemption). A thread that slept gets at most [`SLEEPER_BONUS`]
+//!   of credit, so a thread that blocks often (compositor, input, a shell) runs first after
+//!   waking, yet threads that take turns sleeping cannot starve a CPU-bound one: the credit is
+//!   bounded, the debt is kept.
+//! * **Preemption.** The running thread is switched out when its [`TIME_SLICE`] ends while
+//!   others wait, when it yields, or when a woken thread is due: more than [`WAKE_GRANULARITY`]
+//!   behind it in virtual runtime, at the wake-up if it is already, else at a one-shot deadline
+//!   armed for the moment it will be, if that comes before the slice ends (tickless: nothing
+//!   else would look again until then). A CPU watches one woken thread at a time, its buddy:
+//!   the earliest due that the wake-up path stored, else a woken thread at the front of its
+//!   queue, so that once the buddy runs the next woken thread gets its deadline. A due buddy
+//!   runs next even if a queued thread is lower (say a hog level with the queue's clock, where
+//!   a new thread starts too, which would otherwise take a fresh slice and make it wait all of
+//!   it), but only within [`WAKE_GRANULARITY`] of the lowest: further above, the lowest runs
+//!   first. A buddy that is not due does not jump the queue: if the running thread blocks
+//!   first, the lowest runs and the deadline is re-armed against it. Virtual runtimes are left
+//!   as they are. A wake-up interrupts a busy CPU (an IPI if it is another one) only if the
+//!   deadline it brings is at least [`WAKE_GRANULARITY`] before the event armed there, which
+//!   otherwise picks it up. A short-burst thread woken by the running thread of its CPU runs
+//!   next at once (hand-off: the waker is about to block). A CPU running a single thread arms
+//!   no timer; an idle CPU sleeps in `wfi` with nothing armed.
+//! * **Placement** ([`balance::select_cpu`], at wake-up and creation), cheapest first:
+//!   woken from an IRQ that interrupted this CPU's idle thread -> run right here (no IPI);
+//!   a short-burst thread woken by a thread that is alone on its CPU -> that CPU (the waker
+//!   is about to block: request/reply pairs stay together, a cross-CPU round trip costs ~8x
+//!   more under HVF); previous CPU if idle (warm cache); any idle CPU (reschedule IPI); else
+//!   the least loaded queue. Lock-free: it reads each CPU's published `load`.
+//! * **Balancing**, never periodic: a CPU entering its idle loop pulls a movable thread from
+//!   the busiest queue ([`balance::steal`]); a CPU whose slice expires with movable threads
+//!   still waiting pushes one to a CPU running at least two fewer ([`balance::push`]).
+//!   Measured: 2N spinners on N CPUs get 50 % each; 4 on 4 get 99-100 % each.
+//! * **Pinning.** Idle threads, [`spawn_on`] threads and user threads created with an explicit
+//!   CPU never migrate; every other thread may.
 //!
-//! Ver `docs/kernel.md` (seção Escalonador).
+//! # Invariants
+//! * `Thread::cpu` names the run queue that owns the thread. Its `state`, `vruntime` and `cpu`
+//!   change only under that queue's lock; whoever locks it re-checks `cpu` afterwards (it may
+//!   have moved while the locker waited). Runnable = queued there (or being switched out
+//!   there); Running = `current` there; Blocked = in no queue, `cpu` is where it last ran.
+//! * The run-queue lock is held across `cpu_switch_to` and released by the incoming thread
+//!   ([`finish_switch`]). A thread seen Blocked or queued under that lock has completely saved
+//!   its context and FP state, so it may be moved: block/wake and steal/switch races are
+//!   impossible.
+//! * **Lock order**: wait-queue / futex-bucket locks, then run queues in ascending CPU index
+//!   (at most two at once: [`wake`] and [`balance::steal`]), then the timer queue, then
+//!   heap/frames. Nothing that can switch threads runs while another CPU's run-queue lock is
+//!   held (an IRQ-restore preemption point would deadlock that CPU). `push` runs inside
+//!   `schedule_locked` and therefore only `try_lock`s the second queue (non-blocking, so no
+//!   ordering is needed); sending an SGI takes no lock.
+//! * **Per-CPU data**: `percpu::this()` is stable only while the caller cannot migrate: with
+//!   IRQs masked (no preemption) or in a pinned thread. [`current`] reads `current` with IRQs
+//!   masked; an unmasked read could be preempted between `TPIDR_EL1` and the load, resume on
+//!   another CPU and return that CPU's thread. `percpu::id()` from a free thread is a hint.
+//! * **FP/SIMD**: saved at every switch-out of a user thread, restored lazily. The restore is
+//!   skipped only if this CPU's `fp_owner` is the thread *and* the thread last ran here
+//!   (`Thread::fp_cpu`): a thread that ran elsewhere in between always reloads.
+//! * **Timers** are per CPU and fire where they were armed. A `TimerAction::Wake` simply
+//!   wakes the thread wherever it now lives; `TimerId` carries the arming CPU for `cancel`.
+//! * **CPU time**: slices are closed and opened in `schedule_locked` before `current`
+//!   changes; `run_start` is stored before `cpu_ticks` is published (`Thread::cpu_time_ns`).
+//! * Before switching away from a thread the CPU executes `dsb ish`, so TLB and cache
+//!   maintenance it issued has completed before it can resume on another CPU.
 
-mod context;
-mod fpu;
-pub mod stack;
-pub mod workqueue;
+mod balance;
+pub mod rq;
+#[cfg(feature = "selftest")]
+mod tests;
+pub mod thread;
 
-use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use alloc::boxed::Box;
+use alloc::sync::Arc;
+use core::ptr;
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering};
+use core::time::Duration;
 
-use spin::Mutex;
-use x86_64::PhysAddr;
-use x86_64::instructions::interrupts::{self, without_interrupts};
-use x86_64::registers::control::{Cr3, Cr3Flags};
-use x86_64::structures::paging::PhysFrame;
+pub use thread::{JoinHandle, SpawnError, State, Thread, ThreadId};
 
-use crate::kprintln;
-use crate::smp::{MAX_CPUS, cpu_index};
+use crate::arch::{context, cpu, fpu, mmu};
+use crate::irq::{self, Ipi};
+use crate::mm::kstack::KernelStack;
+use crate::percpu::{self, PerCpu};
+use crate::sync::{SpinLock, irq as irqctl};
+use crate::time::{self, Instant, timer};
+use rq::RunQueue;
 
-pub const MAX_TASKS: usize = 64;
-const NONE: usize = usize::MAX;
+/// Longest a thread runs while others wait on its CPU.
+pub const TIME_SLICE: Duration = Duration::from_millis(10);
+/// A woken thread preempts the running one only if it is this far behind in virtual runtime
+/// (avoids switching back and forth between threads that hand work to each other).
+pub const WAKE_GRANULARITY: Duration = Duration::from_millis(1);
+/// Most virtual-runtime credit a thread keeps from sleeping.
+pub const SLEEPER_BONUS: Duration = Duration::from_millis(3);
+/// A thread that ran less than this between wake-ups counts as short-burst (wake-affine).
+const AFFINE_BURST: Duration = Duration::from_micros(250);
+/// How long idle CPUs leave a wake-affine thread alone (its waker should block by then).
+const AFFINE_HOLD: Duration = Duration::from_micros(200);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum State {
-    Ready,
-    Running,
-    Sleeping {
-        until: u64,
-    },
-    Blocked,
-    Dead,
-    /// Morta, com a pilha sendo liberada por uma tarefa ociosa.
-    Reaping,
+/// The durations above in counter ticks, computed once (no 128-bit divisions on hot paths).
+struct Tunables {
+    slice: AtomicU64,
+    gran: AtomicU64,
+    bonus: AtomicU64,
+    affine_burst: AtomicU64,
+    affine_hold: AtomicU64,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct Task {
-    name: &'static str,
-    state: State,
-    /// Tamanho da pilha própria (slot em `stack`); 0 = sem pilha própria
-    /// (a `kmain` e as ociosas das APs usam a pilha do boot).
-    stack_size: u64,
-    /// CR3 do processo (0 = espaço do kernel).
-    cr3: u64,
-    /// Só roda nesta CPU (`None` = em qualquer uma).
-    cpu: Option<u8>,
-    /// Tarefa ociosa (só escolhida quando não há mais nada).
-    idle: bool,
-    /// Recebeu um `wake` enquanto não dormia.
-    woken: bool,
-    /// Ticks do timer em que esteve numa CPU (estatísticas).
-    ticks: u64,
+static TUNE: Tunables = Tunables {
+    slice: AtomicU64::new(0),
+    gran: AtomicU64::new(0),
+    bonus: AtomicU64::new(0),
+    affine_burst: AtomicU64::new(0),
+    affine_hold: AtomicU64::new(0),
+};
+
+fn ticks_of(d: Duration) -> u64 {
+    time::ns_to_ticks(d.as_nanos() as u64)
 }
 
-struct Scheduler {
-    tasks: [Option<Task>; MAX_TASKS],
+#[inline]
+fn tune(v: &AtomicU64) -> u64 {
+    v.load(Ordering::Relaxed)
 }
 
-static SCHED: Mutex<Scheduler> = Mutex::new(Scheduler {
-    tasks: [None; MAX_TASKS],
-});
+static STARTED: AtomicBool = AtomicBool::new(false);
 
-/// `rsp` salvo de cada tarefa (fora do lock: o `switch_context` grava nele
-/// depois de soltar o `SCHED`).
-static RSP: [AtomicU64; MAX_TASKS] = [const { AtomicU64::new(0) }; MAX_TASKS];
-/// A tarefa está numa CPU (rodando, ou saindo dela e com o `rsp` por salvar).
-static ON_CPU: [AtomicBool; MAX_TASKS] = [const { AtomicBool::new(false) }; MAX_TASKS];
-/// Tarefa atual de cada CPU.
-static CURRENT: [AtomicUsize; MAX_CPUS] = [const { AtomicUsize::new(0) }; MAX_CPUS];
-/// Tarefa que a CPU acabou de deixar (o `finish_switch` limpa o `ON_CPU`).
-static PREV: [AtomicUsize; MAX_CPUS] = [const { AtomicUsize::new(NONE) }; MAX_CPUS];
-/// Última geração do TLB que cada CPU aplicou.
-static TLB_SEEN: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS];
-
-/// Ticks do timer somados em todas as CPUs.
-static TOTAL_TICKS: AtomicU64 = AtomicU64::new(0);
-static SWITCHES: AtomicU64 = AtomicU64::new(0);
-/// CR3 do kernel (o da tarefa `kmain`), usado por todas as tarefas de kernel.
-static KERNEL_CR3: AtomicU64 = AtomicU64::new(0);
-static REAPED: AtomicU64 = AtomicU64::new(0);
-/// CPUs (bits) que já rodaram uma tarefa que não é ociosa.
-static CPUS_USED: AtomicU64 = AtomicU64::new(0);
-/// CPUs (bits) que já rodaram um processo de usuário.
-static USER_CPUS: AtomicU64 = AtomicU64::new(0);
-
-/// Identificador de tarefa (índice na tabela).
-pub type TaskId = usize;
-
-/// Como criar uma tarefa.
-struct New {
-    stack_size: u64,
-    entry: fn(u64),
-    arg: u64,
-    cr3: u64,
-    cpu: Option<u8>,
-    idle: bool,
-    /// Pronta já (`false` = fica bloqueada até um [`start`]).
-    start: bool,
+/// Per-CPU scheduler state (lives in `PerCpu`).
+pub struct CpuSched {
+    rq: SpinLock<RunQueue>,
+    /// Running thread; owns one strong reference (`Arc::into_raw`).
+    current: AtomicPtr<Thread>,
+    /// This CPU's idle thread; owns one strong reference.
+    idle: AtomicPtr<Thread>,
+    /// Blocked/exited thread switched out last; its reference is dropped by the next thread
+    /// once we are off its stack.
+    reap: AtomicPtr<Thread>,
+    need_resched: AtomicBool,
+    /// The woken thread this CPU watches (see Preemption): it runs at the next switch if
+    /// `handoff`, else once the running thread is `WAKE_GRANULARITY` ahead of it (the timer is
+    /// armed for that) and it is within `WAKE_GRANULARITY` of the lowest. A hint, under the
+    /// run-queue lock: only used while found in the queue.
+    buddy: AtomicPtr<Thread>,
+    /// `buddy` is a hand-off; taken together with it.
+    handoff: AtomicBool,
+    /// Absolute counter value when the slice timer fires (the slice end, or earlier when the
+    /// buddy is due to preempt); 0 = not armed.
+    slice_end: AtomicU64,
+    /// Counter value when the current thread's slice began.
+    slice_start: AtomicU64,
+    /// Virtual clock of this queue (never decreases); thread virtual runtimes are relative
+    /// to it. Under the run-queue lock.
+    min_vruntime: AtomicU64,
+    /// Published for lock-free placement (written under the run-queue lock): runnable threads
+    /// on this CPU including the running one (idle thread excluded), queued threads, and
+    /// queued threads that may migrate.
+    load: AtomicU32,
+    queued: AtomicU32,
+    movable: AtomicU32,
+    /// Inside `irq::dispatch` (wake-ups from interrupt handlers place threads differently).
+    in_irq: AtomicBool,
+    switches: AtomicU64,
+    /// Threads that arrived here from another CPU (wake-up placement or stealing).
+    migrations: AtomicU64,
+    /// Interrupt exceptions taken, and reschedule IPIs among them.
+    irqs: AtomicU64,
+    ipis: AtomicU64,
+    /// Id of the user thread whose FP/SIMD state is live in this CPU's registers (0: none).
+    fp_owner: AtomicU64,
 }
 
-pub fn init() {
-    KERNEL_CR3.store(Cr3::read().0.start_address().as_u64(), Ordering::SeqCst);
-    without_interrupts(|| {
-        let mut s = SCHED.lock();
-        s.tasks[0] = Some(Task {
-            name: "kmain",
-            state: State::Running,
-            stack_size: 0,
-            cr3: 0,
-            cpu: None,
-            idle: false,
-            woken: false,
-            ticks: 0,
-        });
-        ON_CPU[0].store(true, Ordering::SeqCst);
-        CURRENT[0].store(0, Ordering::SeqCst);
-    });
-    spawn_inner(
-        "idle",
-        New {
-            stack_size: stack::KERNEL_STACK,
-            entry: call_unit,
-            arg: idle as *const () as u64,
-            cr3: 0,
-            cpu: Some(0),
-            idle: true,
-            start: true,
-        },
-    )
-    .expect("não foi possível criar a tarefa idle");
-    workqueue::init();
-}
-
-/// Entrada de uma CPU de aplicação no escalonador (C10e-2): o fluxo de boot
-/// da AP vira a tarefa ociosa dela (fixa nela), o timer do LAPIC dela liga e
-/// a partir daí ela roda o que estiver pronto.
-pub fn ap_main(cpu: usize) -> ! {
-    let registered = cpu < MAX_CPUS
-        && without_interrupts(|| {
-            let mut s = SCHED.lock();
-            let Some(id) = s.tasks.iter().position(Option::is_none) else {
-                return false;
-            };
-            s.tasks[id] = Some(Task {
-                name: "idle-ap",
-                state: State::Running,
-                stack_size: 0,
-                cr3: 0,
-                cpu: Some(cpu as u8),
-                idle: true,
-                woken: false,
-            ticks: 0,
-            });
-            ON_CPU[id].store(true, Ordering::SeqCst);
-            CURRENT[cpu].store(id, Ordering::SeqCst);
-            TLB_SEEN[cpu].store(crate::mm::paging::tlb_gen(), Ordering::SeqCst);
-            true
-        });
-    if !registered {
-        // Sem vaga na tabela: a CPU fica parada (as outras seguem).
-        loop {
-            interrupts::disable();
-            x86_64::instructions::hlt();
+impl CpuSched {
+    pub const fn new() -> Self {
+        Self {
+            rq: SpinLock::new(RunQueue::new()),
+            current: AtomicPtr::new(ptr::null_mut()),
+            idle: AtomicPtr::new(ptr::null_mut()),
+            reap: AtomicPtr::new(ptr::null_mut()),
+            need_resched: AtomicBool::new(false),
+            buddy: AtomicPtr::new(ptr::null_mut()),
+            handoff: AtomicBool::new(false),
+            slice_end: AtomicU64::new(0),
+            slice_start: AtomicU64::new(0),
+            min_vruntime: AtomicU64::new(0),
+            load: AtomicU32::new(0),
+            queued: AtomicU32::new(0),
+            movable: AtomicU32::new(0),
+            in_irq: AtomicBool::new(false),
+            switches: AtomicU64::new(0),
+            migrations: AtomicU64::new(0),
+            irqs: AtomicU64::new(0),
+            ipis: AtomicU64::new(0),
+            fp_owner: AtomicU64::new(0),
         }
     }
-    crate::arch::apic::start_timer();
-    idle()
-}
 
-/// Cria uma tarefa de kernel (pilha de 64 KiB) que executa `entry`.
-/// Ao retornar, a tarefa termina.
-pub fn spawn(name: &'static str, entry: fn()) -> Result<TaskId, &'static str> {
-    spawn_with(
-        name,
-        stack::KERNEL_STACK,
-        call_unit,
-        entry as *const () as u64,
-    )
-}
-
-/// Adapta `fn()` para a entrada `fn(u64)`.
-fn call_unit(f: u64) {
-    // SAFETY: `f` veio de um `fn()` em `spawn`/`init`.
-    let f: fn() = unsafe { core::mem::transmute::<usize, fn()>(f as usize) };
-    f();
-}
-
-/// Cria uma tarefa com pilha de `stack_size` bytes que executa `entry(arg)`.
-pub fn spawn_with(
-    name: &'static str,
-    stack_size: u64,
-    entry: fn(u64),
-    arg: u64,
-) -> Result<TaskId, &'static str> {
-    spawn_inner(
-        name,
-        New {
-            stack_size,
-            entry,
-            arg,
-            cr3: 0,
-            cpu: None,
-            idle: false,
-            start: true,
-        },
-    )
-}
-
-/// Cria a tarefa de um processo de usuário: roda com o CR3 `cr3`. O espaço
-/// de endereçamento é liberado (`process::free_address_space`) no `reap`.
-///
-/// A tarefa nasce **parada**: só roda depois de [`start`], quando o processo
-/// já está todo montado (com várias CPUs, outra poderia pegá-la na hora).
-pub fn spawn_user(
-    name: &'static str,
-    stack_size: u64,
-    entry: fn(u64),
-    arg: u64,
-    cr3: u64,
-) -> Result<TaskId, &'static str> {
-    spawn_inner(
-        name,
-        New {
-            stack_size,
-            entry,
-            arg,
-            cr3,
-            cpu: None,
-            idle: false,
-            start: false,
-        },
-    )
-}
-
-/// Libera uma tarefa criada parada ([`spawn_user`]).
-pub fn start(id: TaskId) {
-    wake(id);
-}
-
-pub fn kernel_cr3() -> u64 {
-    KERNEL_CR3.load(Ordering::SeqCst)
-}
-
-fn spawn_inner(name: &'static str, new: New) -> Result<TaskId, &'static str> {
-    // Reserva o slot (com IRQs desligadas), mapeia a pilha fora do lock
-    // (mapear aloca frames e tabelas: não pode rodar com SCHED travado).
-    let id = without_interrupts(|| {
-        let mut s = SCHED.lock();
-        let id = s.tasks.iter().position(Option::is_none)?;
-        s.tasks[id] = Some(Task {
-            name,
-            state: State::Blocked, // ainda não executável
-            stack_size: new.stack_size,
-            cr3: new.cr3,
-            cpu: new.cpu,
-            idle: new.idle,
-            woken: false,
-            ticks: 0,
-        });
-        Some(id)
-    })
-    .ok_or("tabela de tarefas cheia")?;
-
-    if let Err(e) = stack::map(id, new.stack_size) {
-        without_interrupts(|| SCHED.lock().tasks[id] = None);
-        return Err(e);
-    }
-    // SAFETY: a pilha do slot `id` acabou de ser mapeada; o topo é alinhado.
-    let rsp = unsafe { context::init_stack(stack::top(id), new.entry, new.arg) };
-    fpu::reset(id);
-    RSP[id].store(rsp, Ordering::SeqCst);
-
-    if new.start {
-        without_interrupts(|| {
-            let mut s = SCHED.lock();
-            s.tasks[id].as_mut().expect("slot reservado").state = State::Ready;
-        });
-    }
-    Ok(id)
-}
-
-/// Ponto de entrada comum (chamado pelo trampolim).
-extern "sysv64" fn task_entry(entry: usize, arg: u64) -> ! {
-    // Primeira execução: termina a troca que trouxe esta tarefa.
-    finish_switch();
-    // SAFETY: `entry` foi gravado por `init_stack` a partir de um `fn(u64)`.
-    let entry: fn(u64) = unsafe { core::mem::transmute::<usize, fn(u64)>(entry) };
-    interrupts::enable();
-    entry(arg);
-    exit();
-}
-
-/// Termina a tarefa atual. A pilha é liberada depois, por uma tarefa ociosa.
-pub fn exit() -> ! {
-    without_interrupts(|| {
-        let mut s = SCHED.lock();
-        let cur = CURRENT[cpu_index()].load(Ordering::Relaxed);
-        if let Some(t) = s.tasks[cur].as_mut() {
-            t.state = State::Dead;
-        }
-        drop(s);
-        schedule();
-    });
-    unreachable!("tarefa morta foi reescalonada");
-}
-
-/// Cede a CPU voluntariamente.
-pub fn yield_now() {
-    without_interrupts(schedule);
-}
-
-/// Põe a tarefa atual em `state` (se ainda estiver rodando: uma tarefa morta
-/// por `kill` enquanto rodava em outra CPU continua morta) e escalona.
-/// `consume_wake`: um `wake` pendente cancela a espera.
-/// Interrupções desligadas.
-fn wait_in(state: State, consume_wake: bool) {
-    let mut s = SCHED.lock();
-    let cur = CURRENT[cpu_index()].load(Ordering::Relaxed);
-    if let Some(t) = s.tasks[cur].as_mut() {
-        if consume_wake && t.woken {
-            t.woken = false;
-            return;
-        }
-        if t.state == State::Running {
-            t.state = state;
+    pub fn slice_end(&self) -> Option<u64> {
+        match self.slice_end.load(Ordering::Relaxed) {
+            0 => None,
+            t => Some(t),
         }
     }
-    drop(s);
-    schedule();
-}
 
-/// Esquece um `wake` pendente da tarefa atual. Interrupções desligadas.
-fn clear_woken() {
-    let mut s = SCHED.lock();
-    let cur = CURRENT[cpu_index()].load(Ordering::Relaxed);
-    if let Some(t) = s.tasks[cur].as_mut() {
-        t.woken = false;
+    pub fn context_switches(&self) -> u64 {
+        self.switches.load(Ordering::Relaxed)
     }
-}
 
-/// Dorme por pelo menos `ticks` ticks do timer.
-pub fn sleep_ticks(ticks: u64) {
-    let until = crate::arch::apic::ticks() + ticks;
-    without_interrupts(|| wait_in(State::Sleeping { until }, false));
-}
-
-/// Bloqueia a tarefa atual se `cond()` for verdadeira. Um `wake` que chegue
-/// depois do início (mesmo de outra CPU, entre o teste e o bloqueio) não se
-/// perde: o bloqueio volta na hora.
-pub fn block_if(cond: impl FnOnce() -> bool) {
-    without_interrupts(|| {
-        clear_woken();
-        if cond() {
-            wait_in(State::Blocked, true);
-        }
-    });
-}
-
-/// Dorme até `ticks` ticks **ou** até um `wake`, se `cond()` for verdadeira
-/// (com a mesma garantia de [`block_if`]).
-pub fn sleep_if(ticks: u64, cond: impl FnOnce() -> bool) {
-    let until = crate::arch::apic::ticks() + ticks;
-    without_interrupts(|| {
-        clear_woken();
-        if cond() {
-            wait_in(State::Sleeping { until }, true);
-        }
-    });
-}
-
-/// Mata uma tarefa que não seja a atual (nem a `kmain` nem uma ociosa). Se
-/// ela estiver rodando em outra CPU, sai de lá no próximo tick. A limpeza
-/// (pilha, espaço de endereçamento) acontece no `reap`, quando ela já saiu da
-/// CPU. Retorna se a tarefa existia.
-pub fn kill(id: TaskId) -> bool {
-    without_interrupts(|| {
-        let mut s = SCHED.lock();
-        if id == CURRENT[cpu_index()].load(Ordering::Relaxed) || id == 0 {
-            return false;
-        }
-        match s.tasks.get_mut(id).and_then(Option::as_mut) {
-            Some(t) if !t.idle && !matches!(t.state, State::Dead | State::Reaping) => {
-                t.state = State::Dead;
-                true
-            }
-            _ => false,
-        }
-    })
-}
-
-/// Acorda uma tarefa bloqueada ou dormindo; numa que ainda está rodando (ou
-/// pronta), deixa o aviso para a próxima espera. Seguro em interrupção.
-pub fn wake(id: TaskId) {
-    without_interrupts(|| {
-        let mut s = SCHED.lock();
-        if let Some(t) = s.tasks.get_mut(id).and_then(Option::as_mut) {
-            match t.state {
-                State::Blocked | State::Sleeping { .. } => t.state = State::Ready,
-                State::Running | State::Ready => t.woken = true,
-                State::Dead | State::Reaping => {}
-            }
-        }
-    });
-}
-
-/// Identificador da tarefa atual (desta CPU).
-pub fn current() -> TaskId {
-    without_interrupts(|| CURRENT[cpu_index()].load(Ordering::Relaxed))
-}
-
-/// Chamado pelo handler do timer, depois do EOI, com interrupções desligadas.
-/// Só o tick do BSP acorda quem dorme; todas as CPUs escalonam.
-pub fn on_tick(now: u64, bsp: bool) {
-    // Contabilidade de CPU: este tick pertence à tarefa que está nesta CPU.
-    TOTAL_TICKS.fetch_add(1, Ordering::Relaxed);
-    {
-        let cur = CURRENT[cpu_index()].load(Ordering::Relaxed);
-        if let Some(mut s) = SCHED.try_lock()
-            && let Some(Some(t)) = s.tasks.get_mut(cur)
-        {
-            t.ticks += 1;
-        }
+    pub fn queued(&self) -> usize {
+        self.queued.load(Ordering::Relaxed) as usize
     }
-    if bsp {
-        let mut s = SCHED.lock();
-        for t in s.tasks.iter_mut().flatten() {
-            if let State::Sleeping { until } = t.state
-                && now >= until
-            {
-                t.state = State::Ready;
-            }
-        }
+
+    fn running_idle(&self) -> bool {
+        self.current.load(Ordering::Relaxed) == self.idle.load(Ordering::Relaxed)
     }
-    schedule();
-}
 
-/// A tarefa `i` pode ser escolhida pela CPU `cpu`? (`idle`: procura a ociosa)
-fn eligible(s: &Scheduler, i: usize, cpu: usize, idle: bool) -> bool {
-    match s.tasks[i] {
-        Some(t) => {
-            t.state == State::Ready
-                && t.idle == idle
-                && t.cpu.is_none_or(|c| c as usize == cpu)
-                && !ON_CPU[i].load(Ordering::Acquire)
-        }
-        None => false,
+    /// Publishes the queue's counters. Under the run-queue lock.
+    fn publish(&self, rq: &RunQueue) {
+        let busy = !self.running_idle() as u32;
+        self.queued.store(rq.len() as u32, Ordering::Relaxed);
+        self.movable.store(rq.movable() as u32, Ordering::Relaxed);
+        self.load.store(rq.len() as u32 + busy, Ordering::Relaxed);
     }
-}
 
-/// Escolhe a próxima tarefa pronta para esta CPU e troca para ela.
-/// Interrupções desligadas.
-fn schedule() {
-    let cpu = cpu_index();
-    let (old_rsp, new_rsp) = {
-        let mut s = SCHED.lock();
-        let cur = CURRENT[cpu].load(Ordering::Relaxed);
-        // `Ready` aqui = acordada por outra CPU entre `wait_in` e este lock
-        // (ainda está nesta CPU): pode simplesmente continuar.
-        let cur_running =
-            s.tasks[cur].is_some_and(|t| matches!(t.state, State::Running | State::Ready));
-        let pick = (1..=MAX_TASKS)
-            .map(|i| (cur + i) % MAX_TASKS)
-            .find(|&i| eligible(&s, i, cpu, false));
-        let next = match pick {
-            Some(n) => n,
-            // Ninguém mais pronto: se a atual pode continuar, continua; senão
-            // vai para a ociosa desta CPU.
-            None if cur_running => {
-                s.tasks[cur].as_mut().expect("tarefa atual existe").state = State::Running;
-                return;
-            }
-            None => match (0..MAX_TASKS).find(|&i| eligible(&s, i, cpu, true)) {
-                Some(n) => n,
-                None => return,
-            },
-        };
-        if next == cur {
-            return;
+    /// Advances `min_vruntime` to the smallest virtual runtime here (the running thread's
+    /// includes its slice so far) and returns it. Under the run-queue lock.
+    fn update_min_vruntime(&self, rq: &RunQueue, now: u64) -> u64 {
+        let mut m = rq.front().map_or(u64::MAX, |t| vruntime(t));
+        if !self.running_idle() {
+            // SAFETY: `current` holds a strong reference while we hold the run-queue lock.
+            let cur = unsafe { &*self.current.load(Ordering::Relaxed) };
+            m = m.min(live_vruntime(cur, now));
         }
-        if cur_running {
-            s.tasks[cur].as_mut().expect("tarefa atual existe").state = State::Ready;
-        }
-        let t = s.tasks[next].as_mut().expect("tarefa escolhida existe");
-        t.state = State::Running;
-        let t = *t;
-        ON_CPU[next].store(true, Ordering::Release);
-        CURRENT[cpu].store(next, Ordering::Relaxed);
-        PREV[cpu].store(cur, Ordering::Relaxed);
-        if !t.idle {
-            CPUS_USED.fetch_or(1 << (cpu % 64), Ordering::Relaxed);
-        }
-        if t.cr3 != 0 {
-            USER_CPUS.fetch_or(1 << (cpu % 64), Ordering::Relaxed);
-        }
-
-        // Pilha de kernel para interrupções vindas de ring 3 e espaço de
-        // endereçamento da próxima tarefa.
-        if t.stack_size > 0 {
-            crate::arch::gdt::set_kernel_stack(cpu, stack::top(next));
-        }
-        let cr3 = if t.cr3 != 0 {
-            t.cr3
+        let old = self.min_vruntime.load(Ordering::Relaxed);
+        if m != u64::MAX && m > old {
+            self.min_vruntime.store(m, Ordering::Relaxed);
+            m
         } else {
-            KERNEL_CR3.load(Ordering::Relaxed)
-        };
-        // Geração do TLB: lida sob o lock, depois de quem desmapeou ter
-        // incrementado (o slot só volta a ser usado depois disso).
-        let generation = crate::mm::paging::tlb_gen();
-        let stale = TLB_SEEN[cpu].swap(generation, Ordering::Relaxed) != generation;
-        if stale || Cr3::read().0.start_address().as_u64() != cr3 {
-            let frame = PhysFrame::containing_address(PhysAddr::new(cr3));
-            // SAFETY: `cr3` é a P4 do kernel ou de um processo, que contém
-            // todos os mapeamentos do kernel (inclusive esta pilha e este
-            // código). Recarregar descarta o TLB (as páginas não são globais).
-            unsafe { Cr3::write(frame, Cr3Flags::empty()) };
+            old
         }
-        (RSP[cur].as_ptr(), RSP[next].load(Ordering::Acquire))
-        // o lock é liberado aqui, antes da troca
+    }
+}
+
+impl Default for CpuSched {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The front of `rq` if it was woken and has not run since (`burst` is reset at wake-up and
+/// grows at every switch-out): the earliest due of the woken threads not stored as the buddy.
+fn woken_front(rq: &RunQueue) -> Option<&Arc<Thread>> {
+    rq.front().filter(|f| f.burst.load(Ordering::Relaxed) == 0)
+}
+
+fn vruntime(t: &Thread) -> u64 {
+    t.vruntime.load(Ordering::Relaxed)
+}
+
+/// Virtual runtime of a running thread including the slice in progress.
+fn live_vruntime(t: &Thread, now: u64) -> u64 {
+    vruntime(t) + now.saturating_sub(t.run_start.load(Ordering::Relaxed))
+}
+
+/// Re-bases `t`'s virtual runtime from the queue it leaves (`from_min`, that queue's
+/// up-to-date `min_vruntime`) onto `to`, keeping its lag but at most [`SLEEPER_BONUS`] of
+/// credit and two slices of debt. Under `to`'s lock (and the lock of the queue `t` belongs to).
+fn rebase_vruntime(t: &Thread, from_min: u64, to: &CpuSched, to_rq: &RunQueue, now: u64) {
+    let base = to.update_min_vruntime(to_rq, now) as i64;
+    let lag = (vruntime(t) as i64 - from_min as i64).clamp(
+        -(tune(&TUNE.bonus) as i64),
+        2 * tune(&TUNE.slice) as i64,
+    );
+    t.vruntime
+        .store((base + lag).max(0) as u64, Ordering::Relaxed);
+}
+
+/// Turns the code running on this CPU into its idle thread. `stack` is the stack it runs on if
+/// that is an allocated kernel stack (secondary CPUs), so it stays alive.
+pub fn init_cpu(cpu: &PerCpu, stack: Option<KernelStack>) {
+    let idle = Arc::into_raw(Thread::new_idle(cpu.id(), stack));
+    // SAFETY: `idle` came from `Arc::into_raw`; the second count is the `current` reference.
+    unsafe { Arc::increment_strong_count(idle) };
+    cpu.sched.idle.store(idle as *mut _, Ordering::Release);
+    cpu.sched.current.store(idle as *mut _, Ordering::Release);
+}
+
+/// Enables preemption points. Called once the boot CPU's scheduler is set up.
+pub fn start() {
+    TUNE.slice.store(ticks_of(TIME_SLICE), Ordering::Relaxed);
+    TUNE.gran.store(ticks_of(WAKE_GRANULARITY), Ordering::Relaxed);
+    TUNE.bonus.store(ticks_of(SLEEPER_BONUS), Ordering::Relaxed);
+    TUNE.affine_burst
+        .store(ticks_of(AFFINE_BURST), Ordering::Relaxed);
+    TUNE.affine_hold
+        .store(ticks_of(AFFINE_HOLD), Ordering::Relaxed);
+    STARTED.store(true, Ordering::Release);
+}
+
+pub fn is_started() -> bool {
+    STARTED.load(Ordering::Acquire)
+}
+
+fn current_ptr() -> *const Thread {
+    // IRQs masked: preempted between reading TPIDR_EL1 and `current`, we could resume on
+    // another CPU and read the thread running there. (Writing DAIF is slow under TCG, and
+    // hot callers such as the kernel exit path already run masked.)
+    let p = if cpu::irqs_enabled() {
+        let daif = cpu::irq_save();
+        let p = percpu::this().sched.current.load(Ordering::Acquire);
+        cpu::daif_write(daif);
+        p
+    } else {
+        percpu::this().sched.current.load(Ordering::Acquire)
     };
-    SWITCHES.fetch_add(1, Ordering::Relaxed);
-    // Salva o estado SSE/FPU de quem sai (o `PREV` foi gravado sob o lock); o de quem entra é
-    // restaurado em `finish_switch`.
-    let leaving = PREV[cpu_index()].load(Ordering::Relaxed);
-    if leaving != NONE {
-        // SAFETY: `leaving` roda nesta CPU até o `switch_context`; EM = 0.
-        unsafe { fpu::save(leaving) };
+    assert!(!p.is_null(), "scheduler not initialised on this CPU");
+    p
+}
+
+/// The running thread.
+pub fn current() -> Arc<Thread> {
+    let p = current_ptr();
+    // SAFETY: `current` owns a strong reference that stays valid while this thread runs (only
+    // the CPU running us changes it, during a switch away from us).
+    unsafe {
+        Arc::increment_strong_count(p);
+        Arc::from_raw(p)
     }
-    // SAFETY: `old_rsp` aponta para um `AtomicU64` estático (endereço
-    // estável, mesmo leiaute de `u64`); `new_rsp` foi salvo por
-    // `switch_context` ou `init_stack`, e ninguém mais usa a próxima tarefa
-    // (`ON_CPU`). Interrupções estão desligadas.
-    unsafe { context::switch_context(old_rsp, new_rsp) };
+}
+
+pub fn current_id() -> ThreadId {
+    // SAFETY: as in `current`.
+    unsafe { (*current_ptr()).id() }
+}
+
+/// CPU a new thread is created on (its virtual runtime starts at that CPU's clock); the first
+/// wake-up places it.
+fn home_cpu() -> usize {
+    let daif = cpu::irq_save();
+    let id = percpu::id();
+    cpu::daif_write(daif);
+    id
+}
+
+fn prepare_new(t: &Thread) {
+    let home = &percpu::get(t.cpu()).sched;
+    // The live clock: the stored one lags on a CPU running one thread alone, and the first
+    // wake-up would turn that lag into sleeper credit (up to `SLEEPER_BONUS`).
+    let clock = home.update_min_vruntime(&home.rq.lock(), time::ticks());
+    t.vruntime.store(clock, Ordering::Relaxed);
+    // Unknown burst: never placed wake-affine before it has run once.
+    t.burst.store(u64::MAX, Ordering::Relaxed);
+}
+
+/// Spawns a kernel thread named `name` running `f`; it may run on (and move to) any CPU.
+pub fn spawn<F: FnOnce() + Send + 'static>(name: &str, f: F) -> Result<JoinHandle, SpawnError> {
+    let t = Thread::new_kernel(name, home_cpu(), false, Box::new(f))?;
+    prepare_new(&t);
+    wake(&t);
+    Ok(JoinHandle::new(t))
+}
+
+/// Spawns a kernel thread pinned to `cpu`.
+pub fn spawn_on<F: FnOnce() + Send + 'static>(
+    cpu: usize,
+    name: &str,
+    f: F,
+) -> Result<JoinHandle, SpawnError> {
+    if cpu >= percpu::MAX_CPUS || !percpu::get(cpu).is_online() {
+        return Err(SpawnError::InvalidCpu);
+    }
+    let t = Thread::new_kernel(name, cpu, true, Box::new(f))?;
+    prepare_new(&t);
+    wake(&t);
+    Ok(JoinHandle::new(t))
+}
+
+/// Creates a user thread (not started: call [`wake`] on it), pinned to `cpu` if that names an
+/// online CPU, free to migrate otherwise. `f` runs in kernel mode on the new thread and is
+/// expected to enter EL0 through `return_to_user`; the scheduler installs `ttbr0` whenever the
+/// thread runs and switches its FP/SIMD state.
+pub fn create_user<F: FnOnce() + Send + 'static>(
+    cpu: Option<usize>,
+    name: &str,
+    user: Arc<crate::proc::UserThread>,
+    ttbr0: u64,
+    f: F,
+) -> Result<Arc<Thread>, SpawnError> {
+    let pin = cpu.filter(|&c| c < percpu::MAX_CPUS && percpu::get(c).is_online());
+    let home = pin.unwrap_or_else(home_cpu);
+    let t = Thread::new_user(name, home, pin.is_some(), Box::new(f), user, ttbr0)?;
+    prepare_new(&t);
+    Ok(t)
+}
+
+/// Makes sure `t` notices a state change soon: wakes it if blocked and interrupts it if it is
+/// running (in user mode) on another CPU, so it passes through the kernel exit path. A thread
+/// that migrates meanwhile goes through a switch, whose kernel exit path checks as well.
+pub fn kick(t: &Arc<Thread>) {
+    wake(t);
+    let saved = cpu::irq_save();
+    if t.state() == State::Running {
+        let c = t.cpu();
+        if c != percpu::id() {
+            send_resched(c);
+        }
+    }
+    irqctl::restore(saved);
+}
+
+fn send_resched(cpu: usize) {
+    irq::send_ipi(cpu, Ipi::Reschedule);
+}
+
+/// Picks the next thread and switches to it. `yielding`: the running thread asked to go
+/// behind every other runnable thread.
+///
+/// # Safety
+/// IRQs masked, this CPU's run-queue lock held through a forgotten guard (released by
+/// `finish_switch` in whichever thread runs next, or here if nothing changes).
+unsafe fn schedule_locked(cpu: &'static PerCpu, yielding: bool) {
+    let s = &cpu.sched;
+    s.need_resched.store(false, Ordering::Relaxed);
+    // SAFETY: we hold the run-queue lock.
+    let rq = unsafe { s.rq.data_unchecked() };
+    let prev_ptr = s.current.load(Ordering::Relaxed);
+    let idle_ptr = s.idle.load(Ordering::Relaxed);
+    // SAFETY: `current` holds a strong reference.
+    let prev = unsafe { &*prev_ptr };
+    let prev_idle = ptr::eq(prev_ptr, idle_ptr);
+    let running = prev.state() == State::Running;
+    let now = time::ticks();
+    let slice = tune(&TUNE.slice);
+    let mut expired = false;
+    let gran = tune(&TUNE.gran);
+    let stored = s.buddy.swap(ptr::null_mut(), Ordering::Relaxed);
+    let handoff = s.handoff.swap(false, Ordering::Relaxed) && rq.get(stored).is_some();
+    // The thread to watch: the buddy the wake-up path stored, else a woken thread at the front
+    // (the earliest due of the others: due order is virtual-runtime order).
+    let (buddy_ptr, buddy_v) = match rq.get(stored).or_else(|| woken_front(rq)) {
+        Some(b) => (Arc::as_ptr(b), Some(vruntime(b))),
+        None => (ptr::null(), None),
+    };
+    let front_v = rq.front().map(|f| vruntime(f));
+
+    if running {
+        let live = live_vruntime(prev, now);
+        let switch = if rq.is_empty() {
+            false
+        } else if prev_idle {
+            true
+        } else {
+            expired = now >= s.slice_start.load(Ordering::Relaxed) + slice;
+            // The front is never above the buddy: this covers a buddy that is due too.
+            let beaten = rq.front().is_some_and(|f| vruntime(f) + gran < live);
+            yielding || expired || beaten || handoff
+        };
+        if !switch {
+            // Keep running; arm the slice timer only if someone is waiting, and for the moment
+            // the buddy is due if that comes first (`live` advances with the counter).
+            let end = if rq.is_empty() {
+                0
+            } else {
+                let end = s.slice_start.load(Ordering::Relaxed) + slice;
+                match buddy_v {
+                    Some(v) => {
+                        s.buddy.store(buddy_ptr as *mut _, Ordering::Relaxed);
+                        end.min(now + (v + gran + 1).saturating_sub(live))
+                    }
+                    None => end,
+                }
+            };
+            s.slice_end.store(end, Ordering::Relaxed);
+            timer::reprogram(cpu);
+            // SAFETY: we own the lock (forgotten guard).
+            unsafe { s.rq.force_unlock() };
+            return;
+        }
+    }
+
+    // The buddy goes ahead of the lowest queued thread as a hand-off, or when it is due against
+    // the running thread and within `gran` of the lowest (further above, it would delay the
+    // lowest by its whole run, and a chain of such wake-ups by a slice each). Otherwise (the
+    // running thread blocked first, say) the lowest runs, and the buddy waits for its deadline
+    // against that one.
+    let pick_buddy = handoff
+        || buddy_v.is_some_and(|v| {
+            running
+                && !prev_idle
+                && v + gran < live_vruntime(prev, now)
+                && front_v.is_none_or(|f| v <= f + gran)
+        });
+
+    // Close the outgoing slice. `run_start` first: see `Thread::cpu_time_ns`.
+    let ran = now.saturating_sub(prev.run_start.load(Ordering::Relaxed));
+    prev.run_start.store(now, Ordering::Release);
+    prev.cpu_ticks.fetch_add(ran, Ordering::Release);
+    if !prev_idle {
+        prev.vruntime.fetch_add(ran, Ordering::Relaxed);
+        let b = prev.burst.load(Ordering::Relaxed);
+        prev.burst.store(b.saturating_add(ran), Ordering::Relaxed);
+    }
+    if running {
+        if prev_idle {
+            // SAFETY: drop `current`'s reference; `idle` keeps the thread alive.
+            unsafe { Arc::decrement_strong_count(prev_ptr) };
+        } else {
+            prev.set_state(State::Runnable);
+            if yielding && let Some(last) = rq.back() {
+                let v = vruntime(prev).max(vruntime(last));
+                prev.vruntime.store(v, Ordering::Relaxed);
+            }
+            // SAFETY: move `current`'s reference into the queue.
+            rq.insert(unsafe { Arc::from_raw(prev_ptr) });
+        }
+    } else {
+        // Blocked or exited: keep it alive until the switch is complete.
+        s.reap.store(prev_ptr, Ordering::Relaxed);
+    }
+
+    let next = if pick_buddy {
+        rq.take(buddy_ptr)
+    } else {
+        rq.pop_front()
+    };
+    let next_ptr = match next {
+        Some(t) => Arc::into_raw(t) as *mut Thread,
+        None => {
+            // SAFETY: `idle` holds a strong reference; this one becomes `current`'s.
+            unsafe { Arc::increment_strong_count(idle_ptr) };
+            idle_ptr
+        }
+    };
+    // SAFETY: we just took a strong reference for `current`.
+    let next = unsafe { &*next_ptr };
+    // Open the incoming slice before `current` changes: readers add the live slice of the
+    // thread `current` points to (`Thread::cpu_time_ns`).
+    next.run_start.store(now, Ordering::Release);
+    next.set_state(State::Running);
+    s.current.store(next_ptr, Ordering::Release);
+    s.slice_start.store(now, Ordering::Relaxed);
+    s.update_min_vruntime(rq, now);
+    s.publish(rq);
+    // Watch the buddy that did not run, else the next woken thread at the front, against the
+    // incoming thread (its virtual runtime is its live one: its slice starts now).
+    let mut end = if rq.is_empty() { 0 } else { now + slice };
+    let watch = match rq.get(buddy_ptr) {
+        Some(b) if !pick_buddy => Some(b),
+        _ => woken_front(rq),
+    };
+    if let Some(b) = watch {
+        s.buddy.store(Arc::as_ptr(b) as *mut _, Ordering::Relaxed);
+        end = end.min(now + (vruntime(b) + gran + 1).saturating_sub(vruntime(next)));
+    }
+    s.slice_end.store(end, Ordering::Relaxed);
+    timer::reprogram(cpu);
+    if expired && rq.movable() > 0 {
+        // Threads wait here: move one to a CPU running at least two fewer.
+        balance::push(cpu, rq, prev_ptr, now);
+    }
+
+    let want = match next.ttbr0.load(Ordering::Relaxed) {
+        0 => crate::mm::vm::kernel_only_ttbr0(),
+        t => t,
+    };
+    if mmu::ttbr0() != want {
+        mmu::set_ttbr0(want);
+    }
+    s.switches.fetch_add(1, Ordering::Relaxed);
+
+    if !ptr::eq(next_ptr, prev_ptr) {
+        // FP/SIMD: save the outgoing user thread; reload unless this CPU's registers still
+        // hold the incoming thread's state (kernel threads never touch them).
+        if let Some(fp) = &prev.fp {
+            // SAFETY: only the CPU switching the thread touches its FP area, under the
+            // run-queue lock that owns the thread; the box lives as long as the thread.
+            unsafe { fpu::save(fp.get()) };
+            s.fp_owner.store(prev.id(), Ordering::Relaxed);
+        }
+        if let Some(fp) = &next.fp {
+            if s.fp_owner.load(Ordering::Relaxed) != next.id()
+                || next.fp_cpu.load(Ordering::Relaxed) != cpu.id()
+            {
+                // SAFETY: as above, for the incoming thread.
+                unsafe { fpu::restore(fp.get()) };
+                s.fp_owner.store(next.id(), Ordering::Relaxed);
+            }
+            next.fp_cpu.store(cpu.id(), Ordering::Relaxed);
+        }
+        // The outgoing thread may resume on another CPU: complete the TLB/cache maintenance
+        // it issued (`tlbi ... is` is only waited for by a `dsb` on the issuing CPU).
+        if !prev.is_pinned() {
+            cpu::dsb_ish();
+        }
+        // SAFETY: IRQs are masked, both contexts belong to live threads (prev is kept alive by
+        // the queue, `reap` or `idle`), and the next thread releases the run-queue lock.
+        unsafe { context::switch(prev.ctx.get(), next.ctx.get()) };
+    }
     finish_switch();
 }
 
-/// Depois de uma troca, já na pilha da tarefa nova: a anterior saiu de vez
-/// desta CPU (o `rsp` dela está salvo) e pode ser escolhida por outra.
+/// Completes a switch on the incoming thread: releases the run-queue lock and drops the
+/// reference of a thread that blocked or exited.
 fn finish_switch() {
-    let cpu = cpu_index();
-    let prev = PREV[cpu].swap(NONE, Ordering::Relaxed);
-    // SAFETY: a tarefa atual é esta; o estado foi salvo por quem a tirou da CPU (ou é o inicial).
-    unsafe { fpu::restore(CURRENT[cpu].load(Ordering::Relaxed)) };
-    if prev != NONE {
-        ON_CPU[prev].store(false, Ordering::Release);
+    let cpu = percpu::this();
+    let reap = cpu.sched.reap.swap(ptr::null_mut(), Ordering::Relaxed);
+    // SAFETY: the run-queue lock was taken (and its guard forgotten) by `schedule_locked`.
+    unsafe { cpu.sched.rq.force_unlock() };
+    if !reap.is_null() {
+        // SAFETY: `reap` holds the reference `current` had; we are no longer on its stack.
+        drop(unsafe { Arc::from_raw(reap) });
     }
 }
 
-/// Tarefa ociosa (uma por CPU): libera pilhas de tarefas mortas e espera
-/// interrupções.
-///
-/// Se uma interrupção (ex.: fim de leitura do disco) acordou alguém, cede a vez
-/// **na hora**, em vez de esperar o próximo tique do timer (até 10 ms por
-/// operação de E/S). A checagem e o `hlt` são atômicos (`sti; hlt`).
-fn idle() -> ! {
+/// Runs the scheduler on this CPU. IRQs must be masked.
+fn schedule_irqs_off(yielding: bool) {
+    let cpu = percpu::this();
+    let g = cpu.sched.rq.lock_irqs_off();
+    core::mem::forget(g);
+    // SAFETY: IRQs are masked and we hold the run-queue lock through the forgotten guard.
+    unsafe { schedule_locked(cpu, yielding) };
+}
+
+/// Entry of every new kernel thread (called by `thread_trampoline`).
+#[unsafe(no_mangle)]
+extern "C" fn thread_start(thread: *const Thread, _arg: usize) -> ! {
+    finish_switch();
+    preempt_point_irqs_off();
+    cpu::irq_enable();
+    // SAFETY: `thread` is the running thread (kept alive by `current`).
+    let t = unsafe { &*thread };
+    if let Some(f) = t.take_entry() {
+        f();
+    }
+    if t.is_user() {
+        // The entry closure prepared the user registers; it has returned, so nothing on this
+        // stack needs dropping before we leave for EL0 for good.
+        crate::proc::enter_user();
+    }
+    exit(0)
+}
+
+/// Gives up the CPU: every other runnable thread on this CPU runs first.
+pub fn yield_now() {
+    let saved = cpu::irq_save();
+    schedule_irqs_off(true);
+    irqctl::restore(saved);
+}
+
+/// Blocks the current thread until [`wake`] is called on it (returns immediately if a wakeup
+/// is already pending). Callers re-check their wait condition: wakeups can be spurious.
+pub fn block() {
+    let saved = cpu::irq_save();
+    let cpu = percpu::this();
+    let g = cpu.sched.rq.lock_irqs_off();
+    // SAFETY: `current` is valid while we run.
+    let cur = unsafe { &*cpu.sched.current.load(Ordering::Relaxed) };
+    if cur.wake_pending.swap(false, Ordering::AcqRel) {
+        drop(g);
+        irqctl::restore(saved);
+        return;
+    }
+    assert!(!cur.is_idle(), "idle thread must not block");
+    cur.set_state(State::Blocked);
+    core::mem::forget(g);
+    // SAFETY: IRQs masked, run-queue lock held through the forgotten guard.
+    unsafe { schedule_locked(cpu, false) };
+    irqctl::restore(saved);
+}
+
+/// Makes `t` runnable (or records a pending wakeup if it is not blocked), on the CPU the
+/// placement policy picks. IRQ-safe.
+pub fn wake(t: &Arc<Thread>) {
+    let saved = cpu::irq_save();
+    let ipi = wake_irqs_off(t, percpu::id());
+    // After the run-queue locks are released (see the lock-order rules).
+    if let Some(c) = ipi {
+        send_resched(c);
+    }
+    irqctl::restore(saved);
+}
+
+/// [`wake`] with IRQs masked; returns the CPU to send a reschedule IPI to.
+fn wake_irqs_off(t: &Arc<Thread>, me: usize) -> Option<usize> {
+    // (target CPU, wake-affine), decided for the `cpu` the thread had when we looked.
+    let mut choice: Option<(usize, bool)> = None;
+    let mut short_burst = false;
     loop {
-        reap();
-        interrupts::disable();
-        if anyone_ready() {
-            interrupts::enable();
-            yield_now();
-        } else {
-            interrupts::enable_and_hlt();
+        let src = t.cpu();
+        // Only a blocked thread needs a placement; the state is re-checked under the lock.
+        if choice.is_none() && t.state() == State::Blocked {
+            choice = Some(balance::select_cpu(t, me));
+            // (A new thread's burst is `u64::MAX`.)
+            short_burst = t.burst.load(Ordering::Relaxed) < tune(&TUNE.affine_burst);
         }
-    }
-}
-
-/// Há tarefa (não ociosa) pronta para esta CPU? (interrupções desligadas)
-fn anyone_ready() -> bool {
-    let cpu = cpu_index();
-    let s = SCHED.lock();
-    (0..MAX_TASKS).any(|i| eligible(&s, i, cpu, false))
-}
-
-/// Libera os slots de tarefas mortas que já saíram da CPU (contexto de
-/// tarefa, nunca de IRQ).
-fn reap() {
-    loop {
-        let dead = without_interrupts(|| {
-            let mut s = SCHED.lock();
-            let id = (0..MAX_TASKS).find(|&i| {
-                matches!(
-                    s.tasks[i],
-                    Some(Task {
-                        state: State::Dead,
-                        ..
-                    })
-                ) && !ON_CPU[i].load(Ordering::Acquire)
-            })?;
-            let (size, cr3) = s.tasks[id]
-                .as_ref()
-                .map_or((0, 0), |t| (t.stack_size, t.cr3));
-            // Marca como "em liberação" para ninguém reutilizar o slot ainda.
-            s.tasks[id].as_mut().expect("existe").state = State::Reaping;
-            Some((id, size, cr3))
-        });
-        let Some((id, size, cr3)) = dead else { return };
-        if size > 0 {
-            stack::unmap(id, size);
+        let (dst, affine) = choice.unwrap_or((src, false));
+        let (mut gs, mut gd) = balance::lock_pair(src, dst);
+        if t.cpu() != src {
+            // Moved while we waited for the lock: start over.
+            choice = None;
+            continue;
         }
-        if cr3 != 0 {
-            crate::process::free_address_space(cr3);
-        }
-        crate::process::revoke_surfaces_of(id);
-        crate::gui::forget_owner(id);
-        without_interrupts(|| SCHED.lock().tasks[id] = None);
-        REAPED.fetch_add(1, Ordering::Relaxed);
-    }
-}
-
-// --- Consultas (diagnóstico e gates) -----------------------------------------
-
-/// Tarefa para as estatísticas: (id, nome, executando agora?, ticks, ociosa?).
-pub struct TaskStat {
-    pub id: TaskId,
-    pub name: &'static str,
-    pub running: bool,
-    pub ticks: u64,
-    pub idle: bool,
-}
-
-/// Fotografia das tarefas vivas e do total de ticks (todas as CPUs).
-pub fn task_stats() -> (alloc::vec::Vec<TaskStat>, u64) {
-    without_interrupts(|| {
-        let s = SCHED.lock();
-        let list = s
-            .tasks
-            .iter()
-            .enumerate()
-            .filter_map(|(id, t)| {
-                let t = (*t)?;
-                (!matches!(t.state, State::Dead | State::Reaping)).then_some(TaskStat {
-                    id,
-                    name: t.name,
-                    running: ON_CPU[id].load(Ordering::Relaxed) && !t.idle,
-                    ticks: t.ticks,
-                    idle: t.idle,
-                })
-            })
-            .collect();
-        (list, TOTAL_TICKS.load(Ordering::Relaxed))
-    })
-}
-
-pub fn switches() -> u64 {
-    SWITCHES.load(Ordering::Relaxed)
-}
-
-pub fn reaped() -> u64 {
-    REAPED.load(Ordering::Relaxed)
-}
-
-/// CPUs (bits) que já rodaram tarefas que não são ociosas.
-pub fn cpus_used() -> u64 {
-    CPUS_USED.load(Ordering::Relaxed)
-}
-
-/// CPUs (bits) que já rodaram processos de usuário.
-pub fn user_cpus() -> u64 {
-    USER_CPUS.load(Ordering::Relaxed)
-}
-
-pub fn exists(id: TaskId) -> bool {
-    without_interrupts(|| SCHED.lock().tasks.get(id).is_some_and(Option::is_some))
-}
-
-/// Nome da tarefa dona do slot (para mensagens de falha). Não trava.
-pub fn task_name(id: TaskId) -> &'static str {
-    SCHED
-        .try_lock()
-        .and_then(|s| s.tasks.get(id).copied().flatten())
-        .map(|t| t.name)
-        .unwrap_or("?")
-}
-
-#[allow(dead_code)] // usado em diagnóstico
-pub fn dump() {
-    without_interrupts(|| {
-        let s = SCHED.lock();
-        for (i, t) in s.tasks.iter().enumerate() {
-            if let Some(t) = t {
-                kprintln!(
-                    "  tarefa {i:2} {:10} {:?} cpu {:?} na cpu {}",
-                    t.name,
-                    t.state,
-                    t.cpu,
-                    ON_CPU[i].load(Ordering::Relaxed)
-                );
+        match t.state() {
+            State::Blocked if choice.is_none() => {
+                // It blocked after our lock-free look: place it properly.
+                drop((gs, gd));
+                continue;
+            }
+            State::Blocked => {}
+            State::Exited => return None,
+            State::Running | State::Runnable => {
+                t.wake_pending.store(true, Ordering::Release);
+                return None;
             }
         }
-    });
+        let now = time::ticks();
+        let from = percpu::get(src);
+        let to = percpu::get(dst);
+        // Live: a CPU running one thread alone never reschedules, so its stored clock lags.
+        let from_min = from.sched.update_min_vruntime(&gs, now);
+        let rq: &mut RunQueue = match gd.as_mut() {
+            Some(g) => g,
+            None => &mut gs,
+        };
+        rebase_vruntime(t, from_min, &to.sched, rq, now);
+        if dst != src {
+            t.cpu.store(dst, Ordering::Release);
+            to.sched.migrations.fetch_add(1, Ordering::Relaxed);
+        }
+        t.burst.store(0, Ordering::Relaxed);
+        let hold = if affine {
+            now + tune(&TUNE.affine_hold)
+        } else {
+            0
+        };
+        t.affine_until.store(hold, Ordering::Relaxed);
+        t.set_state(State::Runnable);
+        rq.insert(t.clone());
+        let s = &to.sched;
+        s.publish(rq);
+        // `t` becomes the target's buddy (unless a hand-off or a buddy due no earlier is
+        // there): it runs once the running thread is `gran` ahead of it, now or at a deadline
+        // the target's scheduler arms. Interrupt the target if it idles, for a hand-off (a
+        // short-burst thread woken by the running thread here, not far ahead of it), if no
+        // timer is armed there (it was running alone), or if that deadline comes at least
+        // `gran` before the target's armed event: an interruption (an IPI if remote) that
+        // would save less waits for that event, which picks `t` up.
+        let need = s.running_idle() || {
+            // SAFETY: `current` holds a strong reference while we hold the target's lock.
+            let cur = unsafe { &*s.current.load(Ordering::Relaxed) };
+            let (v, cur_v) = (vruntime(t), live_vruntime(cur, now));
+            let gran = tune(&TUNE.gran);
+            let handoff =
+                short_burst && dst == me && !s.in_irq.load(Ordering::Relaxed) && v <= cur_v + gran;
+            let old = rq.get(s.buddy.load(Ordering::Relaxed));
+            let keep = !handoff
+                && old.is_some_and(|b| s.handoff.load(Ordering::Relaxed) || vruntime(b) <= v);
+            if !keep {
+                s.buddy.store(Arc::as_ptr(t) as *mut _, Ordering::Relaxed);
+                s.handoff.store(handoff, Ordering::Relaxed);
+            }
+            let end = s.slice_end.load(Ordering::Relaxed);
+            let due = now + (v + gran + 1).saturating_sub(cur_v);
+            handoff || end == 0 || due + gran < end
+        };
+        drop((gs, gd));
+        if need {
+            s.need_resched.store(true, Ordering::Release);
+            if dst != me {
+                return Some(dst);
+            }
+        }
+        return None;
+    }
+}
+
+/// Sleeps for at least `d`.
+pub fn sleep(d: Duration) {
+    sleep_until(Instant::now() + d);
+}
+
+pub fn sleep_until(deadline: Instant) {
+    if Instant::now() >= deadline {
+        return;
+    }
+    let id = timer::add_wake(deadline, current());
+    while Instant::now() < deadline {
+        block();
+    }
+    timer::cancel(id);
+}
+
+/// Terminates the current thread with `code` (reported to `JoinHandle::join`).
+pub fn exit(code: i64) -> ! {
+    let cur = current_ptr();
+    // SAFETY: valid while we run.
+    unsafe { (*cur).mark_exited(code) };
+    cpu::irq_disable();
+    let cpu = percpu::this();
+    let g = cpu.sched.rq.lock_irqs_off();
+    // SAFETY: as above.
+    unsafe { (*cur).set_state(State::Exited) };
+    core::mem::forget(g);
+    // SAFETY: IRQs masked, run-queue lock held through the forgotten guard.
+    unsafe { schedule_locked(cpu, false) };
+    unreachable!("exited thread was scheduled again");
+}
+
+/// Preemption point used when IRQs are about to be re-enabled.
+#[inline]
+pub fn preempt_point_irqs_off() {
+    if STARTED.load(Ordering::Relaxed) && percpu::this().sched.need_resched.load(Ordering::Relaxed)
+    {
+        schedule_irqs_off(false);
+    }
+}
+
+/// Preemption point at the end of an IRQ (IRQs masked).
+pub fn preempt_from_irq() {
+    preempt_point_irqs_off();
+}
+
+/// Called by `irq::dispatch` around interrupt handlers (IRQs masked).
+pub fn irq_enter() {
+    let s = &percpu::this().sched;
+    s.irqs.fetch_add(1, Ordering::Relaxed);
+    s.in_irq.store(true, Ordering::Relaxed);
+}
+
+pub fn irq_exit() {
+    percpu::this().sched.in_irq.store(false, Ordering::Relaxed);
+}
+
+/// Reschedule IPI handler.
+pub fn ipi_reschedule() {
+    let s = &percpu::this().sched;
+    s.ipis.fetch_add(1, Ordering::Relaxed);
+    s.need_resched.store(true, Ordering::Release);
+}
+
+/// Called by the timer interrupt: flags the end of the time slice, or the moment the buddy is
+/// due to preempt (`slice_end` holds the earlier).
+pub fn slice_check(now: u64) {
+    let s = &percpu::this().sched;
+    let end = s.slice_end.load(Ordering::Relaxed);
+    if end != 0 && now >= end {
+        s.slice_end.store(0, Ordering::Relaxed);
+        s.need_resched.store(true, Ordering::Relaxed);
+    }
+}
+
+/// The idle loop: run whatever is runnable, else try once to steal work from a busier CPU,
+/// else sleep in `wfi` until an interrupt (one steal attempt per wake-up: never spins).
+pub fn idle_loop() -> ! {
+    let mut may_steal = true;
+    loop {
+        cpu::irq_disable();
+        let cpu = percpu::this();
+        let work = cpu.sched.need_resched.load(Ordering::Relaxed)
+            || !cpu.sched.rq.lock_irqs_off().is_empty();
+        if work {
+            schedule_irqs_off(false);
+            may_steal = true;
+        } else if may_steal {
+            may_steal = false;
+            balance::steal(cpu);
+        } else {
+            // A pending interrupt ends WFI even with IRQs masked; it is taken right below.
+            cpu::wfi();
+            may_steal = true;
+        }
+        cpu::irq_enable();
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct CpuStats {
+    pub switches: u64,
+    pub queued: usize,
+    /// Runnable threads including the running one (idle thread excluded).
+    pub load: u32,
+    /// Time this CPU's idle thread has run.
+    pub idle_ns: u64,
+    /// Threads that moved to this CPU.
+    pub migrations: u64,
+    /// Interrupt exceptions taken / reschedule IPIs received.
+    pub irqs: u64,
+    pub ipis: u64,
+}
+
+pub fn cpu_stats(cpu: usize) -> CpuStats {
+    let s = &percpu::get(cpu).sched;
+    let idle = s.idle.load(Ordering::Acquire);
+    let idle_ns = if idle.is_null() {
+        0
+    } else {
+        // SAFETY: `idle` holds a strong reference for the lifetime of the CPU.
+        unsafe { &*idle }.cpu_time_ns()
+    };
+    CpuStats {
+        switches: s.context_switches(),
+        queued: s.queued(),
+        load: s.load.load(Ordering::Relaxed),
+        idle_ns,
+        migrations: s.migrations.load(Ordering::Relaxed),
+        irqs: s.irqs.load(Ordering::Relaxed),
+        ipis: s.ipis.load(Ordering::Relaxed),
+    }
 }

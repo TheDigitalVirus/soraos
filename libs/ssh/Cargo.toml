@@ -2,7 +2,21 @@
 name = "sora-ssh"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
-description = "Cliente e servidor SSH."
+
+[features]
+# The client half (`sora_ssh::client`): only for tests (the host tests and /bin/tests drive
+# sshd with it). Production binaries do not enable it.
+client = []
+# Test-only support (`sora_ssh::testing`: an in-memory session and the needles of its secrets for the
+# dead-stack residue checks, and sora-crypto's own `testing`: residue helpers, scrub counters). Implies
+# `client`. Enabled by this crate's own tests (the dev-dependency below) and by the target suite
+# `user/tests`; cargo's feature unification then gives it to `/bin/sshd` in the *test* image (the
+# counters count there, nothing else changes). Production images (`cargo xtask build/run`) do not have it.
+testing = ["client", "sora-crypto/testing"]
 
 [dependencies]
+sora-crypto = { workspace = true }
+
+[dev-dependencies]
+sora-ssh = { path = ".", features = ["testing"] }
+sora-crypto = { workspace = true, features = ["testing"] }

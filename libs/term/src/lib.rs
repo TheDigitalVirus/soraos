@@ -1,811 +1,744 @@
-//! `sora-term` — grade de terminal com histórico e interpretador ANSI.
+//! # sora-term — the terminal emulator core of vibeOS
 //!
-//! Recebe bytes (UTF-8) da saída de um programa e mantém a tela: células com caractere e atributos,
-//! cursor, rolagem com histórico (`scrollback`) e visão rolada pelo usuário. Entende o conjunto que
-//! os programas do SORAOS usam: `\n` (vale como CR+LF, como numa saída `onlcr`), `\r`, `\b`, `\t`,
-//! `ESC[` com `A B C D E F G H f J K d m s u h l` (inclui cores 16/256 e `?25`), e ignora o resto
-//! (OSC, charset, sequências desconhecidas) sem imprimir lixo.
+//! A complete terminal as a pure library (`no_std` + `alloc`, no syscalls, no globals, no
+//! clock): an xterm-compatible escape-sequence parser and screen model with scrollback,
+//! selection, input encoding, and a damage-driven renderer onto a [`sora_gfx::Canvas`].
+//! The terminal *app* is a thin host around one [`Terminal`]: it moves bytes between the
+//! shell and the terminal, forwards input, and paints when asked.
+//!
+//! ## The host contract
+//!
+//! - **Output from the program** → [`Terminal::feed`]. Feed everything that is available,
+//!   as often as it arrives: feeding only parses and updates the grid (no rendering work per
+//!   byte), so megabytes between two frames cost no more than parsing them.
+//! - **Replies** (cursor position reports, device attributes, colour queries) accumulate
+//!   during `feed`; after each `feed` send [`Terminal::take_replies`] back to the program.
+//! - **Input**: [`Terminal::key`], [`Terminal::paste`], [`Terminal::mouse`],
+//!   [`Terminal::wheel`] and [`Terminal::set_focus`] append the bytes to send to the program
+//!   to a caller-provided buffer (nothing is sent when they return `false`).
+//! - **Selection** with the pointer (when [`Terminal::mouse`] did not consume the event):
+//!   [`Terminal::select_start`] on press (click count picks [`SelectionKind`]),
+//!   [`Terminal::select_update`] on drag, [`Terminal::selection_text`] for copy.
+//! - **Painting**: when [`Terminal::needs_paint`] is true (or the time returned by
+//!   [`Terminal::next_deadline`] has come), call [`Terminal::paint`] once per frame with the
+//!   window's canvas, which must keep its pixels between frames (call
+//!   [`Terminal::invalidate`] if they were lost; a replaced canvas is also detected by a
+//!   sentinel pixel, but do not rely on it). It repaints only what changed and returns
+//!   the damaged [`Region`] to present. An idle terminal (no output, blink off or timed out,
+//!   unfocused) asks for no wake-ups: `needs_paint()` is false and `next_deadline` is `None`.
+//! - **Size**: [`Terminal::grid_size_for`] turns the canvas size into columns × rows; call
+//!   [`Terminal::resize`] (or [`Terminal::resize_to_fit`]) and tell the program (`TIOCSWINSZ`
+//!   / `SIGWINCH`) when it changed.
+//!
+//! Time is a `u64` in milliseconds from any fixed origin (the same clock as `sora-ui`).
+//!
+//! ## Example: a host loop
+//!
+//! ```
+//! use sora_gfx::{GlyphCache, Surface};
+//! use sora_term::{Config, Key, Mods, Scheme, SelectionKind, Terminal};
+//!
+//! let mut term = Terminal::new(80, 24, Config { scheme: Scheme::light(), ..Config::default() });
+//! let size = term.pixel_size_for(80, 24); // window content size for 80×24
+//! let mut window = Surface::new(size.w, size.h);
+//! let mut glyphs = GlyphCache::new(512 * 1024);
+//! let mut to_shell = Vec::new();
+//!
+//! // Bytes from the shell (here: a prompt and a cursor position request).
+//! term.feed(b"\x1b]0;~\x07\x1b[1;32muser@vibe\x1b[0m:~$ \x1b[6n");
+//! to_shell.extend(term.take_replies()); // "\x1b[1;20R": write it to the shell
+//! assert_eq!(term.title(), "~");
+//!
+//! // A key press: echo comes back from the shell as output.
+//! term.key(Key::Char('l'), Mods::NONE, &mut to_shell);
+//! term.key(Key::Enter, Mods::NONE, &mut to_shell);
+//! assert_eq!(&to_shell[to_shell.len() - 2..], b"l\r");
+//! term.feed(b"l\r\n");
+//!
+//! // A frame: the first paint covers the whole window.
+//! let now = 1_000;
+//! assert!(term.needs_paint());
+//! let damage = term.paint(&mut window.canvas(), &mut glyphs, now);
+//! assert_eq!(damage.bounds(), window.bounds());
+//! // Nothing changed: an incremental frame paints (almost) nothing.
+//! term.set_focus(false, &mut to_shell); // unfocused: hollow cursor, no blinking
+//! let damage = term.paint(&mut window.canvas(), &mut glyphs, now + 16);
+//! assert!(damage.area() < (size.w * size.h / 10) as u64);
+//! assert!(!term.needs_paint() && term.next_deadline(now + 16).is_none());
+//!
+//! // Double-click selects a word; copy it.
+//! term.select_start(2, 0, SelectionKind::Word);
+//! assert_eq!(term.selection_text().as_deref(), Some("user@vibe:~"));
+//!
+//! // Window resized by the user.
+//! if term.resize_to_fit(sora_gfx::Size::new(500, 300)) {
+//!     let (cols, rows) = term.size(); // tell the pty
+//!     assert!(cols < 80 && rows < 24);
+//! }
+//! ```
+//!
+//! ## Modules
+//!
+//! - `parser`: Paul Williams' VT state machine with incremental UTF-8 (`parser.rs`).
+//! - `screen`: the effect of every sequence on the grid, cursor and modes (`screen.rs`);
+//!   `grid`, `cell`: storage; `reflow`: resize with re-wrapping; `history`: compact
+//!   scrollback ring.
+//! - `select`: selection and text extraction; `input`: key/paste/mouse encoding.
+//! - `render`, `boxdraw`, `scheme`: painting, line-drawing geometry, colours.
 #![no_std]
+#![warn(missing_docs)]
 
 extern crate alloc;
+#[cfg(test)]
+extern crate std;
 
-use alloc::collections::VecDeque;
-use alloc::string::String;
-use alloc::vec;
-use alloc::vec::Vec;
-
-/// Cor "padrão" do terminal (fundo ou texto), em [`Attr::fg`]/[`Attr::bg`].
-pub const DEFAULT_COLOR: u8 = 255;
-
-/// Atributos de uma célula. Cores são índices da paleta xterm de 256 (0–15 as básicas).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Attr {
-    pub fg: u8,
-    pub bg: u8,
-    pub bold: bool,
-    pub underline: bool,
-    pub inverse: bool,
-}
-
-impl Attr {
-    pub const DEFAULT: Attr = Attr { fg: DEFAULT_COLOR, bg: DEFAULT_COLOR, bold: false, underline: false, inverse: false };
-}
-
-impl Default for Attr {
-    fn default() -> Self {
-        Self::DEFAULT
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Cell {
-    pub ch: char,
-    pub attr: Attr,
-}
-
-impl Cell {
-    pub const BLANK: Cell = Cell { ch: ' ', attr: Attr::DEFAULT };
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum State {
-    Ground,
-    Esc,
-    Csi,
-    /// OSC/DCS: ignora até BEL ou ESC `\`.
-    Str,
-    StrEsc,
-    /// `ESC (` etc.: ignora um byte.
-    Skip1,
-}
-
-/// Maior número de parâmetros de uma sequência CSI.
-const MAX_PARAMS: usize = 16;
-
-pub struct Term {
-    cols: usize,
-    rows: usize,
-    cells: Vec<Cell>,
-    scrollback: VecDeque<Vec<Cell>>,
-    max_scrollback: usize,
-    cx: usize,
-    cy: usize,
-    /// O cursor está além da última coluna e a próxima letra quebra a linha.
-    wrap_pending: bool,
-    attr: Attr,
-    saved: (usize, usize),
-    cursor_visible: bool,
-    /// Linhas rolada para cima pelo usuário (0 = acompanhando o fim).
-    view_up: usize,
-    state: State,
-    params: Vec<u32>,
-    cur: Option<u32>,
-    private: bool,
-    utf8: [u8; 4],
-    utf8_have: usize,
-    utf8_need: usize,
-}
-
-impl Term {
-    pub fn new(cols: usize, rows: usize, max_scrollback: usize) -> Self {
-        let (cols, rows) = (cols.max(1), rows.max(1));
-        Self {
-            cols,
-            rows,
-            cells: vec![Cell::BLANK; cols * rows],
-            scrollback: VecDeque::new(),
-            max_scrollback,
-            cx: 0,
-            cy: 0,
-            wrap_pending: false,
-            attr: Attr::DEFAULT,
-            saved: (0, 0),
-            cursor_visible: true,
-            view_up: 0,
-            state: State::Ground,
-            params: Vec::new(),
-            cur: None,
-            private: false,
-            utf8: [0; 4],
-            utf8_have: 0,
-            utf8_need: 0,
-        }
-    }
-
-    pub fn cols(&self) -> usize {
-        self.cols
-    }
-
-    pub fn rows(&self) -> usize {
-        self.rows
-    }
-
-    /// Posição do cursor (coluna, linha) na tela viva.
-    pub fn cursor(&self) -> (usize, usize) {
-        (self.cx, self.cy)
-    }
-
-    pub fn cursor_visible(&self) -> bool {
-        self.cursor_visible
-    }
-
-    /// Linhas guardadas no histórico.
-    pub fn history_len(&self) -> usize {
-        self.scrollback.len()
-    }
-
-    /// Quantas linhas acima do fim a visão está.
-    pub fn view_offset(&self) -> usize {
-        self.view_up
-    }
-
-    /// Rola a visão: `lines > 0` para cima (histórico), `< 0` para baixo.
-    pub fn scroll_view(&mut self, lines: isize) {
-        let max = self.scrollback.len() as isize;
-        self.view_up = (self.view_up as isize + lines).clamp(0, max) as usize;
-    }
-
-    pub fn scroll_to_bottom(&mut self) {
-        self.view_up = 0;
-    }
-
-    /// Linha `row` (0 = topo) do que o usuário vê, já com a rolagem aplicada.
-    pub fn view_row(&self, row: usize) -> &[Cell] {
-        let total = self.scrollback.len() + self.rows;
-        let k = total - self.rows - self.view_up + row.min(self.rows - 1);
-        if k < self.scrollback.len() {
-            &self.scrollback[k]
-        } else {
-            let r = k - self.scrollback.len();
-            &self.cells[r * self.cols..(r + 1) * self.cols]
-        }
-    }
-
-    /// Texto da linha visível `row`, sem os espaços do fim.
-    pub fn row_text(&self, row: usize) -> String {
-        let s: String = self.view_row(row).iter().map(|c| c.ch).collect();
-        String::from(s.trim_end())
-    }
-
-    /// Todas as linhas da tela viva como texto (sem espaços no fim).
-    pub fn screen_text(&self) -> Vec<String> {
-        (0..self.rows)
-            .map(|r| {
-                let s: String = self.cells[r * self.cols..(r + 1) * self.cols].iter().map(|c| c.ch).collect();
-                String::from(s.trim_end())
-            })
-            .collect()
-    }
-
-    /// Muda o tamanho da grade, mantendo o canto superior esquerdo (sem reflow). Se a grade perde
-    /// linhas e o cursor ficaria fora dela, as linhas do topo vão para o histórico e o cursor
-    /// continua na tela.
-    pub fn resize(&mut self, cols: usize, rows: usize) {
-        let (cols, rows) = (cols.max(1), rows.max(1));
-        let top = (self.cy + 1).saturating_sub(rows).min(self.rows);
-        if self.max_scrollback > 0 {
-            for r in 0..top {
-                if self.scrollback.len() == self.max_scrollback {
-                    self.scrollback.pop_front();
-                }
-                self.scrollback.push_back(self.cells[r * self.cols..(r + 1) * self.cols].to_vec());
-            }
-        }
-        let mut cells = vec![Cell::BLANK; cols * rows];
-        for r in top..self.rows {
-            if r - top >= rows {
-                break;
-            }
-            for c in 0..cols.min(self.cols) {
-                cells[(r - top) * cols + c] = self.cells[r * self.cols + c];
-            }
-        }
-        self.cells = cells;
-        self.cols = cols;
-        self.rows = rows;
-        self.cx = self.cx.min(cols - 1);
-        self.cy = (self.cy - top).min(rows - 1);
-        self.wrap_pending = false;
-        self.view_up = self.view_up.min(self.scrollback.len());
-    }
-
-    /// Apaga tudo, inclusive o histórico, e volta aos atributos padrão.
-    pub fn reset(&mut self) {
-        self.cells.fill(Cell::BLANK);
-        self.scrollback.clear();
-        self.cx = 0;
-        self.cy = 0;
-        self.wrap_pending = false;
-        self.attr = Attr::DEFAULT;
-        self.cursor_visible = true;
-        self.view_up = 0;
-        self.state = State::Ground;
-    }
-
-    /// Entrega bytes da saída do programa.
-    pub fn feed(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.byte(b);
-        }
-    }
-
-    fn byte(&mut self, b: u8) {
-        match self.state {
-            State::Ground => self.ground(b),
-            State::Esc => self.esc(b),
-            State::Csi => self.csi(b),
-            State::Skip1 => self.state = State::Ground,
-            State::Str => match b {
-                0x07 => self.state = State::Ground,
-                0x1B => self.state = State::StrEsc,
-                _ => {}
-            },
-            State::StrEsc => self.state = if b == b'\\' { State::Ground } else { State::Str },
-        }
-    }
-
-    fn ground(&mut self, b: u8) {
-        if self.utf8_need > 0 {
-            if b & 0xC0 == 0x80 {
-                self.utf8[self.utf8_have] = b;
-                self.utf8_have += 1;
-                if self.utf8_have == self.utf8_need {
-                    let n = self.utf8_need;
-                    self.utf8_need = 0;
-                    self.utf8_have = 0;
-                    match core::str::from_utf8(&self.utf8[..n]).ok().and_then(|s| s.chars().next()) {
-                        Some(ch) => self.put(ch),
-                        None => self.put('\u{FFFD}'),
-                    }
-                }
-                return;
-            }
-            // sequência interrompida
-            self.utf8_need = 0;
-            self.utf8_have = 0;
-            self.put('\u{FFFD}');
-        }
-        match b {
-            0x1B => self.state = State::Esc,
-            b'\n' | 0x0B | 0x0C => {
-                self.cx = 0;
-                self.wrap_pending = false;
-                self.linefeed();
-            }
-            b'\r' => {
-                self.cx = 0;
-                self.wrap_pending = false;
-            }
-            0x08 => {
-                self.wrap_pending = false;
-                self.cx = self.cx.saturating_sub(1);
-            }
-            b'\t' => {
-                let next = ((self.cx / 8) + 1) * 8;
-                self.cx = next.min(self.cols - 1);
-                self.wrap_pending = false;
-            }
-            0x07 | 0x00..=0x1F | 0x7F => {}
-            0x20..=0x7E => self.put(b as char),
-            0xC2..=0xDF => self.start_utf8(b, 2),
-            0xE0..=0xEF => self.start_utf8(b, 3),
-            0xF0..=0xF4 => self.start_utf8(b, 4),
-            _ => self.put('\u{FFFD}'),
-        }
-    }
-
-    fn start_utf8(&mut self, b: u8, need: usize) {
-        self.utf8[0] = b;
-        self.utf8_have = 1;
-        self.utf8_need = need;
-    }
-
-    fn esc(&mut self, b: u8) {
-        self.state = State::Ground;
-        match b {
-            b'[' => {
-                self.params.clear();
-                self.cur = None;
-                self.private = false;
-                self.state = State::Csi;
-            }
-            b']' | b'P' | b'_' | b'^' => self.state = State::Str,
-            b'(' | b')' | b'*' | b'+' | b'#' => self.state = State::Skip1,
-            b'7' => self.saved = (self.cx, self.cy),
-            b'8' => {
-                self.cx = self.saved.0.min(self.cols - 1);
-                self.cy = self.saved.1.min(self.rows - 1);
-                self.wrap_pending = false;
-            }
-            b'c' => self.reset(),
-            b'D' => self.linefeed(),
-            b'M' => self.reverse_index(),
-            b'E' => {
-                self.cx = 0;
-                self.linefeed();
-            }
-            _ => {}
-        }
-    }
-
-    fn csi(&mut self, b: u8) {
-        match b {
-            b'0'..=b'9' => {
-                let d = u32::from(b - b'0');
-                self.cur = Some(self.cur.unwrap_or(0).saturating_mul(10).saturating_add(d).min(65_535));
-            }
-            b';' | b':' => self.push_param(),
-            b'?' | b'<' | b'=' | b'>' => self.private = true,
-            0x20..=0x2F => {} // intermediários: ignorados
-            0x40..=0x7E => {
-                self.push_param();
-                self.state = State::Ground;
-                self.dispatch(b);
-            }
-            _ => self.state = State::Ground, // lixo: aborta
-        }
-    }
-
-    fn push_param(&mut self) {
-        if self.params.len() < MAX_PARAMS {
-            self.params.push(self.cur.unwrap_or(0));
-        }
-        self.cur = None;
-    }
-
-    /// Parâmetro `i`, ou `default` se ausente ou zero.
-    fn p(&self, i: usize, default: usize) -> usize {
-        match self.params.get(i) {
-            Some(&v) if v > 0 => v as usize,
-            _ => default,
-        }
-    }
-
-    fn dispatch(&mut self, f: u8) {
-        if self.private {
-            if matches!(f, b'h' | b'l') {
-                for &p in &self.params {
-                    if p == 25 {
-                        self.cursor_visible = f == b'h';
-                    }
-                }
-            }
-            return;
-        }
-        self.wrap_pending = false;
-        match f {
-            b'A' => self.cy = self.cy.saturating_sub(self.p(0, 1)),
-            b'B' | b'e' => self.cy = (self.cy + self.p(0, 1)).min(self.rows - 1),
-            b'C' | b'a' => self.cx = (self.cx + self.p(0, 1)).min(self.cols - 1),
-            b'D' => self.cx = self.cx.saturating_sub(self.p(0, 1)),
-            b'E' => {
-                self.cy = (self.cy + self.p(0, 1)).min(self.rows - 1);
-                self.cx = 0;
-            }
-            b'F' => {
-                self.cy = self.cy.saturating_sub(self.p(0, 1));
-                self.cx = 0;
-            }
-            b'G' | b'`' => self.cx = (self.p(0, 1) - 1).min(self.cols - 1),
-            b'd' => self.cy = (self.p(0, 1) - 1).min(self.rows - 1),
-            b'H' | b'f' => {
-                self.cy = (self.p(0, 1) - 1).min(self.rows - 1);
-                self.cx = (self.p(1, 1) - 1).min(self.cols - 1);
-            }
-            b'J' => self.erase_display(self.params.first().copied().unwrap_or(0)),
-            b'K' => self.erase_line(self.params.first().copied().unwrap_or(0)),
-            b'L' => self.insert_lines(self.p(0, 1)),
-            b'M' => self.delete_lines(self.p(0, 1)),
-            b'P' => self.delete_chars(self.p(0, 1)),
-            b'X' => {
-                let n = self.p(0, 1).min(self.cols - self.cx);
-                for c in 0..n {
-                    self.cells[self.cy * self.cols + self.cx + c] = self.blank();
-                }
-            }
-            b'm' => self.sgr(),
-            b's' => self.saved = (self.cx, self.cy),
-            b'u' => {
-                self.cx = self.saved.0.min(self.cols - 1);
-                self.cy = self.saved.1.min(self.rows - 1);
-            }
-            _ => {}
-        }
-    }
-
-    /// Célula vazia com o fundo atual (apagar pinta com a cor de fundo ativa).
-    fn blank(&self) -> Cell {
-        Cell { ch: ' ', attr: Attr { bg: self.attr.bg, ..Attr::DEFAULT } }
-    }
-
-    fn erase_display(&mut self, mode: u32) {
-        let b = self.blank();
-        let here = self.cy * self.cols + self.cx;
-        match mode {
-            0 => self.cells[here..].fill(b),
-            1 => {
-                let end = here.min(self.cells.len() - 1);
-                self.cells[..=end].fill(b);
-            }
-            2 => self.cells.fill(b),
-            3 => {
-                self.cells.fill(b);
-                self.scrollback.clear();
-                self.view_up = 0;
-            }
-            _ => {}
-        }
-    }
-
-    fn erase_line(&mut self, mode: u32) {
-        let b = self.blank();
-        let row = self.cy * self.cols;
-        match mode {
-            0 => self.cells[row + self.cx..row + self.cols].fill(b),
-            1 => self.cells[row..=row + self.cx].fill(b),
-            2 => self.cells[row..row + self.cols].fill(b),
-            _ => {}
-        }
-    }
-
-    fn insert_lines(&mut self, n: usize) {
-        let n = n.min(self.rows - self.cy);
-        let (cols, cy) = (self.cols, self.cy);
-        self.cells.copy_within(cy * cols..(self.rows - n) * cols, (cy + n) * cols);
-        let b = self.blank();
-        self.cells[cy * cols..(cy + n) * cols].fill(b);
-    }
-
-    fn delete_lines(&mut self, n: usize) {
-        let n = n.min(self.rows - self.cy);
-        let (cols, cy, rows) = (self.cols, self.cy, self.rows);
-        self.cells.copy_within((cy + n) * cols..rows * cols, cy * cols);
-        let b = self.blank();
-        self.cells[(rows - n) * cols..rows * cols].fill(b);
-    }
-
-    fn delete_chars(&mut self, n: usize) {
-        let n = n.min(self.cols - self.cx);
-        let row = self.cy * self.cols;
-        self.cells.copy_within(row + self.cx + n..row + self.cols, row + self.cx);
-        let b = self.blank();
-        self.cells[row + self.cols - n..row + self.cols].fill(b);
-    }
-
-    fn sgr(&mut self) {
-        if self.params.is_empty() {
-            self.attr = Attr::DEFAULT;
-            return;
-        }
-        let mut i = 0;
-        while i < self.params.len() {
-            let p = self.params[i];
-            match p {
-                0 => self.attr = Attr::DEFAULT,
-                1 => self.attr.bold = true,
-                4 => self.attr.underline = true,
-                7 => self.attr.inverse = true,
-                22 => self.attr.bold = false,
-                24 => self.attr.underline = false,
-                27 => self.attr.inverse = false,
-                30..=37 => self.attr.fg = (p - 30) as u8,
-                39 => self.attr.fg = DEFAULT_COLOR,
-                40..=47 => self.attr.bg = (p - 40) as u8,
-                49 => self.attr.bg = DEFAULT_COLOR,
-                90..=97 => self.attr.fg = (p - 90 + 8) as u8,
-                100..=107 => self.attr.bg = (p - 100 + 8) as u8,
-                38 | 48 => {
-                    let color = match self.params.get(i + 1) {
-                        Some(5) => {
-                            let v = self.params.get(i + 2).copied().unwrap_or(0).min(255) as u8;
-                            i += 2;
-                            Some(v)
-                        }
-                        Some(2) => {
-                            let g = |k: usize| self.params.get(i + k).copied().unwrap_or(0).min(255) as u8;
-                            let v = rgb_to_256(g(2), g(3), g(4));
-                            i += 4;
-                            Some(v)
-                        }
-                        _ => None,
-                    };
-                    if let Some(c) = color {
-                        if p == 38 {
-                            self.attr.fg = c;
-                        } else {
-                            self.attr.bg = c;
-                        }
-                    }
-                }
-                _ => {}
-            }
-            i += 1;
-        }
-    }
-
-    fn put(&mut self, ch: char) {
-        if self.wrap_pending {
-            self.cx = 0;
-            self.wrap_pending = false;
-            self.linefeed();
-        }
-        self.cells[self.cy * self.cols + self.cx] = Cell { ch, attr: self.attr };
-        if self.cx + 1 == self.cols {
-            self.wrap_pending = true;
-        } else {
-            self.cx += 1;
-        }
-        self.view_up = 0;
-    }
-
-    fn linefeed(&mut self) {
-        self.view_up = 0;
-        if self.cy + 1 == self.rows {
-            self.scroll_up();
-        } else {
-            self.cy += 1;
-        }
-    }
-
-    fn reverse_index(&mut self) {
-        if self.cy == 0 {
-            self.insert_lines(1);
-        } else {
-            self.cy -= 1;
-        }
-    }
-
-    fn scroll_up(&mut self) {
-        if self.max_scrollback > 0 {
-            if self.scrollback.len() == self.max_scrollback {
-                self.scrollback.pop_front();
-            }
-            self.scrollback.push_back(self.cells[..self.cols].to_vec());
-        }
-        self.cells.copy_within(self.cols.., 0);
-        let b = self.blank();
-        let n = self.cells.len();
-        self.cells[n - self.cols..].fill(b);
-    }
-}
-
-/// RGB para o índice mais próximo do cubo 6×6×6 da paleta xterm.
-fn rgb_to_256(r: u8, g: u8, b: u8) -> u8 {
-    let q = |v: u8| ((u16::from(v) * 5 + 127) / 255) as u8;
-    16 + 36 * q(r) + 6 * q(g) + q(b)
-}
-
-/// Cor RGB de um índice da paleta xterm (0–15 básicas no estilo VS Code, 16–231 cubo, 232–255 cinzas).
-pub fn palette(i: u8) -> (u8, u8, u8) {
-    const BASE: [(u8, u8, u8); 16] = [
-        (0x1e, 0x1e, 0x1e),
-        (0xcd, 0x31, 0x31),
-        (0x0d, 0xbc, 0x79),
-        (0xe5, 0xe5, 0x10),
-        (0x24, 0x72, 0xc8),
-        (0xbc, 0x3f, 0xbc),
-        (0x11, 0xa8, 0xcd),
-        (0xe5, 0xe5, 0xe5),
-        (0x66, 0x66, 0x66),
-        (0xf1, 0x4c, 0x4c),
-        (0x23, 0xd1, 0x8b),
-        (0xf5, 0xf5, 0x43),
-        (0x3b, 0x8e, 0xea),
-        (0xd6, 0x70, 0xd6),
-        (0x29, 0xb8, 0xdb),
-        (0xff, 0xff, 0xff),
-    ];
-    match i {
-        0..=15 => BASE[i as usize],
-        16..=231 => {
-            let n = i - 16;
-            let lv = |v: u8| if v == 0 { 0 } else { 55 + 40 * v };
-            (lv(n / 36), lv(n / 6 % 6), lv(n % 6))
-        }
-        232..=254 => {
-            let v = 8 + 10 * (i - 232);
-            (v, v, v)
-        }
-        255 => (0xd4, 0xd4, 0xd4),
-    }
-}
+mod boxdraw;
+mod cell;
+mod grid;
+mod history;
+mod input;
+mod parser;
+mod reflow;
+mod render;
+mod scheme;
+mod screen;
+mod select;
+mod width;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+mod tests;
 
-    fn t(cols: usize, rows: usize) -> Term {
-        Term::new(cols, rows, 100)
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use sora_gfx::{Canvas, Font, GlyphCache, Point, Region, Size};
+
+pub use input::{Key, Mods, MouseAction, MouseButton, MouseEvent};
+pub use scheme::Scheme;
+pub use screen::{CursorShape, Modes, MouseMode};
+pub use select::SelectionKind;
+
+use parser::Parser;
+use render::{Fonts, Frame, Metrics, Renderer};
+use screen::Screen;
+use select::Selection;
+
+/// How long synchronized output (mode 2026) may hold back painting.
+const SYNC_TIMEOUT_MS: u64 = 150;
+
+static SOURCE_CODE_PRO: &[u8] = include_bytes!("../../../assets/fonts/SourceCodePro-Regular.ttf");
+static SOURCE_CODE_PRO_BOLD: &[u8] = include_bytes!("../../../assets/fonts/SourceCodePro-Bold.ttf");
+
+/// Terminal settings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Config {
+    /// Font size in pixels per em (default 15).
+    pub font_size: f32,
+    /// Line height as a multiple of the font's natural line height (default 1.0).
+    pub line_height: f32,
+    /// Empty space around the cell grid, in pixels (default 8).
+    pub padding: i32,
+    /// Colours.
+    pub scheme: Scheme,
+    /// Scrollback lines kept (default 10 000).
+    pub scrollback: usize,
+    /// Cursor shape unless the program sets one (DECSCUSR).
+    pub cursor_shape: CursorShape,
+    /// Blink the cursor unless the program says otherwise.
+    pub cursor_blink: bool,
+    /// Blink half-period in milliseconds (default 530).
+    pub blink_interval_ms: u32,
+    /// Stop blinking (cursor stays on) after this long without input or output, so an idle
+    /// terminal needs no wake-ups (default 15 000; 0 = blink forever).
+    pub blink_timeout_ms: u32,
+    /// Bold text in palette colours 0–7 uses the bright variants 8–15 (default true).
+    pub bold_is_bright: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            font_size: 15.0,
+            line_height: 1.0,
+            padding: 8,
+            scheme: Scheme::dark(),
+            scrollback: 10_000,
+            cursor_shape: CursorShape::Block,
+            cursor_blink: true,
+            blink_interval_ms: 530,
+            blink_timeout_ms: 15_000,
+            bold_is_bright: true,
+        }
+    }
+}
+
+/// A terminal: screen state, scrollback, selection, input encoding and renderer.
+pub struct Terminal {
+    parser: Parser,
+    pub(crate) screen: Screen,
+    renderer: Renderer,
+    config: Config,
+    /// Lines scrolled back from the bottom.
+    pub(crate) offset: usize,
+    pub(crate) selection: Option<Selection>,
+    sel_dirty: bool,
+    focused: bool,
+    focus_dirty: bool,
+    needs_paint: bool,
+    blink_epoch: u64,
+    blink_reset: bool,
+    sync_since: Option<u64>,
+    mouse_last: Option<(u16, u16)>,
+}
+
+impl Terminal {
+    /// A `cols × rows` terminal drawing with the built-in Source Code Pro fonts.
+    pub fn new(cols: u16, rows: u16, config: Config) -> Terminal {
+        // The embedded fonts are known-good TrueType files.
+        let regular = Font::from_bytes(SOURCE_CODE_PRO).ok();
+        let bold = Font::from_bytes(SOURCE_CODE_PRO_BOLD).ok();
+        match regular {
+            Some(r) => Terminal::with_fonts(cols, rows, config, r, bold),
+            None => unreachable!("embedded font is valid"),
+        }
     }
 
-    #[test]
-    fn plain_text_and_newline() {
-        let mut t = t(10, 3);
-        t.feed(b"ola\nmundo");
-        assert_eq!(t.screen_text(), ["ola", "mundo", ""]);
-        assert_eq!(t.cursor(), (5, 1));
+    /// A terminal drawing with the given monospace fonts (`bold` falls back to `regular`).
+    pub fn with_fonts(
+        cols: u16,
+        rows: u16,
+        config: Config,
+        regular: Font<'static>,
+        bold: Option<Font<'static>>,
+    ) -> Terminal {
+        let m = Metrics::new(
+            &regular,
+            config.font_size,
+            config.padding,
+            config.line_height,
+        );
+        let mut screen = Screen::new(cols as usize, rows as usize, config.scrollback);
+        set_query_colors(&mut screen, &config.scheme);
+        Terminal {
+            parser: Parser::new(),
+            screen,
+            renderer: Renderer::new(Fonts { regular, bold }, m),
+            config,
+            offset: 0,
+            selection: None,
+            sel_dirty: false,
+            focused: true,
+            focus_dirty: false,
+            needs_paint: true,
+            blink_epoch: 0,
+            blink_reset: true,
+            sync_since: None,
+            mouse_last: None,
+        }
     }
 
-    #[test]
-    fn wraps_at_the_last_column_lazily() {
-        let mut t = t(4, 3);
-        t.feed(b"abcd");
-        assert_eq!(t.cursor(), (3, 0), "o cursor espera na última coluna");
-        t.feed(b"e");
-        assert_eq!(t.screen_text(), ["abcd", "e", ""]);
-        // \n logo depois de uma linha cheia não deixa linha em branco
-        let mut t2 = Term::new(4, 3, 0);
-        t2.feed(b"abcd\nx");
-        assert_eq!(t2.screen_text(), ["abcd", "x", ""]);
+    // ---- output from the program --------------------------------------------------------
+
+    /// Processes bytes written by the program. Cheap: parsing and grid updates only.
+    pub fn feed(&mut self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        let pushed = self.screen.history.pushed;
+        self.parser.advance(&mut self.screen, bytes);
+        self.needs_paint = true;
+        self.blink_reset = true;
+        if self.screen.alt {
+            self.offset = 0;
+        } else if self.offset > 0 {
+            // Keep the scrolled-back view on the same text while output arrives.
+            let added = (self.screen.history.pushed - pushed) as usize;
+            self.offset = (self.offset + added).min(self.screen.history.len());
+        }
+        self.offset = self.offset.min(self.max_offset());
+        if self.screen.cleared {
+            self.screen.cleared = false;
+            if self.selection.take().is_some() {
+                self.sel_dirty = true;
+            }
+        }
     }
 
-    #[test]
-    fn scroll_keeps_history_and_view_scrolls() {
-        let mut t = t(5, 2);
-        t.feed(b"1\n2\n3\n4");
-        assert_eq!(t.screen_text(), ["3", "4"]);
-        assert_eq!(t.history_len(), 2);
-        t.scroll_view(1);
-        assert_eq!((t.row_text(0), t.row_text(1)), (String::from("2"), String::from("3")));
-        t.scroll_view(10);
-        assert_eq!(t.row_text(0), "1");
-        // texto novo volta ao fim
-        t.feed(b"5");
-        assert_eq!(t.view_offset(), 0);
-        t.scroll_view(-5);
-        assert_eq!(t.view_offset(), 0);
+    /// Takes the bytes the terminal must send back to the program (answers to status
+    /// queries). Empty (and allocation-free) when there are none.
+    pub fn take_replies(&mut self) -> Vec<u8> {
+        core::mem::take(&mut self.screen.replies)
     }
 
-    #[test]
-    fn history_is_bounded() {
-        let mut t = Term::new(3, 1, 2);
-        t.feed(b"a\nb\nc\nd\ne");
-        assert_eq!(t.history_len(), 2);
-        t.scroll_view(2);
-        assert_eq!(t.row_text(0), "c");
+    /// True once after the program rang the bell (BEL).
+    pub fn take_bell(&mut self) -> bool {
+        core::mem::take(&mut self.screen.bell)
     }
 
-    #[test]
-    fn carriage_return_and_backspace_overwrite() {
-        let mut t = t(10, 2);
-        t.feed(b"abc\rX");
-        assert_eq!(t.row_text(0), "Xbc");
-        t.feed(b"\x08\x08Y");
-        assert_eq!(t.row_text(0), "Ybc");
-        // eco de apagar: "\b \b"
-        let mut t = t_(10);
-        t.feed(b"ab\x08 \x08");
-        assert_eq!(t.row_text(0), "a");
+    /// Window title set by the program (OSC 0/2), empty if none.
+    pub fn title(&self) -> &str {
+        &self.screen.title
     }
 
-    fn t_(c: usize) -> Term {
-        Term::new(c, 2, 0)
+    /// Current modes (mouse reporting, bracketed paste, alternate screen, …).
+    pub fn modes(&self) -> Modes {
+        self.screen.modes
     }
 
-    #[test]
-    fn cursor_moves_and_erase() {
-        let mut t = t(10, 4);
-        t.feed(b"aaaaaaaaaa\nbbbbbbbbbb\ncccccccccc");
-        t.feed(b"\x1b[2;4H"); // linha 2, coluna 4
-        t.feed(b"\x1b[K");
-        assert_eq!(t.row_text(1), "bbb");
-        t.feed(b"\x1b[1;1H\x1b[1K");
-        assert_eq!(t.row_text(0), " aaaaaaaaa", "apaga até o cursor, inclusive");
-        t.feed(b"\x1b[3;1H\x1b[2K");
-        assert_eq!(t.row_text(2), "");
-        t.feed(b"\x1b[H\x1b[2J");
-        assert!(t.screen_text().iter().all(String::is_empty));
-        assert_eq!(t.cursor(), (0, 0));
+    /// Grid size `(cols, rows)`.
+    pub fn size(&self) -> (u16, u16) {
+        (self.screen.cols as u16, self.screen.rows as u16)
     }
 
-    #[test]
-    fn relative_moves_clamp() {
-        let mut t = t(5, 3);
-        t.feed(b"\x1b[99C\x1b[99B");
-        assert_eq!(t.cursor(), (4, 2));
-        t.feed(b"\x1b[99D\x1b[99A");
-        assert_eq!(t.cursor(), (0, 0));
-        t.feed(b"\x1b[3G\x1b[2d");
-        assert_eq!(t.cursor(), (2, 1));
+    /// Cursor position `(col, row)` on the screen.
+    pub fn cursor(&self) -> (u16, u16) {
+        (self.screen.cur.x as u16, self.screen.cur.y as u16)
     }
 
-    #[test]
-    fn sgr_colors_and_reset() {
-        let mut t = t(10, 1);
-        t.feed(b"\x1b[1;31ma\x1b[0mb\x1b[7mc\x1b[0m\x1b[38;5;200;48;5;17md\x1b[92me\x1b[39;49mf");
-        let r = t.view_row(0);
-        assert_eq!((r[0].attr.fg, r[0].attr.bold), (1, true));
-        assert_eq!(r[1].attr, Attr::DEFAULT);
-        assert!(r[2].attr.inverse);
-        assert_eq!((r[3].attr.fg, r[3].attr.bg), (200, 17));
-        assert_eq!(r[4].attr.fg, 10);
-        assert_eq!(r[5].attr, Attr::DEFAULT);
+    /// Text of screen row `row` (trailing blanks removed; not affected by scrolling).
+    pub fn line_text(&self, row: u16) -> String {
+        if (row as usize) < self.screen.rows {
+            self.screen.row_text(row as usize)
+        } else {
+            String::new()
+        }
     }
 
-    #[test]
-    fn truecolor_maps_to_palette() {
-        let mut t = t(4, 1);
-        t.feed(b"\x1b[38;2;255;0;0mx");
-        assert_eq!(t.view_row(0)[0].attr.fg, 16 + 36 * 5);
+    /// Text of view row `row` as currently displayed (scrollback included).
+    pub fn view_text(&self, row: u16) -> String {
+        self.line(self.view_id(row as usize))
+            .map_or(String::new(), |l| {
+                screen::row_text(&l, 0, self.screen.cols, true)
+            })
     }
 
-    #[test]
-    fn utf8_across_chunks_and_invalid() {
-        let mut t = t(10, 1);
-        let s = "ação".as_bytes();
-        t.feed(&s[..2]); // 'a' + metade do 'ç'
-        t.feed(&s[2..]);
-        assert_eq!(t.row_text(0), "ação");
-        t.feed(&[0xFF, b'z']);
-        assert_eq!(t.row_text(0), "ação\u{FFFD}z");
+    // ---- size -----------------------------------------------------------------------------
+
+    /// Size of one cell in pixels.
+    pub fn cell_size(&self) -> Size {
+        Size::new(self.renderer.m.cw, self.renderer.m.ch)
     }
 
-    #[test]
-    fn unknown_and_string_sequences_are_swallowed() {
-        let mut t = t(20, 1);
-        t.feed(b"a\x1b]0;titulo\x07b\x1b(Bc\x1b[?1049hd\x1b[5ne\x1bP...\x1b\\f");
-        assert_eq!(t.row_text(0), "abcdef");
+    /// Grid size `(cols, rows)` that fits a canvas of `px` pixels (at least 2 × 1).
+    pub fn grid_size_for(&self, px: Size) -> (u16, u16) {
+        let m = &self.renderer.m;
+        let cols = (px.w - 2 * m.pad).max(0) / m.cw;
+        let rows = (px.h - 2 * m.pad).max(0) / m.ch;
+        (
+            cols.clamp(2, screen::MAX_COLS as i32) as u16,
+            rows.clamp(1, screen::MAX_ROWS as i32) as u16,
+        )
     }
 
-    #[test]
-    fn cursor_visibility() {
-        let mut t = t(4, 1);
-        t.feed(b"\x1b[?25l");
-        assert!(!t.cursor_visible());
-        t.feed(b"\x1b[?25h");
-        assert!(t.cursor_visible());
+    /// Canvas size needed for a `cols × rows` grid (padding included).
+    pub fn pixel_size_for(&self, cols: u16, rows: u16) -> Size {
+        let m = &self.renderer.m;
+        Size::new(
+            cols as i32 * m.cw + 2 * m.pad,
+            rows as i32 * m.ch + 2 * m.pad,
+        )
     }
 
-    #[test]
-    fn save_restore_and_tab() {
-        let mut t = t(20, 2);
-        t.feed(b"ab\x1b[s\ncd\x1b[uX");
-        assert_eq!(t.row_text(0), "abX");
-        t.feed(b"\r\n\tT");
-        assert_eq!(t.row_text(1), "cd      T");
+    /// The cell under canvas point `p`, clamped to the grid.
+    pub fn cell_at(&self, p: Point) -> (u16, u16) {
+        let m = &self.renderer.m;
+        let x = ((p.x - m.pad).max(0) / m.cw).min(self.screen.cols as i32 - 1);
+        let y = ((p.y - m.pad).max(0) / m.ch).min(self.screen.rows as i32 - 1);
+        (x as u16, y as u16)
     }
 
-    #[test]
-    fn insert_delete_lines_and_chars() {
-        let mut t = t(5, 3);
-        t.feed(b"1\n2\n3\x1b[1;1H\x1b[L");
-        assert_eq!(t.screen_text(), ["", "1", "2"]);
-        t.feed(b"\x1b[M");
-        assert_eq!(t.screen_text(), ["1", "2", ""]);
-        t.feed(b"\x1b[1;1Habcde\x1b[1;2H\x1b[2P");
-        assert_eq!(t.row_text(0), "ade");
+    /// Resizes the grid, re-wrapping the primary screen and scrollback. The program must be
+    /// told the new size (`SIGWINCH`).
+    pub fn resize(&mut self, cols: u16, rows: u16) {
+        let (c, r) = (cols as usize, rows as usize);
+        if (c.clamp(2, screen::MAX_COLS), r.clamp(1, screen::MAX_ROWS))
+            == (self.screen.cols, self.screen.rows)
+        {
+            return;
+        }
+        self.screen.resize(c, r);
+        self.selection = None;
+        self.offset = self.offset.min(self.max_offset());
+        self.mouse_last = None;
+        self.needs_paint = true;
     }
 
-    #[test]
-    fn resize_keeps_top_left() {
-        let mut t = t(6, 3);
-        t.feed(b"abcdef\nxyz");
-        t.resize(3, 2);
-        assert_eq!(t.screen_text(), ["abc", "xyz"]);
-        assert!(t.cursor().0 < 3 && t.cursor().1 < 2);
+    /// Resizes to fit a canvas of `px` pixels; true if the grid size changed.
+    pub fn resize_to_fit(&mut self, px: Size) -> bool {
+        let (c, r) = self.grid_size_for(px);
+        let changed = (c, r) != self.size();
+        self.resize(c, r);
+        changed
     }
 
-    #[test]
-    fn resize_shorter_pushes_top_lines_to_history() {
-        let mut t = t(4, 4);
-        t.feed(b"a
-b
-c
-d");
-        assert_eq!(t.cursor(), (1, 3));
-        t.resize(4, 2);
-        assert_eq!(t.screen_text(), ["c", "d"]);
-        assert_eq!(t.cursor(), (1, 1));
-        assert_eq!(t.history_len(), 2);
-        t.resize(4, 5);
-        assert_eq!(t.screen_text(), ["c", "d", "", "", ""]);
+    // ---- appearance -----------------------------------------------------------------------
+
+    /// The configuration.
+    pub fn config(&self) -> &Config {
+        &self.config
     }
 
-    #[test]
-    fn palette_has_defaults() {
-        assert_eq!(palette(255), (0xd4, 0xd4, 0xd4));
-        assert_eq!(palette(16), (0, 0, 0));
-        assert_eq!(palette(231), (255, 255, 255));
-        assert_eq!(palette(232), (8, 8, 8));
+    /// Switches colour scheme (repaints everything).
+    pub fn set_scheme(&mut self, scheme: Scheme) {
+        self.config.scheme = scheme;
+        set_query_colors(&mut self.screen, &scheme);
+        self.invalidate();
     }
+
+    /// Changes the font size and padding; the cell size changes, so the host should resize
+    /// the grid ([`Terminal::resize_to_fit`]) afterwards.
+    pub fn set_font_size(&mut self, size: f32, padding: i32) {
+        self.config.font_size = size;
+        self.config.padding = padding;
+        self.renderer.m = Metrics::new(
+            &self.renderer.fonts.regular,
+            size,
+            padding,
+            self.config.line_height,
+        );
+        self.invalidate();
+    }
+
+    /// Changes the scrollback limit (oldest lines are dropped if needed).
+    pub fn set_scrollback(&mut self, lines: usize) {
+        self.config.scrollback = lines;
+        self.screen.history.set_max(lines);
+        self.offset = self.offset.min(self.max_offset());
+        self.needs_paint = true;
+    }
+
+    /// Tells the terminal it gained or lost keyboard focus (unfocused: hollow, steady
+    /// cursor). Appends a focus report for the program if it asked for them (mode 1004).
+    pub fn set_focus(&mut self, focused: bool, out: &mut Vec<u8>) {
+        if focused != self.focused {
+            self.focused = focused;
+            self.focus_dirty = true;
+            self.needs_paint = true;
+            self.blink_reset = true;
+            if self.screen.modes.focus_events {
+                out.extend_from_slice(if focused { b"\x1b[I" } else { b"\x1b[O" });
+            }
+        }
+    }
+
+    // ---- input ----------------------------------------------------------------------------
+
+    /// Encodes a key press for the program into `out`; returns true if bytes were added.
+    ///
+    /// Shift+PageUp/PageDown/Home/End scroll the scrollback instead (outside the alternate
+    /// screen) and return false. Any key that sends bytes scrolls back to the bottom.
+    pub fn key(&mut self, key: Key, mods: Mods, out: &mut Vec<u8>) -> bool {
+        if mods == Mods::SHIFT && !self.screen.alt {
+            match key {
+                Key::PageUp => return self.scroll_pages(1),
+                Key::PageDown => return self.scroll_pages(-1),
+                Key::Home => return self.scroll_to_top(),
+                Key::End => return self.scroll_to_bottom(),
+                _ => {}
+            }
+        }
+        let sent = input::encode_key(key, mods, &self.screen.modes, out);
+        if sent {
+            self.scroll_to_bottom();
+            self.blink_reset = true;
+            self.needs_paint = true;
+        }
+        sent
+    }
+
+    /// Encodes pasted text into `out` (bracketed if the program enabled it).
+    pub fn paste(&mut self, text: &str, out: &mut Vec<u8>) {
+        input::encode_paste(text, self.screen.modes.bracketed_paste, out);
+        self.scroll_to_bottom();
+    }
+
+    /// Encodes a pointer event if the program enabled mouse reporting; returns false if it
+    /// did not (or Shift is held, which by convention keeps the pointer for selection), in
+    /// which case the host handles the event itself (selection, scrolling).
+    pub fn mouse(&mut self, ev: MouseEvent, out: &mut Vec<u8>) -> bool {
+        if ev.mods.contains(Mods::SHIFT) {
+            return false;
+        }
+        let ev = MouseEvent {
+            col: ev.col.min(self.screen.cols as u16 - 1),
+            row: ev.row.min(self.screen.rows as u16 - 1),
+            ..ev
+        };
+        input::encode_mouse(ev, &self.screen.modes, &mut self.mouse_last, out)
+    }
+
+    /// Handles `lines` wheel notches (positive = up/back) over cell `(col, row)`: reported to
+    /// the program if it wants mouse events, turned into cursor keys in the alternate screen
+    /// (mode 1007), otherwise scrolls the scrollback. Returns true if bytes were added.
+    pub fn wheel(&mut self, lines: i32, col: u16, row: u16, mods: Mods, out: &mut Vec<u8>) -> bool {
+        if lines == 0 {
+            return false;
+        }
+        let n = lines.unsigned_abs().min(100);
+        if self.screen.modes.mouse != MouseMode::Off && !mods.contains(Mods::SHIFT) {
+            let action = if lines > 0 {
+                MouseAction::WheelUp
+            } else {
+                MouseAction::WheelDown
+            };
+            let mut any = false;
+            for _ in 0..n {
+                any |= self.mouse(
+                    MouseEvent {
+                        action,
+                        col,
+                        row,
+                        mods,
+                    },
+                    out,
+                );
+            }
+            return any;
+        }
+        if self.screen.alt {
+            if !self.screen.modes.alt_scroll {
+                return false;
+            }
+            let k = if lines > 0 { Key::Up } else { Key::Down };
+            for _ in 0..n {
+                input::encode_key(k, Mods::NONE, &self.screen.modes, out);
+            }
+            return true;
+        }
+        self.scroll_lines(lines);
+        false
+    }
+
+    // ---- scrolling --------------------------------------------------------------------------
+
+    fn max_offset(&self) -> usize {
+        if self.screen.alt {
+            0
+        } else {
+            self.screen.history.len()
+        }
+    }
+
+    fn set_offset(&mut self, o: usize) -> bool {
+        let o = o.min(self.max_offset());
+        if o != self.offset {
+            self.offset = o;
+            self.needs_paint = true;
+        }
+        false
+    }
+
+    /// Scrolls the view `n` lines back into the scrollback (negative: towards the bottom).
+    /// Returns false (no bytes to send), for symmetry with input handlers.
+    pub fn scroll_lines(&mut self, n: i32) -> bool {
+        let o = (self.offset as i64 + n as i64).max(0) as usize;
+        self.set_offset(o)
+    }
+
+    /// Scrolls by `n` pages (a page is the screen height minus one line).
+    pub fn scroll_pages(&mut self, n: i32) -> bool {
+        let page = (self.screen.rows.max(2) - 1) as i32;
+        self.scroll_lines(n.saturating_mul(page))
+    }
+
+    /// Scrolls to the newest output (the view then follows output again).
+    pub fn scroll_to_bottom(&mut self) -> bool {
+        self.set_offset(0)
+    }
+
+    /// Scrolls to the oldest scrollback line.
+    pub fn scroll_to_top(&mut self) -> bool {
+        self.set_offset(usize::MAX)
+    }
+
+    /// Lines the view is scrolled back (0 = at the bottom, following output).
+    pub fn scroll_offset(&self) -> usize {
+        self.offset
+    }
+
+    /// Lines in the scrollback.
+    pub fn scrollback_len(&self) -> usize {
+        self.screen.history.len()
+    }
+
+    // ---- selection --------------------------------------------------------------------------
+
+    /// Starts a selection at view cell `(col, row)`. A [`SelectionKind::Char`] selection
+    /// becomes visible once [`Terminal::select_update`] moves it; word and line selections
+    /// show immediately.
+    pub fn select_start(&mut self, col: u16, row: u16, kind: SelectionKind) {
+        let p = self.view_pos(col, row);
+        self.selection = Some(Selection {
+            anchor: p,
+            head: p,
+            kind,
+            active: kind != SelectionKind::Char,
+        });
+        self.sel_dirty = true;
+        self.needs_paint = true;
+    }
+
+    /// Extends the selection to view cell `(col, row)`.
+    pub fn select_update(&mut self, col: u16, row: u16) {
+        let p = self.view_pos(col, row);
+        if let Some(s) = &mut self.selection
+            && (s.head != p || !s.active)
+        {
+            if s.head != p {
+                s.active = true;
+            }
+            s.head = p;
+            self.sel_dirty = true;
+            self.needs_paint = true;
+        }
+    }
+
+    /// Selects everything (scrollback and screen).
+    pub fn select_all(&mut self) {
+        let last = self.screen.history.pushed + self.screen.rows as u64 - 1;
+        let first = self.first_id();
+        self.selection = Some(Selection {
+            anchor: (first, 0),
+            head: (last, self.screen.cols - 1),
+            kind: SelectionKind::Char,
+            active: true,
+        });
+        self.sel_dirty = true;
+        self.needs_paint = true;
+    }
+
+    /// Removes the selection.
+    pub fn select_clear(&mut self) {
+        if self.selection.take().is_some() {
+            self.sel_dirty = true;
+            self.needs_paint = true;
+        }
+    }
+
+    /// True if text is selected.
+    pub fn has_selection(&self) -> bool {
+        self.sel_range().is_some()
+    }
+
+    /// The selected text for the clipboard: wrapped lines joined, other lines separated by
+    /// `\n`, trailing blanks of each line removed.
+    pub fn selection_text(&self) -> Option<String> {
+        self.sel_text()
+    }
+
+    fn view_pos(&self, col: u16, row: u16) -> select::Pos {
+        let row = (row as usize).min(self.screen.rows - 1);
+        (self.view_id(row), (col as usize).min(self.screen.cols - 1))
+    }
+
+    // ---- painting -----------------------------------------------------------------------------
+
+    /// True if something changed since the last [`Terminal::paint`].
+    /// While a program holds output back with synchronized updates (mode 2026) this is false
+    /// until the update ends or [`Terminal::next_deadline`] (the hold timeout) passes.
+    pub fn needs_paint(&self) -> bool {
+        self.needs_paint && !(self.screen.modes.synchronized && self.sync_since.is_some())
+    }
+
+    /// Forces the next paint to repaint everything (e.g. the canvas pixels were lost).
+    pub fn invalidate(&mut self) {
+        self.renderer.invalidate();
+        self.needs_paint = true;
+    }
+
+    fn blinking(&self) -> bool {
+        self.focused
+            && self.screen.modes.cursor_visible
+            && self.offset == 0
+            && self.screen.cursor_blink.unwrap_or(self.config.cursor_blink)
+            && self.config.blink_interval_ms > 0
+    }
+
+    fn cursor_phase(&self, now: u64) -> bool {
+        if !self.blinking() {
+            return true;
+        }
+        let t = now.saturating_sub(self.blink_epoch);
+        if self.config.blink_timeout_ms > 0 && t >= self.config.blink_timeout_ms as u64 {
+            return true;
+        }
+        (t / self.config.blink_interval_ms as u64).is_multiple_of(2)
+    }
+
+    /// When the terminal next needs painting without any input: the next cursor blink
+    /// transition, or the end of a synchronized-output hold. `None` when idle.
+    pub fn next_deadline(&self, now: u64) -> Option<u64> {
+        if self.screen.modes.synchronized
+            && let Some(t) = self.sync_since
+            && self.needs_paint
+        {
+            return Some(t + SYNC_TIMEOUT_MS);
+        }
+        if !self.blinking() || self.blink_reset {
+            return None;
+        }
+        let t = now.saturating_sub(self.blink_epoch);
+        let timeout = self.config.blink_timeout_ms as u64;
+        if timeout > 0 && t >= timeout {
+            return None;
+        }
+        let iv = self.config.blink_interval_ms as u64;
+        Some(self.blink_epoch + (t / iv + 1) * iv)
+    }
+
+    /// Paints the terminal into `canvas` (whose size should be [`Terminal::pixel_size_for`]
+    /// the grid, or larger) and returns the area that changed. `now` drives cursor blinking.
+    pub fn paint(&mut self, canvas: &mut Canvas<'_>, glyphs: &mut GlyphCache, now: u64) -> Region {
+        if self.screen.modes.synchronized {
+            match self.sync_since {
+                Some(t) if now >= t + SYNC_TIMEOUT_MS => self.sync_since = Some(now), // timed out: show it
+                Some(_) => return Region::new(),
+                None => {
+                    self.sync_since = Some(now);
+                    return Region::new();
+                }
+            }
+        } else {
+            self.sync_since = None;
+        }
+        if self.blink_reset {
+            self.blink_reset = false;
+            self.blink_epoch = now;
+        }
+        let selection = self.sel_range();
+        let cursor_on = self.screen.modes.cursor_visible && self.cursor_phase(now);
+        let frame = Frame {
+            scheme: &self.config.scheme,
+            offset: self.offset,
+            selection,
+            cursor_on,
+            cursor_shape: self.screen.cursor_shape.unwrap_or(self.config.cursor_shape),
+            focused: self.focused,
+            bold_is_bright: self.config.bold_is_bright,
+            force_all: self.sel_dirty || self.focus_dirty,
+        };
+        let damage = self.renderer.paint(canvas, glyphs, &self.screen, &frame);
+        let a = self.screen.alt as usize;
+        self.screen.grids[a].clear_dirty();
+        self.screen.all_dirty = false;
+        self.screen.hint = screen::ScrollHint::None;
+        self.screen.hist_scrolled = false;
+        self.sel_dirty = false;
+        self.focus_dirty = false;
+        self.needs_paint = false;
+        damage
+    }
+
+    /// Heap memory used by the screens and the scrollback, in bytes.
+    pub fn memory_usage(&self) -> usize {
+        self.screen.heap_bytes()
+    }
+}
+
+fn set_query_colors(screen: &mut Screen, s: &Scheme) {
+    screen.query_colors = [
+        s.fg.0 & 0xFF_FFFF,
+        s.bg.0 & 0xFF_FFFF,
+        s.cursor.0 & 0xFF_FFFF,
+    ];
 }

@@ -1,136 +1,114 @@
-//! Handles do kernel (autoridade com direitos) e mapeamentos de memória compartilhada.
+//! Owned kernel handles (closed on drop) and waiting on signals.
 
-use sora_abi::OPEN_CREATE;
-use sora_abi::limits::HANDLE_IO_MAX;
-use sora_abi::syscall::*;
+use core::mem::{MaybeUninit, size_of};
 
-use crate::error::{Result, check};
-use crate::sys::syscall;
+use sora_abi::{HandleInfo, WaitItem, info};
 
-/// Um handle deste processo; fechado no drop.
-#[derive(Debug)]
-pub struct Handle(u64);
+use crate::error::{Error, Result};
+use crate::sys;
+use crate::time::Instant;
 
-fn call(n: u64, a: [u64; 5]) -> Result<u64> {
-    // SAFETY: usado só com argumentos numéricos ou ponteiros de fatias vivas, com o tamanho certo.
-    check(unsafe { syscall(n, a) })
-}
+/// An owned handle; closed when dropped.
+#[derive(PartialEq, Eq, Debug)]
+pub struct Handle(u32);
 
 impl Handle {
-    /// Assume a posse de um handle cru.
-    pub fn from_raw(raw: u64) -> Handle {
-        Handle(raw)
+    /// Takes ownership of a raw handle value.
+    ///
+    /// # Safety
+    /// `raw` must be a handle of this process that nothing else will close.
+    pub const unsafe fn from_raw(raw: u32) -> Self {
+        Self(raw)
     }
 
-    /// O número do handle.
-    pub fn raw(&self) -> u64 {
+    pub fn raw(&self) -> u32 {
         self.0
     }
 
-    /// Solta o handle sem fechar.
-    pub fn into_raw(self) -> u64 {
-        let raw = self.0;
+    /// Gives up ownership without closing.
+    pub fn into_raw(self) -> u32 {
+        let h = self.0;
         core::mem::forget(self);
-        raw
+        h
     }
 
-    /// Bytes em memória do kernel (até 1 MiB). `rights`: [`sora_abi::rights`].
-    pub fn blob(size: usize, rights: u32) -> Result<Handle> {
-        call(SYS_HANDLE_BLOB, [size as u64, rights as u64, 0, 0, 0]).map(Handle)
+    /// A new handle to the same object with `rights` (`sora_abi::rights::SAME` keeps them).
+    pub fn duplicate(&self, rights: u32) -> Result<Handle> {
+        sys::handle_duplicate(self.0, rights).map(Handle)
     }
 
-    /// Memória compartilhada, zerada (até 64 MiB).
-    pub fn shared(size: usize, rights: u32) -> Result<Handle> {
-        call(SYS_HANDLE_SHARED, [size as u64, rights as u64, 0, 0, 0]).map(Handle)
+    pub fn info(&self) -> Result<HandleInfo> {
+        object_info(self.0, info::HANDLE)
     }
 
-    /// Abre um arquivo da pasta pessoal; `create` cria se não existir.
-    pub fn open(path: &str, rights: u32, create: bool) -> Result<Handle> {
-        let flags = rights as u64 | if create { OPEN_CREATE } else { 0 };
-        call(SYS_HANDLE_OPEN, [path.as_ptr() as u64, path.len() as u64, flags, 0, 0]).map(Handle)
-    }
-
-    /// Cópia com `direitos & mask`.
-    pub fn duplicate(&self, mask: u32) -> Result<Handle> {
-        call(SYS_HANDLE_DUP, [self.0, mask as u64, 0, 0, 0]).map(Handle)
-    }
-
-    /// `(espécie, direitos)`.
-    pub fn info(&self) -> Result<(u32, u32)> {
-        call(SYS_HANDLE_INFO, [self.0, 0, 0, 0, 0]).map(|v| ((v >> 32) as u32, v as u32))
-    }
-
-    /// Tamanho em bytes.
-    pub fn size(&self) -> Result<u64> {
-        call(SYS_HANDLE_SIZE, [self.0, 0, 0, 0, 0])
-    }
-
-    /// Lê a partir de `offset`; devolve quantos bytes vieram (no máximo 64 KiB por chamada).
-    pub fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize> {
-        let len = buf.len().min(HANDLE_IO_MAX);
-        call(SYS_HANDLE_READ, [self.0, offset, buf.as_mut_ptr() as u64, len as u64, 0]).map(|n| n as usize)
-    }
-
-    /// Grava `data` inteiro a partir de `offset`.
-    pub fn write_all_at(&self, offset: u64, data: &[u8]) -> Result<()> {
-        let mut at = offset;
-        for part in data.chunks(HANDLE_IO_MAX) {
-            call(SYS_HANDLE_WRITE, [self.0, at, part.as_ptr() as u64, part.len() as u64, 0])?;
-            at += part.len() as u64;
+    /// Blocks until any of `signals` is asserted (or `deadline`); returns the observed signals.
+    pub fn wait(&self, signals: u32, deadline: Option<Instant>) -> Result<u32> {
+        let mut it = [WaitItem {
+            handle: self.0,
+            signals,
+            ..Default::default()
+        }];
+        match wait_many(&mut it, deadline) {
+            Ok(_) => Ok(it[0].observed),
+            Err(e) => Err(e),
         }
-        Ok(())
     }
 
-    /// Mapeia a memória compartilhada; o mapeamento vale enquanto o [`Mapping`] viver.
-    pub fn map(&self, write: bool) -> Result<Mapping> {
-        let len = self.size()? as usize;
-        let prot = sora_abi::prot::READ | if write { sora_abi::prot::WRITE } else { 0 };
-        let addr = call(SYS_HANDLE_MAP, [self.0, prot, 0, 0, 0])?;
-        Ok(Mapping { addr: addr as usize as *mut u8, len, write })
+    /// Current signals without blocking.
+    pub fn signals(&self) -> Result<u32> {
+        let mut it = [WaitItem {
+            handle: self.0,
+            signals: u32::MAX,
+            ..Default::default()
+        }];
+        match sys::object_wait_many(it.as_mut_ptr(), 1, 0) {
+            Ok(_) | Err(Error::TIMED_OUT) => Ok(it[0].observed),
+            Err(e) => Err(e),
+        }
     }
 }
 
 impl Drop for Handle {
     fn drop(&mut self) {
-        let _ = call(SYS_HANDLE_CLOSE, [self.0, 0, 0, 0, 0]);
+        let _ = sys::handle_close(self.0);
     }
 }
 
-/// Memória compartilhada mapeada; desfeita no drop.
-///
-/// Outro processo pode escrever nela a qualquer momento, por isso o acesso é por ponteiro
-/// (leituras e escritas voláteis) e não por fatia `&[u8]`.
-#[derive(Debug)]
-pub struct Mapping {
-    addr: *mut u8,
-    len: usize,
-    write: bool,
+/// Fills a `T` through `OBJECT_INFO`.
+pub fn object_info<T: Copy>(h: u32, topic: u32) -> Result<T> {
+    let mut v = MaybeUninit::<T>::uninit();
+    sys::object_info(h, topic, v.as_mut_ptr() as *mut u8, size_of::<T>())?;
+    // SAFETY: the kernel wrote a complete `T` (it fails otherwise); ABI info structs are plain
+    // integers.
+    Ok(unsafe { v.assume_init() })
 }
 
-impl Mapping {
-    /// Início do mapeamento.
-    pub fn as_ptr(&self) -> *const u8 {
-        self.addr
-    }
+/// Blocks until at least one item is satisfied; returns how many are. `observed` is filled in
+/// for every item (also on `TIMED_OUT`).
+pub fn wait_many(items: &mut [WaitItem], deadline: Option<Instant>) -> Result<usize> {
+    let d = deadline.map_or(sora_abi::DEADLINE_INFINITE, |d| d.as_nanos());
+    sys::object_wait_many(items.as_mut_ptr(), items.len(), d).map(|n| n as usize)
+}
 
-    /// Início, para escrita; `None` se foi mapeado só para leitura.
-    pub fn as_mut_ptr(&mut self) -> Option<*mut u8> {
-        self.write.then_some(self.addr)
-    }
-
-    /// Tamanho em bytes.
-    pub fn len(&self) -> usize {
-        self.len
-    }
-
-    /// Mapeamento vazio.
-    pub fn is_empty(&self) -> bool {
-        self.len == 0
+/// Implemented by typed handle wrappers.
+pub trait AsHandle {
+    fn as_handle(&self) -> &Handle;
+    fn raw(&self) -> u32 {
+        self.as_handle().raw()
     }
 }
 
-impl Drop for Mapping {
-    fn drop(&mut self) {
-        let _ = call(SYS_HANDLE_UNMAP, [self.addr as u64, 0, 0, 0, 0]);
+impl AsHandle for Handle {
+    fn as_handle(&self) -> &Handle {
+        self
+    }
+}
+
+/// A wait item for `h` (helper for [`wait_many`]).
+pub fn wait_item(h: &impl AsHandle, signals: u32) -> WaitItem {
+    WaitItem {
+        handle: h.raw(),
+        signals,
+        ..Default::default()
     }
 }

@@ -622,26 +622,11 @@ impl Engine {
     }
 
     fn launch(&mut self, k: usize) {
-        match self.launcher.matches.get(k) {
-            // The two page tiles only switch pages; the launcher stays open.
-            Some(&crate::shell::OTHERS) => return self.launcher_page(true),
-            Some(&crate::shell::BACK) => return self.launcher_page(false),
-            _ => {}
-        }
         if let Some(&app) = self.launcher.matches.get(k)
             && let Some(a) = self.apps.get(app) {
                 self.actions.push_back(HostAction::Launch { command: a.command.clone() });
             }
         self.close_launcher();
-    }
-
-    /// Switches the launcher between the first page and the "Other apps" page.
-    fn launcher_page(&mut self, other: bool) {
-        self.launcher.other_page = other;
-        self.launcher.sel = 0;
-        self.launcher.hover = None;
-        self.launcher.filter(&self.apps);
-        self.dirty_launcher();
     }
 
     fn menu_activate(&mut self, i: usize) {
@@ -835,8 +820,6 @@ impl Engine {
             Key::Escape if self.launcher_active() || self.menu.open => {
                 if self.menu.open {
                     self.close_menu();
-                } else if self.launcher.other_page && self.launcher.query.is_empty() {
-                    self.launcher_page(false);
                 } else {
                     self.close_launcher();
                 }
@@ -848,7 +831,6 @@ impl Engine {
 
     fn launcher_key(&mut self, ev: &KeyEvent) {
         match ev.key {
-            Key::Escape if self.launcher.other_page && self.launcher.query.is_empty() => self.launcher_page(false),
             Key::Escape => self.close_launcher(),
             Key::Enter => {
                 let k = self.launcher.sel;
@@ -864,8 +846,6 @@ impl Engine {
                 if self.launcher.query.pop().is_some() {
                     self.launcher.sel = 0;
                     self.launcher.filter(&self.apps);
-                } else if self.launcher.other_page {
-                    self.launcher_page(false);
                 }
             }
             _ => {

@@ -1,57 +1,151 @@
-//! Eventos de entrada (exige a capability `input`, ou ser o processo de exibição após [`grab`]).
+//! Input: the event queue (keyboard, tablet, mouse in evdev numbering), device enumeration and
+//! a US keyboard layout.
+//!
+//! ```ignore
+//! let q = InputQueue::take_startup().expect("no input");
+//! let mut evs = [InputEvent::default(); 64];
+//! loop {
+//!     q.as_handle().wait(signals::READABLE, None)?;      // or wait_many with other handles
+//!     let n = q.read(&mut evs)?;                         // never blocks; 0 = empty
+//!     for e in &evs[..n] { /* EV_KEY / EV_ABS / EV_SYN ... */ }
+//! }
+//! ```
 
-use sora_abi::INPUT_EVENT_LEN;
-use sora_abi::syscall::{SYS_INPUT_GRAB, SYS_INPUT_POLL, SYS_INPUT_WAIT};
+use alloc::vec::Vec;
 
-use crate::error::{Error, Result, check};
-use crate::sys::syscall;
+use sora_abi::obj;
 
-/// Evento cru do kernel (`kind` segue o `EventKind` do kernel).
+use crate::error::{Error, Result};
+use crate::handle::{AsHandle, Handle};
+use crate::process;
+use crate::sys;
+
+pub use sora_abi::input::*;
+pub use sora_abi::{AbsAxis, InputDeviceInfo, InputEvent, InputQueueInfo};
+
+/// An input queue handle (`obj::INPUT_QUEUE`). Wait for `signals::READABLE`.
+#[derive(Debug)]
+pub struct InputQueue(Handle);
+
+impl InputQueue {
+    pub fn from_handle(h: Handle) -> Self {
+        InputQueue(h)
+    }
+
+    pub fn into_handle(self) -> Handle {
+        self.0
+    }
+
+    /// The input queue handle passed at process start.
+    pub fn take_startup() -> Option<InputQueue> {
+        process::take_startup_handle_of_type(obj::INPUT_QUEUE).map(InputQueue)
+    }
+
+    pub fn duplicate(&self, rights: u32) -> Result<InputQueue> {
+        self.0.duplicate(rights).map(InputQueue)
+    }
+
+    /// Dequeues up to `out.len()` (at most `READ_MAX`) events; `Ok(0)` when empty.
+    pub fn read(&self, out: &mut [InputEvent]) -> Result<usize> {
+        let n = out.len().min(READ_MAX);
+        if n == 0 {
+            return Ok(0);
+        }
+        match sys::input_read(self.0.raw(), &mut out[..n]) {
+            Err(Error::SHOULD_WAIT) => Ok(0),
+            r => r,
+        }
+    }
+
+    /// Every input device.
+    pub fn devices(&self) -> Result<Vec<InputDeviceInfo>> {
+        let mut v = alloc::vec![InputDeviceInfo::empty(); 8];
+        loop {
+            let total = sys::input_devices(self.0.raw(), &mut v)?;
+            if total <= v.len() {
+                v.truncate(total);
+                return Ok(v);
+            }
+            v.resize(total, InputDeviceInfo::empty());
+        }
+    }
+
+    /// Queue depth and overflow statistics.
+    pub fn info(&self) -> Result<InputQueueInfo> {
+        let mut i = InputQueueInfo::default();
+        sys::input_info(self.0.raw(), &mut i)?;
+        Ok(i)
+    }
+}
+
+impl AsHandle for InputQueue {
+    fn as_handle(&self) -> &Handle {
+        &self.0
+    }
+}
+
+/// Modifier keys currently held (feed every event to [`update`](Self::update)).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Event {
-    /// Tipo.
-    pub kind: u32,
-    /// Superfície (0 na entrada bruta).
-    pub surface: u32,
-    /// Tecla ou botão.
-    pub code: u32,
-    /// Coordenada ou rolagem horizontal.
-    pub x: i32,
-    /// Coordenada ou rolagem vertical.
-    pub y: i32,
+pub struct Modifiers {
+    pub shift: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub meta: bool,
+    pub caps_lock: bool,
 }
 
-impl Event {
-    /// Decodifica os cinco `u32` little-endian.
-    pub fn decode(b: &[u8; INPUT_EVENT_LEN]) -> Event {
-        let u = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
-        Event { kind: u(0), surface: u(4), code: u(8), x: u(12) as i32, y: u(16) as i32 }
+impl Modifiers {
+    /// Tracks modifier keys; returns true if `e` was one.
+    pub fn update(&mut self, e: &InputEvent) -> bool {
+        if e.ev_type != EV_KEY || e.value == KEY_REPEAT {
+            return false;
+        }
+        let down = e.value == KEY_PRESSED;
+        match e.code {
+            KEY_LEFTSHIFT | KEY_RIGHTSHIFT => self.shift = down,
+            KEY_LEFTCTRL | KEY_RIGHTCTRL => self.ctrl = down,
+            KEY_LEFTALT | KEY_RIGHTALT => self.alt = down,
+            KEY_LEFTMETA | 126 => self.meta = down,
+            KEY_CAPSLOCK => {
+                if down {
+                    self.caps_lock = !self.caps_lock;
+                }
+            }
+            _ => return false,
+        }
+        true
     }
 }
 
-fn next(n: u64, timeout_ms: u32) -> Result<Option<Event>> {
-    let mut b = [0u8; INPUT_EVENT_LEN];
-    // SAFETY: o kernel escreve um evento em `b`.
-    let r = unsafe { syscall(n, [b.as_mut_ptr() as u64, timeout_ms as u64, 0, 0, 0]) };
-    match r {
-        1 => Ok(Some(Event::decode(&b))),
-        0 => Ok(None),
-        r => Err(Error::last(r)),
+/// US layout: the character a key press produces, if any (letters honour Caps Lock).
+pub fn char_for_key(code: u16, m: &Modifiers) -> Option<char> {
+    const ROW1: &[u8; 13] = b"1234567890-=\x00"; // codes 2..=13
+    const ROW1S: &[u8; 13] = b"!@#$%^&*()_+\x00";
+    const ROW2: &[u8; 12] = b"qwertyuiop[]"; // 16..=27
+    const ROW2S: &[u8; 12] = b"QWERTYUIOP{}";
+    const ROW3: &[u8; 12] = b"asdfghjkl;'`"; // 30..=41
+    const ROW3S: &[u8; 12] = b"ASDFGHJKL:\"~";
+    const ROW4: &[u8; 11] = b"\\zxcvbnm,./"; // 43..=53
+    const ROW4S: &[u8; 11] = b"|ZXCVBNM<>?";
+    let pick = |lo: &[u8], up: &[u8], i: usize| -> Option<char> {
+        let c = lo[i];
+        let letter = c.is_ascii_lowercase();
+        let shifted = if letter {
+            m.shift ^ m.caps_lock
+        } else {
+            m.shift
+        };
+        let b = if shifted { up[i] } else { c };
+        (b != 0).then_some(b as char)
+    };
+    match code {
+        2..=13 => pick(ROW1, ROW1S, code as usize - 2),
+        16..=27 => pick(ROW2, ROW2S, code as usize - 16),
+        30..=41 => pick(ROW3, ROW3S, code as usize - 30),
+        43..=53 => pick(ROW4, ROW4S, code as usize - 43),
+        KEY_SPACE => Some(' '),
+        KEY_TAB => Some('\t'),
+        KEY_ENTER => Some('\n'),
+        _ => None,
     }
-}
-
-/// Próximo evento, sem bloquear.
-pub fn poll() -> Result<Option<Event>> {
-    next(SYS_INPUT_POLL, 0)
-}
-
-/// Dorme até um evento ou `timeout_ms`.
-pub fn wait(timeout_ms: u32) -> Result<Option<Event>> {
-    next(SYS_INPUT_WAIT, timeout_ms)
-}
-
-/// Passa a receber toda a entrada bruta (só processo de exibição).
-pub fn grab() -> Result<()> {
-    // SAFETY: sem argumentos.
-    check(unsafe { syscall(SYS_INPUT_GRAB, [0; 5]) }).map(|_| ())
 }

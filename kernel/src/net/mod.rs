@@ -1,446 +1,505 @@
-//! Pilha de rede do Core: smoltcp sobre virtio-net (fase C5).
+//! Network subsystem: kernel glue around the pure `sora-net` stack.
 //!
-//! - Tarefa `netd` dorme até a próxima IRQ do virtio-net ou até o prazo que o
-//!   smoltcp pedir (`poll_delay`), limitado a `NETD_MAX_SLEEP` ticks.
-//! - DHCPv4 configura endereço, rota padrão e servidores DNS.
-//! - API síncrona simples para o kernel: `tcp_exchange`, `resolve`.
-//!   Sockets para apps: `sock` (U4b, ADR-032), sobre a syscall `net`.
+//! * One [`Stack`] (the NIC, if any, plus loopback) behind a sleeping mutex. Socket syscalls
+//!   lock it, do their step, then let the stack transmit what became sendable and publish
+//!   readiness changes as object signals — all before unlocking ([`with`]). User memory is
+//!   never touched with the lock held: data is copied to/from kernel buffers outside it.
+//! * The `net` kernel thread does everything time- or device-driven: it drains received
+//!   frames when the NIC interrupt kicks it, runs the stack's timers when its one-shot
+//!   deadline passes (a `WaitQueue` wait with that deadline: an idle stack has no deadline,
+//!   so an idle system takes no wakeups), and finishes closes of dropped sockets when no
+//!   other step did it first (a drop may happen with the stack lock held, so it only queues
+//!   the close; the next step, whoever runs it, applies it).
+//! * [`socket::Socket`] is the kernel object (`obj::SOCKET`): a stack socket id plus a
+//!   `SignalState` (`READABLE` / `WRITABLE` / `PEER_CLOSED`), so sockets work with
+//!   `OBJECT_WAIT_MANY` like everything else. Blocking calls wait on those signals.
 //!
-//! Lock: `STACK` envolve interface + sockets + dispositivo. Ninguém segura o
-//! lock enquanto dorme: as funções bloqueantes travam, verificam e soltam a
-//! cada tick.
+//! * [`watch::NetWatch`] objects (`obj::NET_WATCH`) are told when the interface's link or
+//!   configuration changes: after every step ([`Net::after`], whoever ran it) the visible
+//!   [`Shape`] is compared with the last one; a difference bumps the generation and asserts
+//!   each live watch's `SIGNALED`. Counters are not part of it, so traffic wakes nobody.
+//!
+//! Lock order: stack mutex → socket registry / watch list spinlocks → signal-state
+//! spinlocks. Device access (receive, transmit) happens only with the stack mutex held; the
+//! NIC interrupt handler touches neither, it only kicks the thread.
+//!
+//! Configuration: `net=off` on the kernel command line leaves the NIC alone (loopback
+//! still works); `ip=ADDR/PREFIX,GATEWAY[,DNS]` configures statically; otherwise DHCP runs
+//! in the background (boot does not wait for it).
 
-pub mod device;
-pub mod sock;
+pub mod socket;
+#[cfg(feature = "selftest")]
+mod tests;
+pub mod watch;
 
-use alloc::vec;
+use alloc::collections::BTreeMap;
+use alloc::sync::Weak;
 use alloc::vec::Vec;
-use core::net::Ipv4Addr;
-use core::sync::atomic::{AtomicU16, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
-use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet};
-use smoltcp::socket::{dhcpv4, dns, tcp};
-use smoltcp::time::Instant;
-use smoltcp::wire::{DnsQueryType, EthernetAddress, HardwareAddress, IpAddress, IpCidr, Ipv4Cidr};
-use spin::Mutex;
+use sora_net::{Config, Ipv4Addr, Link, Readiness, SocketId, Stack};
 
-use self::device::VirtioNetDevice;
-use crate::arch::apic;
-use crate::{kprintln, sched};
+use crate::drivers::net::NetDevice;
+use crate::sync::{Mutex, Once, SpinLock, WaitQueue};
+use crate::time::{self, Instant};
+use crate::{bootargs, info, sched, warn};
 
-pub struct Stack {
-    iface: Interface,
-    sockets: SocketSet<'static>,
-    dev: VirtioNetDevice,
-    dhcp: SocketHandle,
-    config: Option<Ipv4Config>,
-    mac: [u8; 6],
-    /// Sockets TCP fechados por apps, esperando o fim da conexão (U4b): `(socket, prazo em ticks)`.
-    zombies: Vec<(SocketHandle, u64)>,
+/// The stack's randomness: the ISN/port SipHash key and the seed of the generator for values
+/// sent in the clear, two separate CSPRNG draws (see `sora_net::rng` for why they must stay
+/// unrelated). Without an entropy source the network still runs, on clock-derived values that
+/// an observer can guess: say so once.
+/// Filled in place: no copy of the key is left in a returned value.
+fn stack_seed(seed: &mut sora_net::rng::Seed) {
+    let ok = crate::random::fill(&mut seed.isn_key).is_ok()
+        && crate::random::fill(&mut seed.stream).is_ok();
+    if !ok {
+        warn!("net: no entropy source: TCP sequence numbers, ports and DHCP ids are predictable");
+        let t = time::ticks();
+        seed.isn_key[..8].copy_from_slice(&t.to_le_bytes());
+        seed.stream[..8].copy_from_slice(&t.rotate_left(29).to_le_bytes());
+        seed.stream[8] = 1;
+    }
 }
 
-impl Stack {
-    /// Remove os sockets TCP fechados que já terminaram (ou estouraram o prazo).
-    fn reap_zombies(&mut self) {
-        if self.zombies.is_empty() {
-            return;
+pub use socket::Socket;
+pub use watch::NetWatch;
+
+/// What a net watch reports changes of: everything `NET_INFO` shows except counters and
+/// DHCP timers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Shape {
+    link_up: bool,
+    addr: Option<(Ipv4Addr, u8)>,
+    gateway: Option<Ipv4Addr>,
+    dns: [Option<Ipv4Addr>; sora_net::dhcp::MAX_DNS],
+    dhcp: bool,
+}
+
+impl Shape {
+    fn of(st: &Stack) -> Shape {
+        let i = st.info();
+        Shape {
+            link_up: i.present && i.link_up,
+            addr: i.addr,
+            gateway: i.gateway,
+            dns: i.dns,
+            dhcp: i.dhcp.is_some(),
         }
-        let ticks = apic::ticks();
-        let mut keep = Vec::new();
-        for (h, deadline) in core::mem::take(&mut self.zombies) {
-            let sock = self.sockets.get_mut::<tcp::Socket>(h);
-            let done = matches!(sock.state(), tcp::State::Closed | tcp::State::TimeWait);
-            if done || ticks >= deadline {
-                sock.abort();
-                self.sockets.remove(h);
-            } else {
-                keep.push((h, deadline));
+    }
+}
+
+struct Inner {
+    stack: Stack,
+    events: Vec<(SocketId, Readiness)>,
+    objs: Vec<(alloc::sync::Arc<Socket>, Readiness)>,
+    /// Address last logged (to report DHCP results once).
+    shown_addr: Option<(Ipv4Addr, u8)>,
+    shown_link: bool,
+    /// The shape net watches were last told about.
+    shape: Shape,
+}
+
+pub struct Net {
+    inner: Mutex<Inner>,
+    dev: Option<&'static dyn NetDevice>,
+    disabled: bool,
+    /// Socket objects by stack id, with their creating process.
+    sockets: SpinLock<BTreeMap<u32, (Weak<Socket>, u64)>>,
+    closing: SpinLock<Vec<SocketId>>,
+    configured_at: AtomicU64,
+    /// `NET_CONFIGURE` took the link down.
+    admin_down: AtomicBool,
+    watches: SpinLock<Vec<Weak<NetWatch>>>,
+    /// Link/configuration changes so far (`NetInfo::generation`).
+    generation: AtomicU32,
+}
+
+static NET: Once<Net> = Once::new();
+static KICK: AtomicBool = AtomicBool::new(false);
+static WAKE: WaitQueue = WaitQueue::new();
+/// The deadline the network thread sleeps until (`u64::MAX`: none). A step that needs an
+/// earlier one kicks the thread.
+static ARMED: AtomicU64 = AtomicU64::new(u64::MAX);
+/// Frames handed to the stack per pass of the thread (bounded lock hold time).
+const RX_BUDGET: usize = 256;
+/// Readiness changes published per batch (the vectors for them are allocated at boot).
+const EVENT_BATCH: usize = 128;
+
+/// Wakes the network thread (IRQ-safe).
+pub fn kick() {
+    KICK.store(true, Ordering::Release);
+    WAKE.wake_all();
+}
+
+/// The subsystem, once initialised.
+pub fn get() -> Option<&'static Net> {
+    NET.get()
+}
+
+/// The stack sees the NIC through this (only with the stack mutex held).
+struct DevLink(Option<&'static dyn NetDevice>);
+
+impl Link for DevLink {
+    fn tx_buffer(&mut self) -> Option<&mut [u8]> {
+        let (p, n) = self.0?.tx_slot()?;
+        // SAFETY: `tx_slot` reserved this DMA buffer for us until `tx_commit`; we are its only
+        // user (stack mutex held), and the slice's lifetime is tied to `&mut self`, which the
+        // stack does not hold across `commit` or the next `tx_buffer`.
+        Some(unsafe { core::slice::from_raw_parts_mut(p, n) })
+    }
+
+    fn commit(&mut self, len: usize) {
+        if let Some(d) = self.0 {
+            d.tx_commit(len);
+        }
+    }
+}
+
+/// `ip=` contents: address/prefix, gateway, DNS server.
+type StaticConfig = ((Ipv4Addr, u8), Option<Ipv4Addr>, Option<Ipv4Addr>);
+
+/// Parses `ip=ADDR/PREFIX,GATEWAY[,DNS]` (GATEWAY may be empty).
+fn static_config(s: &str) -> Option<StaticConfig> {
+    let mut it = s.split(',');
+    let (a, p) = it.next()?.split_once('/')?;
+    let addr = Ipv4Addr::parse(a)?;
+    let prefix: u8 = p.parse().ok().filter(|p| (1..=32).contains(p))?;
+    let gw = match it.next() {
+        None | Some("") => None,
+        Some(g) => Some(Ipv4Addr::parse(g)?),
+    };
+    let dns = match it.next() {
+        None | Some("") => None,
+        Some(d) => Some(Ipv4Addr::parse(d)?),
+    };
+    Some(((addr, prefix), gw, dns))
+}
+
+/// Late-init stage (after the drivers): creates the stack, starts DHCP and the thread.
+/// Never waits for the network.
+pub fn init() {
+    let t0 = Instant::now();
+    let disabled = bootargs::value("net") == Some("off");
+    let dev = if disabled {
+        None
+    } else {
+        crate::drivers::net::first()
+    };
+    let ram = crate::mm::frame::managed_pages() * crate::mm::PAGE_SIZE;
+    let cfg = Config {
+        mac: dev.map(|d| sora_net::MacAddr(d.mac())),
+        mtu: dev.map_or(1500, |d| d.mtu()),
+        max_sockets: sora_abi::net::SOCKETS_MAX,
+        // Socket buffers may take at most 1/8 of RAM (and never more than 64 MiB).
+        buffer_budget: (ram / 8).min(64 << 20),
+        ..Config::default()
+    };
+    let mut seed = sora_net::rng::Seed {
+        isn_key: [0; 16],
+        stream: [0; 32],
+    };
+    stack_seed(&mut seed);
+    let now = time::now_ns();
+    let mut stack = Stack::new(cfg, &seed, now);
+    drop(seed); // erases the kernel's copy
+    let mut how = "loopback only";
+    if let Some(d) = dev {
+        stack.set_link(d.link_up(), now);
+        match bootargs::value("ip").map(|v| (v, static_config(v))) {
+            Some((_, Some((addr, gw, dns)))) => {
+                let dns: Vec<Ipv4Addr> = dns.into_iter().collect();
+                if stack.configure_static(Some(addr), gw, &dns).is_err() {
+                    warn!("net: invalid ip= configuration, using DHCP");
+                    stack.start_dhcp(now);
+                    how = "DHCP";
+                } else {
+                    how = "static";
+                }
+            }
+            Some((v, None)) => {
+                warn!(
+                    "net: cannot parse ip={} (ADDR/PREFIX,GATEWAY[,DNS]), using DHCP",
+                    v
+                );
+                stack.start_dhcp(now);
+                how = "DHCP";
+            }
+            None => {
+                stack.start_dhcp(now);
+                how = "DHCP";
             }
         }
-        self.zombies = keep;
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Ipv4Config {
-    pub address: Ipv4Cidr,
-    pub router: Option<Ipv4Addr>,
-    pub dns: Option<Ipv4Addr>,
-}
-
-static STACK: Mutex<Option<Stack>> = Mutex::new(None);
-/// Maior intervalo entre dois `poll` da `netd`, mesmo sem tráfego (0,5 s).
-const NETD_MAX_SLEEP: u64 = 50;
-static NEXT_PORT: AtomicU16 = AtomicU16::new(49152);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Error {
-    NoDevice,
-    NotConfigured,
-    Timeout,
-    ConnectionRefused,
-    Dns,
-}
-
-fn now() -> Instant {
-    Instant::from_millis((apic::ticks() * apic::TICK_MS) as i64)
-}
-
-fn ephemeral_port() -> u16 {
-    let p = NEXT_PORT.fetch_add(1, Ordering::Relaxed);
-    if p == u16::MAX {
-        NEXT_PORT.store(49152, Ordering::Relaxed);
-    }
-    p
-}
-
-/// Assume o dispositivo virtio-net e cria a interface. Inicia a tarefa `netd`.
-pub fn init() -> Result<[u8; 6], Error> {
-    let net = crate::drivers::virtio::NET
-        .lock()
-        .take()
-        .ok_or(Error::NoDevice)?;
-    let mut dev = VirtioNetDevice::new(net);
-    let mac = dev.mac();
-
-    let config = Config::new(HardwareAddress::Ethernet(EthernetAddress(mac)));
-    let iface = Interface::new(config, &mut dev, now());
-    let mut sockets = SocketSet::new(vec![]);
-    let dhcp = sockets.add(dhcpv4::Socket::new());
-
-    *STACK.lock() = Some(Stack {
-        iface,
-        sockets,
+    let shape = Shape::of(&stack);
+    let net = Net {
+        inner: Mutex::new(Inner {
+            stack,
+            events: Vec::with_capacity(EVENT_BATCH),
+            objs: Vec::with_capacity(EVENT_BATCH),
+            shown_addr: None,
+            shown_link: true,
+            shape,
+        }),
         dev,
-        dhcp,
-        config: None,
-        mac,
-        zombies: Vec::new(),
-    });
-    sched::spawn("netd", netd).map_err(|_| Error::NoDevice)?;
-    Ok(mac)
-}
-
-fn netd() {
-    let irq = crate::drivers::virtio::net_irq();
-    loop {
-        let delay = poll();
-        crate::drivers::virtio::irq::wait(irq, delay);
-    }
-}
-
-/// Processa pacotes e eventos de DHCP. Chamado pela `netd` (e pelas funções
-/// bloqueantes, para acelerar respostas). Retorna em quantos ticks o smoltcp
-/// precisa de um novo `poll` (no máximo `NETD_MAX_SLEEP`).
-pub fn poll() -> u64 {
-    let mut guard = STACK.lock();
-    let Some(s) = guard.as_mut() else {
-        return NETD_MAX_SLEEP;
+        disabled,
+        sockets: SpinLock::new(BTreeMap::new()),
+        closing: SpinLock::new(Vec::new()),
+        configured_at: AtomicU64::new(0),
+        admin_down: AtomicBool::new(false),
+        watches: SpinLock::new(Vec::new()),
+        generation: AtomicU32::new(0),
     };
-    let t = now();
-    s.iface.poll(t, &mut s.dev, &mut s.sockets);
-    s.reap_zombies();
-    let delay = s
-        .iface
-        .poll_delay(t, &s.sockets)
-        .map_or(NETD_MAX_SLEEP, |d| d.total_millis().div_ceil(apic::TICK_MS))
-        .clamp(1, NETD_MAX_SLEEP);
-
-    let event = s.sockets.get_mut::<dhcpv4::Socket>(s.dhcp).poll();
-    match event {
-        Some(dhcpv4::Event::Configured(cfg)) => {
-            s.iface.update_ip_addrs(|addrs| {
-                addrs.clear();
-                let _ = addrs.push(IpCidr::Ipv4(cfg.address));
-            });
-            if let Some(router) = cfg.router {
-                let _ = s.iface.routes_mut().add_default_ipv4_route(router);
-            } else {
-                s.iface.routes_mut().remove_default_ipv4_route();
-            }
-            let new = Ipv4Config {
-                address: cfg.address,
-                router: cfg.router,
-                dns: cfg.dns_servers.first().copied(),
-            };
-            kprintln!(
-                "[net] DHCP: {} via {:?}, DNS {:?}",
-                new.address,
-                new.router,
-                new.dns
-            );
-            s.config = Some(new);
-        }
-        Some(dhcpv4::Event::Deconfigured) => {
-            kprintln!("[net] DHCP: configuração perdida");
-            s.iface.update_ip_addrs(|addrs| addrs.clear());
-            s.iface.routes_mut().remove_default_ipv4_route();
-            s.config = None;
-        }
-        None => {}
+    if NET.set(net).is_err() {
+        return;
     }
-    delay
-}
-
-pub fn config() -> Option<Ipv4Config> {
-    STACK.lock().as_ref().and_then(|s| s.config)
-}
-
-/// Espera o DHCP configurar a interface (até `timeout_ticks`).
-pub fn wait_configured(timeout_ticks: u64) -> Option<Ipv4Config> {
-    for _ in 0..timeout_ticks {
-        if let Some(c) = config() {
-            return Some(c);
-        }
-        sched::sleep_ticks(1);
+    if sched::spawn("net", worker).is_err() {
+        warn!("net: cannot start the network thread");
+        return;
     }
-    config()
-}
-
-/// Repete `step` a cada tick (com o lock da pilha) até ele devolver algo.
-fn wait<T>(timeout_ticks: u64, mut step: impl FnMut(&mut Stack) -> Option<T>) -> Option<T> {
-    for _ in 0..timeout_ticks {
-        poll();
-        if let Some(v) = STACK.lock().as_mut().and_then(&mut step) {
-            return Some(v);
-        }
-        sched::sleep_ticks(1);
-    }
-    None
-}
-
-/// Conecta por TCP, envia `payload` e lê até `expect_len` bytes de resposta.
-pub fn tcp_exchange(
-    addr: Ipv4Addr,
-    port: u16,
-    payload: &[u8],
-    expect_len: usize,
-    timeout_ticks: u64,
-) -> Result<Vec<u8>, Error> {
-    let handle = {
-        let mut guard = STACK.lock();
-        let s = guard.as_mut().ok_or(Error::NoDevice)?;
-        if s.config.is_none() {
-            return Err(Error::NotConfigured);
-        }
-        let socket = tcp::Socket::new(
-            tcp::SocketBuffer::new(vec![0; 8192]),
-            tcp::SocketBuffer::new(vec![0; 8192]),
-        );
-        let handle = s.sockets.add(socket);
-        let cx = s.iface.context();
-        s.sockets
-            .get_mut::<tcp::Socket>(handle)
-            .connect(cx, (IpAddress::Ipv4(addr), port), ephemeral_port())
-            .map_err(|_| Error::ConnectionRefused)?;
-        handle
-    };
-
-    let mut sent = false;
-    let mut received = Vec::new();
-    let result = wait(timeout_ticks, |s| {
-        let sock = s.sockets.get_mut::<tcp::Socket>(handle);
-        if !sock.is_active() {
-            return Some(Err(Error::ConnectionRefused));
-        }
-        if !sent && sock.may_send() {
-            match sock.send_slice(payload) {
-                Ok(n) if n == payload.len() => sent = true,
-                Ok(_) | Err(_) => return Some(Err(Error::ConnectionRefused)),
-            }
-        }
-        if sock.can_recv() {
-            let mut buf = [0u8; 1024];
-            if let Ok(n) = sock.recv_slice(&mut buf) {
-                received.extend_from_slice(&buf[..n]);
-            }
-        }
-        (received.len() >= expect_len).then(|| Ok(core::mem::take(&mut received)))
-    })
-    .unwrap_or(Err(Error::Timeout));
-
-    // Fecha e remove o socket (o FIN sai no próximo poll da netd).
-    if let Some(s) = STACK.lock().as_mut() {
-        s.sockets.get_mut::<tcp::Socket>(handle).abort();
-        s.sockets.remove(handle);
-    }
-    result
-}
-
-/// Resolve um nome (registro A) usando o DNS do DHCP.
-pub fn resolve(name: &str, timeout_ticks: u64) -> Result<Ipv4Addr, Error> {
-    let (handle, query) = {
-        let mut guard = STACK.lock();
-        let s = guard.as_mut().ok_or(Error::NoDevice)?;
-        let server = s.config.and_then(|c| c.dns).ok_or(Error::NotConfigured)?;
-        let socket = dns::Socket::new(&[IpAddress::Ipv4(server)], vec![]);
-        let handle = s.sockets.add(socket);
-        let cx = s.iface.context();
-        let query = s
-            .sockets
-            .get_mut::<dns::Socket>(handle)
-            .start_query(cx, name, DnsQueryType::A)
-            .map_err(|_| Error::Dns)?;
-        (handle, query)
-    };
-
-    let result = wait(timeout_ticks, |s| {
-        match s
-            .sockets
-            .get_mut::<dns::Socket>(handle)
-            .get_query_result(query)
-        {
-            Ok(addrs) => Some(
-                addrs
-                    .iter()
-                    .find_map(|a| match a {
-                        IpAddress::Ipv4(v4) => Some(*v4),
-                        #[allow(unreachable_patterns)]
-                        _ => None,
-                    })
-                    .ok_or(Error::Dns),
-            ),
-            Err(dns::GetQueryResultError::Pending) => None,
-            Err(_) => Some(Err(Error::Dns)),
-        }
-    })
-    .unwrap_or(Err(Error::Timeout));
-
-    if let Some(s) = STACK.lock().as_mut() {
-        s.sockets.remove(handle);
-    }
-    result
-}
-
-/// Erro de [`http_get`] (mensagem para o usuário).
-fn http_err(e: Error) -> alloc::string::String {
-    match e {
-        Error::NoDevice => "sem placa de rede".into(),
-        Error::NotConfigured => "a rede ainda não tem endereço (DHCP)".into(),
-        Error::Timeout => "o servidor não respondeu a tempo".into(),
-        Error::ConnectionRefused => "conexão recusada ou interrompida".into(),
-        Error::Dns => "o nome não foi encontrado (DNS)".into(),
+    match (disabled, dev) {
+        (true, _) => info!("net: disabled (net=off), loopback only"),
+        (false, None) => info!("net: no network device, loopback only"),
+        (false, Some(d)) => info!(
+            "net: {} configured by {} ({} us)",
+            d.name(),
+            how,
+            t0.elapsed().as_micros()
+        ),
     }
 }
 
-/// Baixa `url` (`http://`, C9b) inteiro, até `max` bytes de corpo.
-///
-/// Espera no máximo `timeout_ticks` no total e 10 s sem receber nada.
-pub fn http_get(url: &str, max: u64, timeout_ticks: u64) -> Result<Vec<u8>, alloc::string::String> {
-    use sora_host_common::http;
+/// Runs `f` on the stack, then lets it make progress and publishes readiness changes.
+/// `None` before initialisation.
+pub fn with<R>(f: impl FnOnce(&mut Stack, u64) -> R) -> Option<R> {
+    let net = NET.get()?;
+    let mut g = net.inner.lock();
+    Some(net.step(&mut g, f))
+}
 
-    let u = http::parse_url(url)?;
-    let addr = match u.host.parse::<Ipv4Addr>() {
-        Ok(a) => a,
-        Err(_) => resolve(&u.host, 500).map_err(http_err)?,
-    };
-    let req = http::request(&u);
-    let handle = {
-        let mut guard = STACK.lock();
-        let s = guard.as_mut().ok_or_else(|| http_err(Error::NoDevice))?;
-        if s.config.is_none() {
-            return Err(http_err(Error::NotConfigured));
+/// Like [`with`] without the progress part (no timers, loopback, transmission or readiness
+/// publication): for a call made of several pieces, whose last piece goes through [`with`],
+/// which then does all of it once.
+pub fn with_deferred<R>(f: impl FnOnce(&mut Stack, u64) -> R) -> Option<R> {
+    let net = NET.get()?;
+    let mut g = net.inner.lock();
+    let now = time::now_ns();
+    Some(f(&mut g.stack, now))
+}
+
+impl Net {
+    /// One step with the stack lock held: queued closes, `f`, then progress and signals.
+    fn step<R>(&self, g: &mut Inner, f: impl FnOnce(&mut Stack, u64) -> R) -> R {
+        let now = time::now_ns();
+        self.close_dropped(&mut g.stack, now);
+        let r = f(&mut g.stack, now);
+        self.after(g, now);
+        r
+    }
+
+    /// Closes the stack sockets of dropped socket objects. Every step does this first, not
+    /// only the network thread: a closed connection keeps its buffers until then, and a
+    /// thread busy with loopback traffic never waits for the network thread, so while that
+    /// thread is not scheduled (busy CPUs, a descheduled vCPU) a connect/close loop would
+    /// pile up closes until the stack's buffer budget ran out.
+    fn close_dropped(&self, st: &mut Stack, now: u64) {
+        let closing = core::mem::take(&mut *self.closing.lock());
+        for id in closing {
+            st.close(id, now);
         }
-        let socket = tcp::Socket::new(
-            tcp::SocketBuffer::new(vec![0; 64 * 1024]),
-            tcp::SocketBuffer::new(vec![0; 4096]),
-        );
-        let handle = s.sockets.add(socket);
-        let cx = s.iface.context();
-        s.sockets
-            .get_mut::<tcp::Socket>(handle)
-            .connect(cx, (IpAddress::Ipv4(addr), u.port), ephemeral_port())
-            .map_err(|_| http_err(Error::ConnectionRefused))?;
-        handle
-    };
+    }
 
-    const IDLE_TICKS: u64 = 1000;
-    let mut sent = 0usize;
-    let mut established = false;
-    let mut buf: Vec<u8> = Vec::new();
-    let mut head: Option<http::Head> = None;
-    let mut idle = 0u64;
-    let mut tmp = vec![0u8; 16 * 1024];
-    let mut result = Err(http_err(Error::Timeout));
-    for _ in 0..timeout_ticks {
-        poll();
-        let step: Option<Result<(), alloc::string::String>> = (|| {
-            let mut guard = STACK.lock();
-            let s = guard.as_mut()?;
-            let sock = s.sockets.get_mut::<tcp::Socket>(handle);
-            established |= sock.may_send();
-            if sent < req.len() && sock.may_send() {
-                match sock.send_slice(&req[sent..]) {
-                    Ok(n) => sent += n,
-                    Err(_) => return Some(Err(http_err(Error::ConnectionRefused))),
+    /// Timers, loopback and transmission; signals; makes sure the thread's deadline is
+    /// early enough.
+    fn after(&self, g: &mut Inner, now: u64) {
+        let mut link = DevLink(self.dev);
+        g.stack.process(&mut link, now);
+        if let Some(d) = self.dev {
+            d.tx_flush();
+        }
+        // In batches through two vectors sized at boot: no allocation here, however many
+        // sockets changed.
+        let mut events = core::mem::take(&mut g.events);
+        let mut objs = core::mem::take(&mut g.objs);
+        loop {
+            let more = g.stack.take_events_max(&mut events, EVENT_BATCH);
+            if !events.is_empty() {
+                {
+                    let reg = self.sockets.lock();
+                    objs.extend(
+                        events
+                            .drain(..)
+                            .filter_map(|(id, r)| Some((reg.get(&id.0)?.0.upgrade()?, r))),
+                    );
+                }
+                // Outside the registry lock: dropping the last reference of a socket closed
+                // meanwhile takes that lock again.
+                for (s, r) in objs.drain(..) {
+                    s.set_readiness(r);
                 }
             }
-            // No máximo 64 KiB por passo (o buffer de recepção): o limite de
-            // tamanho é conferido logo abaixo.
-            let mut got = false;
-            while sock.can_recv() {
-                match sock.recv_slice(&mut tmp) {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        buf.extend_from_slice(&tmp[..n]);
-                        got = true;
-                    }
-                }
-            }
-            // O servidor terminou de mandar (FIN) e não há mais nada na fila.
-            let closed = established && !sock.may_recv() && !sock.can_recv();
-            if !sock.is_active() && !closed {
-                return Some(Err(http_err(Error::ConnectionRefused)));
-            }
-            idle = if got { 0 } else { idle + 1 };
-            if head.is_none() {
-                match http::parse_head(&buf) {
-                    Ok(Some(h)) => {
-                        if let Err(e) = http::check_head(&h, max) {
-                            return Some(Err(e));
-                        }
-                        head = Some(h);
-                    }
-                    Ok(None) if closed => {
-                        return Some(Err("a conexão fechou antes da resposta".into()));
-                    }
-                    Ok(None) => {}
-                    Err(e) => return Some(Err(e)),
-                }
-            }
-            if let Some(h) = head {
-                let body = (buf.len() - h.len) as u64;
-                if body > max {
-                    return Some(Err(alloc::format!(
-                        "arquivo grande demais (limite {} MiB)",
-                        max / (1024 * 1024)
-                    )));
-                }
-                match http::body_done(&h, body, closed) {
-                    Ok(true) => return Some(Ok(())),
-                    Ok(false) => {}
-                    Err(e) => return Some(Err(e)),
-                }
-            }
-            if idle > IDLE_TICKS {
-                return Some(Err(http_err(Error::Timeout)));
-            }
-            None
-        })();
-        match step {
-            Some(r) => {
-                result = r;
+            if !more {
                 break;
             }
-            None => sched::sleep_ticks(1),
+        }
+        g.events = events;
+        g.objs = objs;
+        let shape = Shape::of(&g.stack);
+        if shape != g.shape {
+            g.shape = shape;
+            self.changed();
+        }
+        if let Some(d) = g.stack.next_deadline()
+            && d < ARMED.load(Ordering::Acquire)
+        {
+            kick();
         }
     }
 
-    if let Some(s) = STACK.lock().as_mut() {
-        s.sockets.get_mut::<tcp::Socket>(handle).abort();
-        s.sockets.remove(handle);
+    /// Logs configuration changes (DHCP results, link changes). Thread only.
+    fn log_changes(&self, g: &mut Inner, now: u64) {
+        let link = self.link_up();
+        if g.stack.addr() == g.shown_addr && link == g.shown_link {
+            return;
+        }
+        let i = g.stack.info();
+        if i.addr != g.shown_addr {
+            g.shown_addr = i.addr;
+            match i.addr {
+                Some((a, p)) => {
+                    self.configured_at.store(now.max(1), Ordering::Relaxed);
+                    info!(
+                        "net: {}/{} gateway {} dns {} ({}) at {} ms",
+                        a,
+                        p,
+                        OptIp(i.gateway),
+                        OptIp(i.dns[0]),
+                        if i.dhcp.is_some() { "dhcp" } else { "static" },
+                        now / 1_000_000
+                    );
+                }
+                None => {
+                    self.configured_at.store(0, Ordering::Relaxed);
+                    info!("net: address released");
+                }
+            }
+        }
+        if i.present && i.link_up != g.shown_link {
+            g.shown_link = i.link_up;
+            info!("net: link {}", if i.link_up { "up" } else { "down" });
+        }
     }
-    result?;
-    let h = head.expect("cabeçalho lido");
-    Ok(buf.split_off(h.len))
+
+    pub fn device(&self) -> Option<&'static dyn NetDevice> {
+        self.dev
+    }
+
+    pub fn disabled(&self) -> bool {
+        self.disabled
+    }
+
+    pub fn set_admin_down(&self, down: bool) {
+        self.admin_down.store(down, Ordering::Release);
+        kick();
+    }
+
+    fn link_up(&self) -> bool {
+        self.dev.is_some_and(|d| d.link_up()) && !self.admin_down.load(Ordering::Acquire)
+    }
+
+    pub fn configured_at(&self) -> u64 {
+        self.configured_at.load(Ordering::Relaxed)
+    }
+
+    pub fn generation(&self) -> u32 {
+        self.generation.load(Ordering::Acquire)
+    }
+
+    fn add_watch(&self, w: &alloc::sync::Arc<NetWatch>) {
+        let mut ws = self.watches.lock();
+        ws.retain(|w| w.strong_count() > 0);
+        ws.push(alloc::sync::Arc::downgrade(w));
+    }
+
+    /// The link or configuration changed (stack lock held): tell every watch.
+    fn changed(&self) {
+        self.generation.fetch_add(1, Ordering::AcqRel);
+        let mut ws = self.watches.lock();
+        ws.retain(|w| match w.upgrade() {
+            Some(w) => {
+                w.fire();
+                true
+            }
+            None => false,
+        });
+    }
+
+    fn register(&self, s: &alloc::sync::Arc<Socket>) {
+        self.sockets
+            .lock()
+            .insert(s.id().0, (alloc::sync::Arc::downgrade(s), s.pid()));
+    }
+
+    /// A socket object went away: its stack socket is closed by the next step (the drop may
+    /// happen with the stack lock held); the kick makes sure there is one.
+    fn dropped(&self, id: SocketId) {
+        self.sockets.lock().remove(&id.0);
+        self.closing.lock().push(id);
+        kick();
+    }
+
+    /// The creating process of each socket object (by stack id).
+    pub fn owners(&self) -> BTreeMap<u32, u64> {
+        // (No upgrade under the lock: dropping a last reference would take it again.)
+        self.sockets
+            .lock()
+            .iter()
+            .map(|(&id, (_, pid))| (id, *pid))
+            .collect()
+    }
+
+    /// Sockets whose objects exist.
+    pub fn open_sockets(&self) -> usize {
+        self.sockets.lock().len()
+    }
+}
+
+struct OptIp(Option<Ipv4Addr>);
+
+impl core::fmt::Display for OptIp {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.0 {
+            Some(a) => write!(f, "{}", a),
+            None => f.write_str("none"),
+        }
+    }
+}
+
+fn worker() {
+    let Some(net) = NET.get() else { return };
+    loop {
+        let mut more = false;
+        let deadline = {
+            let mut g = net.inner.lock();
+            let now = time::now_ns();
+            net.close_dropped(&mut g.stack, now);
+            if let Some(d) = net.dev {
+                g.stack.set_link(net.link_up(), now);
+                let stack = &mut g.stack;
+                let n = d.receive(RX_BUDGET, &mut |f| stack.ingest(f, now));
+                more = n >= RX_BUDGET;
+            }
+            net.after(&mut g, now);
+            net.log_changes(&mut g, now);
+            let d = g.stack.next_deadline();
+            ARMED.store(d.unwrap_or(u64::MAX), Ordering::Release);
+            d
+        };
+        if more {
+            continue;
+        }
+        WAKE.wait_until_deadline(
+            || KICK.swap(false, Ordering::AcqRel),
+            deadline.map(Instant::from_nanos),
+        );
+    }
 }

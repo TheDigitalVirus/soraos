@@ -2,7 +2,5 @@
 name = "sora-http"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
-description = "Formatos de rede para user-space: URL, DNS, net.conf, cliente HTTP/1.1, push e SSE (no_std + alloc)."
 
 [dependencies]

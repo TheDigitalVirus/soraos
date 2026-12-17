@@ -1,0 +1,16 @@
+[package]
+name = "terminal"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "terminal"
+test = false
+bench = false
+
+[dependencies]
+sora-rt = { workspace = true }
+sora-gfx = { workspace = true }
+sora-ui = { workspace = true }
+sora-app = { workspace = true }
+sora-term = { workspace = true }

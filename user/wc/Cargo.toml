@@ -1,0 +1,12 @@
+[package]
+name = "wc"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "wc"
+test = false
+bench = false
+
+[dependencies]
+sora-rt = { workspace = true }

@@ -24,7 +24,11 @@ pub(crate) struct MenuEntry {
 
 impl MenuEntry {
     pub fn item(text: &str) -> MenuEntry {
-        MenuEntry { text: String::from(text), enabled: true, ..Default::default() }
+        MenuEntry {
+            text: String::from(text),
+            enabled: true,
+            ..Default::default()
+        }
     }
 }
 
@@ -38,12 +42,21 @@ pub struct MenuItem<M> {
 impl<M> MenuItem<M> {
     /// An entry that sends `msg` when picked.
     pub fn new(text: &str, msg: M) -> MenuItem<M> {
-        MenuItem { entry: MenuEntry::item(text), msg: Some(msg) }
+        MenuItem {
+            entry: MenuEntry::item(text),
+            msg: Some(msg),
+        }
     }
 
     /// A separator line.
     pub fn separator() -> MenuItem<M> {
-        MenuItem { entry: MenuEntry { separator: true, ..Default::default() }, msg: None }
+        MenuItem {
+            entry: MenuEntry {
+                separator: true,
+                ..Default::default()
+            },
+            msg: None,
+        }
     }
 
     /// Adds a leading icon.
@@ -95,12 +108,23 @@ pub(crate) struct Popup {
 impl Popup {
     /// Builds and positions a popup. `anchor` is the owner's rect (dropdown: opens below it,
     /// at least as wide) or a point-sized rect (context menu: opens at the point).
-    pub fn new(t: &Theme, owner: u32, entries: Vec<MenuEntry>, checked: Option<usize>, anchor: Rect, win: Size) -> Popup {
+    pub fn new(
+        t: &Theme,
+        owner: u32,
+        entries: Vec<MenuEntry>,
+        checked: Option<usize>,
+        anchor: Rect,
+        win: Size,
+    ) -> Popup {
         let row_h = t.row_height;
         let (pad, sep_h) = (t.px(PAD), t.px(SEP_H));
         let px = |v: i32| t.px(v);
         let has_icons = entries.iter().any(|e| e.icon.is_some()) || checked.is_some();
-        let lead = if has_icons { px(12) + t.icon_size + px(9) } else { px(14) };
+        let lead = if has_icons {
+            px(12) + t.icon_size + px(9)
+        } else {
+            px(14)
+        };
         let mut w = 0;
         for e in &entries {
             let mut ew = lead + ceil(TextRole::Body.measure(t, &e.text)) as i32 + px(18);
@@ -110,20 +134,50 @@ impl Popup {
             w = w.max(ew);
         }
         w = w.max(anchor.w).max(px(140));
-        let h: i32 = entries.iter().map(|e| if e.separator { sep_h } else { row_h }).sum::<i32>() + 2 * pad;
+        let h: i32 = entries
+            .iter()
+            .map(|e| if e.separator { sep_h } else { row_h })
+            .sum::<i32>()
+            + 2 * pad;
         let (m, g) = (px(4), px(2));
-        let (mut x, mut y) = if anchor.w > 1 { (anchor.x, anchor.bottom() + m) } else { (anchor.x, anchor.y + g) };
+        let (mut x, mut y) = if anchor.w > 1 {
+            (anchor.x, anchor.bottom() + m)
+        } else {
+            (anchor.x, anchor.y + g)
+        };
         if y + h > win.h - m {
             // Flip above the anchor when it does not fit below.
-            let above = if anchor.w > 1 { anchor.y - m - h } else { anchor.y - h };
-            y = if above >= m { above } else { (win.h - m - h).max(m) };
+            let above = if anchor.w > 1 {
+                anchor.y - m - h
+            } else {
+                anchor.y - h
+            };
+            y = if above >= m {
+                above
+            } else {
+                (win.h - m - h).max(m)
+            };
         }
         if x + w > win.w - m {
-            x = if anchor.w > 1 { anchor.right() - w } else { anchor.x - w };
+            x = if anchor.w > 1 {
+                anchor.right() - w
+            } else {
+                anchor.x - w
+            };
             x = x.max(m).min((win.w - m - w).max(m));
         }
         let overdraw = px(POPUP_OVERDRAW);
-        let mut p = Popup { owner, entries, checked, rect: Rect::new(x, y, w, h), hovered: None, row_h, pad, sep_h, overdraw };
+        let mut p = Popup {
+            owner,
+            entries,
+            checked,
+            rect: Rect::new(x, y, w, h),
+            hovered: None,
+            row_h,
+            pad,
+            sep_h,
+            overdraw,
+        };
         if let Some(c) = checked {
             p.hovered = Some(c);
         }
@@ -140,7 +194,11 @@ impl Popup {
         for e in &self.entries[..k] {
             y += if e.separator { self.sep_h } else { self.row_h };
         }
-        let h = if self.entries[k].separator { self.sep_h } else { self.row_h };
+        let h = if self.entries[k].separator {
+            self.sep_h
+        } else {
+            self.row_h
+        };
         Rect::new(self.rect.x + pad, y, self.rect.w - 2 * pad, h)
     }
 
@@ -160,7 +218,9 @@ impl Popup {
         if n == 0 {
             return;
         }
-        let mut k = self.hovered.map_or(if d > 0 { -1 } else { n }, |h| h as isize);
+        let mut k = self
+            .hovered
+            .map_or(if d > 0 { -1 } else { n }, |h| h as isize);
         for _ in 0..n {
             k = (k + d).rem_euclid(n);
             let e = &self.entries[k as usize];
@@ -179,19 +239,34 @@ impl Popup {
         let rad = t.radius_large - t.pxf(2.0);
         let shadow = p.shadows.get(rad, px(SHADOW_BLUR));
         p.c.draw_shadow(shadow, r.translate(0, px(6)), c.shadow);
-        let border = if t.dark { c.border_strong.fade(160) } else { c.border };
+        let border = if t.dark {
+            c.border_strong.fade(160)
+        } else {
+            c.border
+        };
         p.panel(r, rad, c.surface, border);
         let has_icons = self.entries.iter().any(|e| e.icon.is_some()) || self.checked.is_some();
         for (k, e) in self.entries.iter().enumerate() {
             let ir = self.item_rect(k);
             if e.separator {
                 let l = t.line();
-                p.c.fill_rect(Rect::new(ir.x + px(6), ir.y + (ir.h - l + 1) / 2, ir.w - px(12), l), c.border);
+                p.c.fill_rect(
+                    Rect::new(ir.x + px(6), ir.y + (ir.h - l + 1) / 2, ir.w - px(12), l),
+                    c.border,
+                );
                 continue;
             }
             let hov = self.hovered == Some(k);
             if hov {
-                p.c.fill_rounded_rect(ir, t.radius - t.pxf(1.0), if e.danger { c.danger.fade(36) } else { c.accent_soft });
+                p.c.fill_rounded_rect(
+                    ir,
+                    t.radius - t.pxf(1.0),
+                    if e.danger {
+                        c.danger.fade(36)
+                    } else {
+                        c.accent_soft
+                    },
+                );
             }
             let col = if !e.enabled {
                 c.text_disabled
@@ -202,9 +277,19 @@ impl Popup {
             };
             let mut x = ir.x + px(9);
             if has_icons {
-                let icon = if self.checked == Some(k) { Some(Icon::Check) } else { e.icon };
+                let icon = if self.checked == Some(k) {
+                    Some(Icon::Check)
+                } else {
+                    e.icon
+                };
                 if let Some(i) = icon {
-                    let ic = if self.checked == Some(k) { c.accent } else if e.enabled && !e.danger { c.text_dim } else { col };
+                    let ic = if self.checked == Some(k) {
+                        c.accent
+                    } else if e.enabled && !e.danger {
+                        c.text_dim
+                    } else {
+                        col
+                    };
                     p.icon(i, Rect::new(x, ir.y, t.icon_size, ir.h), t.icon_size, ic);
                 }
                 x += t.icon_size + px(9);
@@ -241,7 +326,12 @@ impl Tooltip {
         }
         x = x.min(win.w - px(4) - w).max(px(4));
         y = y.max(px(2));
-        Tooltip { text: String::from(text), rect: Rect::new(x, y, w, h), blur: px(TIP_BLUR), inset: px(10) }
+        Tooltip {
+            text: String::from(text),
+            rect: Rect::new(x, y, w, h),
+            blur: px(TIP_BLUR),
+            inset: px(10),
+        }
     }
 
     pub fn paint_bounds(&self) -> Rect {
@@ -253,9 +343,19 @@ impl Tooltip {
         let c = p.t.colors;
         let r5 = p.t.pxf(5.0);
         let sh = p.shadows.get(r5, self.blur);
-        p.c.draw_shadow(sh, self.rect.translate(0, p.t.px(2)), Color::rgba(0, 0, 0, 40));
+        p.c.draw_shadow(
+            sh,
+            self.rect.translate(0, p.t.px(2)),
+            Color::rgba(0, 0, 0, 40),
+        );
         p.c.fill_rounded_rect(self.rect, r5, c.tooltip);
         let b = TextRole::Small.baseline_in(p.t, self.rect.y, self.rect.h);
-        p.text(TextRole::Small, self.rect.x + self.inset, b, &self.text, c.on_tooltip);
+        p.text(
+            TextRole::Small,
+            self.rect.x + self.inset,
+            b,
+            &self.text,
+            c.on_tooltip,
+        );
     }
 }

@@ -102,7 +102,7 @@
 //!
 //! Everything on the wire is in physical pixels. The UI scale ([`Settings::scale`], one of
 //! [`SCALES`]) tells clients how big to draw: a client lays out in logical units and
-//! multiplies by `scale / 100` (vibe-app and sora-ui do this). When the scale changes the
+//! multiplies by `scale / 100` (sora-app and sora-ui do this). When the scale changes the
 //! compositor resizes every window to keep its logical size (a `Configure` follows the
 //! `FullSettings` event). The rule that keeps the desktop usable is [`scale_allowed`]: the
 //! logical screen (`resolution × 100 / scale`) must be at least [`MIN_LOGICAL_W`] ×

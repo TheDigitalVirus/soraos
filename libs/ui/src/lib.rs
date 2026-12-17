@@ -229,7 +229,7 @@
 //! takes all input until [`Ui::close_modal`]: clicks outside it are swallowed, Tab cycles
 //! inside it, Enter/Escape find its default/cancel buttons, [`Ui::on_modal_key`] replaces
 //! the window's key hook meanwhile, and the previous focus comes back when it closes.
-//! `vibe_app::dialogs` builds the standard dialogs on it; apps build their own the same way.
+//! `sora_app::dialogs` builds the standard dialogs on it; apps build their own the same way.
 //! [`Ui::post`] queues a message for the app.
 //!
 //! ## Layout
@@ -300,17 +300,13 @@
 //! repaints only its own rectangle; layout re-runs only along the path from a widget whose
 //! size changed to the first ancestor whose size did not. Lists only touch visible rows.
 //! [`Ui::stats`] exposes counters to verify this.
-#![cfg_attr(not(feature = "kit"), no_std)]
+#![no_std]
 #![warn(missing_docs)]
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 
 extern crate alloc;
-#[cfg(all(test, not(feature = "kit")))]
+#[cfg(test)]
 extern crate std;
-
-/// Toolkit de desenho dos apps WASM do SORAOS (feature `kit`): `Canvas`, `Fonts`, `Icon`, `Theme`, `shell`.
-#[cfg(feature = "kit")]
-pub mod kit;
 
 mod anim;
 mod build;

@@ -1,3 +1,8 @@
 /target
-**/target
-Cargo.lock.bak
+*.img
+*.png
+*.ppm
+.DS_Store
+/.wt
+*.merge-conflict
+!/docs/screenshots/*.png

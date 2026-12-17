@@ -189,7 +189,7 @@ pub enum Probe {
     /// Both superblock slots are all zeros: never formatted (safe to [`format`]).
     Blank,
     /// A sora-fs superblock signature is present (mount it; if that fails, it is damaged).
-    VibeFs,
+    vibeFs,
     /// Something else is on the device (do not format it without asking).
     Other,
 }
@@ -204,7 +204,7 @@ pub fn probe<D: BlockDevice>(dev: &D) -> Result<Probe> {
     let mut b = vec![0u8; 2 * BS];
     disk.read(0, &mut b)?;
     if b[..8] == SB_MAGIC || b[BS..BS + 8] == SB_MAGIC {
-        Ok(Probe::VibeFs)
+        Ok(Probe::vibeFs)
     } else if b.iter().all(|&x| x == 0) {
         Ok(Probe::Blank)
     } else {

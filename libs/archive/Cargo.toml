@@ -1,9 +1,11 @@
 [package]
 name = "sora-archive"
-version = "0.1.0"
-edition = "2024"
-license = "MIT"
-description = "Leitura e escrita de tar (ustar/pax/GNU) e leitura de zip (zip64), com as regras de extração segura do SORAOS. no_std + alloc."
+version.workspace = true
+edition.workspace = true
 
-[dependencies]
-sora-flate = { path = "../flate" }
+[lib]
+bench = false
+doctest = false
+
+[dev-dependencies]
+sora-flate = { workspace = true }

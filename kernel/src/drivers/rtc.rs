@@ -1,93 +1,132 @@
-//! RTC do CMOS (portas 0x70/0x71): data e hora no boot, em UTC.
+//! PL031 real-time clock (QEMU `virt` has one): wall-clock time for `CLOCK_WALL`.
 //!
-//! No QEMU o RTC segue o relógio do host em UTC (`-rtc base=utc`, o padrão).
-//! Lê duas vezes até dar igual (evita pegar a virada de um segundo) e trata
-//! BCD/binário e 12/24 h pelo registrador B.
+//! The PL031 counts whole seconds since the Unix epoch (QEMU seeds it with the host's UTC
+//! time). Sub-second resolution comes from the monotonic clock: wall = monotonic + `offset`.
+//! Every read also samples the RTC and nudges `offset` so the estimate stays inside the second
+//! the RTC reports; starting from the beginning of the first observed second, corrections only
+//! move it forward, so after a few reads it converges to the true second boundary.
+//!
+//! Optional: with no PL031 in the device tree [`wall_ns`] returns `None`.
 
-use sora_host_common::wasi::unix_seconds;
-use x86_64::instructions::interrupts::without_interrupts;
-use x86_64::instructions::port::Port;
+use crate::mm::mmio::MmioRegion;
+use crate::sync::{Once, SpinLock};
+use crate::{dtb, info, mm, time, warn};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Raw {
-    sec: u8,
-    min: u8,
-    hour: u8,
-    day: u8,
-    month: u8,
-    year: u8,
-    century: u8,
+const RTCDR: usize = 0x000;
+const RTCCR: usize = 0x00c;
+const PERIPH_ID0: usize = 0xfe0;
+
+const NS: i64 = 1_000_000_000;
+
+struct Rtc {
+    regs: MmioRegion,
+    /// Wall-clock ns minus monotonic ns.
+    offset: SpinLock<i64>,
 }
 
-fn reg(r: u8) -> u8 {
-    let mut addr = Port::<u8>::new(0x70);
-    let mut data = Port::<u8>::new(0x71);
-    // SAFETY: portas padrão do CMOS; bit 7 = NMI desligada durante o acesso.
-    unsafe {
-        addr.write(0x80 | r);
-        data.read()
-    }
-}
+static RTC: Once<Rtc> = Once::new();
 
-fn updating() -> bool {
-    reg(0x0A) & 0x80 != 0
-}
-
-fn read_raw() -> Raw {
-    while updating() {
-        core::hint::spin_loop();
-    }
-    Raw {
-        sec: reg(0x00),
-        min: reg(0x02),
-        hour: reg(0x04),
-        day: reg(0x07),
-        month: reg(0x08),
-        year: reg(0x09),
-        // Registrador de século do ACPI (FADT) no QEMU/PCs comuns.
-        century: reg(0x32),
-    }
-}
-
-/// Segundos desde 1970-01-01 UTC, ou `None` se o RTC devolver lixo.
-pub fn read_unix() -> Option<u64> {
-    without_interrupts(|| {
-        let mut a = read_raw();
-        loop {
-            let b = read_raw();
-            if a == b {
-                break;
-            }
-            a = b;
+/// `LATE_INIT` stage: finds and maps the PL031.
+pub fn init() {
+    let fdt = dtb::get();
+    let Some(node) = fdt.find_compatible("arm,pl031").next() else {
+        info!("rtc: no PL031, wall clock unavailable");
+        return;
+    };
+    let Some((pa, len)) = node.reg().next() else {
+        warn!("rtc: PL031 node without reg");
+        return;
+    };
+    let regs = match mm::ioremap(pa as usize, (len as usize).max(0x1000)) {
+        Ok(r) => r,
+        Err(_) => {
+            warn!("rtc: cannot map PL031 at {:#x}", pa);
+            return;
         }
-        let status_b = reg(0x0B);
-        let bcd = status_b & 0x04 == 0;
-        let h24 = status_b & 0x02 != 0;
-        let conv = |v: u8| if bcd { (v & 0x0F) + (v >> 4) * 10 } else { v };
+    };
+    if regs.read32(PERIPH_ID0) & 0xff != 0x31 {
+        warn!("rtc: device at {:#x} is not a PL031", pa);
+        return;
+    }
+    if regs.read32(RTCCR) & 1 == 0 {
+        regs.write32(RTCCR, 1);
+    }
+    let secs = regs.read32(RTCDR) as i64;
+    let mono = time::now_ns() as i64;
+    let _ = RTC.set(Rtc {
+        regs,
+        offset: SpinLock::new(secs * NS - mono),
+    });
+    let (y, mo, d, h, mi, s) = civil(secs as u64);
+    info!(
+        "rtc: PL031 at {:#x}, {:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
+        pa, y, mo, d, h, mi, s
+    );
+}
 
-        let pm = a.hour & 0x80 != 0;
-        let mut hour = conv(a.hour & 0x7F);
-        if !h24 {
-            hour %= 12;
-            if pm {
-                hour += 12;
-            }
-        }
-        let century = match conv(a.century) {
-            c @ 19..=21 => c as i64,
-            _ => 20,
+/// Nanoseconds since the Unix epoch (UTC), or `None` without an RTC.
+pub fn wall_ns() -> Option<u64> {
+    let r = RTC.get()?;
+    let mut off = r.offset.lock();
+    let mono = time::now_ns() as i64;
+    let lo = r.regs.read32(RTCDR) as i64 * NS;
+    let hi = lo + NS - 1;
+    let est = mono + *off;
+    if est < lo {
+        *off = lo - mono;
+    } else if est > hi {
+        *off = hi - mono;
+    }
+    Some((mono + *off) as u64)
+}
+
+pub fn available() -> bool {
+    RTC.get().is_some()
+}
+
+/// `(year, month, day, hour, minute, second)` of a Unix time (proleptic Gregorian, UTC).
+pub fn civil(secs: u64) -> (u32, u32, u32, u32, u32, u32) {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    // Howard Hinnant's days_from_civil inverse.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    (
+        y as u32,
+        m as u32,
+        d as u32,
+        (rem / 3600) as u32,
+        (rem / 60 % 60) as u32,
+        (rem % 60) as u32,
+    )
+}
+
+crate::ktest!(
+    fn rtc_civil_and_wall_clock() {
+        assert_eq!(civil(0), (1970, 1, 1, 0, 0, 0));
+        assert_eq!(civil(951_782_400), (2000, 2, 29, 0, 0, 0));
+        assert_eq!(civil(1_700_000_000), (2023, 11, 14, 22, 13, 20));
+        assert_eq!(civil(4_102_444_799), (2099, 12, 31, 23, 59, 59));
+        let Some(a) = wall_ns() else {
+            crate::kprint!("  no RTC, skipped\n");
+            return;
         };
-        let year = century * 100 + conv(a.year) as i64;
-        let (month, day) = (conv(a.month) as u32, conv(a.day) as u32);
-        let (min, sec) = (conv(a.min) as u32, conv(a.sec) as u32);
-        let valid = (1..=12).contains(&month)
-            && (1..=31).contains(&day)
-            && hour < 24
-            && min < 60
-            && sec < 61;
-        valid
-            .then(|| unix_seconds(year, month, day, hour as u32, min, sec))
-            .filter(|&s| s > 0)
-            .map(|s| s as u64)
-    })
-}
+        // After 2020-01-01 and before 2100.
+        assert!(a > 1_577_836_800 * NS as u64 && a < 4_102_444_800 * NS as u64);
+        crate::sched::sleep(core::time::Duration::from_millis(5));
+        let b = wall_ns().unwrap();
+        let d = b.saturating_sub(a);
+        assert!(
+            (4_000_000..1_100_000_000).contains(&d),
+            "wall clock advanced {} ns in 5 ms",
+            d
+        );
+    }
+);

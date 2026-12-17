@@ -563,7 +563,6 @@ impl Engine {
         self.close_menu();
         self.launcher.open = true;
         self.launcher.query.clear();
-        self.launcher.other_page = false;
         self.launcher.sel = 0;
         self.launcher.hover = None;
         self.launcher.place(self.panel.rect, self.look.s);

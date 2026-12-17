@@ -1,7 +1,8 @@
 //! Painting helpers shared by all widgets: text roles, vertical centring, icons, focus rings.
 
 use sora_gfx::{
-    draw_text, draw_text_elided, measure, Canvas, Color, Font, GlyphCache, Point, Radii, Rect, ShadowCache, TextStyle,
+    Canvas, Color, Font, GlyphCache, Point, Radii, Rect, ShadowCache, TextStyle, draw_text,
+    draw_text_elided, measure,
 };
 
 use crate::icons::{Icon, IconCache};
@@ -88,9 +89,24 @@ impl Painter<'_, '_> {
         draw_text(self.c, self.glyphs, &st, Point::new(x, baseline), s)
     }
 
-    pub fn text_elided(&mut self, role: TextRole, x: i32, baseline: i32, s: &str, max_w: i32, color: Color) -> f32 {
+    pub fn text_elided(
+        &mut self,
+        role: TextRole,
+        x: i32,
+        baseline: i32,
+        s: &str,
+        max_w: i32,
+        color: Color,
+    ) -> f32 {
         let st = role.style(self.t, color);
-        draw_text_elided(self.c, self.glyphs, &st, Point::new(x, baseline), s, max_w.max(0) as f32)
+        draw_text_elided(
+            self.c,
+            self.glyphs,
+            &st,
+            Point::new(x, baseline),
+            s,
+            max_w.max(0) as f32,
+        )
     }
 
     /// Draws `s` centred both ways in `r`.
@@ -109,8 +125,17 @@ impl Painter<'_, '_> {
     pub fn focus_ring(&mut self, r: Rect, radius: f32) {
         let o = self.t.px(3);
         let ring = r.outset(o);
-        let col = self.t.colors.accent.fade(if self.t.dark { 200 } else { 170 });
-        self.c.stroke_rounded_rect(ring, Radii::all(radius + o as f32), self.t.px(2) as f32, col);
+        let col = self
+            .t
+            .colors
+            .accent
+            .fade(if self.t.dark { 200 } else { 170 });
+        self.c.stroke_rounded_rect(
+            ring,
+            Radii::all(radius + o as f32),
+            self.t.px(2) as f32,
+            col,
+        );
     }
 
     /// A filled rounded rectangle with a hairline border ([`Theme::line`]) drawn inside it.
@@ -123,7 +148,8 @@ impl Painter<'_, '_> {
         if fill.is_opaque() {
             // Border colour underneath, fill inset by the line width: crisper than a stroke.
             self.c.fill_rounded_rect(r, radius, border);
-            self.c.fill_rounded_rect(r.inset(l, l), (radius - l as f32).max(0.0), fill);
+            self.c
+                .fill_rounded_rect(r.inset(l, l), (radius - l as f32).max(0.0), fill);
         } else {
             self.c.fill_rounded_rect(r, radius, fill);
             self.c.stroke_rounded_rect(r, radius, l as f32, border);

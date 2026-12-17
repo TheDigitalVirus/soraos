@@ -5,11 +5,11 @@
 mod common;
 
 use common::Rng;
-use sora_crypto::Error;
 use sora_crypto::aead::{ChaCha20Poly1305, ChaCha20Poly1305OpenSsh, OpeningKey, SealingKey};
 use sora_crypto::cipher::ChaCha20Legacy;
 use sora_crypto::hash::Sha256;
 use sora_crypto::mac::{Hmac, Poly1305, Tag16};
+use sora_crypto::Error;
 
 #[test]
 fn tags_compare_in_constant_time_and_by_value() {

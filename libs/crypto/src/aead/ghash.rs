@@ -10,7 +10,7 @@
 //!
 //! Constant time: no table, no branch on data; the only data-dependent instructions are the
 //! 64-bit multiplications. On aarch64, `MUL`/`MADD` (and `UMULH`, unused here) are on Arm's
-//! list of data-independent-timing instructions (FEAT_DIT, which soraOS enables where it
+//! list of data-independent-timing instructions (FEAT_DIT, which vibeOS enables where it
 //! exists), and Apple and Cortex cores have no early-terminating multiplier. The release
 //! aarch64 code of `Ghash::update` was inspected: its only conditional branches are the loop
 //! over 16-byte blocks and the partial-block length (public), and it does no loads at

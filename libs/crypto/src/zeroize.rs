@@ -44,7 +44,7 @@
 //!   scrubbed; callers that need it scrub after them (sora-tls does after deriving record
 //!   keys).
 //! * Callee-saved registers and stack beyond `STACK_SCRUB_BYTES` (a computation deeper than
-//!   that fails the `stack_depth` unit test); memory the OS copied (swap, core dumps — soraOS
+//!   that fails the `stack_depth` unit test); memory the OS copied (swap, core dumps — vibeOS
 //!   has neither today); the kernel, which uses only the CSPRNG and erases its keys and
 //!   buffers explicitly.
 

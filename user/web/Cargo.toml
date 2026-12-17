@@ -1,0 +1,25 @@
+[package]
+name = "web"
+version.workspace = true
+edition.workspace = true
+
+# The fetch (connections, the address rules, redirects, limits) is a library shared with the
+# agent's `fetch` tool (`user/agent`); the command is the binary. The page rules themselves
+# (extraction, URLs, the result frame) are the pure, host-tested `sora-html`.
+[lib]
+path = "src/lib.rs"
+bench = false
+doctest = false
+test = false
+
+[[bin]]
+name = "web"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+sora-rt = { workspace = true }
+sora-http = { workspace = true }
+sora-html = { workspace = true }
+sora-flate = { workspace = true }

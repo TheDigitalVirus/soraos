@@ -1,320 +1,429 @@
-//! zip: leitura (stored e deflate, zip64).
+//! zip archives (PKWARE APPNOTE): reading only.
+//!
+//! The central directory at the end of the file is the index: [`find_directory`] locates it
+//! from the last bytes of the file (the end-of-central-directory record, possibly behind a
+//! comment, and the zip64 locator when the 32-bit fields overflow; then
+//! [`parse_zip64_record`]); [`Entries`] iterates over its records. Each entry's data starts
+//! after its local header ([`local_data_start`]); sizes and CRC come from the central record
+//! (local headers may defer them to a data descriptor). Multi-disk archives are refused.
+//! Names are UTF-8 when flagged (or plain ASCII, or valid UTF-8 anyway), else CP437.
+//!
+//! What the caller must still check (it has the file): the directory lies inside the file and
+//! is at most [`MAX_CENTRAL_DIRECTORY`] bytes; each entry's data lies inside the file, before
+//! the directory, and does not overlap another entry's (overlapping entries are how "zip
+//! bombs" multiply a small file); the decompressed size equals the declared one; the CRC.
 
 use alloc::string::String;
-use alloc::vec::Vec;
 
-use crate::{Error, Result};
+use crate::Error;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    File,
-    Dir,
-    Symlink,
+/// Bytes at the end of a file that can hold the end record: its 22 bytes, a comment of up
+/// to 65535 bytes, and the 20-byte zip64 locator before it.
+pub const TAIL: usize = 20 + 22 + 65535;
+/// Largest central directory read.
+pub const MAX_CENTRAL_DIRECTORY: u64 = 16 << 20;
+/// Size of the zip64 end-of-central-directory record read by [`parse_zip64_record`].
+pub const ZIP64_RECORD: usize = 56;
+/// Size of a local header's fixed part.
+pub const LOCAL_HEADER: usize = 30;
+
+pub const METHOD_STORED: u16 = 0;
+pub const METHOD_DEFLATED: u16 = 8;
+
+fn u16le(b: &[u8], o: usize) -> u16 {
+    u16::from_le_bytes([b[o], b[o + 1]])
+}
+fn u32le(b: &[u8], o: usize) -> u32 {
+    u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
+}
+fn u64le(b: &[u8], o: usize) -> u64 {
+    u64::from_le_bytes(b[o..o + 8].try_into().unwrap())
 }
 
-#[derive(Debug, Clone)]
-pub struct Entry {
-    /// Nome como está no arquivo (ainda **não** passou por [`crate::safe::clean`]).
-    pub name: String,
-    pub kind: Kind,
-    pub method: u16,
-    pub csize: u64,
+/// Where the central directory is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Directory {
+    pub offset: u64,
     pub size: u64,
+    pub entries: u64,
+    /// The values are in a zip64 record at this offset: read [`ZIP64_RECORD`] bytes there
+    /// and call [`parse_zip64_record`].
+    pub zip64_record: Option<u64>,
+    /// Offset of the end record itself (data and directory lie before it).
+    pub end: u64,
+}
+
+/// Finds the end record in `tail`, the last bytes of a file of `file_len` bytes (at most
+/// [`TAIL`]).
+pub fn find_directory(tail: &[u8], file_len: u64) -> Result<Directory, Error> {
+    if tail.len() < 22 {
+        return Err(Error::Invalid("not a zip file (too short)"));
+    }
+    let base = file_len - tail.len() as u64;
+    let mut i = tail.len() - 22;
+    loop {
+        if tail[i..i + 4] == *b"PK\x05\x06" && i + 22 + u16le(tail, i + 20) as usize <= tail.len() {
+            break;
+        }
+        if i == 0 {
+            return Err(Error::Invalid(
+                "not a zip file (no end of central directory)",
+            ));
+        }
+        i -= 1;
+    }
+    let e = &tail[i..i + 22];
+    let (disk, cd_disk) = (u16le(e, 4), u16le(e, 6));
+    let (here, entries) = (u16le(e, 8), u16le(e, 10));
+    let (size, offset) = (u32le(e, 12), u32le(e, 16));
+    let end = base + i as u64;
+    if here == 0xffff || entries == 0xffff || size == 0xffff_ffff || offset == 0xffff_ffff {
+        if i < 20 || tail[i - 20..i - 16] != *b"PK\x06\x07" {
+            return Err(Error::Invalid("zip64 locator missing"));
+        }
+        let l = &tail[i - 20..i];
+        if u32le(l, 4) != 0 || u32le(l, 16) > 1 {
+            return Err(Error::Unsupported("multi-disk zip"));
+        }
+        let at = u64le(l, 8);
+        if at > end.saturating_sub(20 + ZIP64_RECORD as u64) {
+            return Err(Error::Invalid("zip64 record outside the file"));
+        }
+        return Ok(Directory {
+            offset: 0,
+            size: 0,
+            entries: 0,
+            zip64_record: Some(at),
+            end: at,
+        });
+    }
+    if disk != 0 || cd_disk != 0 || here != entries {
+        return Err(Error::Unsupported("multi-disk zip"));
+    }
+    let d = Directory {
+        offset: offset as u64,
+        size: size as u64,
+        entries: entries as u64,
+        zip64_record: None,
+        end,
+    };
+    check_directory(&d)?;
+    Ok(d)
+}
+
+/// The zip64 end record (`rec`: [`ZIP64_RECORD`] bytes read at `Directory::zip64_record`).
+pub fn parse_zip64_record(rec: &[u8], at: u64) -> Result<Directory, Error> {
+    if rec.len() < ZIP64_RECORD || rec[..4] != *b"PK\x06\x06" {
+        return Err(Error::Invalid("bad zip64 end record"));
+    }
+    if u32le(rec, 16) != 0 || u32le(rec, 20) != 0 || u64le(rec, 24) != u64le(rec, 32) {
+        return Err(Error::Unsupported("multi-disk zip"));
+    }
+    let d = Directory {
+        offset: u64le(rec, 48),
+        size: u64le(rec, 40),
+        entries: u64le(rec, 32),
+        zip64_record: None,
+        end: at,
+    };
+    check_directory(&d)?;
+    Ok(d)
+}
+
+fn check_directory(d: &Directory) -> Result<(), Error> {
+    if d.size > MAX_CENTRAL_DIRECTORY {
+        return Err(Error::TooLarge("central directory"));
+    }
+    if d.offset.checked_add(d.size).is_none_or(|e| e > d.end) {
+        return Err(Error::Invalid("central directory outside the file"));
+    }
+    // Every record is at least 46 bytes.
+    if d.entries > d.size / 46 {
+        return Err(Error::Invalid(
+            "more entries than the central directory holds",
+        ));
+    }
+    Ok(())
+}
+
+/// One central directory record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry<'a> {
+    pub name: &'a [u8],
+    pub made_by: u16,
+    pub flags: u16,
+    pub method: u16,
+    pub dos_time: u32,
     pub crc: u32,
-    pub mode: u32,
-    /// Segundos desde 1970 (hora gravada tratada como UTC); 0 se inválida.
-    pub mtime: u64,
-    offset: u64,
+    pub compressed: u64,
+    pub size: u64,
+    pub offset: u64,
+    pub external: u32,
+    /// Modification time from the "UT" extra field (seconds since the epoch, UTC).
+    pub unix_mtime: Option<u64>,
 }
 
-fn u16le(d: &[u8], p: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(d.get(p..p + 2)?.try_into().ok()?))
-}
-fn u32le(d: &[u8], p: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(d.get(p..p + 4)?.try_into().ok()?))
-}
-fn u64le(d: &[u8], p: usize) -> Option<u64> {
-    Some(u64::from_le_bytes(d.get(p..p + 8)?.try_into().ok()?))
+const S_IFMT: u32 = 0o170000;
+const S_IFDIR: u32 = 0o040000;
+const S_IFREG: u32 = 0o100000;
+const HOST_UNIX: u16 = 3;
+
+impl Entry<'_> {
+    pub fn encrypted(&self) -> bool {
+        self.flags & 1 != 0
+    }
+
+    pub fn is_dir(&self) -> bool {
+        self.name.ends_with(b"/")
+            || (self.made_by >> 8 == HOST_UNIX && (self.external >> 16) & S_IFMT == S_IFDIR)
+            || (self.made_by >> 8 == 0 && self.external & 0x10 != 0)
+    }
+
+    /// Not a plain file or directory: a symbolic link, device, FIFO or socket recorded by a
+    /// Unix zip.
+    pub fn is_special(&self) -> bool {
+        let t = (self.external >> 16) & S_IFMT;
+        self.made_by >> 8 == HOST_UNIX && t != 0 && t != S_IFREG && t != S_IFDIR
+    }
+
+    pub fn is_symlink(&self) -> bool {
+        self.made_by >> 8 == HOST_UNIX && (self.external >> 16) & S_IFMT == 0o120000
+    }
+
+    /// The name as text (see [`decode_name`]).
+    pub fn name_text(&self) -> Option<String> {
+        decode_name(self.name, self.flags & 0x800 != 0)
+    }
+
+    /// Modification time, seconds since the epoch: the "UT" field, else the DOS time (local
+    /// time of whoever made the archive; taken as UTC).
+    pub fn mtime(&self) -> Option<u64> {
+        self.unix_mtime.or_else(|| dos_to_unix(self.dos_time))
+    }
 }
 
-const TRUNC: Error = Error("arquivo zip truncado ou corrompido");
+/// Iterates over the records of a central directory read whole.
+pub struct Entries<'a> {
+    data: &'a [u8],
+    left: u64,
+}
 
-/// Dias desde 1970 de uma data civil (algoritmo de Howard Hinnant).
-fn days(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
+impl<'a> Entries<'a> {
+    /// `data`: the directory's bytes; `count`: its declared number of entries.
+    pub fn new(data: &'a [u8], count: u64) -> Self {
+        Entries { data, left: count }
+    }
+}
+
+impl<'a> Iterator for Entries<'a> {
+    type Item = Result<Entry<'a>, Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.left == 0 {
+            return None;
+        }
+        self.left -= 1;
+        let r = parse_entry(self.data);
+        match r {
+            Ok((e, used)) => {
+                self.data = &self.data[used..];
+                Some(Ok(e))
+            }
+            Err(e) => {
+                self.left = 0;
+                Some(Err(e))
+            }
+        }
+    }
+}
+
+fn parse_entry(d: &[u8]) -> Result<(Entry<'_>, usize), Error> {
+    let short = Error::Invalid("central directory shorter than its entry count");
+    if d.len() < 46 {
+        return Err(short);
+    }
+    if d[..4] != *b"PK\x01\x02" {
+        return Err(Error::Invalid("bad central directory record"));
+    }
+    let (nlen, xlen, clen) = (
+        u16le(d, 28) as usize,
+        u16le(d, 30) as usize,
+        u16le(d, 32) as usize,
+    );
+    let total = 46 + nlen + xlen + clen;
+    if d.len() < total {
+        return Err(short);
+    }
+    if u16le(d, 34) != 0 {
+        return Err(Error::Unsupported("multi-disk zip"));
+    }
+    let mut e = Entry {
+        name: &d[46..46 + nlen],
+        made_by: u16le(d, 4),
+        flags: u16le(d, 8),
+        method: u16le(d, 10),
+        dos_time: u32le(d, 12),
+        crc: u32le(d, 16),
+        compressed: u32le(d, 20) as u64,
+        size: u32le(d, 24) as u64,
+        offset: u32le(d, 42) as u64,
+        external: u32le(d, 38),
+        unix_mtime: None,
+    };
+    let mut x = &d[46 + nlen..46 + nlen + xlen];
+    while x.len() >= 4 {
+        let (id, len) = (u16le(x, 0), u16le(x, 2) as usize);
+        if x.len() < 4 + len {
+            return Err(Error::Invalid("bad extra field"));
+        }
+        let f = &x[4..4 + len];
+        match id {
+            0x0001 => {
+                // Only the fields whose 32-bit value overflowed, in this order.
+                let mut p = 0;
+                let mut take = |v: &mut u64| -> Result<(), Error> {
+                    if *v == 0xffff_ffff {
+                        if f.len() < p + 8 {
+                            return Err(Error::Invalid("bad zip64 extra field"));
+                        }
+                        *v = u64le(f, p);
+                        p += 8;
+                    }
+                    Ok(())
+                };
+                take(&mut e.size)?;
+                take(&mut e.compressed)?;
+                take(&mut e.offset)?;
+            }
+            0x5455 if len >= 5 && f[0] & 1 != 0 => {
+                let t = u32le(f, 1) as i32;
+                e.unix_mtime = (t > 0).then_some(t as u64);
+            }
+            _ => {}
+        }
+        x = &x[4 + len..];
+    }
+    Ok((e, total))
+}
+
+/// Where an entry's data starts, from its local header (`local`: [`LOCAL_HEADER`] bytes read
+/// at `Entry::offset`).
+pub fn local_data_start(local: &[u8], offset: u64) -> Result<u64, Error> {
+    if local.len() < LOCAL_HEADER || local[..4] != *b"PK\x03\x04" {
+        return Err(Error::Invalid("bad local header"));
+    }
+    Ok(offset + LOCAL_HEADER as u64 + u16le(local, 26) as u64 + u16le(local, 28) as u64)
+}
+
+/// A name as text: UTF-8 when flagged (`None` if it is not), otherwise ASCII or valid UTF-8
+/// as is, else CP437 (what DOS and Windows zips used).
+pub fn decode_name(name: &[u8], utf8: bool) -> Option<String> {
+    if let Ok(s) = core::str::from_utf8(name) {
+        return Some(String::from(s));
+    }
+    if utf8 {
+        return None;
+    }
+    Some(
+        name.iter()
+            .map(|&b| {
+                if b < 0x80 {
+                    b as char
+                } else {
+                    CP437[(b - 0x80) as usize]
+                }
+            })
+            .collect(),
+    )
+}
+
+const CP437: [char; 128] = [
+    'Ç', 'ü', 'é', 'â', 'ä', 'à', 'å', 'ç', 'ê', 'ë', 'è', 'ï', 'î', 'ì', 'Ä', 'Å', 'É', 'æ', 'Æ',
+    'ô', 'ö', 'ò', 'û', 'ù', 'ÿ', 'Ö', 'Ü', '¢', '£', '¥', '₧', 'ƒ', 'á', 'í', 'ó', 'ú', 'ñ', 'Ñ',
+    'ª', 'º', '¿', '⌐', '¬', '½', '¼', '¡', '«', '»', '░', '▒', '▓', '│', '┤', '╡', '╢', '╖', '╕',
+    '╣', '║', '╗', '╝', '╜', '╛', '┐', '└', '┴', '┬', '├', '─', '┼', '╞', '╟', '╚', '╔', '╩', '╦',
+    '╠', '═', '╬', '╧', '╨', '╤', '╥', '╙', '╘', '╒', '╓', '╫', '╪', '┘', '┌', '█', '▄', '▌', '▐',
+    '▀', 'α', 'ß', 'Γ', 'π', 'Σ', 'σ', 'µ', 'τ', 'Φ', 'Θ', 'Ω', 'δ', '∞', 'φ', 'ε', '∩', '≡', '±',
+    '≥', '≤', '⌠', '⌡', '÷', '≈', '°', '∙', '·', '√', 'ⁿ', '²', '■', '\u{a0}',
+];
+
+/// A DOS date and time (date in the high 16 bits) as seconds since the epoch, taken as UTC.
+pub fn dos_to_unix(dos: u32) -> Option<u64> {
+    let (date, time) = (dos >> 16, dos & 0xffff);
+    let year = 1980 + (date >> 9) as i64;
+    let month = ((date >> 5) & 15) as i64;
+    let day = (date & 31) as i64;
+    let (h, m, s) = (
+        (time >> 11) as u64,
+        ((time >> 5) & 63) as u64,
+        ((time & 31) * 2) as u64,
+    );
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || h > 23 || m > 59 || s > 59 {
+        return None;
+    }
+    // Days from the civil date (Howard Hinnant's algorithm).
+    let y = if month <= 2 { year - 1 } else { year };
     let era = y.div_euclid(400);
     let yoe = y - era * 400;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146097 + doe - 719468
-}
-
-fn dos_time(date: u16, time: u16) -> u64 {
-    let (y, m, d) = (1980 + (date >> 9) as i64, ((date >> 5) & 15) as i64, (date & 31) as i64);
-    let (h, mi, s) = ((time >> 11) as i64, ((time >> 5) & 63) as i64, ((time & 31) * 2) as i64);
-    if !(1..=12).contains(&m) || d == 0 || h > 23 || mi > 59 || s > 59 {
-        return 0;
-    }
-    (days(y, m, d) * 86400 + h * 3600 + mi * 60 + s).max(0) as u64
-}
-
-/// Um zip aberto em memória.
-pub struct Archive<'a> {
-    data: &'a [u8],
-    pub entries: Vec<Entry>,
-}
-
-impl<'a> Archive<'a> {
-    pub fn open(data: &'a [u8]) -> Result<Archive<'a>> {
-        // registro de fim do diretório central: procura de trás para frente
-        let start = data.len().saturating_sub(22 + 65535);
-        let eocd = (start..=data.len().saturating_sub(22))
-            .rev()
-            .find(|&i| data.get(i..i + 4) == Some(&[0x50, 0x4B, 5, 6]))
-            .ok_or(Error("não é um arquivo zip (sem diretório central)"))?;
-        let mut total = u16le(data, eocd + 10).ok_or(TRUNC)? as u64;
-        let mut cd_size = u32le(data, eocd + 12).ok_or(TRUNC)? as u64;
-        let mut cd_off = u32le(data, eocd + 16).ok_or(TRUNC)? as u64;
-        if total == 0xFFFF || cd_size == 0xFFFF_FFFF || cd_off == 0xFFFF_FFFF {
-            // zip64: localizador logo antes do EOCD
-            let loc = eocd.checked_sub(20).ok_or(TRUNC)?;
-            if data.get(loc..loc + 4) != Some(&[0x50, 0x4B, 6, 7]) {
-                return Err(Error("zip64 sem localizador"));
-            }
-            let z64 = u64le(data, loc + 8).ok_or(TRUNC)? as usize;
-            if data.get(z64..z64 + 4) != Some(&[0x50, 0x4B, 6, 6]) {
-                return Err(Error("registro zip64 inválido"));
-            }
-            total = u64le(data, z64 + 32).ok_or(TRUNC)?;
-            cd_size = u64le(data, z64 + 40).ok_or(TRUNC)?;
-            cd_off = u64le(data, z64 + 48).ok_or(TRUNC)?;
-        }
-        let cd_off = usize::try_from(cd_off).map_err(|_| TRUNC)?;
-        let cd_end = cd_off.checked_add(usize::try_from(cd_size).map_err(|_| TRUNC)?).filter(|&e| e <= data.len()).ok_or(TRUNC)?;
-        // cada entrada ocupa pelo menos 46 bytes: um total maior é mentira
-        if total > (cd_end - cd_off) as u64 / 46 + 1 {
-            return Err(Error("número de entradas incompatível com o diretório central"));
-        }
-        let mut entries = Vec::new();
-        let mut p = cd_off;
-        for _ in 0..total {
-            if data.get(p..p + 4) != Some(&[0x50, 0x4B, 1, 2]) {
-                return Err(Error("entrada do diretório central inválida"));
-            }
-            let made = u16le(data, p + 4).ok_or(TRUNC)?;
-            let flags = u16le(data, p + 8).ok_or(TRUNC)?;
-            let method = u16le(data, p + 10).ok_or(TRUNC)?;
-            let (time, date) = (u16le(data, p + 12).ok_or(TRUNC)?, u16le(data, p + 14).ok_or(TRUNC)?);
-            let crc = u32le(data, p + 16).ok_or(TRUNC)?;
-            let mut csize = u32le(data, p + 20).ok_or(TRUNC)? as u64;
-            let mut size = u32le(data, p + 24).ok_or(TRUNC)? as u64;
-            let (nl, el, cl) =
-                (u16le(data, p + 28).ok_or(TRUNC)? as usize, u16le(data, p + 30).ok_or(TRUNC)? as usize, u16le(data, p + 32).ok_or(TRUNC)? as usize);
-            let ext = u32le(data, p + 38).ok_or(TRUNC)?;
-            let mut offset = u32le(data, p + 42).ok_or(TRUNC)? as u64;
-            let name_b = data.get(p + 46..p + 46 + nl).ok_or(TRUNC)?;
-            let extra = data.get(p + 46 + nl..p + 46 + nl + el).ok_or(TRUNC)?;
-            if flags & 1 != 0 {
-                return Err(Error("arquivo zip cifrado não é suportado"));
-            }
-            // extra zip64 (id 1): só os campos que valem 0xFFFFFFFF, nesta ordem
-            let mut e = 0;
-            while e + 4 <= extra.len() {
-                let (id, len) = (u16le(extra, e).ok_or(TRUNC)?, u16le(extra, e + 2).ok_or(TRUNC)? as usize);
-                let body = extra.get(e + 4..e + 4 + len).ok_or(TRUNC)?;
-                if id == 1 {
-                    let mut q = 0;
-                    if size == 0xFFFF_FFFF {
-                        size = u64le(body, q).ok_or(TRUNC)?;
-                        q += 8;
-                    }
-                    if csize == 0xFFFF_FFFF {
-                        csize = u64le(body, q).ok_or(TRUNC)?;
-                        q += 8;
-                    }
-                    if offset == 0xFFFF_FFFF {
-                        offset = u64le(body, q).ok_or(TRUNC)?;
-                    }
-                }
-                e += 4 + len;
-            }
-            let name = String::from_utf8_lossy(name_b).into_owned();
-            let mode = if made >> 8 == 3 { ext >> 16 } else { 0 };
-            let kind = if name.ends_with('/') {
-                Kind::Dir
-            } else if mode & 0o170000 == 0o120000 {
-                Kind::Symlink
-            } else {
-                Kind::File
-            };
-            entries.push(Entry { name, kind, method, csize, size, crc, mode: mode & 0o7777, mtime: dos_time(date, time), offset });
-            p += 46 + nl + el + cl;
-        }
-        Ok(Archive { data, entries })
-    }
-
-    /// Conteúdo de uma entrada, conferido pelo CRC. `limit` é o máximo aceito de bytes
-    /// descomprimidos (vale o menor entre ele e o tamanho declarado; passar do declarado é erro).
-    pub fn read(&self, e: &Entry, limit: u64) -> Result<Vec<u8>> {
-        if e.size > limit {
-            return Err(Error("entrada maior que o limite"));
-        }
-        let off = usize::try_from(e.offset).map_err(|_| TRUNC)?;
-        let d = self.data;
-        if d.get(off..off + 4) != Some(&[0x50, 0x4B, 3, 4]) {
-            return Err(Error("cabeçalho local do zip inválido"));
-        }
-        let (nl, el) = (u16le(d, off + 26).ok_or(TRUNC)? as usize, u16le(d, off + 28).ok_or(TRUNC)? as usize);
-        let start = off + 30 + nl + el;
-        let end = usize::try_from(e.csize).ok().and_then(|c| start.checked_add(c)).filter(|&x| x <= d.len()).ok_or(TRUNC)?;
-        let raw = &d[start..end];
-        let out = match e.method {
-            0 => raw.to_vec(),
-            8 => sora_flate::inflate(raw, e.size as usize).map_err(|er| Error(er.0))?,
-            _ => return Err(Error("método de compressão do zip não suportado")),
-        };
-        if out.len() as u64 != e.size {
-            return Err(Error("tamanho da entrada não confere"));
-        }
-        if sora_flate::crc32(&out) != e.crc {
-            return Err(Error("CRC da entrada não confere"));
-        }
-        Ok(out)
-    }
+    let days = era * 146_097 + doe - 719_468;
+    Some(days as u64 * 86_400 + h * 3600 + m * 60 + s)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use alloc::vec;
+    use alloc::vec::Vec;
 
-    fn p16(v: &mut Vec<u8>, x: u16) {
-        v.extend_from_slice(&x.to_le_bytes());
-    }
-    fn p32(v: &mut Vec<u8>, x: u32) {
-        v.extend_from_slice(&x.to_le_bytes());
-    }
-
-    /// Zip mínimo (stored e deflate), opcionalmente com campos zip64 no diretório central.
-    fn build(files: &[(&str, &[u8], u16)], zip64: bool) -> Vec<u8> {
-        let mut out = Vec::new();
-        let mut cd = Vec::new();
-        for (name, data, method) in files {
-            let comp = if *method == 8 { sora_flate::deflate(data) } else { data.to_vec() };
-            let off = out.len() as u32;
-            out.extend_from_slice(&[0x50, 0x4B, 3, 4]);
-            p16(&mut out, 20);
-            p16(&mut out, 0);
-            p16(&mut out, *method);
-            p16(&mut out, 0);
-            p16(&mut out, (1 << 5) | 1); // 1980-01-01
-            p32(&mut out, sora_flate::crc32(data));
-            p32(&mut out, comp.len() as u32);
-            p32(&mut out, data.len() as u32);
-            p16(&mut out, name.len() as u16);
-            p16(&mut out, 0);
-            out.extend_from_slice(name.as_bytes());
-            out.extend_from_slice(&comp);
-            cd.extend_from_slice(&[0x50, 0x4B, 1, 2]);
-            p16(&mut cd, 0x031E);
-            p16(&mut cd, 20);
-            p16(&mut cd, 0);
-            p16(&mut cd, *method);
-            p16(&mut cd, 0);
-            p16(&mut cd, (1 << 5) | 1);
-            p32(&mut cd, sora_flate::crc32(data));
-            if zip64 {
-                p32(&mut cd, 0xFFFF_FFFF);
-                p32(&mut cd, 0xFFFF_FFFF);
-            } else {
-                p32(&mut cd, comp.len() as u32);
-                p32(&mut cd, data.len() as u32);
-            }
-            p16(&mut cd, name.len() as u16);
-            p16(&mut cd, if zip64 { 20 } else { 0 });
-            p16(&mut cd, 0);
-            p16(&mut cd, 0);
-            p16(&mut cd, 0);
-            p32(&mut cd, 0o100644 << 16);
-            p32(&mut cd, if zip64 { 0xFFFF_FFFF } else { off });
-            cd.extend_from_slice(name.as_bytes());
-            if zip64 {
-                p16(&mut cd, 1);
-                p16(&mut cd, 24);
-                cd.extend_from_slice(&(data.len() as u64).to_le_bytes());
-                cd.extend_from_slice(&(comp.len() as u64).to_le_bytes());
-                cd.extend_from_slice(&(off as u64).to_le_bytes());
-                // o extra declarado acima tem 20 bytes de corpo só para o teste ficar ajustado abaixo
-            }
-        }
-        let cd_off = out.len();
-        out.extend_from_slice(&cd);
-        out.extend_from_slice(&[0x50, 0x4B, 5, 6]);
-        p16(&mut out, 0);
-        p16(&mut out, 0);
-        p16(&mut out, files.len() as u16);
-        p16(&mut out, files.len() as u16);
-        p32(&mut out, cd.len() as u32);
-        p32(&mut out, cd_off as u32);
-        p16(&mut out, 0);
-        out
+    #[test]
+    fn dos_times() {
+        // 2024-02-29 13:45:58
+        let date = ((2024 - 1980) << 9) | (2 << 5) | 29;
+        let time = (13 << 11) | (45 << 5) | 29;
+        assert_eq!(dos_to_unix((date << 16) | time), Some(1_709_214_358));
+        assert_eq!(dos_to_unix((1 << 5 | 1) << 16), Some(315_532_800));
+        assert_eq!(dos_to_unix(0), None);
     }
 
     #[test]
-    fn reads_stored_and_deflate() {
-        let a = b"conteudo A ".repeat(100);
-        let z = build(&[("a.txt", &a, 8), ("d/", b"", 0), ("d/b.bin", b"\x00\x01\x02", 0)], false);
-        let ar = Archive::open(&z).unwrap();
-        assert_eq!(ar.entries.len(), 3);
-        assert_eq!(ar.entries[1].kind, Kind::Dir);
-        assert_eq!(ar.read(&ar.entries[0], 1 << 20).unwrap(), a);
-        assert_eq!(ar.read(&ar.entries[2], 1 << 20).unwrap(), vec![0, 1, 2]);
-        assert_eq!(ar.entries[0].mtime, 315_532_800); // 1980-01-01 00:00:00 UTC
-        assert_eq!(ar.entries[0].mode, 0o644);
-        assert!(ar.read(&ar.entries[0], 10).is_err());
+    fn names() {
+        assert_eq!(decode_name(b"plain", false).unwrap(), "plain");
+        assert_eq!(decode_name("é".as_bytes(), true).unwrap(), "é");
+        assert_eq!(decode_name(b"\x82t\x82", false).unwrap(), "été");
+        assert_eq!(decode_name(b"\x82", true), None);
+    }
+
+    fn eocd(entries: u16, size: u32, offset: u32, comment: &[u8]) -> Vec<u8> {
+        let mut v = b"PK\x05\x06".to_vec();
+        v.extend_from_slice(&[0, 0, 0, 0]);
+        v.extend_from_slice(&entries.to_le_bytes());
+        v.extend_from_slice(&entries.to_le_bytes());
+        v.extend_from_slice(&size.to_le_bytes());
+        v.extend_from_slice(&offset.to_le_bytes());
+        v.extend_from_slice(&(comment.len() as u16).to_le_bytes());
+        v.extend_from_slice(comment);
+        v
     }
 
     #[test]
-    fn real_zip_from_python() {
-        let z: &[u8] = include_bytes!("../tests/py.zip");
-        let ar = Archive::open(z).unwrap();
-        let names: Vec<&str> = ar.entries.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, ["ola.txt", "sub/", "sub/rep.txt"]);
-        assert_eq!(ar.read(&ar.entries[0], 1 << 20).unwrap(), b"ola mundo\n");
-        assert_eq!(ar.read(&ar.entries[2], 1 << 20).unwrap(), b"repete ".repeat(200));
-    }
-
-    #[test]
-    fn detects_corruption() {
-        let z = build(&[("a", b"abcabcabc", 8)], false);
-        let mut bad = z.clone();
-        bad[33] ^= 0xFF; // dentro dos dados comprimidos
-        let ar = Archive::open(&bad).unwrap();
-        assert!(ar.read(&ar.entries[0], 100).is_err());
-        assert!(Archive::open(&z[..z.len() - 5]).is_err());
-        assert!(Archive::open(b"nada").is_err());
-        let mut seed = 3u64;
-        for _ in 0..3000 {
-            let mut b = z.clone();
-            for _ in 0..3 {
-                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-                let i = (seed >> 33) as usize % b.len();
-                b[i] = (seed >> 20) as u8;
-            }
-            if let Ok(a) = Archive::open(&b) {
-                for e in &a.entries {
-                    let _ = a.read(e, 1 << 16);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn lying_entry_count_is_refused() {
-        let mut z = build(&[("a", b"x", 0)], false);
-        let n = z.len();
-        z[n - 12] = 0xFF; // total de entradas absurdo
-        z[n - 13] = 0xFF;
-        assert!(Archive::open(&z).is_err());
+    fn end_record() {
+        let mut f = vec![0u8; 100];
+        f.extend(eocd(1, 46, 54, b"a comment PK\x05\x06 inside"));
+        let d = find_directory(&f, f.len() as u64).unwrap();
+        assert_eq!((d.offset, d.size, d.entries, d.end), (54, 46, 1, 100));
+        assert!(find_directory(b"PK\x03\x04 not really", 17).is_err());
+        // Directory beyond the end record, too large, or with too many entries.
+        let f = [vec![0u8; 10], eocd(1, 46, 0, b"")].concat();
+        assert!(find_directory(&f, f.len() as u64).is_err());
+        let f = [vec![0u8; 100], eocd(3, 100, 0, b"")].concat();
+        assert_eq!(
+            find_directory(&f, f.len() as u64),
+            Err(Error::Invalid(
+                "more entries than the central directory holds"
+            ))
+        );
     }
 }

@@ -2,32 +2,14 @@
 name = "xtask"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
-publish = false
 
 [dependencies]
-anyhow.workspace = true
-bootloader = "0.11.17"
-ovmf-prebuilt = "0.2"
-sora-fat32 = { path = "../libs/fat32" }
-sora-fs = { path = "../libs/fs", features = ["std"] }
-sora-sysimg = { path = "../libs/sysimg", features = ["sign"] }
-sora-pkg = { path = "../libs/pkg", features = ["sign"] }
-sora-parts = { path = "../libs/parts" }
-sora-install = { path = "../libs/install" }
-sora-host-common = { path = "../libs/host-common" }
-flate2 = "1"
-wit-component.workspace = true
-wat.workspace = true
-wasmtime.workspace = true
-sora-aotcfg = { path = "../libs/aotcfg" }
-sora-appvm = { path = "../libs/appvm", default-features = false }
-wit-parser = "0.264"
-# TLS dos gates (U5c): CA de teste, servidores HTTPS no host e `roots.bin`.
-sora-tls = { path = "../libs/tls" }
-rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
-rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
-webpki-roots = "0.26"
-webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["alloc", "ring"] }
-
-[dev-dependencies]
+sora-abi = { workspace = true }
+sora-fs = { workspace = true, features = ["std"] }
+sora-http = { workspace = true }
+sora-json = { workspace = true }
+sora-agent = { workspace = true }
+sora-ssh = { workspace = true }
+sora-tls = { workspace = true }
+sora-crypto = { workspace = true }
+sora-flate = { workspace = true }

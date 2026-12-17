@@ -1,0 +1,16 @@
+[package]
+name = "agent"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "agent"
+test = false
+bench = false
+
+[dependencies]
+sora-rt = { workspace = true }
+sora-http = { workspace = true }
+sora-json = { workspace = true }
+sora-agent = { workspace = true }
+web = { path = "../web" }

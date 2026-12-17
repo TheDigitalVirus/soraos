@@ -3,10 +3,22 @@
 use sora_gfx::*;
 
 const FONTS: [(&str, &[u8]); 4] = [
-    ("Lato-Regular", include_bytes!("../../../assets/fonts/Lato-Regular.ttf")),
-    ("Lato-Light", include_bytes!("../../../assets/fonts/Lato-Light.ttf")),
-    ("SourceCodePro-Regular", include_bytes!("../../../assets/fonts/SourceCodePro-Regular.ttf")),
-    ("SourceCodePro-Bold", include_bytes!("../../../assets/fonts/SourceCodePro-Bold.ttf")),
+    (
+        "Lato-Regular",
+        include_bytes!("../../../assets/fonts/Lato-Regular.ttf"),
+    ),
+    (
+        "Lato-Light",
+        include_bytes!("../../../assets/fonts/Lato-Light.ttf"),
+    ),
+    (
+        "SourceCodePro-Regular",
+        include_bytes!("../../../assets/fonts/SourceCodePro-Regular.ttf"),
+    ),
+    (
+        "SourceCodePro-Bold",
+        include_bytes!("../../../assets/fonts/SourceCodePro-Bold.ttf"),
+    ),
 ];
 
 #[test]
@@ -16,13 +28,19 @@ fn parse_all_fonts() {
         assert!(f.num_glyphs() > 200, "{name}");
         assert!(matches!(f.units_per_em(), 1000 | 2000), "{name}");
         let m = f.line_metrics(16.0);
-        assert!(m.ascent > 12.0 && m.ascent < 18.0 && m.descent > 2.0 && m.descent < 7.0, "{name} {m:?}");
+        assert!(
+            m.ascent > 12.0 && m.ascent < 18.0 && m.descent > 2.0 && m.descent < 7.0,
+            "{name} {m:?}"
+        );
         assert!(f.x_height() > 0 && f.cap_height() > f.x_height(), "{name}");
         // Owned variant parses identically.
         let owned = Font::from_vec(data.to_vec()).unwrap();
         assert_eq!(owned.id(), f.id());
     }
-    let ids: Vec<u32> = FONTS.iter().map(|(_, d)| Font::from_bytes(d).unwrap().id()).collect();
+    let ids: Vec<u32> = FONTS
+        .iter()
+        .map(|(_, d)| Font::from_bytes(d).unwrap().id())
+        .collect();
     for i in 0..ids.len() {
         for j in i + 1..ids.len() {
             assert_ne!(ids[i], ids[j]);
@@ -37,7 +55,9 @@ fn latin1_and_wide_sweep_rasterize() {
         let mut mapped = 0;
         for cp in (0x20u32..0x7F).chain(0xA0..0x100) {
             let c = char::from_u32(cp).unwrap();
-            let g = f.glyph_index(c).unwrap_or_else(|| panic!("{name}: no glyph for U+{cp:04X}"));
+            let g = f
+                .glyph_index(c)
+                .unwrap_or_else(|| panic!("{name}: no glyph for U+{cp:04X}"));
             mapped += 1;
             for size in [11.0f32, 14.0, 32.0] {
                 let b = f.rasterize(g, size, 0.25);
@@ -48,14 +68,19 @@ fn latin1_and_wide_sweep_rasterize() {
                 let ink: u32 = b.mask.data().iter().map(|&v| v as u32).sum();
                 assert!(ink > 0, "{name}: U+{cp:04X} has no ink");
                 // The bitmap sits around the baseline at a plausible place.
-                assert!(b.top > -(size as i32) * 2 && b.top + b.mask.height() < size as i32, "{name} U+{cp:04X}");
+                assert!(
+                    b.top > -(size as i32) * 2 && b.top + b.mask.height() < size as i32,
+                    "{name} U+{cp:04X}"
+                );
             }
         }
         assert_eq!(mapped, 95 + 96);
         // Wider sweep: every BMP code point the font maps must rasterize without panicking.
         let mut count = 0;
         for cp in 0x100u32..0x10000 {
-            let Some(c) = char::from_u32(cp) else { continue };
+            let Some(c) = char::from_u32(cp) else {
+                continue;
+            };
             if let Some(g) = f.glyph_index(c) {
                 assert!(g < f.num_glyphs());
                 let _ = f.rasterize(g, 13.0, 0.5);
@@ -91,10 +116,16 @@ fn composite_glyphs_match_their_parts() {
 #[test]
 fn kerning_and_measurement() {
     let lato = Font::from_bytes(FONTS[0].1).unwrap();
-    let (a, v) = (lato.glyph_index('A').unwrap(), lato.glyph_index('V').unwrap());
+    let (a, v) = (
+        lato.glyph_index('A').unwrap(),
+        lato.glyph_index('V').unwrap(),
+    );
     assert!(lato.kerning(a, v) < 0, "Lato kerns AV");
     let st = TextStyle::new(&lato, 20.0, Color::BLACK);
-    let no_kern = TextStyle { kerning: false, ..st };
+    let no_kern = TextStyle {
+        kerning: false,
+        ..st
+    };
     assert!(measure(&st, "AVAVAV") < measure(&no_kern, "AVAVAV") - 3.0);
     // Measurement is additive for unkerned text.
     let w1 = measure(&no_kern, "Hello, ");
@@ -109,7 +140,13 @@ fn kerning_and_measurement() {
     // draw_text returns exactly what measure says, regardless of clipping or position.
     let mut cache = GlyphCache::new(64 * 1024);
     let mut s = Surface::new(120, 30);
-    for text in ["Hello, world", "AVA Ta", "tab\there", "é ü ñ — “q”", "\u{4E2D}x"] {
+    for text in [
+        "Hello, world",
+        "AVA Ta",
+        "tab\there",
+        "é ü ñ — “q”",
+        "\u{4E2D}x",
+    ] {
         for x in [-50, 3, 100] {
             let w = draw_text(&mut s.canvas(), &mut cache, &st, Point::new(x, 20), text);
             assert!((w - measure(&st, text)).abs() < 1e-3, "{text}");
@@ -142,7 +179,14 @@ fn elision() {
     assert!(e.len.is_multiple_of(2));
     let mut cache = GlyphCache::new(64 * 1024);
     let mut s = Surface::new(200, 30);
-    let w = draw_text_elided(&mut s.canvas(), &mut cache, &st, Point::new(0, 20), text, 100.0);
+    let w = draw_text_elided(
+        &mut s.canvas(),
+        &mut cache,
+        &st,
+        Point::new(0, 20),
+        text,
+        100.0,
+    );
     assert!(w <= 100.0 + 1e-3 && w > 50.0);
     // Nothing drawn right of the limit.
     for y in 0..30 {
@@ -174,7 +218,13 @@ fn malformed_fonts_never_panic() {
     fn exercise(f: &Font<'_>, cache: &mut GlyphCache) {
         let st = TextStyle::new(f, 13.0, Color::BLACK);
         let mut s = Surface::new(64, 24);
-        let _ = draw_text(&mut s.canvas(), cache, &st, Point::new(0, 16), "Hag&é\u{FFFD}");
+        let _ = draw_text(
+            &mut s.canvas(),
+            cache,
+            &st,
+            Point::new(0, 16),
+            "Hag&é\u{FFFD}",
+        );
         let _ = measure(&st, "AVWaÅ");
         let _ = f.line_metrics(13.0);
         for g in (0..f.num_glyphs().min(64)).chain([f.num_glyphs(), u16::MAX]) {
@@ -217,14 +267,25 @@ fn malformed_fonts_never_panic() {
                 })
                 .unwrap_or((0, 400))
         };
-        let targets = [(0, 400), table(b"glyf"), table(b"loca"), table(b"cmap"), table(b"hmtx"), table(b"kern")];
+        let targets = [
+            (0, 400),
+            table(b"glyf"),
+            table(b"loca"),
+            table(b"cmap"),
+            table(b"hmtx"),
+            table(b"kern"),
+        ];
         let mut parsed = 0;
         for round in 0..600 {
             let mut d = data.to_vec();
             let n = 1 + rnd() % 32;
             let (off, len) = targets[round % targets.len()];
             for _ in 0..n {
-                let i = if round % 7 == 6 { rnd() as usize % d.len() } else { off + rnd() as usize % len.max(1) };
+                let i = if round % 7 == 6 {
+                    rnd() as usize % d.len()
+                } else {
+                    off + rnd() as usize % len.max(1)
+                };
                 if i < d.len() {
                     d[i] = rnd() as u8;
                 }
@@ -234,7 +295,10 @@ fn malformed_fonts_never_panic() {
                 parsed += 1;
             }
         }
-        assert!(parsed > 300, "{name}: only {parsed} corrupted fonts parsed; fuzzing too shallow");
+        assert!(
+            parsed > 300,
+            "{name}: only {parsed} corrupted fonts parsed; fuzzing too shallow"
+        );
         // Garbage of every small size.
         for len in 0..64 {
             let junk: Vec<u8> = (0..len).map(|i| (i * 37 + 1) as u8).collect();

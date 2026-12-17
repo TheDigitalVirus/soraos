@@ -2,7 +2,5 @@
 name = "sora-fdt"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
-description = "Leitor de device tree (FDT) para plataformas sem ACPI."
 
 [dependencies]

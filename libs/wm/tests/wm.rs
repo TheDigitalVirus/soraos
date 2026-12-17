@@ -414,51 +414,6 @@ fn launcher_filter_and_launch() {
 }
 
 #[test]
-fn launcher_other_apps_page() {
-    let mut r = Raw::with(Config {
-        apps: vec![
-            AppEntry::new("Terminal", Icon::Terminal, "/bin/term"),
-            AppEntry::new("Files", Icon::Folder, "/bin/files"),
-            AppEntry::other("Paint", Icon::Image, "/bin/paint"),
-            AppEntry::other("Clock", Icon::Clock, "/bin/clock"),
-        ],
-        ..Config::default()
-    });
-    // First page: the two main apps plus the "Other apps" tile (third tile, after Terminal and Files).
-    r.tap(KEY_LEFTMETA);
-    assert!(r.eng.launcher_open());
-    r.tap(KEY_RIGHT);
-    r.tap(KEY_RIGHT);
-    r.tap(KEY_ENTER);
-    assert!(r.actions.is_empty(), "the Other apps tile launches nothing");
-    assert!(r.eng.launcher_open(), "and keeps the launcher open");
-    // Second page: Back, Paint, Clock. Right once selects Paint.
-    r.tap(KEY_RIGHT);
-    r.tap(KEY_ENTER);
-    assert_eq!(r.actions, vec![HostAction::Launch { command: "/bin/paint".into() }]);
-    r.wait(300);
-    assert!(!r.eng.launcher_open());
-    // Reopening starts on the first page again; Esc on page two goes back before closing.
-    r.actions.clear();
-    r.tap(KEY_LEFTMETA);
-    r.tap(KEY_RIGHT);
-    r.tap(KEY_RIGHT);
-    r.tap(KEY_ENTER);
-    r.tap(KEY_ESC);
-    assert!(r.eng.launcher_open(), "Esc leaves page two first");
-    r.tap(KEY_ESC);
-    r.wait(300);
-    assert!(!r.eng.launcher_open());
-    // Searching finds an app on the second page from the first.
-    r.tap(KEY_LEFTMETA);
-    r.tap(25); // p
-    r.tap(30); // a
-    r.tap(23); // i
-    r.tap(KEY_ENTER);
-    assert_eq!(r.actions, vec![HostAction::Launch { command: "/bin/paint".into() }]);
-}
-
-#[test]
 fn quick_menu_power_and_theme() {
     let mut r = Raw::new();
     let c = r.client();

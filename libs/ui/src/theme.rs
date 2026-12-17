@@ -1,7 +1,7 @@
-//! [`Theme`]: colours, metrics and fonts, with the SORAOS light and dark presets.
+//! [`Theme`]: colours, metrics and fonts, with the vibeOS light and dark presets.
 //!
-//! The SORAOS look ("azul-noite" and "alvorada", same family as `libs/ui`): deep blue neutrals,
-//! one orbital cyan accent, soft 6 px control corners, hairline borders, and focus shown as a two-pixel accent
+//! The vibeOS look ("Lagoon"): calm cool-grey neutrals with a faint green cast, one deep teal
+//! accent, soft 6 px control corners, hairline borders, and focus shown as a two-pixel accent
 //! ring with a one-pixel gap around the control. Selected rows carry a small accent bar on
 //! their leading edge.
 
@@ -215,9 +215,9 @@ pub struct Theme {
 }
 
 /// The vibeOS teal accent (light variant).
-pub const ACCENT_LIGHT: Color = Color::hex(0x1273B8);
+pub const ACCENT_LIGHT: Color = Color::hex(0x0C877C);
 /// The vibeOS teal accent (dark variant).
-pub const ACCENT_DARK: Color = Color::hex(0x4CC9F0);
+pub const ACCENT_DARK: Color = Color::hex(0x2EBBAA);
 
 impl Theme {
     fn metrics(dark: bool, colors: Palette, fonts: Fonts) -> Theme {
@@ -284,34 +284,34 @@ impl Theme {
     pub fn light(fonts: Fonts) -> Theme {
         let accent = ACCENT_LIGHT;
         let colors = Palette {
-            bg: Color::hex(0xF3F6FF),
+            bg: Color::hex(0xF3F5F5),
             surface: Color::hex(0xFFFFFF),
-            chrome: Color::hex(0xE3E9FA),
+            chrome: Color::hex(0xEAEEEE),
             input: Color::hex(0xFFFFFF),
-            control: Color::hex(0xE0E7F8),
-            control_hover: Color::hex(0xD2DBF3),
-            control_pressed: Color::hex(0xC4CFEC),
-            border: Color::hex(0xD2DBF3),
-            border_strong: Color::hex(0x9AA8D0),
-            text: Color::hex(0x121A33),
-            text_dim: Color::hex(0x5A6890),
-            text_disabled: Color::hex(0xA3ADCB),
+            control: Color::hex(0xE6EAEA),
+            control_hover: Color::hex(0xDCE1E1),
+            control_pressed: Color::hex(0xD0D6D6),
+            border: Color::hex(0xDCE1E1),
+            border_strong: Color::hex(0xA8B3B3),
+            text: Color::hex(0x172022),
+            text_dim: Color::hex(0x5E6C6D),
+            text_disabled: Color::hex(0xA5AEAE),
             accent,
-            accent_hover: Color::hex(0x0E64A3),
-            accent_pressed: Color::hex(0x0B5489),
+            accent_hover: Color::hex(0x0A796F),
+            accent_pressed: Color::hex(0x086960),
             on_accent: Color::WHITE,
-            accent_soft: Color::hex(0xCFE6FA),
-            danger: Color::hex(0xD43C53),
-            danger_hover: Color::hex(0xBF2F46),
+            accent_soft: Color::hex(0xDCEFEC),
+            danger: Color::hex(0xC9354F),
+            danger_hover: Color::hex(0xB32C45),
             on_danger: Color::WHITE,
             success: Color::hex(0x2D9A58),
-            warning: Color::hex(0xC98A12),
-            hover: Color::rgba(20, 30, 80, 14),
-            pressed: Color::rgba(20, 30, 80, 28),
-            shadow: Color::rgba(10, 20, 60, 60),
-            scrollbar: Color::rgba(30, 40, 80, 90),
-            tooltip: Color::hex(0x1B2545),
-            on_tooltip: Color::hex(0xF0F4FF),
+            warning: Color::hex(0xCF8418),
+            hover: Color::rgba(20, 40, 40, 14),
+            pressed: Color::rgba(20, 40, 40, 28),
+            shadow: Color::rgba(10, 30, 30, 60),
+            scrollbar: Color::rgba(30, 45, 46, 90),
+            tooltip: Color::hex(0x243032),
+            on_tooltip: Color::hex(0xF0F4F4),
         };
         Theme::metrics(false, colors, fonts)
     }
@@ -319,34 +319,34 @@ impl Theme {
     /// The dark preset.
     pub fn dark(fonts: Fonts) -> Theme {
         let colors = Palette {
-            bg: Color::hex(0x121A33),
-            surface: Color::hex(0x1B2545),
-            chrome: Color::hex(0x0D1329),
-            input: Color::hex(0x0C1226),
-            control: Color::hex(0x26325A),
-            control_hover: Color::hex(0x2F3C6B),
-            control_pressed: Color::hex(0x384877),
-            border: Color::hex(0x2A3560),
-            border_strong: Color::hex(0x4A5A94),
-            text: Color::hex(0xE6EDFF),
-            text_dim: Color::hex(0x93A0C8),
-            text_disabled: Color::hex(0x5A668F),
+            bg: Color::hex(0x161B1C),
+            surface: Color::hex(0x1D2324),
+            chrome: Color::hex(0x1A2021),
+            input: Color::hex(0x111617),
+            control: Color::hex(0x293132),
+            control_hover: Color::hex(0x313A3B),
+            control_pressed: Color::hex(0x384243),
+            border: Color::hex(0x2C3435),
+            border_strong: Color::hex(0x485354),
+            text: Color::hex(0xE3E9E9),
+            text_dim: Color::hex(0x92A0A0),
+            text_disabled: Color::hex(0x56615F),
             accent: ACCENT_DARK,
-            accent_hover: Color::hex(0x7BD8F5),
-            accent_pressed: Color::hex(0x2FB0DA),
-            on_accent: Color::hex(0x03121C),
-            accent_soft: Color::hex(0x143A5C),
-            danger: Color::hex(0xF0647D),
-            danger_hover: Color::hex(0xF57F93),
+            accent_hover: Color::hex(0x45C8B8),
+            accent_pressed: Color::hex(0x26A091),
+            on_accent: Color::hex(0x04201D),
+            accent_soft: Color::hex(0x173D3A),
+            danger: Color::hex(0xE0566E),
+            danger_hover: Color::hex(0xE86F84),
             on_danger: Color::hex(0x2A0710),
             success: Color::hex(0x47B874),
-            warning: Color::hex(0xF2B84B),
-            hover: Color::rgba(200, 215, 255, 14),
-            pressed: Color::rgba(200, 215, 255, 26),
-            shadow: Color::rgba(0, 0, 0, 140),
-            scrollbar: Color::rgba(200, 215, 255, 80),
-            tooltip: Color::hex(0xDCE6FF),
-            on_tooltip: Color::hex(0x121A33),
+            warning: Color::hex(0xE39B33),
+            hover: Color::rgba(220, 240, 240, 14),
+            pressed: Color::rgba(220, 240, 240, 26),
+            shadow: Color::rgba(0, 0, 0, 120),
+            scrollbar: Color::rgba(220, 235, 235, 80),
+            tooltip: Color::hex(0xDCE4E4),
+            on_tooltip: Color::hex(0x172022),
         };
         Theme::metrics(true, colors, fonts)
     }

@@ -12,9 +12,14 @@ pub fn fonts() -> Fonts {
     use std::sync::OnceLock;
     static F: OnceLock<Fonts> = OnceLock::new();
     *F.get_or_init(|| Fonts {
-        ui: sora_ui::leak_font(include_bytes!("../../../../assets/fonts/Lato-Regular.ttf")).unwrap(),
-        light: sora_ui::leak_font(include_bytes!("../../../../assets/fonts/Lato-Light.ttf")).unwrap(),
-        mono: sora_ui::leak_font(include_bytes!("../../../../assets/fonts/SourceCodePro-Regular.ttf")).unwrap(),
+        ui: sora_ui::leak_font(include_bytes!("../../../../assets/fonts/Lato-Regular.ttf"))
+            .unwrap(),
+        light: sora_ui::leak_font(include_bytes!("../../../../assets/fonts/Lato-Light.ttf"))
+            .unwrap(),
+        mono: sora_ui::leak_font(include_bytes!(
+            "../../../../assets/fonts/SourceCodePro-Regular.ttf"
+        ))
+        .unwrap(),
     })
 }
 
@@ -30,7 +35,11 @@ impl ClientMemory for Mem {
         if self.broken {
             return false;
         }
-        match self.bufs.get(&(client, buffer)).and_then(|b| b.get(offset..offset + dst.len())) {
+        match self
+            .bufs
+            .get(&(client, buffer))
+            .and_then(|b| b.get(offset..offset + dst.len()))
+        {
             Some(s) => {
                 dst.copy_from_slice(s);
                 true
@@ -52,12 +61,26 @@ pub struct Raw {
 
 impl Raw {
     pub fn new() -> Raw {
-        Raw::with(Config { apps: vec![AppEntry::new("Terminal", Icon::Terminal, "/bin/term"), AppEntry::new("Files", Icon::Folder, "/bin/files")], ..Config::default() })
+        Raw::with(Config {
+            apps: vec![
+                AppEntry::new("Terminal", Icon::Terminal, "/bin/term"),
+                AppEntry::new("Files", Icon::Folder, "/bin/files"),
+            ],
+            ..Config::default()
+        })
     }
 
     pub fn with(cfg: Config) -> Raw {
         let size = cfg.screen;
-        Raw { eng: Engine::new(cfg, fonts()), mem: Mem::default(), now: 1000, log: Vec::new(), actions: Vec::new(), fb: Surface::new(size.w, size.h), next_handle: 1 }
+        Raw {
+            eng: Engine::new(cfg, fonts()),
+            mem: Mem::default(),
+            now: 1000,
+            log: Vec::new(),
+            actions: Vec::new(),
+            fb: Surface::new(size.w, size.h),
+            next_handle: 1,
+        }
     }
 
     pub fn req(&mut self, c: ClientId, r: Request) {
@@ -90,7 +113,14 @@ impl Raw {
 
     pub fn client(&mut self) -> ClientId {
         let c = self.eng.client_connected().unwrap();
-        self.req(c, Request::Hello { version: sora_proto::VERSION, app_name: "test".into(), icon: 0 });
+        self.req(
+            c,
+            Request::Hello {
+                version: sora_proto::VERSION,
+                app_name: "test".into(),
+                icon: 0,
+            },
+        );
         c
     }
 
@@ -99,7 +129,16 @@ impl Raw {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn create_ex(&mut self, c: ClientId, id: u32, w: u32, h: u32, min: (u32, u32), max: (u32, u32), flags: WindowFlags) {
+    pub fn create_ex(
+        &mut self,
+        c: ClientId,
+        id: u32,
+        w: u32,
+        h: u32,
+        min: (u32, u32),
+        max: (u32, u32),
+        flags: WindowFlags,
+    ) {
         self.req(
             c,
             Request::CreateWindow {
@@ -122,9 +161,26 @@ impl Raw {
     pub fn show(&mut self, c: ClientId, id: u32, w: u32, h: u32, color: u32) -> u32 {
         let handle = self.next_handle;
         self.next_handle += 1;
-        self.mem.bufs.insert((c, handle), vec![color; (w * h) as usize]);
-        self.req(c, Request::AttachBuffer { window: id, buffer: handle, width: w, height: h, stride: w });
-        self.req(c, Request::Commit { window: id, damage: Damage::from_rect(sora_proto::Rect::new(0, 0, w as i32, h as i32)) });
+        self.mem
+            .bufs
+            .insert((c, handle), vec![color; (w * h) as usize]);
+        self.req(
+            c,
+            Request::AttachBuffer {
+                window: id,
+                buffer: handle,
+                width: w,
+                height: h,
+                stride: w,
+            },
+        );
+        self.req(
+            c,
+            Request::Commit {
+                window: id,
+                damage: Damage::from_rect(sora_proto::Rect::new(0, 0, w as i32, h as i32)),
+            },
+        );
         handle
     }
 
@@ -138,13 +194,22 @@ impl Raw {
 
     pub fn last_configure(&mut self, c: ClientId, id: u32) -> Option<(u32, u32)> {
         self.log.iter().rev().find_map(|(cc, e)| match e {
-            Event::Configure { window, width, height, .. } if *cc == c && *window == id => Some((*width, *height)),
+            Event::Configure {
+                window,
+                width,
+                height,
+                ..
+            } if *cc == c && *window == id => Some((*width, *height)),
             _ => None,
         })
     }
 
     pub fn info(&self, c: ClientId, id: u32) -> WindowInfo {
-        self.eng.windows().into_iter().find(|w| w.client == c && w.id == id).expect("window")
+        self.eng
+            .windows()
+            .into_iter()
+            .find(|w| w.client == c && w.id == id)
+            .expect("window")
     }
 
     pub fn frame(&mut self) -> Region {
@@ -175,7 +240,8 @@ impl Raw {
 
     pub fn button(&mut self, down: bool) {
         self.now += 5;
-        self.eng.pointer_button(self.now, sora_proto::Button::Left, down);
+        self.eng
+            .pointer_button(self.now, sora_proto::Button::Left, down);
         self.drain();
     }
 
@@ -189,7 +255,10 @@ impl Raw {
         self.move_to(from.0, from.1);
         self.button(true);
         for k in 1..=4 {
-            self.move_to(from.0 + (to.0 - from.0) * k / 4, from.1 + (to.1 - from.1) * k / 4);
+            self.move_to(
+                from.0 + (to.0 - from.0) * k / 4,
+                from.1 + (to.1 - from.1) * k / 4,
+            );
         }
         self.button(false);
     }

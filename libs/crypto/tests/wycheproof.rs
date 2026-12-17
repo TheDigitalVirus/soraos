@@ -396,9 +396,7 @@ fn hkdf_sha512() {
     hkdf_file::<Sha512>("hkdf_sha512_test.json", 83);
 }
 
-/// Todo arquivo Wycheproof da árvore tem contagens fixadas. No SORAOS vieram só os arquivos
-/// pequenos (hash/MAC/KDF/ChaCha/X25519/Ed25519): os de AES-GCM, ECDSA e RSA (~7 MB) ficaram no
-/// vibeOS, então aqui os arquivos presentes são um subconjunto dos fixados.
+/// Every Wycheproof file in the tree has pinned counts (and every pinned file exists).
 #[test]
 fn every_file_has_pinned_counts() {
     let dir = common::vectors("wycheproof");
@@ -413,7 +411,5 @@ fn every_file_has_pinned_counts() {
         .map(|(f, _)| f.to_string())
         .collect();
     pinned.sort();
-    for f in &files {
-        assert!(pinned.contains(f), "{f}: sem contagem fixada");
-    }
+    assert_eq!(files, pinned);
 }

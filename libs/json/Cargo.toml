@@ -2,7 +2,5 @@
 name = "sora-json"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
-description = "JSON sem alocação oculta, para configuração e protocolos."
 
 [dependencies]

@@ -1,8 +1,9 @@
 [package]
 name = "sora-text"
-version = "0.1.0"
-edition = "2024"
-license = "MIT"
-description = "Expressões regulares de tempo linear (ERE, Pike VM) para os utilitários do SORAOS. no_std + alloc."
+version.workspace = true
+edition.workspace = true
+
+[lib]
+bench = false
 
 [dependencies]

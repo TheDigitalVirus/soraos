@@ -1,0 +1,14 @@
+[package]
+name = "widgets"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "widgets"
+test = false
+bench = false
+
+[dependencies]
+sora-rt = { workspace = true }
+sora-ui = { workspace = true }
+sora-app = { workspace = true }

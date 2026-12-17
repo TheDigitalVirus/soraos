@@ -83,7 +83,7 @@ impl Csprng {
     /// output from the old key is discarded.
     pub fn reseed(&mut self, entropy: &[u8]) {
         let mut h = Sha256::new();
-        h.update(b"soraOS csprng reseed");
+        h.update(b"vibeOS csprng reseed");
         h.update(&self.key);
         h.update(entropy);
         let mut k = h.finalize();

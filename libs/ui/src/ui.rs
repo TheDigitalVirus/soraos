@@ -899,7 +899,7 @@ impl<M: Clone + 'static> Ui<M> {
 
     /// Like [`Ui::draw_canvas`] (no clip), but only the region `f` returns (canvas-local) is
     /// repainted on screen — for painters that track their own damage, such as
-    /// `vibe_term::Terminal::paint`.
+    /// `sora_term::Terminal::paint`.
     pub fn draw_canvas_damage(&mut self, id: WidgetId, f: impl FnOnce(&mut CanvasDraw<'_>) -> Region) {
         self.core.layout();
         let Some(i) = self.core.index(id) else { return };

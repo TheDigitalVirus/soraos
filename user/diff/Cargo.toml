@@ -1,0 +1,13 @@
+[package]
+name = "diff"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "diff"
+test = false
+bench = false
+
+[dependencies]
+sora-rt = { workspace = true }
+sora-text = { workspace = true }

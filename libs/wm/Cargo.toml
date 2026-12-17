@@ -4,6 +4,6 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-sora-gfx = { path = "../gfx" }
-sora-ui = { path = "../ui" }
-sora-proto = { path = "../proto" }
+sora-gfx = { workspace = true }
+sora-ui = { workspace = true }
+sora-proto = { workspace = true }

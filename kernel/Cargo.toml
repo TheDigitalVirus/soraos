@@ -1,42 +1,22 @@
 [package]
-name = "soraos-kernel"
-version = "0.1.0"
-edition = "2024"
-license = "MIT"
+name = "sora-kernel"
+version.workspace = true
+edition.workspace = true
 
 [[bin]]
-name = "soraos-kernel"
+name = "sora-kernel"
+path = "src/main.rs"
 test = false
 bench = false
 
+[features]
+# In-kernel self-tests (`test` boot argument), virtio loopback tests, the kernel `gfxdemo`
+# boot mode. Enabled by `cargo xtask test` / `e2e` / `fstest`, not by `run` / `build`.
+selftest = []
+
 [dependencies]
-bootloader_api = "0.11.17"
-uart_16550 = "0.8.0"
-x86_64 = { version = "0.15.2", default-features = false, features = ["instructions", "abi_x86_interrupt"] }
-spin = "0.9"
-linked_list_allocator = "0.10"
-bitflags = { version = "2", default-features = false }
-virtio-drivers = { version = "0.13", default-features = false, features = ["alloc"] }
-sha2 = { version = "0.10", default-features = false }
-# Formato da sysimg v2 e boot A/B (C9); `sign` para o selftest assinar imagens
-# de teste com uma chave descartável.
-sora-sysimg = { path = "../libs/sysimg", features = ["sign"] }
-sora-fat32 = { path = "../libs/fat32" }
-sora-pkg = { path = "../libs/pkg", features = ["sign"] }
-sora-splash = { path = "../libs/splash" }
-sora-fs = { path = "../libs/fs" }
-sora-compositor = { path = "../libs/compositor" }
-sora-parts = { path = "../libs/parts" }
-sora-ext4 = { path = "../libs/ext4" }
-sora-ntfs = { path = "../libs/ntfs" }
-sora-appvm = { path = "../libs/appvm", default-features = false }
-sora-abi = { path = "../libs/abi" }
-sora-host-common = { path = "../libs/host-common" }
-smoltcp = { version = "0.14", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "proto-dns", "socket-tcp", "socket-udp", "socket-dhcpv4", "socket-dns", "socket-icmp", "auto-icmp-echo-reply"] }
-noto-sans-mono-bitmap = { version = "0.3", default-features = false, features = ["regular", "size_16", "unicode-basic-latin", "unicode-latin-1-supplement", "unicode-specials"] }
-
-[profile.dev]
-panic = "abort"
-
-[profile.release]
-panic = "abort"
+sora-abi = { workspace = true }
+sora-fs = { workspace = true }
+sora-fdt = { workspace = true }
+sora-net = { workspace = true }
+sora-crypto = { workspace = true }

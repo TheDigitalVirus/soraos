@@ -1,0 +1,13 @@
+[package]
+name = "sort"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "sort"
+test = false
+bench = false
+
+[dependencies]
+sora-rt = { workspace = true }
+sora-text = { workspace = true }

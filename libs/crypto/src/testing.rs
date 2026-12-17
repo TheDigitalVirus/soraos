@@ -33,7 +33,7 @@ pub const DEAD_STACK_MAX: usize = 64 * 1024;
 ///
 /// # Safety
 /// The calling thread must have at least `out.len()` bytes of mapped stack below the caller's
-/// frame (test threads have megabytes: the host's 2 MiB test threads, soraOS's 1 MiB main
+/// frame (test threads have megabytes: the host's 2 MiB test threads, vibeOS's 1 MiB main
 /// thread). Reading past the bottom of the stack faults or reads another mapping.
 ///
 /// # Panics

@@ -1,27 +1,40 @@
-//! Codificação mínima para protocolos: campos little-endian de tamanho fixo e bytes precedidos do
-//! tamanho. Adaptado do `vibe-rt`; objetos do kernel vão à parte, por
-//! [`crate::ipc::Channel::send_object`].
+//! Minimal message encoding for channel protocols: fixed little-endian fields, length-prefixed
+//! byte strings, and handles carried out-of-band (moved with the message).
+//!
+//! ```ignore
+//! enum Req { Hello { version: u32 }, Surface { w: u16, h: u16, vmo: Handle } }
+//! impl Message for Req {
+//!     fn encode(&self, e: &mut Encoder) {
+//!         match self {
+//!             Req::Hello { version } => { e.u8(1); e.u32(*version); }
+//!             Req::Surface { w, h, vmo } => { e.u8(2); e.u16(*w); e.u16(*h); e.handle(vmo.duplicate(SAME).unwrap()); }
+//!         }
+//!     }
+//!     fn decode(d: &mut Decoder) -> Result<Self> {
+//!         Ok(match d.u8()? {
+//!             1 => Req::Hello { version: d.u32()? },
+//!             2 => Req::Surface { w: d.u16()?, h: d.u16()?, vmo: d.handle()? },
+//!             _ => return Err(Error::DECODE),
+//!         })
+//!     }
+//! }
+//! ```
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::error::{Error, Result};
+use crate::handle::Handle;
 
-fn bad() -> Error {
-    Error::new(sora_abi::err::EINVAL, "mensagem inválida")
-}
-
-/// Um tipo que sabe se codificar e decodificar.
 pub trait Message: Sized {
-    /// Codifica.
     fn encode(&self, e: &mut Encoder);
-    /// Decodifica.
     fn decode(d: &mut Decoder) -> Result<Self>;
 }
 
 #[derive(Default)]
 pub struct Encoder {
     data: Vec<u8>,
+    handles: Vec<Handle>,
 }
 
 impl Encoder {
@@ -57,7 +70,7 @@ impl Encoder {
     pub fn bool(&mut self, v: bool) -> &mut Self {
         self.u8(v as u8)
     }
-    /// Bytes precedidos do tamanho (u32).
+    /// Length-prefixed (u32) bytes.
     pub fn bytes(&mut self, v: &[u8]) -> &mut Self {
         self.u32(v.len() as u32);
         self.data.extend_from_slice(v);
@@ -66,26 +79,35 @@ impl Encoder {
     pub fn str(&mut self, v: &str) -> &mut Self {
         self.bytes(v.as_bytes())
     }
-    /// Os bytes da mensagem.
-    pub fn finish(self) -> Vec<u8> {
-        self.data
+    /// Moves a handle into the message (decoded in the same order).
+    pub fn handle(&mut self, h: Handle) -> &mut Self {
+        self.handles.push(h);
+        self
+    }
+
+    pub fn finish(self) -> (Vec<u8>, Vec<Handle>) {
+        (self.data, self.handles)
     }
 }
 
 pub struct Decoder<'a> {
     data: &'a [u8],
     pos: usize,
+    handles: alloc::collections::VecDeque<Handle>,
 }
 
 impl<'a> Decoder<'a> {
-    /// Lê de `data`.
-    pub fn new(data: &'a [u8]) -> Self {
-        Self { data, pos: 0 }
+    pub fn new(data: &'a [u8], handles: Vec<Handle>) -> Self {
+        Self {
+            data,
+            pos: 0,
+            handles: handles.into(),
+        }
     }
 
     fn take(&mut self, n: usize) -> Result<&'a [u8]> {
-        let end = self.pos.checked_add(n).ok_or_else(bad)?;
-        let s = self.data.get(self.pos..end).ok_or_else(bad)?;
+        let end = self.pos.checked_add(n).ok_or(Error::DECODE)?;
+        let s = self.data.get(self.pos..end).ok_or(Error::DECODE)?;
         self.pos = end;
         Ok(s)
     }
@@ -95,17 +117,17 @@ impl<'a> Decoder<'a> {
     }
     pub fn u16(&mut self) -> Result<u16> {
         Ok(u16::from_le_bytes(
-            self.take(2)?.try_into().map_err(|_| bad())?,
+            self.take(2)?.try_into().map_err(|_| Error::DECODE)?,
         ))
     }
     pub fn u32(&mut self) -> Result<u32> {
         Ok(u32::from_le_bytes(
-            self.take(4)?.try_into().map_err(|_| bad())?,
+            self.take(4)?.try_into().map_err(|_| Error::DECODE)?,
         ))
     }
     pub fn u64(&mut self) -> Result<u64> {
         Ok(u64::from_le_bytes(
-            self.take(8)?.try_into().map_err(|_| bad())?,
+            self.take(8)?.try_into().map_err(|_| Error::DECODE)?,
         ))
     }
     pub fn i32(&mut self) -> Result<i32> {
@@ -125,12 +147,15 @@ impl<'a> Decoder<'a> {
         self.take(n)
     }
     pub fn str(&mut self) -> Result<&'a str> {
-        core::str::from_utf8(self.bytes()?).map_err(|_| bad())
+        core::str::from_utf8(self.bytes()?).map_err(|_| Error::DECODE)
     }
     pub fn string(&mut self) -> Result<String> {
         self.str().map(String::from)
     }
-    /// Bytes ainda não consumidos.
+    pub fn handle(&mut self) -> Result<Handle> {
+        self.handles.pop_front().ok_or(Error::DECODE)
+    }
+    /// Bytes not consumed yet.
     pub fn remaining(&self) -> usize {
         self.data.len() - self.pos
     }

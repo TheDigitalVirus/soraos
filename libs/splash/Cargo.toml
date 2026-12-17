@@ -1,6 +1,0 @@
-[package]
-name = "sora-splash"
-version = "0.1.0"
-edition = "2024"
-license = "MIT"
-description = "Animação de boot do SORAOS (I2): geometria e desenho puros sobre uma `Surface`. no_std; usado pelo kernel e testado no host."

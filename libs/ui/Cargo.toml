@@ -2,21 +2,6 @@
 name = "sora-ui"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
-description = "Toolkit de interface do SORAOS: widgets retidos (no_std) e, com a feature `kit`, o toolkit de desenho dos apps WASM (módulo `kit`)."
-
-[features]
-# Toolkit de desenho dos apps WASM (`sora_ui::kit`): texto suave com fontdue, ícones, tema e desktop.
-# Exige `std`; desligado (padrão) o crate é `no_std` + `alloc`, como o kernel e o compositor usam.
-kit = ["dep:fontdue"]
 
 [dependencies]
-sora-gfx = { path = "../gfx" }
-fontdue = { version = "0.9", default-features = false, features = ["hashbrown"], optional = true }
-
-[dev-dependencies]
-png = "0.17"
-
-[[example]]
-name = "preview"
-required-features = ["kit"]
+sora-gfx = { workspace = true }

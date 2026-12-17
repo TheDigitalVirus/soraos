@@ -23,7 +23,7 @@ pub mod caps {
     pub const NETWORK: u32 = 2;
     /// `services`: may ask init to apply service settings now and watch their state
     /// (Settings → Remote Login): a write-only duplicate of init's service-control channel
-    /// (`vibe_rt::initctl`).
+    /// (`sora_rt::initctl`).
     pub const SERVICES: u32 = 4;
     /// `secrets`: may use the protected secret store (the Agent's stored API key): a resource
     /// handle with exactly `BASIC | SECRETS`, separate from any other. The command is
