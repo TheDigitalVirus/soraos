@@ -23,7 +23,7 @@ Builds BOOTX64.EFI, boots it in QEMU (q35 + OVMF) and checks the serial log.
 
 options:
   --debug         debug profile of the loader (default: release)
-  --tcg           force TCG emulation (default: KVM when /dev/kvm exists)
+  --tcg           force TCG emulation (default: KVM when /dev/kvm is usable)
   --timeout S     seconds to wait for `boot: ok` (default 90)
   --keep          leave the QEMU log in target/boot-x86/serial.log (always written)
 ";
@@ -233,7 +233,13 @@ pub fn main(args: &[String]) -> Result<ExitCode, String> {
     let vars = work.join("vars.fd");
     std::fs::copy(&vars_tpl, &vars).map_err(|e| format!("{}: {e}", vars_tpl.display()))?;
 
-    let kvm = !o.tcg && Path::new("/dev/kvm").exists();
+    // `/dev/kvm` can exist without being usable (WSL2 without the kvm group, no nested virt).
+    let kvm = !o.tcg
+        && std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open("/dev/kvm")
+            .is_ok();
     let mut q = Command::new("qemu-system-x86_64");
     q.args([
         "-machine",
