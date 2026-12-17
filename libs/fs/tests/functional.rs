@@ -39,7 +39,7 @@ fn probe_and_dirty_flag() {
     dev.with_image(|v| v[100] = 1);
     assert_eq!(probe(&dev), Ok(Probe::Other));
     format(&dev, &FormatOptions::default()).unwrap();
-    assert_eq!(probe(&dev), Ok(Probe::vibeFs));
+    assert_eq!(probe(&dev), Ok(Probe::VibeFs));
     let mut fs = Fs::mount(dev, MountOptions::default()).unwrap();
     assert!(!fs.has_unsynced_changes());
     fs.stat(ROOT_INO).unwrap();
