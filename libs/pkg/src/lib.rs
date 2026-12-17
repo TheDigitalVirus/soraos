@@ -52,13 +52,14 @@ const INDEX_TAG: usize = 96;
 
 /// Capabilities que pacote nenhum recebe: são do sistema (atualizar, encerrar qualquer app,
 /// ler discos crus, gerenciar janelas, instalar outros pacotes).
-pub const FORBIDDEN: [Capability; 6] = [
+pub const FORBIDDEN: [Capability; 7] = [
     Capability::Update,
     Capability::ProcAdmin,
     Capability::Storage,
     Capability::Wm,
     Capability::Pkg,
     Capability::DiskWrite,
+    Capability::Power,
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -200,6 +201,7 @@ fn capability_name(c: Capability) -> &'static str {
         Capability::Wm => "wm",
         Capability::Pkg => "pkg",
         Capability::DiskWrite => "disk-write",
+        Capability::Power => "power",
         _ => "?",
     }
 }

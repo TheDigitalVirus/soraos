@@ -4876,6 +4876,22 @@ pub fn sh() {
     } else {
         gate::fail("SH sys", "ps/mem/uptime/uname não mostraram o esperado");
     }
+
+    // `poweroff` (capability `power`, ADR-042): o app pede e o kernel recebe o pedido de
+    // desligamento (contado em modo de teste, sem desligar, para não encerrar o QEMU); o `sh`, sem a
+    // capability, não pode pedir (ele só roda o app).
+    crate::gui::set_power_dry_run(true);
+    let before = crate::gui::power_requests();
+    let off = run("poweroff");
+    let asked = crate::gui::power_requests() == before + 1;
+    crate::gui::set_power_dry_run(false);
+    let off_ok = off.as_ref().is_some_and(|(s, o)| *s == Status::Ok && o.contains("desligando")) && asked;
+    kprintln!("sh poweroff → {} {:?} pedido={asked}", if off_ok { "ok" } else { "DIVERGIU" }, off);
+    if off_ok {
+        gate::pass("POWER off");
+    } else {
+        gate::fail("POWER off", "o app poweroff não chegou ao kernel como um pedido de desligamento");
+    }
 }
 
 /// Gates `CLI sed` e `CLI diff-patch` (U2): `sed`, `diff` e `patch` reais, em ring 3, com as mesmas

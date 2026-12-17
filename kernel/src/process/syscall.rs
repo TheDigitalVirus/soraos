@@ -188,6 +188,8 @@ pub const SYS_UPDATE_IMAGE: u64 = 80;
 pub const SYS_STORAGE_WRITE: u64 = 81;
 /// `surface.resize`: `rdi` = superfície, `rsi` = largura, `rdx` = altura → 0 (ou -1 + `last_error`).
 pub const SYS_GFX_RESIZE: u64 = 82;
+/// `power.off` (ADR-042): pede o desligamento (capability `power`) → 0 (ou -1 + `last_error`).
+pub const SYS_POWER_OFF: u64 = 83;
 /// Registra o diretório de trabalho do processo (UTF-8, até `MAX_CWD`); os filhos herdam.
 pub const SYS_CWD_SET: u64 = 75;
 const MAX_CWD: u64 = 1024;
@@ -569,6 +571,7 @@ pub fn handle(r: &mut Regs) -> i64 {
         }
         SYS_PROC_KILL => fail_or(super::proc_kill(r.rdi as u32), |()| 0),
         SYS_PROC_KILL_PID => fail_or(super::proc_kill_pid(r.rdi as u32), |()| 0),
+        SYS_POWER_OFF => fail_or(super::power_off(), |()| 0),
         SYS_STDIO_WRITE => {
             let data = copy_from_user(r.rsi, r.rdx, sora_host_common::ipc::MAX_MSG as u64);
             match data {

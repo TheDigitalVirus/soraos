@@ -714,6 +714,14 @@ interface pkg {
     remove: func(name: string) -> result<_, string>;
 }
 
+/// Desligar o computador (ADR-042). Requer a capability `power`, que só o app `poweroff` tem
+/// (pacote nenhum pode pedi-la).
+interface power {
+    /// Pede o desligamento. Na hora de dar o retorno o pedido já foi aceito; o sistema encerra logo
+    /// depois. Erro: a edição não desliga a máquina ("a Linux Edition não desliga o computador...").
+    off: func() -> result<_, string>;
+}
+
 /// Árvore do sistema, volumes e estatísticas (ADR-026). Requer a capability `sysinfo`.
 ///
 /// `list`/`volume` enxergam a árvore **inteira** do sistema (`/`, `/bin`, `/etc`, `/data`,
@@ -852,4 +860,5 @@ world gui-app {
     import pkg;
     import sysinfo;
     import net;
+    import power;
 }

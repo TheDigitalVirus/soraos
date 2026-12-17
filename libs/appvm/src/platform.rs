@@ -243,6 +243,11 @@ pub trait Platform: Fs {
         Err(NO_PKG.into())
     }
 
+    /// `sora:app/power` (ADR-042): pede o desligamento. A capability `power` já foi conferida.
+    fn power_off(&mut self) -> Result<(), String> {
+        Err("esta plataforma não desliga o computador".into())
+    }
+
     /// `sora:app/ipc` (A4a; regras de `host_common::ipc`).
     fn ipc_channel(&mut self) -> Result<(u32, u32), String> {
         Err(NO_IPC.into())

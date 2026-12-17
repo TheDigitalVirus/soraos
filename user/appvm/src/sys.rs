@@ -38,6 +38,7 @@ const SYS_PROC_WAIT: u64 = 29;
 const SYS_PROC_KILL: u64 = 77;
 const SYS_PROC_KILL_PID: u64 = 78;
 const SYS_PKG: u64 = 79;
+const SYS_POWER_OFF: u64 = 83;
 const SYS_UPDATE_IMAGE: u64 = 80;
 const SYS_IPC_CHANNEL: u64 = 30;
 const SYS_IPC_SEND: u64 = 31;
@@ -440,6 +441,15 @@ pub fn proc_kill(job: u32) -> Result<(), String> {
 /// `proc.kill-pid` (I0).
 pub fn proc_kill_pid(pid: u32) -> Result<(), String> {
     if syscall(SYS_PROC_KILL_PID, pid as u64, 0) >= 0 {
+        Ok(())
+    } else {
+        Err(last_error())
+    }
+}
+
+/// `sora:app/power` (ADR-042): pede o desligamento ao kernel.
+pub fn power_off() -> Result<(), String> {
+    if syscall(SYS_POWER_OFF, 0, 0) >= 0 {
         Ok(())
     } else {
         Err(last_error())

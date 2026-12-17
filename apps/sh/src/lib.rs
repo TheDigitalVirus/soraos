@@ -294,6 +294,7 @@ const HELP: &[(&str, &str, &str)] = &[
     ("Sistema", "date [-u]", "data e hora (respeita o fuso das Configurações)"),
     ("", "env, sysinfo, disks", "ambiente, informações do sistema, discos"),
     ("", "ps, mem, uptime", "processos, memória, tempo ligado"),
+    ("", "poweroff", "desliga o computador"),
     ("", "uname [-a|-s|-n|-r|-v|-m]", "nome, versão, edição e arquitetura do sistema"),
     ("", "sleep <segundos>, clear", "espera; limpa a tela"),
     ("", "ifconfig, ping, host", "rede: interface, eco ICMP, DNS"),

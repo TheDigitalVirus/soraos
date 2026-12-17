@@ -1700,6 +1700,15 @@ pub(crate) fn proc_kill(job: u32) -> Result<(), String> {
     Ok(())
 }
 
+/// `power.off` (ADR-042): pede o desligamento; o laço de entrada o atende (`gui::take_power_off`).
+/// Exige a capability `power`.
+pub(crate) fn power_off() -> Result<(), String> {
+    with_current(|p| require(p, Capability::Power)).unwrap_or_else(|| Err("sem processo".into()))?;
+    crate::kprintln!("[power] desligamento pedido por um app");
+    crate::gui::request_power_off();
+    Ok(())
+}
+
 /// `proc.kill-pid` (I0): encerra qualquer **app** pelo pid de `sysinfo.procs` (id da tarefa).
 /// Serviços (`compd`, `init`), tarefas do kernel e o próprio chamador são recusados.
 pub(crate) fn proc_kill_pid(pid: u32) -> Result<(), String> {

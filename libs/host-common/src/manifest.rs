@@ -52,6 +52,8 @@ pub enum Capability {
     Pkg,
     /// Gravar em discos crus (`storage.write`, I5c): só o instalador. Vale junto com `storage`.
     DiskWrite,
+    /// Desligar o computador (`sora:app/power`, ADR-042): só o app `poweroff`.
+    Power,
 }
 
 impl Capability {
@@ -74,6 +76,7 @@ impl Capability {
             "proc-admin" => Some(Self::ProcAdmin),
             "pkg" => Some(Self::Pkg),
             "disk-write" => Some(Self::DiskWrite),
+            "power" => Some(Self::Power),
             _ => None,
         }
     }
@@ -97,6 +100,7 @@ impl Capability {
             Self::ProcAdmin => "proc-admin",
             Self::Pkg => "pkg",
             Self::DiskWrite => "disk-write",
+            Self::Power => "power",
         }
     }
 }
@@ -271,6 +275,8 @@ mod tests {
         assert_eq!(Capability::Pkg.as_str(), "pkg");
         assert_eq!(Capability::parse("disk-write"), Some(Capability::DiskWrite));
         assert_eq!(Capability::DiskWrite.as_str(), "disk-write");
+        assert_eq!(Capability::parse("power"), Some(Capability::Power));
+        assert_eq!(Capability::Power.as_str(), "power");
         let m = Manifest::parse(
             "name = \"x\"\nversion = \"1\"\nabi = \"0.2.0\"\ncapabilities = [\"proc\", \"proc-admin\"]",
         )

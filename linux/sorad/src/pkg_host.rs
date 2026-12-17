@@ -98,6 +98,14 @@ impl AppState {
     }
 }
 
+impl crate::sora::app::power::Host for AppState {
+    fn off(&mut self) -> wasmtime::Result<Result<(), String>> {
+        self.require(Capability::Power, "sora:app/power")?;
+        // A Linux Edition roda como programa dentro de um Linux: quem desliga a máquina é o Linux.
+        Ok(Err("a Linux Edition não desliga o computador: use o desligar do Linux".to_string()))
+    }
+}
+
 impl pkg::Host for AppState {
     fn index(&mut self, data: Vec<u8>) -> wasmtime::Result<Result<String, String>> {
         self.require(Capability::Pkg, IFACE)?;

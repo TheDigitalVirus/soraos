@@ -214,3 +214,8 @@ sora_sdk::export_app!(Hello);
 - Evento `resize` (`EventKind::Resize = 6`, x=largura, y=altura): o app deve chamar `surface.resize(surface, w, h)` e apresentar um quadro do tamanho novo. Função nova no WIT; syscall 82 (`SYS_GFX_RESIZE`). Recusada com swapchain ou superfície emprestada.
 - Evento `scroll` (`EventKind::Scroll = 7`, x/y em pixels, positivo = para o fim do conteúdo).
 - ABI continua 0.2.0 (mudança aditiva).
+
+
+## Desligar (ADR-042)
+
+- Interface `power` (`off: func() -> result<_, string>`), capability `power`, syscall 83 (`SYS_POWER_OFF`). Só o app `poweroff` a tem; pacote não pode pedi-la. A Linux Edition responde com um erro definido (não desliga a máquina).

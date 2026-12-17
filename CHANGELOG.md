@@ -2,6 +2,11 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-17 — `poweroff` e a capability `power` (ADR-042)
+
+- App `poweroff`: capability nova `power` + interface WIT `power.off` + syscall 83. O kernel levanta o mesmo pedido do menu "Desligar". Só o app `poweroff` a tem (`libs/pkg` a proíbe em pacotes); na Linux Edition devolve "a Linux Edition não desliga o computador". `ajuda` lista o comando.
+- Novo gate `POWER off` (204 gates; modo de teste que conta o pedido sem desligar o QEMU). Verificado na nuvem: `gates uefi` 204/204, `gates hw` 10/10, conformance U1 da Linux Edition (14, `--test-threads=1`), testes de `sora-host-common`, `sora-pkg` e `sora-appvm`. Máquina do usuário: pendente.
+
 ## 2026-12-16 — ps, mem, uptime e uname
 
 - Apps novos `ps`, `mem` e `uptime` (capability `sysinfo`, ABI inalterada) e `uname [-a|-s|-n|-r|-v|-m]` embutido no `sh`. `ps` lista PID, estado, CPU e memória; `mem` mostra total/usado/livre; `uptime` o tempo ligado e as CPUs. `ajuda` atualizada. `poweroff` **não** foi feito: não há função de desligar na ABI dos apps (hoje só o menu do desktop desliga), então pede capability e função novas.

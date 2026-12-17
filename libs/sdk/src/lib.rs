@@ -973,6 +973,16 @@ pub mod pkg {
     }
 }
 
+/// Desligar o computador (`sora:app/power`, ADR-042). Requer a capability `power`.
+pub mod power {
+    use crate::bindings::sora::app::power as raw;
+
+    /// Pede o desligamento; erro se a edição não desliga a máquina.
+    pub fn off() -> Result<(), String> {
+        raw::off()
+    }
+}
+
 pub mod settings {
     use crate::bindings::sora::app::settings as raw;
 

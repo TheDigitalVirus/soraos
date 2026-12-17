@@ -110,13 +110,14 @@ fn run_sh(script: &str) -> (Result<(), String>, String) {
 fn run_sh_files(script: &str, files: &[(&str, &[u8])]) -> (Result<(), String>, String) {
     let dir = std::env::temp_dir().join(format!("sorad-u1-apps-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    for t in ["head", "tail", "sort", "uniq", "grep", "wc", "tr", "cut", "cksum", "cat", "ls", "put", "hexdump", "mkdir", "rm", "sed", "diff", "patch", "gzip", "gunzip", "zcat", "tar", "unzip", "ping", "host", "ifconfig", "nc", "curl", "wget", "sh"] {
+    for t in ["head", "tail", "sort", "uniq", "grep", "wc", "tr", "cut", "cksum", "cat", "ls", "put", "hexdump", "mkdir", "rm", "sed", "diff", "patch", "gzip", "gunzip", "zcat", "tar", "unzip", "ping", "host", "ifconfig", "nc", "curl", "wget", "poweroff", "sh"] {
         let d = dir.join(t);
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join(format!("{t}.wasm")), app(t)).unwrap();
         let caps = match t {
             "sh" => "\"term\", \"fs\", \"proc\", \"ipc\"",
             "tar" | "unzip" => "\"term\", \"fs\", \"sysinfo\"",
+            "poweroff" => "\"term\", \"power\"",
             "ping" | "host" | "ifconfig" | "nc" | "curl" | "wget" => "\"term\", \"fs\", \"net\"",
             _ => "\"term\", \"fs\"",
         };
@@ -193,6 +194,15 @@ fn sh_cd_is_inherited() {
         out,
         "/d\na.txt                 3\noi\n/\na.txt                 3\noi\n/d\n/\ncat: não existe: nada.txt\n"
     );
+}
+
+/// `poweroff` (capability `power`, ADR-042): a Linux Edition recusa com a mensagem combinada, e o
+/// `sh` (sem a capability) só roda o app.
+#[test]
+fn poweroff_is_refused_on_linux_edition() {
+    let (r, out) = run_sh("poweroff");
+    assert!(r.unwrap_err().contains("código 1"));
+    assert!(out.contains("a Linux Edition não desliga o computador"), "{out}");
 }
 
 #[test]

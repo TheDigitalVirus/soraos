@@ -706,6 +706,30 @@ pub fn take_launches() -> Vec<String> {
     without_interrupts(|| core::mem::take(&mut GUI.lock().launches))
 }
 
+/// Pedidos de `power.off` recebidos (o gate `POWER off` confere).
+static POWER_REQUESTS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// Só para os gates: conta o pedido sem desligar (senão o QEMU sairia no meio da verificação).
+static POWER_DRY_RUN: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Um app com a capability `power` pediu para desligar (`power.off`).
+pub fn request_power_off() {
+    use core::sync::atomic::Ordering::SeqCst;
+    POWER_REQUESTS.fetch_add(1, SeqCst);
+    if !POWER_DRY_RUN.load(SeqCst) {
+        without_interrupts(|| GUI.lock().power_off = true);
+    }
+}
+
+/// Quantos `power.off` chegaram até agora.
+pub fn power_requests() -> u32 {
+    POWER_REQUESTS.load(core::sync::atomic::Ordering::SeqCst)
+}
+
+/// Liga ou desliga o modo de teste de `power.off` (não desliga de verdade).
+pub fn set_power_dry_run(on: bool) {
+    POWER_DRY_RUN.store(on, core::sync::atomic::Ordering::SeqCst);
+}
+
 /// O usuário pediu para desligar (menu do shell)?
 pub fn take_power_off() -> bool {
     without_interrupts(|| core::mem::take(&mut GUI.lock().power_off))

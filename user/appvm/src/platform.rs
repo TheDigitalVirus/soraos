@@ -361,6 +361,10 @@ impl Platform for Syscalls {
         sys::pkg(3, name, &[]).map(|_| ())
     }
 
+    fn power_off(&mut self) -> Result<(), String> {
+        sys::power_off()
+    }
+
     fn ipc_channel(&mut self) -> Result<(u32, u32), String> {
         sys::ipc_channel()
     }
