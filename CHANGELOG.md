@@ -2,6 +2,11 @@
 
 Formato: mais recente primeiro. Cada entrada cita a fase/marco do roadmap.
 
+## 2026-12-17 — `$((..))` e heredocs no sh
+
+- `sh`: aritmética inteira `$((..))` (`+ - * / %`, comparações, `&& || !`, `& | ^ ~ << >>`, parênteses, variáveis sem `$`, `0x`/octal; divisão por zero vira mensagem e `0`) e heredocs `<<`, `<<-` (tira tabs) e `<<'FIM'` (sem expansão). Corpo com `$var`, `$(..)` e `$((..))` expandidos; vários heredocs por linha; no terminal o `sh` pede mais linhas até o delimitador. `<<<` (here-string) segue sem suporte e dá erro de sintaxe. Vale também na Linux Edition (mesma `libs/sh`).
+- Novo gate `SH expand` (205 gates). Verificado na nuvem: `gates uefi` 205/205, `gates hw` 10/10, `cargo test -p sora-sh` (aritmética, heredocs, parser), conformance U1 da Linux Edition (14). Máquina do usuário: pendente.
+
 ## 2026-12-17 — `poweroff` e a capability `power` (ADR-042)
 
 - App `poweroff`: capability nova `power` + interface WIT `power.off` + syscall 83. O kernel levanta o mesmo pedido do menu "Desligar". Só o app `poweroff` a tem (`libs/pkg` a proíbe em pacotes); na Linux Edition devolve "a Linux Edition não desliga o computador". `ajuda` lista o comando.

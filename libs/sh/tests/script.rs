@@ -348,7 +348,8 @@ fn erros_de_sintaxe() {
     let r = sh("if true; then");
     assert_eq!(r.status, 2);
     assert!(r.err.starts_with("sh: erro de sintaxe"), "{}", r.err);
-    assert_eq!(sh("echo $((1+1))").status, 2);
+    assert_eq!(sh("cat <<<oi").status, 2);
+    assert_eq!(sh("echo $((1+1)").status, 2);
 }
 
 #[test]
@@ -401,4 +402,42 @@ fn comandos_embutidos_erros() {
     assert_eq!(o.status, 1);
     let o = run_in(&mut h, "sleep abc");
     assert_eq!(o.status, 1);
+}
+
+#[test]
+fn aritmetica() {
+    assert_eq!(out("echo $((1+1))"), "2\n");
+    assert_eq!(out("x=5; echo $((x*2+1)) $(($x - 7))"), "11 -2\n");
+    assert_eq!(out("i=0; while [ $i -lt 3 ]; do i=$((i+1)); done; echo $i"), "3\n");
+    assert_eq!(out("echo \"$(( (2+3) * 4 ))\""), "20\n");
+    assert_eq!(out("n=$(echo 6); echo $((n % 4)) $((n > 3))"), "2 1\n");
+    assert_eq!(out("case $((2*3)) in 6) echo seis;; esac"), "seis\n");
+    assert_eq!(out("for i in $(seq 3); do printf '%s,' $((i*i)); done"), "1,4,9,");
+    let r = sh("echo $((1/0)); echo depois");
+    assert_eq!((r.out.as_str(), r.status), ("0\ndepois\n", 0));
+    assert!(r.err.contains("aritmética: divisão por zero"), "{}", r.err);
+}
+
+#[test]
+fn heredocs() {
+    assert_eq!(out("cat <<EOF\nolá\nmundo\nEOF\n"), "olá\nmundo\n");
+    assert_eq!(out("n=3; cat <<EOF\nn=$n dobro=$((n*2)) $(echo cmd)\nEOF\n"), "n=3 dobro=6 cmd\n");
+    assert_eq!(out("n=3; cat <<'EOF'\nn=$n $((1+1)) \\\nEOF\n"), "n=$n $((1+1)) \\\n");
+    assert_eq!(out("n=3; cat <<\"EOF\"\n$n\nEOF\n"), "$n\n");
+    assert_eq!(out("cat <<-EOF\n\t\tcom tabs\n\tEOF\n"), "com tabs\n");
+    assert_eq!(out("cat <<EOF\n\\$n e \\\\ e \"aspas\"\nEOF\n"), "$n e \\ e \"aspas\"\n");
+    assert_eq!(out("cat <<EOF | upper\nabc\nEOF\necho fim"), "ABC\nfim\n");
+    assert_eq!(out("cat <<A; cat <<B\num\nA\ndois\nB\n"), "um\ndois\n");
+    assert_eq!(out("while read l; do echo \"[$l]\"; done <<EOF\na\nb\nEOF\n"), "[a]\n[b]\n");
+    assert_eq!(out("f() { cat; }\nf <<EOF\ndentro\nEOF\n"), "dentro\n");
+    assert_eq!(out("cat > a.txt <<EOF\ngravado\nEOF\ncat a.txt"), "gravado\n");
+    assert_eq!(out("x=$(cat <<EOF\ndentro de subst\nEOF\n); echo \"$x\""), "dentro de subst\n");
+    assert_eq!(out("cat <<EOF\n\nEOF\necho ok"), "\nok\n");
+}
+
+#[test]
+fn heredoc_incompleto_e_erros() {
+    assert_eq!(sh("cat <<EOF\nsem fim\n").status, 2);
+    assert!(sh("cat <<EOF").err.contains("erro de sintaxe") || sh("cat <<EOF").status == 2);
+    assert_eq!(sh("cat <<\necho x").status, 2);
 }

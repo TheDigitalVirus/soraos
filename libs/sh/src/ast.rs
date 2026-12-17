@@ -11,6 +11,8 @@ pub enum Part {
     Var { name: String, op: Option<VarOp>, quoted: bool },
     /// `$(...)` ou crases.
     Cmd { src: String, quoted: bool },
+    /// `$((expr))`: `expr` é uma palavra (aceita `$var` e `$(..)`) calculada como inteiro.
+    Arith { expr: Word, quoted: bool },
 }
 
 /// Operador de `${nome<op>palavra}`.
@@ -49,6 +51,8 @@ pub enum RedirKind {
     Out,
     /// `>> arquivo`
     Append,
+    /// `<<delim`: o corpo do heredoc está em `target` (já sem expansão se o delimitador tinha aspas).
+    Here,
     /// `n>&m`: copia o destino do descritor `m` para `n`.
     Dup(u32),
 }

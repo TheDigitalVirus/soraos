@@ -260,6 +260,12 @@ impl Shell {
                         }
                     }
                 }
+                RedirKind::Here => {
+                    let body = self.expand_one(run, io, &rd.target);
+                    if rd.fd == 0 {
+                        r.io.stdin = Stdin::Data(body.into_bytes(), 0);
+                    }
+                }
                 RedirKind::Out | RedirKind::Append => {
                     let path = self.expand_one(run, io, &rd.target);
                     let append = rd.kind == RedirKind::Append;
@@ -886,9 +892,23 @@ impl Shell {
                 Part::Lit(s) | Part::Quoted(s) => out.push_str(s),
                 Part::Var { name, op, .. } => out.push_str(&self.var_value(run, io, name, op)),
                 Part::Cmd { src, .. } => out.push_str(&self.command_subst(run, io, src)),
+                Part::Arith { expr, .. } => out.push_str(&self.arith(run, io, expr)),
             }
         }
         out
+    }
+
+    /// `$((..))`: expande o texto e calcula; erro vira mensagem e `0`.
+    fn arith(&mut self, run: &mut Run, io: &Io, expr: &Word) -> String {
+        let text = self.expand_one(run, io, expr);
+        match crate::arith::eval(&text, &mut |n| self.lookup(n)) {
+            Ok(v) => v.to_string(),
+            Err(e) => {
+                self.err(run, io, &format!("aritmética: {e}"));
+                self.status = 1;
+                "0".to_string()
+            }
+        }
     }
 
     /// Padrão de `case`: o que veio entre aspas perde o valor de glob.
@@ -906,6 +926,7 @@ impl Shell {
                     let v = self.command_subst(run, io, src);
                     out.push_str(&if *quoted { escape_glob(&v) } else { v });
                 }
+                Part::Arith { expr, .. } => out.push_str(&self.arith(run, io, expr)),
             }
         }
         out
@@ -949,6 +970,10 @@ impl Shell {
                 }
                 Part::Cmd { src, quoted } => {
                     let v = self.command_subst(run, io, src);
+                    self.add_expanded(&mut fields, &mut cur, &v, *quoted);
+                }
+                Part::Arith { expr, quoted } => {
+                    let v = self.arith(run, io, expr);
                     self.add_expanded(&mut fields, &mut cur, &v, *quoted);
                 }
             }

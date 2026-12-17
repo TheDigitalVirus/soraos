@@ -4877,6 +4877,23 @@ pub fn sh() {
         gate::fail("SH sys", "ps/mem/uptime/uname não mostraram o esperado");
     }
 
+    // Aritmética `$((..))` e heredocs (`<<`, `<<-`, `<<'FIM'`) no sh.
+    let expand = run(
+        "n=4; echo $((n*n+1)) $((7 % 3)); i=0; while [ $i -lt 3 ]; do i=$((i+1)); done; echo $i\n\
+         cat <<FIM\nn=$n dobro=$((n*2))\nFIM\n\
+         cat <<-'FIM'\n\t$n cru\n\tFIM\n\
+         cat <<A | tr a-z A-Z\npipe\nA\n",
+    );
+    let expand_ok = expand.as_ref().is_some_and(|(s, o)| {
+        *s == Status::Ok && o == "17 1\n3\nn=4 dobro=8\n$n cru\nPIPE\n"
+    });
+    kprintln!("sh expand → {} {:?}", if expand_ok { "ok" } else { "DIVERGIU" }, expand);
+    if expand_ok {
+        gate::pass("SH expand");
+    } else {
+        gate::fail("SH expand", "$((..)) ou heredoc do sh divergiu do esperado");
+    }
+
     // `poweroff` (capability `power`, ADR-042): o app pede e o kernel recebe o pedido de
     // desligamento (contado em modo de teste, sem desligar, para não encerrar o QEMU); o `sh`, sem a
     // capability, não pode pedir (ele só roda o app).

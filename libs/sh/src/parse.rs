@@ -1,7 +1,9 @@
 //! Léxico e parser do `sh` (subconjunto POSIX): listas, `&&`/`||`, pipes, redirecionamentos,
 //! `if`/`while`/`until`/`for`/`case`, grupos, subshells, funções, `$var`, `${..}`, `$(..)`, crases.
 //!
-//! Não suporta: heredocs, aritmética `$((..))`, `&` em segundo plano (roda no primeiro plano).
+//! Também: heredocs (`<<`, `<<-`, delimitador com aspas = sem expansão) e aritmética `$((..))`.
+//!
+//! Não suporta: here-strings (`<<<`) e `&` em segundo plano (roda no primeiro plano).
 
 use crate::ast::*;
 
@@ -40,6 +42,8 @@ enum Tok {
     Op(Op),
     /// Número colado em `<`/`>` (`2>`).
     IoNum(u32),
+    /// Corpo de um heredoc (preenchido quando o lexer chega ao fim da linha do `<<`).
+    Here(Word),
     Newline,
 }
 
@@ -58,6 +62,8 @@ impl Lexer {
 
     fn tokens(&mut self) -> Result<Vec<Tok>, ParseError> {
         let mut out = Vec::new();
+        // heredocs da linha atual: (posição do token, delimitador, `<<-`, delimitador entre aspas)
+        let mut pending: Vec<(usize, String, bool, bool)> = Vec::new();
         loop {
             // espaços e continuação de linha
             while let Some(ch) = self.peek() {
@@ -69,7 +75,12 @@ impl Lexer {
                     break;
                 }
             }
-            let Some(ch) = self.peek() else { break };
+            let Some(ch) = self.peek() else {
+                if pending.is_empty() {
+                    break;
+                }
+                return Err(ParseError::Incomplete);
+            };
             if ch == '#' {
                 while self.peek().is_some_and(|c| c != '\n') {
                     self.i += 1;
@@ -79,6 +90,41 @@ impl Lexer {
             if ch == '\n' {
                 self.i += 1;
                 out.push(Tok::Newline);
+                for (at, delim, strip, quoted) in core::mem::take(&mut pending) {
+                    out[at] = Tok::Here(self.heredoc_body(&delim, strip, quoted)?);
+                }
+                continue;
+            }
+            if ch == '<' && self.peek_at(1) == Some('<') {
+                if self.peek_at(2) == Some('<') {
+                    return syntax("here-string (<<<) não é suportada");
+                }
+                self.i += 2;
+                let strip = self.peek() == Some('-');
+                if strip {
+                    self.i += 1;
+                }
+                while self.peek().is_some_and(|c| c == ' ' || c == '\t') {
+                    self.i += 1;
+                }
+                let w = self.word()?;
+                let mut delim = String::new();
+                let mut quoted = false;
+                for p in &w.parts {
+                    match p {
+                        Part::Lit(s) => delim.push_str(s),
+                        Part::Quoted(s) => {
+                            quoted = true;
+                            delim.push_str(s);
+                        }
+                        _ => return syntax("o delimitador do heredoc deve ser texto"),
+                    }
+                }
+                if delim.is_empty() {
+                    return syntax("heredoc sem delimitador");
+                }
+                pending.push((out.len(), delim, strip, quoted));
+                out.push(Tok::Here(Word::default()));
                 continue;
             }
             if let Some(op) = self.operator() {
@@ -166,7 +212,7 @@ impl Lexer {
                 '"' => {
                     flush!();
                     self.i += 1;
-                    self.double_quoted(&mut parts)?;
+                    self.double_quoted(&mut parts, true)?;
                 }
                 '\\' => {
                     self.i += 1;
@@ -204,12 +250,59 @@ impl Lexer {
         Ok(Word { parts })
     }
 
-    fn double_quoted(&mut self, parts: &mut Vec<Part>) -> Result<(), ParseError> {
+    /// Lê as linhas do corpo de um heredoc até a linha do delimitador (já consumida).
+    fn heredoc_body(&mut self, delim: &str, strip: bool, quoted: bool) -> Result<Word, ParseError> {
+        let mut body = String::new();
+        loop {
+            if self.i >= self.c.len() {
+                return Err(ParseError::Incomplete);
+            }
+            let start = self.i;
+            while self.peek().is_some_and(|c| c != '\n') {
+                self.i += 1;
+            }
+            let had_nl = self.peek().is_some();
+            let mut line: String = self.c[start..self.i].iter().collect();
+            if had_nl {
+                self.i += 1;
+            }
+            if line.ends_with('\r') {
+                line.pop();
+            }
+            if strip {
+                line = line.trim_start_matches('\t').to_string();
+            }
+            if line == delim {
+                break;
+            }
+            if !had_nl {
+                return Err(ParseError::Incomplete);
+            }
+            body.push_str(&line);
+            body.push('\n');
+        }
+        if quoted {
+            return Ok(Word { parts: vec![Part::Quoted(body)] });
+        }
+        let mut sub = Lexer { c: body.chars().collect(), i: 0 };
+        let mut parts = Vec::new();
+        sub.double_quoted(&mut parts, false)?;
+        Ok(Word { parts })
+    }
+
+    /// Texto entre aspas duplas. Com `until_quote` falso (heredoc, `$((..))`) vai até o fim do
+    /// texto e `"` é literal.
+    fn double_quoted(&mut self, parts: &mut Vec<Part>, until_quote: bool) -> Result<(), ParseError> {
         let mut s = String::new();
         loop {
-            let Some(c) = self.peek() else { return Err(ParseError::Incomplete) };
+            let Some(c) = self.peek() else {
+                if until_quote {
+                    return Err(ParseError::Incomplete);
+                }
+                break;
+            };
             match c {
-                '"' => {
+                '"' if until_quote => {
                     self.i += 1;
                     break;
                 }
@@ -276,12 +369,40 @@ impl Lexer {
         }
     }
 
+    /// Em `$((`: lê até o `))` que fecha e vira `Part::Arith`.
+    fn arith(&mut self, quoted: bool) -> Result<Option<Part>, ParseError> {
+        self.i += 3;
+        let start = self.i;
+        let mut depth = 0usize;
+        loop {
+            let Some(c) = self.peek() else { return Err(ParseError::Incomplete) };
+            match c {
+                '(' => depth += 1,
+                ')' if depth > 0 => depth -= 1,
+                ')' => {
+                    if self.peek_at(1) == Some(')') {
+                        break;
+                    }
+                    return syntax("esperado '))' ao fim de $((..))");
+                }
+                _ => {}
+            }
+            self.i += 1;
+        }
+        let text: String = self.c[start..self.i].iter().collect();
+        self.i += 2;
+        let mut sub = Lexer { c: text.chars().collect(), i: 0 };
+        let mut parts = Vec::new();
+        sub.double_quoted(&mut parts, false)?;
+        Ok(Some(Part::Arith { expr: Word { parts }, quoted }))
+    }
+
     /// Em `$`; `None` = `$` literal (nada de nome depois).
     fn dollar(&mut self, quoted: bool) -> Result<Option<Part>, ParseError> {
         match self.peek_at(1) {
             Some('(') => {
                 if self.peek_at(2) == Some('(') {
-                    return syntax("aritmética $((..)) ainda não é suportada");
+                    return self.arith(quoted);
                 }
                 self.i += 2;
                 let start = self.i;
@@ -559,7 +680,7 @@ impl Parser {
                 self.i += 1;
                 Cmd::Subshell(l)
             }
-            Tok::Op(_) | Tok::IoNum(_) => return self.simple(),
+            Tok::Op(_) | Tok::IoNum(_) | Tok::Here(_) => return self.simple(),
             Tok::Newline => return syntax("comando esperado"),
         };
         let redirs = self.redirs()?;
@@ -710,6 +831,11 @@ impl Parser {
             let save = self.i;
             if fd_tok.is_some() {
                 self.i += 1;
+            }
+            if let Some(Tok::Here(body)) = self.peek().cloned() {
+                self.i += 1;
+                out.push(Redir { fd: fd_tok.unwrap_or(0), kind: RedirKind::Here, target: body });
+                continue;
             }
             let (kind, default_fd) = match self.peek() {
                 Some(Tok::Op(Op::Less)) => (RedirKind::In, 0),
@@ -917,11 +1043,28 @@ mod tests {
 
     #[test]
     fn incompleto_e_erros() {
-        for s in ["if a; then b", "while a; do", "echo 'abc", "echo \"abc", "echo $(a", "a |", "a &&", "case x in a) b", "f() {", "(a", "for i in 1 2", "cmd >"] {
+        for s in ["if a; then b", "while a; do", "echo 'abc", "echo \"abc", "echo $(a", "a |", "a &&", "case x in a) b", "f() {", "(a", "for i in 1 2", "cmd >", "echo $((1+", "cat <<EOF\nsem fim", "cat <<EOF"] {
             assert_eq!(parse(s), Err(ParseError::Incomplete), "{s}");
         }
-        for s in ["fi", "done", "a )", "echo $((1+1))", "if; then", ";; a", "for 1 in a; do b; done", "cmd >& x"] {
+        for s in ["fi", "done", "a )", "echo $((1+1)", "cat <<<x", "cat <<", "if; then", ";; a", "for 1 in a; do b; done", "cmd >& x"] {
             assert!(matches!(parse(s), Err(ParseError::Syntax(_))), "{s}: {:?}", parse(s));
         }
+    }
+
+    #[test]
+    fn aritmetica_e_heredoc() {
+        let l = parse("echo $((a + (b*2))) \"$((1))\"").unwrap();
+        let Cmd::Simple { words, .. } = &l[0].first.cmds[0].cmd else { panic!() };
+        assert!(matches!(&words[1].parts[0], Part::Arith { quoted: false, .. }));
+        assert!(matches!(&words[2].parts[0], Part::Arith { quoted: true, .. }));
+        let l = parse("cat <<EOF\nx $y\nEOF\necho depois").unwrap();
+        assert_eq!(l.len(), 2);
+        let c = &l[0].first.cmds[0];
+        assert_eq!(c.redirs.len(), 1);
+        assert_eq!((c.redirs[0].fd, &c.redirs[0].kind), (0, &RedirKind::Here));
+        assert_eq!(c.redirs[0].target.parts[0], Part::Quoted("x ".into()));
+        assert!(matches!(&c.redirs[0].target.parts[1], Part::Var { .. }));
+        let l = parse("cat <<'E'\n$y\nE\n").unwrap();
+        assert_eq!(l[0].first.cmds[0].redirs[0].target.parts, vec![Part::Quoted("$y\n".into())]);
     }
 }

@@ -239,6 +239,7 @@ SH script
 SH cd
 SH tools
 SH sys
+SH expand
 POWER off
 # sed, diff e patch (U2)
 CLI sed
