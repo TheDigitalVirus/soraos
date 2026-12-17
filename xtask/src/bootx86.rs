@@ -13,13 +13,14 @@ use std::process::{Command, ExitCode, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-const TARGET: &str = "x86_64-unknown-uefi";
+const LOADER_TARGET: &str = "x86_64-unknown-uefi";
+const KERNEL_TARGET: &str = "x86_64-unknown-none";
 const BANNER: &str = "SORAOS boot (x86_64 UEFI)";
 
 const USAGE: &str = "\
 usage: cargo xtask boot-x86 [options]
 
-Builds BOOTX64.EFI, boots it in QEMU (q35 + OVMF) and checks the serial log.
+Builds BOOTX64.EFI and the x86_64 kernel (ELF in \\sora\\kernel), boots it in QEMU (q35 + OVMF) and checks the serial log.
 
 options:
   --debug         debug profile of the loader (default: release)
@@ -59,33 +60,27 @@ fn parse(args: &[String]) -> Result<Opts, String> {
     Ok(o)
 }
 
-fn build_loader(release: bool) -> Result<PathBuf, String> {
+/// Builds `package` for `target` and returns the produced file (`<bin>` + `ext`).
+fn build(package: &str, target: &str, release: bool, ext: &str) -> Result<PathBuf, String> {
     let root = crate::root();
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut c = Command::new(cargo);
-    c.current_dir(&root).args([
-        "build",
-        "-p",
-        "sora-efi-x64",
-        "--bin",
-        "sora-efi-x64",
-        "--target",
-        TARGET,
-    ]);
+    c.current_dir(&root)
+        .args(["build", "-p", package, "--bin", package, "--target", target]);
     if release {
         c.arg("--release");
     }
     let st = c.status().map_err(|e| format!("cargo: {e}"))?;
     if !st.success() {
         return Err(format!(
-            "x86_64 UEFI loader build failed (is the target installed? `rustup target add {TARGET}`)"
+            "build of {package} failed (is the target installed? `rustup target add {target}`)"
         ));
     }
     let p = root
         .join("target")
-        .join(TARGET)
+        .join(target)
         .join(if release { "release" } else { "debug" })
-        .join("sora-efi-x64.efi");
+        .join(format!("{package}{ext}"));
     if p.exists() {
         Ok(p)
     } else {
@@ -211,6 +206,30 @@ pub fn check_log(log: &str) -> Result<Vec<String>, String> {
         return Err("`boot: ok` (after ExitBootServices) not seen".into());
     }
     shown.push("boot: ok".into());
+    // The kernel's own lines (after the loader's `boot: ok`).
+    let after = log
+        .split_once("boot: ok")
+        .map(|(_, rest)| rest)
+        .unwrap_or_default();
+    let kline = |prefix: &str| after.lines().find(|l| l.trim_start().starts_with(prefix));
+    let bi = kline("kernel: bootinfo").ok_or("the kernel printed no `kernel: bootinfo` line")?;
+    let kernel_mib: u64 = bi
+        .split(" MiB usable")
+        .next()
+        .and_then(|h| h.rsplit(' ').next())
+        .and_then(|n| n.parse().ok())
+        .ok_or_else(|| format!("cannot read the usable memory from {bi:?}"))?;
+    // The kernel reads the same map minus its own image and the BootInfo block.
+    if kernel_mib == 0 || kernel_mib > usable_mib {
+        return Err(format!(
+            "kernel and loader disagree on memory: {bi:?} vs {mem:?}"
+        ));
+    }
+    shown.push(bi.trim().to_string());
+    if kline("kernel: ok").is_none() {
+        return Err("`kernel: ok` not seen (the kernel did not start or rejected BootInfo)".into());
+    }
+    shown.push("kernel: ok".into());
     Ok(shown)
 }
 
@@ -223,13 +242,17 @@ pub fn main(args: &[String]) -> Result<ExitCode, String> {
         }
     };
     let root = crate::root();
-    let efi = build_loader(o.release)?;
+    let efi = build("sora-efi-x64", LOADER_TARGET, o.release, ".efi")?;
+    let kernel = build("sora-kernel-x64", KERNEL_TARGET, o.release, "")?;
     let (code, vars_tpl) = firmware(&root)?;
 
     let work = root.join("target/boot-x86");
     let esp = work.join("esp/EFI/BOOT");
     std::fs::create_dir_all(&esp).map_err(|e| format!("{}: {e}", esp.display()))?;
     std::fs::copy(&efi, esp.join("BOOTX64.EFI")).map_err(|e| e.to_string())?;
+    let kdir = work.join("esp/sora");
+    std::fs::create_dir_all(&kdir).map_err(|e| format!("{}: {e}", kdir.display()))?;
+    std::fs::copy(&kernel, kdir.join("kernel")).map_err(|e| e.to_string())?;
     let vars = work.join("vars.fd");
     std::fs::copy(&vars_tpl, &vars).map_err(|e| format!("{}: {e}", vars_tpl.display()))?;
 
@@ -293,7 +316,13 @@ pub fn main(args: &[String]) -> Result<ExitCode, String> {
             Ok(l) => {
                 log.push_str(&l);
                 log.push('\n');
-                if clean(&l).contains("boot: ok") || clean(&l).contains("boot: FAILED") {
+                let c = clean(&l);
+                if c.contains("kernel: ok")
+                    || c.contains("boot: FAILED")
+                    || c.contains("kernel: bad")
+                    || c.contains("kernel: memory map")
+                    || c.contains("kernel: panic")
+                {
                     done = true;
                     break;
                 }
@@ -332,12 +361,15 @@ mod tests {
 gop: 1280x800 stride 1280 px format 1 base 0xc0000000 size 4000 KiB\r\n\
 acpi: rsdp at 0x7fb7014, revision 2, rsdt 0x7fb2000, xsdt 0x7fb2090\r\n\
 memory: 61 descriptors, 241 MiB usable, 12 MiB reserved, 4 MiB mmio, ram top 0x10000000\r\n\
-boot: ok\r\n";
+boot: ok\r\n\
+kernel: SORAOS x86_64, entered at 0x1000000\r\n\
+kernel: bootinfo v1: 20 regions, 240 MiB usable, rsdp 0x7fb7014\r\n\
+kernel: ok\r\n";
 
     #[test]
     fn good_log_passes() {
         let l = check_log(GOOD).unwrap();
-        assert_eq!(l.last().unwrap(), "boot: ok");
+        assert_eq!(l.last().unwrap(), "kernel: ok");
         assert!(l.iter().any(|x| x.starts_with("memory: 61")));
     }
 

@@ -1,0 +1,17 @@
+[package]
+name = "sora-kernel-x64"
+version.workspace = true
+edition.workspace = true
+build = "build.rs"
+
+# First x86_64 kernel image (P1.5b): receives the loader's `BootInfo`, checks it, reports over
+# COM1 and halts. It grows into the x86_64 side of `kernel/` behind the `arch` contract (ADR-048).
+# Built for x86_64-unknown-none by `cargo xtask boot-x86`; linked at 16 MiB (`link.ld`).
+[[bin]]
+name = "sora-kernel-x64"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+sora-boot = { workspace = true }

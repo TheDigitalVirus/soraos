@@ -3,6 +3,9 @@
 
 #![no_std]
 
+pub mod elf;
+pub mod info;
+
 #[cfg(test)]
 extern crate std;
 

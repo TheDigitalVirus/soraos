@@ -87,3 +87,225 @@ fn rsdp_rejects_damage() {
     assert_eq!(rsdp_len(&b), None);
     assert_eq!(rsdp_len(&b[..10]), None);
 }
+
+// ---- ELF ------------------------------------------------------------------------------------
+
+use crate::elf::{self, ElfError};
+
+/// A minimal ELF64 x86_64 executable with the given PT_LOAD segments `(offset, paddr, filesz,
+/// memsz)` and `len` bytes in total.
+fn elf_with(entry: u64, segs: &[(u64, u64, u64, u64)], len: usize) -> std::vec::Vec<u8> {
+    let mut b = std::vec![0u8; len];
+    b[..4].copy_from_slice(&[0x7f, b'E', b'L', b'F']);
+    b[4] = 2;
+    b[5] = 1;
+    b[6] = 1;
+    b[16..18].copy_from_slice(&2u16.to_le_bytes());
+    b[18..20].copy_from_slice(&62u16.to_le_bytes());
+    b[24..32].copy_from_slice(&entry.to_le_bytes());
+    b[32..40].copy_from_slice(&64u64.to_le_bytes());
+    b[54..56].copy_from_slice(&56u16.to_le_bytes());
+    b[56..58].copy_from_slice(&(segs.len() as u16).to_le_bytes());
+    for (i, (off, pa, fsz, msz)) in segs.iter().enumerate() {
+        let o = 64 + i * 56;
+        b[o..o + 4].copy_from_slice(&1u32.to_le_bytes());
+        b[o + 8..o + 16].copy_from_slice(&off.to_le_bytes());
+        b[o + 16..o + 24].copy_from_slice(&pa.to_le_bytes());
+        b[o + 24..o + 32].copy_from_slice(&pa.to_le_bytes());
+        b[o + 32..o + 40].copy_from_slice(&fsz.to_le_bytes());
+        b[o + 40..o + 48].copy_from_slice(&msz.to_le_bytes());
+    }
+    b
+}
+
+#[test]
+fn elf_two_segments_and_span() {
+    let b = elf_with(
+        0x100_0010,
+        &[
+            (0x1000, 0x100_0000, 0x800, 0x800),
+            (0x2000, 0x100_1000, 0x100, 0x3000),
+        ],
+        0x3000,
+    );
+    let e = elf::parse(&b).unwrap();
+    assert_eq!(e.count, 2);
+    assert_eq!(e.entry, 0x100_0010);
+    assert_eq!(e.span(), (0x100_0000, 0x100_4000));
+}
+
+#[test]
+fn elf_rejects_damage() {
+    let good = elf_with(0x100_0000, &[(0x1000, 0x100_0000, 0x100, 0x200)], 0x2000);
+    assert!(elf::parse(&good).is_ok());
+    assert_eq!(elf::parse(&good[..10]), Err(ElfError::TooShort));
+    let mut b = good.clone();
+    b[0] = 0;
+    assert_eq!(elf::parse(&b), Err(ElfError::NotElf64));
+    let mut b = good.clone();
+    b[18] = 183; // aarch64
+    assert_eq!(elf::parse(&b), Err(ElfError::NotX86_64));
+    let mut b = good.clone();
+    b[16] = 3; // ET_DYN
+    assert_eq!(elf::parse(&b), Err(ElfError::NotExecutable));
+    // Program headers past the end of the file.
+    let mut b = good.clone();
+    b[32..40].copy_from_slice(&u64::MAX.to_le_bytes());
+    assert_eq!(elf::parse(&b), Err(ElfError::BadProgramHeaders));
+    // Segment data past the end of the file.
+    let b = elf_with(0x100_0000, &[(0x1f00, 0x100_0000, 0x400, 0x400)], 0x2000);
+    assert_eq!(elf::parse(&b), Err(ElfError::SegmentOutOfFile));
+    // filesz > memsz, offset overflow.
+    let b = elf_with(0x100_0000, &[(0x1000, 0x100_0000, 0x400, 0x100)], 0x2000);
+    assert_eq!(elf::parse(&b), Err(ElfError::SegmentOutOfFile));
+    let b = elf_with(0x100_0000, &[(u64::MAX, 0x100_0000, 0x10, 0x10)], 0x2000);
+    assert_eq!(elf::parse(&b), Err(ElfError::SegmentOutOfFile));
+    // Below 1 MiB, overflowing address.
+    let b = elf_with(0x8000, &[(0x1000, 0x8000, 0x10, 0x10)], 0x2000);
+    assert_eq!(elf::parse(&b), Err(ElfError::SegmentAddress));
+    let b = elf_with(0, &[(0x1000, u64::MAX - 4, 0x10, 0x10)], 0x2000);
+    assert_eq!(elf::parse(&b), Err(ElfError::SegmentAddress));
+    // Overlap, huge span, entry outside, nothing to load.
+    let b = elf_with(
+        0x100_0000,
+        &[
+            (0x1000, 0x100_0000, 0x10, 0x2000),
+            (0x1000, 0x100_1000, 0x10, 0x10),
+        ],
+        0x2000,
+    );
+    assert_eq!(elf::parse(&b), Err(ElfError::SegmentsOverlap));
+    let b = elf_with(
+        0x100_0000,
+        &[(0x1000, 0x100_0000, 0x10, 0x4000_0000)],
+        0x2000,
+    );
+    assert_eq!(elf::parse(&b), Err(ElfError::SpanTooBig));
+    let b = elf_with(0x200_0000, &[(0x1000, 0x100_0000, 0x10, 0x10)], 0x2000);
+    assert_eq!(elf::parse(&b), Err(ElfError::EntryOutsideImage));
+    let b = elf_with(0x100_0000, &[], 0x2000);
+    assert_eq!(elf::parse(&b), Err(ElfError::BadProgramHeaders));
+}
+
+#[test]
+fn elf_never_panics_on_corruption() {
+    let good = elf_with(
+        0x100_0000,
+        &[
+            (0x1000, 0x100_0000, 0x100, 0x200),
+            (0x1100, 0x100_1000, 0x10, 0x10),
+        ],
+        0x2000,
+    );
+    let mut seed = 0x1234_5678u32;
+    for _ in 0..5000 {
+        let mut b = good.clone();
+        for _ in 0..4 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let i = (seed >> 8) as usize % 200;
+            b[i] = (seed >> 24) as u8;
+        }
+        let _ = elf::parse(&b);
+    }
+}
+
+// ---- BootInfo -------------------------------------------------------------------------------
+
+use crate::info::{self, BootInfo, InfoError, Kind};
+
+#[test]
+fn bootinfo_regions_classified_and_merged() {
+    let mut bi = BootInfo::empty();
+    bi.fill_regions([
+        d(mem::CONVENTIONAL, 0x10_0000, 16),
+        d(mem::BOOT_SERVICES_DATA, 0x11_0000, 16), // same kind, adjacent: merged
+        d(info::KERNEL_MEM_TYPE, 0x100_0000, 8),
+        d(info::BOOTINFO_MEM_TYPE, 0x100_8000, 2),
+        d(mem::ACPI_RECLAIM, 0x200_0000, 4),
+        d(mem::MMIO, 0xfee0_0000, 1), // left out
+        d(mem::RUNTIME_SERVICES_DATA, 0x300_0000, 4),
+        d(mem::CONVENTIONAL, 0x400_0000, 0), // empty: skipped
+    ])
+    .unwrap();
+    let r = bi.regions();
+    assert_eq!(r.len(), 5);
+    assert_eq!(
+        (r[0].start, r[0].pages, r[0].kind()),
+        (0x10_0000, 32, Some(Kind::Usable))
+    );
+    assert_eq!(r[1].kind(), Some(Kind::Kernel));
+    assert_eq!(r[2].kind(), Some(Kind::BootInfo));
+    assert_eq!(r[3].kind(), Some(Kind::AcpiReclaim));
+    assert_eq!(r[4].kind(), Some(Kind::Reserved));
+    assert_eq!(bi.usable_bytes(), 32 * PAGE);
+    // Starting over: a second call replaces the first result.
+    bi.fill_regions([d(mem::CONVENTIONAL, 0x10_0000, 1)])
+        .unwrap();
+    assert_eq!(bi.regions().len(), 1);
+}
+
+#[test]
+fn bootinfo_overflow_is_an_error() {
+    let mut bi = BootInfo::empty();
+    // Alternating kinds never merge.
+    let map = (0..(info::MAX_REGIONS as u64 + 1)).map(|i| {
+        d(
+            if i % 2 == 0 {
+                mem::CONVENTIONAL
+            } else {
+                mem::RUNTIME_SERVICES_DATA
+            },
+            i * 0x2000,
+            1,
+        )
+    });
+    assert_eq!(bi.fill_regions(map), Err(InfoError::TooManyRegions));
+}
+
+#[test]
+fn bootinfo_validation() {
+    let bi = BootInfo::empty();
+    // SAFETY: a live, aligned BootInfo.
+    assert!(unsafe { BootInfo::from_ptr(&bi) }.is_ok());
+    assert_eq!(
+        unsafe { BootInfo::from_ptr(core::ptr::null()) }.err(),
+        Some(InfoError::Null)
+    );
+    let mut b = BootInfo::empty();
+    b.magic ^= 1;
+    assert_eq!(
+        unsafe { BootInfo::from_ptr(&b) }.err(),
+        Some(InfoError::Magic)
+    );
+    let mut b = BootInfo::empty();
+    b.version += 1;
+    assert_eq!(
+        unsafe { BootInfo::from_ptr(&b) }.err(),
+        Some(InfoError::Version)
+    );
+    let mut b = BootInfo::empty();
+    b.size += 8;
+    assert_eq!(
+        unsafe { BootInfo::from_ptr(&b) }.err(),
+        Some(InfoError::Size)
+    );
+    let mut b = BootInfo::empty();
+    b.region_count = 10_000;
+    assert_eq!(
+        unsafe { BootInfo::from_ptr(&b) }.err(),
+        Some(InfoError::Count)
+    );
+    assert!(core::mem::size_of::<BootInfo>() < 2 * PAGE as usize);
+}
+
+/// With `SORA_TEST_ELF=<path to a real kernel image>`, the parser accepts what the linker made.
+#[test]
+fn elf_real_kernel_when_given() {
+    let Some(p) = std::env::var_os("SORA_TEST_ELF") else {
+        return;
+    };
+    let b = std::fs::read(p).unwrap();
+    let e = elf::parse(&b).unwrap();
+    assert_eq!(e.entry, 0x100_0000);
+    assert_eq!(e.span().0, 0x100_0000);
+}

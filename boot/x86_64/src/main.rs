@@ -20,7 +20,8 @@ use core::ptr;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 use efi::{BootServices, Handle, Status, SystemTable};
-use sora_boot::{MemDesc, parse_rsdp, rsdp_len, summarize};
+use sora_boot::info::{self, BootInfo};
+use sora_boot::{MemDesc, PAGE as PAGE64, elf, parse_rsdp, rsdp_len, summarize};
 
 static ST: AtomicPtr<SystemTable> = AtomicPtr::new(ptr::null_mut());
 static EXITED: AtomicBool = AtomicBool::new(false);
@@ -231,10 +232,11 @@ fn config_table(guid: &efi::Guid) -> Option<*mut c_void> {
     })
 }
 
-fn report_acpi() {
+/// Prints the RSDP and returns its address (0: none or invalid).
+fn report_acpi() -> u64 {
     let Some(p) = config_table(&efi::ACPI_20_TABLE_GUID) else {
         say!("acpi: no ACPI 2.0 RSDP in the configuration table");
-        return;
+        return 0;
     };
     // SAFETY: the RSDP the firmware published; the first 24 bytes always exist, and the whole
     // structure is `length` bytes (checked by `rsdp_len` before the second slice).
@@ -246,24 +248,30 @@ fn report_acpi() {
         }
     };
     match parse_rsdp(rsdp) {
-        Ok(r) => say!(
-            "acpi: rsdp at {:#x}, revision {}, rsdt {:#x}, xsdt {:#x}",
-            p as usize,
-            r.revision,
-            r.rsdt,
-            r.xsdt
-        ),
-        Err(e) => say!("acpi: rsdp at {:#x} is invalid ({:?})", p as usize, e),
+        Ok(r) => {
+            say!(
+                "acpi: rsdp at {:#x}, revision {}, rsdt {:#x}, xsdt {:#x}",
+                p as usize,
+                r.revision,
+                r.rsdt,
+                r.xsdt
+            );
+            p as u64
+        }
+        Err(e) => {
+            say!("acpi: rsdp at {:#x} is invalid ({:?})", p as usize, e);
+            0
+        }
     }
 }
 
-fn report_gop() {
+fn report_gop() -> info::Framebuffer {
     let mut p: *mut c_void = ptr::null_mut();
     // SAFETY: boot-services call with valid pointers.
     let s = unsafe { (bs().locate_protocol)(&efi::GOP_GUID, ptr::null_mut(), &mut p) };
     if s != efi::SUCCESS || p.is_null() {
         say!("gop: none (headless)");
-        return;
+        return info::Framebuffer::default();
     }
     let gop = p as *const efi::Gop;
     // SAFETY: a GOP instance; `mode` and `info` are firmware-owned and valid while it lives.
@@ -271,7 +279,7 @@ fn report_gop() {
         let m = &*(*gop).mode;
         if m.info.is_null() {
             say!("gop: no mode information");
-            return;
+            return info::Framebuffer::default();
         }
         let i = &*m.info;
         say!(
@@ -283,7 +291,135 @@ fn report_gop() {
             m.frame_buffer_base,
             m.frame_buffer_size / 1024
         );
+        info::Framebuffer {
+            base: m.frame_buffer_base,
+            size: m.frame_buffer_size as u64,
+            width: i.horizontal_resolution,
+            height: i.vertical_resolution,
+            stride: i.pixels_per_scan_line,
+            format: i.pixel_format,
+        }
     }
+}
+
+// ---- files and the kernel -------------------------------------------------------------------
+
+const KERNEL_PATH: &str = "\\sora\\kernel";
+
+fn protocol<T>(h: Handle, guid: &efi::Guid) -> Result<*mut T, Status> {
+    let mut p: *mut c_void = ptr::null_mut();
+    // SAFETY: boot-services call with valid pointers.
+    let s = unsafe { (bs().handle_protocol)(h, guid, &mut p) };
+    if s == efi::SUCCESS && !p.is_null() {
+        Ok(p as *mut T)
+    } else {
+        Err(if s == efi::SUCCESS { efi::NOT_FOUND } else { s })
+    }
+}
+
+fn alloc_pages(ty: u32, mem_type: u32, pages: usize, at: u64) -> Result<u64, Status> {
+    let mut addr = at;
+    // SAFETY: boot-services call with a valid out pointer.
+    let s = unsafe { (bs().allocate_pages)(ty, mem_type, pages, &mut addr) };
+    if s == efi::SUCCESS { Ok(addr) } else { Err(s) }
+}
+
+/// Reads `\sora\kernel` from the volume the loader came from into freshly allocated pages.
+/// Returns (address, length).
+fn read_kernel(image: Handle) -> Result<(u64, usize), Status> {
+    let li: *mut efi::LoadedImage = protocol(image, &efi::LOADED_IMAGE_GUID)?;
+    // SAFETY: the firmware's loaded-image protocol for our image.
+    let dev = unsafe { (*li).device_handle };
+    let sfs: *mut efi::SimpleFileSystem = protocol(dev, &efi::SIMPLE_FILE_SYSTEM_GUID)?;
+    let mut root: *mut efi::File = ptr::null_mut();
+    // SAFETY: protocol call with a valid out pointer.
+    let s = unsafe { ((*sfs).open_volume)(sfs, &mut root) };
+    if s != efi::SUCCESS {
+        return Err(s);
+    }
+    let mut name = [0u16; 32];
+    for (i, c) in KERNEL_PATH.encode_utf16().enumerate() {
+        name[i] = c;
+    }
+    let mut f: *mut efi::File = ptr::null_mut();
+    // SAFETY: `root` is an open directory; the name is NUL-terminated UCS-2.
+    let s = unsafe { ((*root).open)(root, &mut f, name.as_ptr(), efi::FILE_MODE_READ, 0) };
+    if s != efi::SUCCESS {
+        return Err(s);
+    }
+    let result = (|| {
+        // EFI_FILE_INFO: Size, FileSize, ... then the name.
+        let mut buf = [0u64; 64];
+        let mut n = core::mem::size_of_val(&buf);
+        // SAFETY: `buf` is writable for `n` bytes.
+        let s = unsafe {
+            ((*f).get_info)(f, &efi::FILE_INFO_GUID, &mut n, buf.as_mut_ptr() as *mut u8)
+        };
+        if s != efi::SUCCESS {
+            return Err(s);
+        }
+        let len = buf[1] as usize;
+        if len == 0 || len > (64 << 20) {
+            return Err(efi::LOAD_ERROR);
+        }
+        let addr = alloc_pages(efi::ALLOCATE_ANY_PAGES, 2, len.div_ceil(PAGE), 0)?;
+        let mut done = 0usize;
+        while done < len {
+            let mut n = len - done;
+            // SAFETY: the buffer was allocated for `len` bytes.
+            let s = unsafe { ((*f).read)(f, &mut n, (addr as *mut u8).add(done)) };
+            if s != efi::SUCCESS {
+                return Err(s);
+            }
+            if n == 0 {
+                return Err(efi::LOAD_ERROR);
+            }
+            done += n;
+        }
+        Ok((addr, len))
+    })();
+    // SAFETY: an open file handle (and the volume root).
+    unsafe {
+        ((*f).close)(f);
+        ((*root).close)(root);
+    }
+    result
+}
+
+/// Places the segments of `elf` at their physical addresses (one `KERNEL_MEM_TYPE` allocation
+/// over the whole span, zeroed, so .bss is clean).
+fn place_kernel(data: &[u8], e: &elf::Elf) -> Result<(), Status> {
+    let (lo, hi) = e.span();
+    let pages = ((hi - lo) / PAGE64) as usize;
+    if let Err(s) = alloc_pages(efi::ALLOCATE_ADDRESS, info::KERNEL_MEM_TYPE, pages, lo) {
+        say!(
+            "kernel: cannot reserve {:#x}..{:#x} ({}): the firmware uses that memory",
+            lo,
+            hi,
+            efi::status_name(s)
+        );
+        return Err(s);
+    }
+    // SAFETY: the span was just allocated to us at exactly these addresses (identity mapped by
+    // the firmware); each segment's file range was checked against `data` by `elf::parse`.
+    unsafe {
+        ptr::write_bytes(lo as *mut u8, 0, (hi - lo) as usize);
+        for s in &e.segments[..e.count] {
+            ptr::copy_nonoverlapping(
+                data.as_ptr().add(s.offset as usize),
+                s.paddr as *mut u8,
+                s.filesz as usize,
+            );
+        }
+    }
+    say!(
+        "kernel: {} segments at {:#x}..{:#x}, entry {:#x}",
+        e.count,
+        lo,
+        hi,
+        e.entry
+    );
+    Ok(())
 }
 
 // ---- entry ----------------------------------------------------------------------------------
@@ -307,8 +443,40 @@ fn boot(image: Handle) -> Result<(), Status> {
     unsafe { (bs().set_watchdog_timer)(0, 0, 0, ptr::null()) };
 
     say!("SORAOS boot (x86_64 UEFI)");
-    report_gop();
-    report_acpi();
+    let framebuffer = report_gop();
+    let rsdp = report_acpi();
+
+    // The kernel image, then the block it will be handed (both before the final memory map).
+    let (kbuf, klen) = read_kernel(image).map_err(|s| {
+        say!(
+            "kernel: cannot read {}: {}",
+            KERNEL_PATH,
+            efi::status_name(s)
+        );
+        s
+    })?;
+    // SAFETY: the pages were allocated and filled by `read_kernel`.
+    let kdata = unsafe { core::slice::from_raw_parts(kbuf as *const u8, klen) };
+    let kelf = elf::parse(kdata).map_err(|e| {
+        say!("kernel: not a usable x86_64 ELF ({:?})", e);
+        efi::LOAD_ERROR
+    })?;
+    place_kernel(kdata, &kelf)?;
+
+    let info_pages = core::mem::size_of::<BootInfo>().div_ceil(PAGE);
+    let info_addr = alloc_pages(
+        efi::ALLOCATE_ANY_PAGES,
+        info::BOOTINFO_MEM_TYPE,
+        info_pages,
+        0,
+    )?;
+    let bootinfo = info_addr as *mut BootInfo;
+    // SAFETY: freshly allocated, page-aligned, large enough.
+    unsafe {
+        bootinfo.write(BootInfo::empty());
+        (*bootinfo).rsdp = rsdp;
+        (*bootinfo).framebuffer = framebuffer;
+    }
 
     let mut buf = MapBuf::new(MAP_PAGES_START)?;
     let (size, _, dsize) = get_map(&mut buf)?;
@@ -325,10 +493,17 @@ fn boot(image: Handle) -> Result<(), Status> {
         return Err(efi::LOAD_ERROR);
     }
 
-    // The map key must be fresh: any call (printing included) may change the map.
+    // The map key must be fresh and nothing (printing included) may run between the map and
+    // the exit: the BootInfo regions are rebuilt from the same map on every attempt.
     let mut tries = 0;
     loop {
-        let (_, key, _) = get_map(&mut buf)?;
+        let (size, key, dsize) = get_map(&mut buf)?;
+        // SAFETY: `bootinfo` is ours; the map buffer holds `size / dsize` descriptors.
+        let filled = unsafe { (*bootinfo).fill_regions(descs(&buf, size, dsize)) };
+        if filled.is_err() {
+            say!("boot: the memory map has too many regions for BootInfo");
+            return Err(efi::OUT_OF_RESOURCES);
+        }
         // SAFETY: boot-services call; on success no boot service may be used afterwards.
         let r = unsafe { (bs().exit_boot_services)(image, key) };
         if r == efi::SUCCESS {
@@ -341,7 +516,22 @@ fn boot(image: Handle) -> Result<(), Status> {
     }
     EXITED.store(true, Ordering::Relaxed);
     say!("boot: ok");
-    park()
+    jump(kelf.entry, bootinfo)
+}
+
+/// Enters the kernel: interrupts off, `rdi` = the BootInfo (SysV), as `kernel-x64/_start` expects.
+fn jump(entry: u64, info: *mut BootInfo) -> ! {
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: boot services are gone; the kernel image is in place at its entry point and the
+    // firmware's identity mapping stays valid until the kernel installs its own.
+    unsafe {
+        core::arch::asm!("cli", "jmp {e}", e = in(reg) entry, in("rdi") info, options(noreturn));
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let _ = (entry, info);
+        park()
+    }
 }
 
 fn park() -> ! {

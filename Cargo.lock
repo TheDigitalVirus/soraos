@@ -712,6 +712,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sora-kernel-x64"
+version = "0.1.0"
+dependencies = [
+ "sora-boot",
+]
+
+[[package]]
 name = "sora-net"
 version = "0.1.0"
 dependencies = [
