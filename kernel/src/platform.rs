@@ -3,14 +3,21 @@
 
 use crate::sync::Once;
 
-pub use sora_platform::Platform;
+pub use sora_platform::{CpuEnable, Platform};
 
 static PLATFORM: Once<Platform> = Once::new();
 
 /// Builds the global [`Platform`] from the boot device tree. Call once, on the boot CPU,
 /// before anything reads [`get`].
 pub fn init(fdt: &sora_fdt::Fdt<'_>) -> &'static Platform {
-    PLATFORM.call_once(|| sora_platform::from_fdt(fdt))
+    let p = PLATFORM.call_once(|| sora_platform::from_fdt(fdt));
+    if p.cmdline().len() < fdt.bootargs().len() {
+        crate::warn!(
+            "platform: command line cut at {} bytes",
+            sora_platform::CMDLINE_CAP
+        );
+    }
+    p
 }
 
 /// The machine description; panics if called before [`init`].

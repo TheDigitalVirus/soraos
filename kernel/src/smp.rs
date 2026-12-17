@@ -13,7 +13,7 @@ use crate::mm::kstack::KernelStack;
 use crate::mm::{self, layout::DIRECT_MAP_BASE};
 use crate::percpu::{self, MAX_CPUS};
 use crate::sync::{Semaphore, SpinLock};
-use crate::{bootargs, dtb, info, irq, sched, time, warn};
+use crate::{bootargs, info, irq, platform, sched, time, warn};
 
 unsafe extern "C" {
     fn secondary_entry();
@@ -28,19 +28,10 @@ pub fn init() {
     if bootargs::has("nosmp") {
         return;
     }
-    let fdt = dtb::get();
-    let Some(cpus) = fdt.find_path("/cpus") else {
-        return;
-    };
     let me = cpu::mpidr_affinity(cpu::mpidr());
     let mut index = 1;
-    for node in cpus
-        .children()
-        .filter(|n| n.prop_str("device_type") == Some("cpu"))
-    {
-        let Some((mpidr, _)) = node.reg().next() else {
-            continue;
-        };
+    for c in platform::get().cpus.iter() {
+        let mpidr = c.id;
         if mpidr == me {
             continue;
         }
@@ -48,8 +39,8 @@ pub fn init() {
             warn!("smp: more than {} CPUs, ignoring the rest", MAX_CPUS);
             break;
         }
-        if node.prop_str("enable-method") != Some("psci") {
-            warn!("smp: {} has no PSCI enable-method", node.name());
+        if c.enable != platform::CpuEnable::Psci {
+            warn!("smp: cpu {:#x} has no PSCI enable-method", mpidr);
             continue;
         }
         if start_cpu(index, mpidr) {

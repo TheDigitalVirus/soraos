@@ -25,7 +25,7 @@ pub const MAX_CPUS: usize = 64;
 /// Capacity of the PCI ECAM window list.
 pub const MAX_ECAM: usize = 4;
 /// Capacity of the command line, in bytes.
-pub const CMDLINE_CAP: usize = 512;
+pub const CMDLINE_CAP: usize = 1024;
 
 /// A fixed-capacity list. Pushing past the capacity fails instead of growing.
 #[derive(Clone, Debug)]

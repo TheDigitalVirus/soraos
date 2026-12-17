@@ -49,8 +49,8 @@ extern "C" fn kmain(dtb_pa: usize, kernel_pa: usize, entry_ticks: u64, entry_el:
     let fdt = unsafe { dtb::init((DIRECT_MAP_BASE + dtb_pa) as *const u8) };
     console::early_init(fdt.as_ref().ok().copied());
     let fdt = fdt.unwrap_or_else(|e| panic!("invalid device tree at {dtb_pa:#x}: {e:?}"));
-    bootargs::init(fdt.bootargs());
     let platform = platform::init(fdt);
+    bootargs::init(platform.cmdline());
     if bootargs::has("debug") {
         console::set_max_level(console::Level::Debug);
     }

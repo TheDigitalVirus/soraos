@@ -163,10 +163,10 @@ impl InitrdFs {
 
     /// The image QEMU loaded (`/chosen` `linux,initrd-*`), if any.
     pub fn from_boot() -> Result<Option<Arc<Self>>, &'static str> {
-        let Some((start, end)) = crate::dtb::get().initrd() else {
+        let Some(r) = crate::platform::get().initrd else {
             return Ok(None);
         };
-        let (start, len) = (start as usize, (end - start) as usize);
+        let (start, len) = (r.base as usize, r.size as usize);
         let pa = PhysAddr::new(start);
         let (base, phys) = if pa.is_aligned(PAGE_SIZE) {
             (pa, pa)

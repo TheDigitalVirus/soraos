@@ -1,4 +1,5 @@
-//! Kernel command line (`/chosen/bootargs`, set with QEMU `-append`).
+//! Kernel command line (from the platform; on aarch64 `/chosen/bootargs`, set with QEMU
+//! `-append`).
 //! Whitespace-separated `flag` or `key=value` tokens.
 
 use crate::sync::Once;
