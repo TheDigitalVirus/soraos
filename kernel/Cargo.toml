@@ -18,5 +18,6 @@ selftest = []
 sora-abi = { workspace = true }
 sora-fs = { workspace = true }
 sora-fdt = { workspace = true }
+sora-platform = { workspace = true }
 sora-net = { workspace = true }
 sora-crypto = { workspace = true }

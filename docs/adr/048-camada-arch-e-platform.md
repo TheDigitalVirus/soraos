@@ -10,4 +10,4 @@
 
 ## Andamento (17/12/2026)
 - **P1.1 feito:** crate `libs/platform` (`sora-platform`), puro, `no_std`, sem alocador, com capacidades fixas, testado no host (`cargo test -p sora-platform`). Define `Platform` (RAM, reservas, CPUs, janelas ECAM do PCI, initrd, linha de comando) e `from_fdt`. Ainda **não** é usado pelo kernel.
-- **Próximos passos:** (P1.2) o kernel passa a construir o `Platform` no boot e consumi-lo em `mm`, `smp`, `bootargs`, `fs/initrd` e `drivers/pci/host` no lugar de `dtb::get()`; (P1.3) controlador de interrupções e dispositivos MMIO entram no `Platform`; (P1.4) contrato `arch` em `arch/mod.rs`; (P1.5) `xtask --arch` e `BOOTX64.EFI`.
+- **Próximos passos:** (P1.2) o kernel constrói o `Platform` no boot (`kernel/src/platform.rs`) e o consome em `mm` (**feito**), `smp`, `bootargs`, `fs/initrd` e `drivers/pci/host` no lugar de `dtb::get()` (**pendentes**); (P1.3) controlador de interrupções e dispositivos MMIO entram no `Platform`; (P1.4) contrato `arch` em `arch/mod.rs`; (P1.5) `xtask --arch` e `BOOTX64.EFI`.

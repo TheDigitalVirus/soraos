@@ -16,8 +16,10 @@ mod fdt;
 
 pub use fdt::from_fdt;
 
-/// Capacity of the memory range lists.
-pub const MAX_RANGES: usize = 64;
+/// Capacity of the RAM range list.
+pub const MAX_RAM: usize = 16;
+/// Capacity of the reserved range list.
+pub const MAX_RESERVED: usize = 64;
 /// Capacity of the CPU list.
 pub const MAX_CPUS: usize = 64;
 /// Capacity of the PCI ECAM window list.
@@ -116,9 +118,9 @@ pub struct Ecam {
 #[derive(Clone, Debug)]
 pub struct Platform {
     /// RAM ranges, in firmware order.
-    pub ram: List<Range, MAX_RANGES>,
+    pub ram: List<Range, MAX_RAM>,
     /// Ranges the kernel must not hand out: firmware reservations and reserved-memory nodes.
-    pub reserved: List<Range, MAX_RANGES>,
+    pub reserved: List<Range, MAX_RESERVED>,
     pub cpus: List<Cpu, MAX_CPUS>,
     pub ecam: List<Ecam, MAX_ECAM>,
     /// Initial ramdisk, physical `[start, end)`.

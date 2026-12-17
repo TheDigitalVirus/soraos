@@ -29,6 +29,7 @@ pub use vm::{AddressSpace, ioremap, kernel_space, virt_to_phys};
 
 use crate::arch::mmu;
 use crate::dtb::Fdt;
+use crate::platform::Platform;
 use layout::{DIRECT_MAP_BASE, KERNEL_VBASE};
 
 mod sym {
@@ -206,15 +207,15 @@ const fn align_down(v: usize, a: usize) -> usize {
 
 /// Builds the final kernel page tables, switches to them, and brings up the frame allocator
 /// (the heap works as soon as this returns).
-pub fn init(fdt: &Fdt, kernel_pa: usize) {
+pub fn init(platform: &Platform, fdt: &Fdt, kernel_pa: usize) {
     KERNEL_PA.store(kernel_pa, Ordering::Relaxed);
     let kernel_end_pa = kernel_pa + kernel_image_size();
 
     let mut ram = Ranges::<16>::new();
-    for (base, size) in fdt.memory_regions() {
+    for r in platform.ram.iter() {
         ram.push_ram(
-            align_up(base as usize, PAGE_SIZE),
-            align_down((base + size) as usize, PAGE_SIZE),
+            align_up(r.base as usize, PAGE_SIZE),
+            align_down((r.base + r.size) as usize, PAGE_SIZE),
         );
     }
     ram.sort();
@@ -231,20 +232,14 @@ pub fn init(fdt: &Fdt, kernel_pa: usize) {
     let dtb_pa = fdt.as_ptr() as usize - DIRECT_MAP_BASE;
     let (s, e) = page_out(dtb_pa as u64, (dtb_pa + fdt.total_size()) as u64);
     reserved.push_reserved(s, e);
-    if let Some((is, ie)) = fdt.initrd() {
-        let (s, e) = page_out(is, ie);
+    if let Some(r) = platform.initrd {
+        let (s, e) = page_out(r.base, r.end());
         reserved.push_reserved(s, e);
     }
-    // Firmware framebuffers too: they may sit in RAM without a reservation of their own.
-    let fbs = fdt
-        .find_compatible("simple-framebuffer")
-        .flat_map(|n| n.reg().take(1));
-    for (b, sz) in fdt
-        .mem_reservations()
-        .chain(fdt.reserved_memory())
-        .chain(fbs)
-    {
-        let (s, e) = page_out(b, b.saturating_add(sz));
+    // Firmware reservations, reserved-memory nodes and firmware framebuffers (they may sit in
+    // RAM without a reservation of their own): the boot path put them all in the platform.
+    for r in platform.reserved.iter() {
+        let (s, e) = page_out(r.base, r.end());
         reserved.push_reserved(s, e);
     }
     reserved.sort();

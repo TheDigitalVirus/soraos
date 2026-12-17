@@ -318,6 +318,7 @@ dependencies = [
  "sora-fdt",
  "sora-fs",
  "sora-net",
+ "sora-platform",
 ]
 
 [[package]]

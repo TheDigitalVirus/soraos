@@ -25,6 +25,7 @@ mod net;
 mod object;
 mod panic;
 mod percpu;
+mod platform;
 mod proc;
 mod random;
 mod sched;
@@ -49,6 +50,7 @@ extern "C" fn kmain(dtb_pa: usize, kernel_pa: usize, entry_ticks: u64, entry_el:
     console::early_init(fdt.as_ref().ok().copied());
     let fdt = fdt.unwrap_or_else(|e| panic!("invalid device tree at {dtb_pa:#x}: {e:?}"));
     bootargs::init(fdt.bootargs());
+    let platform = platform::init(fdt);
     if bootargs::has("debug") {
         console::set_max_level(console::Level::Debug);
     }
@@ -75,7 +77,7 @@ extern "C" fn kmain(dtb_pa: usize, kernel_pa: usize, entry_ticks: u64, entry_el:
         );
     }
 
-    mm::init(fdt, kernel_pa);
+    mm::init(platform, fdt, kernel_pa);
     proc::usercopy::init();
     if cpu::enable_dit(bootargs::has("nodit")) {
         info!("cpu: data-independent timing (PSTATE.DIT) on for the kernel and user threads");
