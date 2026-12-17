@@ -98,13 +98,17 @@ struct Out;
 
 impl Write for Out {
     fn write_str(&mut self, s: &str) -> fmt::Result {
-        for b in s.bytes() {
-            if b == b'\n' {
-                serial::put(b'\r');
+        // Before ExitBootServices the firmware console is the channel (OVMF and most firmware
+        // mirror it to the serial port: writing COM1 too would interleave the two copies).
+        // After it, COM1 is all there is.
+        if EXITED.load(Ordering::Relaxed) {
+            for b in s.bytes() {
+                if b == b'\n' {
+                    serial::put(b'\r');
+                }
+                serial::put(b);
             }
-            serial::put(b);
-        }
-        if !EXITED.load(Ordering::Relaxed) {
+        } else {
             let out = st().con_out;
             if !out.is_null() {
                 let mut buf = [0u16; 64];
