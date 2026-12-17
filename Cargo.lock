@@ -328,6 +328,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sora-platform"
+version = "0.1.0"
+dependencies = [
+ "sora-fdt",
+]
+
+[[package]]
 name = "sora-proto"
 version = "0.1.0"
 

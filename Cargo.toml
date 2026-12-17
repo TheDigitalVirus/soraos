@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["kernel", "boot/efi", "xtask", "libs/abi", "libs/gfx", "libs/ui", "libs/proto", "libs/wm", "libs/term", "libs/fs", "libs/fdt", "libs/http", "libs/html", "libs/json", "libs/agent", "libs/net", "libs/crypto", "libs/ssh", "libs/tls", "libs/flate", "libs/archive", "libs/text", "libs/rt", "libs/app", "user/*"]
+members = ["kernel", "boot/efi", "xtask", "libs/abi", "libs/gfx", "libs/ui", "libs/proto", "libs/wm", "libs/term", "libs/fs", "libs/fdt", "libs/platform", "libs/http", "libs/html", "libs/json", "libs/agent", "libs/net", "libs/crypto", "libs/ssh", "libs/tls", "libs/flate", "libs/archive", "libs/text", "libs/rt", "libs/app", "user/*"]
 default-members = ["xtask"]
 
 [workspace.package]
@@ -16,6 +16,7 @@ sora-wm = { path = "libs/wm" }
 sora-term = { path = "libs/term" }
 sora-fs = { path = "libs/fs" }
 sora-fdt = { path = "libs/fdt" }
+sora-platform = { path = "libs/platform" }
 sora-http = { path = "libs/http" }
 sora-html = { path = "libs/html" }
 sora-json = { path = "libs/json" }
