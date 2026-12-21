@@ -243,6 +243,33 @@ pub fn check_log(log: &str) -> Result<Vec<String>, String> {
     if kline("kernel: gdt+idt+tss loaded").is_none() {
         return Err("the kernel did not load its GDT, IDT and TSS".into());
     }
+    if kline("kernel: paging on").is_none() {
+        return Err("the kernel did not switch to its own page tables".into());
+    }
+    // W^X and NX must really be enforced: each forbidden access has to fault, with the right
+    // error code (the kernel checks the code and CR2 itself).
+    for t in [
+        "write .text",
+        "write .rodata",
+        "exec .data",
+        "exec stack",
+        "read null page",
+        "write null page",
+    ] {
+        let want = format!("kernel: paging test {t}: ok");
+        if kline(&want).is_none() {
+            return Err(format!("paging test `{t}` did not pass"));
+        }
+    }
+    if kline("kernel: framebuffer").is_some()
+        && kline("kernel: paging test framebuffer: ok").is_none()
+    {
+        return Err("the framebuffer mapping did not work".into());
+    }
+    if kline("kernel: paging ok").is_none() {
+        return Err("`kernel: paging ok` not seen".into());
+    }
+    shown.push("kernel: paging ok (W^X, NX, null page unmapped)".into());
     // Every exception the kernel provokes on purpose must have been taken and handled.
     for t in ["#BP", "#UD", "#DE", "#GP", "#PF", "#DF"] {
         let want = format!("kernel: exception test {t}: ok");
@@ -421,6 +448,14 @@ kernel: SORAOS x86_64, entered at 0x1000000\r\n\
 kernel: bootinfo v1: 20 regions, 240 MiB usable, rsdp 0x7fb7014\r\n\
 kernel: platform: 3 ram ranges, 249 MiB ram, 5 reserved ranges, rsdp 0x7fb7014\r\n\
 kernel: gdt+idt+tss loaded (cs 0x8, tr 0x18)\r\n\
+kernel: paging on: cr3 0x300000, 9 of 64 tables, nx+wp, text r-x rodata r-- data rw-nx\r\n\
+kernel: paging test write .text: ok (error 0x3)\r\n\
+kernel: paging test write .rodata: ok (error 0x3)\r\n\
+kernel: paging test exec .data: ok (error 0x11)\r\n\
+kernel: paging test exec stack: ok (error 0x11)\r\n\
+kernel: paging test read null page: ok (error 0x0)\r\n\
+kernel: paging test write null page: ok (error 0x2)\r\n\
+kernel: paging ok: write .text/.rodata, exec .data/stack and the null page all fault\r\n\
 kernel: exception test #BP: ok (error 0x0)\r\n\
 kernel: exception test #UD: ok (error 0x0)\r\n\
 kernel: exception test #DE: ok (error 0x0)\r\n\
@@ -463,6 +498,18 @@ kernel: ok\r\n";
         for (from, to, want) in [
             ("kernel: ok", "", "kernel: ok"),
             ("kernel: gdt+idt+tss loaded", "kernel: x", "GDT"),
+            ("kernel: paging on", "kernel: x", "page tables"),
+            (
+                "kernel: paging test exec .data: ok",
+                "kernel: x",
+                "exec .data",
+            ),
+            (
+                "kernel: paging test write .text: ok",
+                "kernel: x",
+                "write .text",
+            ),
+            ("kernel: paging ok", "kernel: x", "paging ok"),
             ("kernel: exception test #PF: ok", "kernel: x", "#PF"),
             ("kernel: exception test #DF: ok", "kernel: x", "#DF"),
             ("kernel: exceptions ok", "kernel: x", "exceptions ok"),

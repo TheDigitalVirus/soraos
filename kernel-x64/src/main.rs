@@ -5,9 +5,12 @@
 
 #[macro_use]
 mod serial;
+#[macro_use]
+mod selftest;
 mod gdt;
 mod idt;
 mod mem;
+mod paging;
 
 use core::arch::asm;
 use core::sync::atomic::Ordering::Relaxed;
@@ -103,45 +106,26 @@ extern "C" fn kmain(info: *const BootInfo) -> ! {
         gdt::KERNEL_CS,
         gdt::TSS_SEL
     );
+    paging::init(&platform, info as *const BootInfo as u64);
+    paging::selftest(&platform);
     exception_tests();
-}
-
-/// Provokes `$vector` on purpose with `$body` (one instruction of `$skip` bytes; 0 for a trap)
-/// and requires the handler to have seen it exactly once.
-macro_rules! provoke {
-    ($name:expr, $vector:expr, $skip:expr, $body:block) => {{
-        idt::SKIP.store($skip, Relaxed);
-        idt::EXPECT.store($vector, Relaxed);
-        let before = idt::HITS.load(Relaxed);
-        $body
-        idt::EXPECT.store(idt::NONE, Relaxed);
-        if idt::HITS.load(Relaxed) != before + 1 {
-            say!("kernel: exception test {} FAILED: handler not entered once", $name);
-            halt()
-        }
-        say!(
-            "kernel: exception test {}: ok (error {:#x})",
-            $name,
-            idt::LAST_ERROR.load(Relaxed)
-        );
-    }};
 }
 
 fn exception_tests() -> ! {
     // SAFETY (all blocks): each instruction faults on purpose and the handler skips exactly the
     // bytes of that instruction; the registers named are the only ones it touches.
-    provoke!("#BP", 3, 0, { unsafe { asm!("int3") } });
-    provoke!("#UD", 6, 2, { unsafe { asm!("ud2") } });
-    provoke!("#DE", 0, 2, {
+    provoke!("exception test", "#BP", 3, 0, { unsafe { asm!("int3") } });
+    provoke!("exception test", "#UD", 6, 2, { unsafe { asm!("ud2") } });
+    provoke!("exception test", "#DE", 0, 2, {
         unsafe { asm!("div ecx", in("ecx") 0u32, inout("eax") 1u32 => _, inout("edx") 0u32 => _) }
     });
     // A non-canonical address is a general protection fault; an unmapped canonical one a page
     // fault whose CR2 is the address. Both loads are the 2-byte `mov al, [rdx]`.
-    provoke!("#GP", 13, 2, {
+    provoke!("exception test", "#GP", 13, 2, {
         unsafe { asm!("mov al, [rdx]", in("rdx") 0x8000_0000_0000_0000u64, out("al") _) }
     });
     const UNMAPPED: u64 = 0x0000_7000_0000_0000;
-    provoke!("#PF", 14, 2, {
+    provoke!("exception test", "#PF", 14, 2, {
         unsafe { asm!("mov al, [rdx]", in("rdx") UNMAPPED, out("al") _) }
     });
     if idt::LAST_CR2.load(Relaxed) != UNMAPPED {

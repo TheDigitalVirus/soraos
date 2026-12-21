@@ -208,6 +208,10 @@ pub static SKIP: AtomicU64 = AtomicU64::new(0);
 pub static HITS: AtomicU64 = AtomicU64::new(0);
 pub static LAST_ERROR: AtomicU64 = AtomicU64::new(0);
 pub static LAST_CR2: AtomicU64 = AtomicU64::new(0);
+pub static LAST_RIP: AtomicU64 = AtomicU64::new(0);
+/// When non-zero, the expected fault resumes here instead of `SKIP` bytes past the faulting
+/// instruction (for faults whose RIP is not an instruction of ours, such as a fetch from NX).
+pub static RESUME: AtomicU64 = AtomicU64::new(0);
 /// Whether the last double fault ran on the IST stack.
 pub static DF_ON_IST: AtomicBool = AtomicBool::new(false);
 /// Set before provoking the double fault: where to continue (the CPU state is not resumable).
@@ -265,7 +269,11 @@ fn exc_handler(f: &mut Frame) {
         if f.vector == 14 {
             LAST_CR2.store(cr2(), Relaxed);
         }
-        f.rip += SKIP.load(Relaxed);
+        LAST_RIP.store(f.rip, Relaxed);
+        match RESUME.swap(0, Relaxed) {
+            0 => f.rip += SKIP.load(Relaxed),
+            to => f.rip = to,
+        }
         HITS.fetch_add(1, Relaxed);
         return;
     }
