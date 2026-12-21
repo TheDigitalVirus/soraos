@@ -14,7 +14,7 @@ static KERNEL_SPACE: Once<SpinLock<PageTable>> = Once::new();
 static IOREMAP_NEXT: AtomicUsize = AtomicUsize::new(IOREMAP_BASE);
 static VMAP_NEXT: AtomicUsize = AtomicUsize::new(VMAP_BASE);
 /// TTBR0 value with an empty table: no user mappings (ASID 0).
-static EMPTY_TTBR0: AtomicU64 = AtomicU64::new(0);
+static EMPTY_ROOT: AtomicU64 = AtomicU64::new(0);
 
 pub(super) fn set_kernel_space(pt: PageTable) {
     if KERNEL_SPACE.set(SpinLock::new(pt)).is_err() {
@@ -22,8 +22,8 @@ pub(super) fn set_kernel_space(pt: PageTable) {
     }
 }
 
-pub(super) fn set_empty_ttbr0(v: u64) {
-    EMPTY_TTBR0.store(v, Ordering::Relaxed);
+pub(super) fn set_empty_root(v: u64) {
+    EMPTY_ROOT.store(v, Ordering::Relaxed);
 }
 
 /// The kernel page table (upper half). Mappings added here are visible on all CPUs at once.
@@ -63,11 +63,11 @@ pub fn vmap_reserve(size: usize) -> Option<VirtAddr> {
 
 /// Switches TTBR0 to the empty table (kernel-only view).
 pub fn activate_kernel_only() {
-    mmu::set_ttbr0(EMPTY_TTBR0.load(Ordering::Relaxed));
+    mmu::set_user_root(EMPTY_ROOT.load(Ordering::Relaxed));
 }
 
-pub fn kernel_only_ttbr0() -> u64 {
-    EMPTY_TTBR0.load(Ordering::Relaxed)
+pub fn kernel_only_root() -> u64 {
+    EMPTY_ROOT.load(Ordering::Relaxed)
 }
 
 /// Translates any kernel virtual address (direct map, image, or mapped) to physical.
@@ -85,8 +85,8 @@ pub fn virt_to_phys(va: VirtAddr) -> Option<PhysAddr> {
 /// A user address space: lower-half page table tagged with its own ASID.
 ///
 /// Mapped frames are owned by the caller (the process layer tracks them, e.g. via VMOs).
-/// Install it on the current CPU with [`activate`](Self::activate), or put [`ttbr0`](Self::ttbr0)
-/// into `Thread::ttbr0` so the scheduler switches it on every context switch.
+/// Install it on the current CPU with [`activate`](Self::activate), or put [`user_root`](Self::user_root)
+/// into `Thread::user_root` so the scheduler switches it on every context switch.
 pub struct AddressSpace {
     pt: PageTable,
 }
@@ -155,20 +155,20 @@ impl AddressSpace {
     }
 
     /// TTBR0_EL1 value (table root | ASID << 48).
-    pub fn ttbr0(&self) -> u64 {
-        self.pt.ttbr()
+    pub fn user_root(&self) -> u64 {
+        self.pt.hw_root()
     }
 
     /// Installs this address space in TTBR0 on the current CPU.
     pub fn activate(&self) {
-        mmu::set_ttbr0(self.ttbr0());
+        mmu::set_user_root(self.user_root());
     }
 }
 
 impl Drop for AddressSpace {
     /// Must not be live in any CPU's TTBR0 (switch threads away first).
     fn drop(&mut self) {
-        if mmu::ttbr0() == self.ttbr0() {
+        if mmu::user_root() == self.user_root() {
             activate_kernel_only();
         }
         asid::free(self.pt.asid());

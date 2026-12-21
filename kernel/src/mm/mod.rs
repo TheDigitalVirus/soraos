@@ -287,18 +287,18 @@ pub fn init(platform: &Platform, fdt: &Fdt, kernel_pa: usize) {
         kpt.map(VirtAddr::new(vs), pa, ve - vs, flags)
             .expect("mm: kernel image map");
     }
-    let kernel_ttbr = kpt.ttbr();
+    let kernel_root = kpt.hw_root();
     vm::set_kernel_space(kpt);
 
     let (upa, ulen) = crate::console::uart_from_dtb(fdt).unwrap_or((0x0900_0000, 0x1000));
     let uart = vm::ioremap(upa, ulen.max(0x1000)).expect("mm: ioremap console");
     let empty = frame::alloc_zeroed_frame().expect("mm: no memory for empty TTBR0");
-    vm::set_empty_ttbr0(empty.as_u64());
+    vm::set_empty_root(empty.as_u64());
     crate::console::swap_uart(uart, || {
         // SAFETY: the new table maps the kernel image, the direct map (stacks, per-CPU data)
         // and the console at the addresses in use; TTBR0 identity mapping is no longer needed.
-        unsafe { mmu::set_ttbr1(kernel_ttbr) };
-        mmu::set_ttbr0(empty.as_u64());
+        unsafe { mmu::set_kernel_root(kernel_root) };
+        mmu::set_user_root(empty.as_u64());
     });
 
     // Buddy allocator over the whole RAM span. Its metadata (a byte per page) and the kernel

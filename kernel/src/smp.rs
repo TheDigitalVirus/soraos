@@ -58,7 +58,7 @@ fn start_cpu(index: usize, mpidr: u64) -> bool {
     };
     let c = percpu::init_slot(index, mpidr);
     let boot = Box::new(SecondaryBoot {
-        ttbr1: mm::kernel_space().ttbr(),
+        kernel_root: mm::kernel_space().hw_root(),
         stack_top: stack.top() as u64,
         percpu: c as *const _ as u64,
         cpu_index: index as u64,
@@ -86,7 +86,7 @@ fn start_cpu(index: usize, mpidr: u64) -> bool {
 extern "C" fn secondary_main(index: usize) -> ! {
     let c = percpu::get(index);
     crate::arch::cpu::enable_dit(!crate::arch::cpu::dit_on());
-    mmu::set_ttbr0(mm::vm::kernel_only_ttbr0());
+    mmu::set_user_root(mm::vm::kernel_only_root());
     irq::init_cpu();
     time::timer::init_cpu();
     let stack = STACKS.lock()[index].take();

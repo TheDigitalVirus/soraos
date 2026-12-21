@@ -256,7 +256,7 @@ impl Process {
         };
         let len = w.len;
         let tname = core::str::from_utf8(&name[..len]).unwrap_or("user");
-        let t = sched::create_user(cpu, tname, ut.clone(), self.vm.ttbr0(), move || {
+        let t = sched::create_user(cpu, tname, ut.clone(), self.vm.user_root(), move || {
             prepare_first_entry()
         })
         .map_err(|_| Error::NO_MEMORY)?;
@@ -552,7 +552,7 @@ pub fn enter_user() -> ! {
     let tf = {
         let t = sched::current();
         let tf = trap_frame_of(&t);
-        crate::arch::mmu::set_ttbr0(t.ttbr0.load(Ordering::Relaxed));
+        crate::arch::mmu::set_user_root(t.user_root.load(Ordering::Relaxed));
         tf
     };
     // SAFETY: `tf` is at the top of the current kernel stack and holds a valid EL0 context.
@@ -576,7 +576,7 @@ fn exit_current_thread() -> ! {
         // Leave the address space before anyone can tear it down.
         {
             let _irq = crate::sync::IrqGuard::new();
-            t.ttbr0.store(0, Ordering::Relaxed);
+            t.user_root.store(0, Ordering::Relaxed);
             crate::mm::vm::activate_kernel_only();
         }
         ut.exit_code.store(code, Ordering::Relaxed);

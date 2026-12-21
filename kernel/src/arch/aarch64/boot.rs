@@ -47,7 +47,7 @@ pub static BOOT_PT: BootPageTables = BootPageTables(UnsafeCell::new([0; 4 * 512]
 /// Handed to a secondary CPU through PSCI CPU_ON's context argument (physical address).
 #[repr(C)]
 pub struct SecondaryBoot {
-    pub ttbr1: u64,
+    pub kernel_root: u64,
     pub stack_top: u64,
     pub percpu: u64,
     pub cpu_index: u64,

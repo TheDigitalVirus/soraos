@@ -225,7 +225,7 @@ impl PageTable {
     }
 
     /// TTBRx_EL1 value for this table (ASID in bits 63:48).
-    pub fn ttbr(&self) -> u64 {
+    pub fn hw_root(&self) -> u64 {
         self.root.as_usize() as u64 | ((self.asid as u64) << 48)
     }
 
@@ -630,13 +630,13 @@ pub fn flush_tlb_asid(asid: u16) {
 }
 
 /// Installs a user (lower half) translation table.
-pub fn set_ttbr0(ttbr: u64) {
+pub fn set_user_root(ttbr: u64) {
     // SAFETY: the caller hands a TTBR value of a live table; the kernel itself runs from TTBR1,
     // so switching TTBR0 cannot unmap the code executing this.
     unsafe { asm!("msr ttbr0_el1, {0}", "isb", in(reg) ttbr, options(nostack, preserves_flags)) };
 }
 
-pub fn ttbr0() -> u64 {
+pub fn user_root() -> u64 {
     let v: u64;
     // SAFETY: reading a system register.
     unsafe { asm!("mrs {0}, ttbr0_el1", out(reg) v, options(nomem, nostack, preserves_flags)) };
@@ -648,7 +648,7 @@ pub fn ttbr0() -> u64 {
 /// # Safety
 /// The new table must map the running kernel image, stack and per-CPU data at the same
 /// virtual addresses as the current one.
-pub unsafe fn set_ttbr1(ttbr: u64) {
+pub unsafe fn set_kernel_root(ttbr: u64) {
     // SAFETY: guaranteed by the caller.
     unsafe {
         asm!(

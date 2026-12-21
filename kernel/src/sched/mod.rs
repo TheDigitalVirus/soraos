@@ -380,18 +380,18 @@ pub fn spawn_on<F: FnOnce() + Send + 'static>(
 
 /// Creates a user thread (not started: call [`wake`] on it), pinned to `cpu` if that names an
 /// online CPU, free to migrate otherwise. `f` runs in kernel mode on the new thread and is
-/// expected to enter EL0 through `return_to_user`; the scheduler installs `ttbr0` whenever the
+/// expected to enter EL0 through `return_to_user`; the scheduler installs `user_root` whenever the
 /// thread runs and switches its FP/SIMD state.
 pub fn create_user<F: FnOnce() + Send + 'static>(
     cpu: Option<usize>,
     name: &str,
     user: Arc<crate::proc::UserThread>,
-    ttbr0: u64,
+    user_root: u64,
     f: F,
 ) -> Result<Arc<Thread>, SpawnError> {
     let pin = cpu.filter(|&c| c < percpu::MAX_CPUS && percpu::get(c).is_online());
     let home = pin.unwrap_or_else(home_cpu);
-    let t = Thread::new_user(name, home, pin.is_some(), Box::new(f), user, ttbr0)?;
+    let t = Thread::new_user(name, home, pin.is_some(), Box::new(f), user, user_root)?;
     prepare_new(&t);
     Ok(t)
 }
@@ -562,12 +562,12 @@ unsafe fn schedule_locked(cpu: &'static PerCpu, yielding: bool) {
         balance::push(cpu, rq, prev_ptr, now);
     }
 
-    let want = match next.ttbr0.load(Ordering::Relaxed) {
-        0 => crate::mm::vm::kernel_only_ttbr0(),
+    let want = match next.user_root.load(Ordering::Relaxed) {
+        0 => crate::mm::vm::kernel_only_root(),
         t => t,
     };
-    if mmu::ttbr0() != want {
-        mmu::set_ttbr0(want);
+    if mmu::user_root() != want {
+        mmu::set_user_root(want);
     }
     s.switches.fetch_add(1, Ordering::Relaxed);
 
