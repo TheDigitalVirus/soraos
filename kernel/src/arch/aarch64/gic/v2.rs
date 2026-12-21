@@ -141,7 +141,7 @@ impl GicV2 {
     pub fn send_sgi(&self, intid: u32, cpu: usize) {
         let mask = self.cpu_mask[cpu].load(Ordering::Relaxed) as u32;
         // SGI delivery must observe prior memory writes (e.g. a run-queue push).
-        crate::arch::cpu::dsb_ish();
+        super::super::cpu::dsb_ish();
         self.gicd.write32(GICD_SGIR, (mask << 16) | (intid & 0xf));
     }
 }

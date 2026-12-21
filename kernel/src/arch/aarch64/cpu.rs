@@ -244,7 +244,7 @@ pub fn midr() -> u64 {
 
 crate::ktest!(
     fn dit_set_for_kernel_and_new_user_threads() {
-        let tf = crate::arch::TrapFrame::new_user(0x20_0000, 0x30_0000, 0);
+        let tf = super::super::TrapFrame::new_user(0x20_0000, 0x30_0000, 0);
         if !dit_on() {
             assert_eq!(tf.spsr & PSTATE_DIT, 0);
             crate::kprint!("  FEAT_DIT absent or nodit: not used\n");

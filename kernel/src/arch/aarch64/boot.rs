@@ -20,7 +20,7 @@
 use core::arch::global_asm;
 use core::cell::UnsafeCell;
 
-use crate::arch::mmu;
+use super::mmu;
 use crate::mm::layout::DIRECT_MAP_BASE;
 
 /// Boot stack of CPU 0 (becomes CPU 0's idle thread stack). 64 KiB aligned: the exception entry

@@ -4,8 +4,8 @@
 use core::arch::asm;
 use core::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
+use super::super::cpu;
 use super::DEFAULT_PRIORITY;
-use crate::arch::cpu;
 use crate::dtb::Node;
 use crate::mm::{self, mmio::MmioRegion};
 use crate::percpu::{self, MAX_CPUS};

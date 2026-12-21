@@ -1,4 +1,80 @@
-//! Architecture support. vibeOS only targets aarch64; the indirection keeps arch code in one place.
+//! The architecture contract (ADR-048, P1.4).
+//!
+//! The rest of the kernel reaches architecture code only through the items listed here; the
+//! implementation module is private, so anything not listed is out of reach. A new architecture
+//! provides modules with the same names and items.
+//!
+//! Each module has two lists. The first is the **contract**: names that mean the same thing on
+//! every architecture. The second, marked *aarch64 only*, is what generic code still uses but
+//! that names an ARM concept; each of these needs a neutral replacement (or its caller has to move
+//! under `arch`) before x86_64 can build this kernel. No behaviour lives in this file.
 
-pub mod aarch64;
-pub use aarch64::*;
+mod aarch64;
+use aarch64 as imp;
+
+/// The registers saved on entry from user space or on a kernel fault.
+pub use imp::TrapFrame;
+
+/// Secondary CPU bring-up data.
+pub mod boot {
+    pub use super::imp::boot::SecondaryBoot;
+}
+
+/// Thread context switch.
+pub mod context {
+    pub use super::imp::context::{Context, switch};
+}
+
+/// The current CPU.
+pub mod cpu {
+    // Contract.
+    pub use super::imp::cpu::{dcache_clean_pou, icache_invalidate_all};
+    pub use super::imp::cpu::{halt, irq_disable, irq_enable, irq_save, irqs_enabled, wfi};
+    // aarch64 only: interrupt mask as DAIF, MPIDR ids, per-CPU pointer in TPIDR_EL1,
+    // data-independent timing, PAN, cache cleaning to the point of coherency, barriers, MIDR.
+    pub use super::imp::cpu::{daif_irqs_masked, daif_write, dcache_clean_poc, dsb_ish};
+    pub use super::imp::cpu::{dit_on, enable_dit, has_pan, midr};
+    pub use super::imp::cpu::{mpidr, mpidr_affinity, tpidr_el1};
+}
+
+/// Exceptions, faults and the return to user space.
+pub mod exceptions {
+    // Contract.
+    pub use super::imp::exceptions::{FaultInfo, TRAP_FRAME_SIZE, return_to_user};
+    // aarch64 only: the ESR exception classes.
+    pub use super::imp::exceptions::{ec, ec_name};
+}
+
+/// Floating-point and vector state of a thread.
+pub mod fpu {
+    pub use super::imp::fpu::{FpState, restore, save};
+}
+
+/// The interrupt controller. aarch64 only as a whole: the generic IRQ layer still drives the GIC
+/// directly; it needs a controller interface that the LAPIC/IOAPIC pair can also implement.
+pub mod gic {
+    pub use super::imp::gic::{get, init, try_get};
+}
+
+/// Page tables and TLB.
+pub mod mmu {
+    // Contract.
+    pub use super::imp::mmu::{MapError, MapFlags, PAGE_SIZE, PageTable};
+    pub use super::imp::mmu::{asid_bits, flush_tlb_asid};
+    // aarch64 only: the two translation table base registers.
+    pub use super::imp::mmu::{set_ttbr0, set_ttbr1, ttbr0};
+}
+
+/// Power control and secondary CPU start. aarch64 only as a name (PSCI); x86_64 needs the same
+/// three operations (off, reset, start a CPU) over ACPI and INIT-SIPI.
+pub mod psci {
+    pub use super::imp::psci::{conduit_name, cpu_on, init, system_off, system_reset};
+}
+
+/// The one-shot per-CPU timer and the monotonic counter.
+pub mod timer {
+    // Contract.
+    pub use super::imp::timer::{counter, disarm, frequency, set_deadline};
+    // aarch64 only: user access to the counter registers.
+    pub use super::imp::timer::deny_el0_access;
+}
