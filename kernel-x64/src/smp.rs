@@ -19,7 +19,7 @@ use sora_platform::Platform;
 use crate::cpu::rdtsc;
 use crate::gdt::{self, MAX_CPUS, Racy};
 use crate::serial::halt;
-use crate::{acpi, apic, idt, paging, timer};
+use crate::{acpi, apic, idt, paging, syscall, timer};
 
 pub const PING_VECTOR: u64 = 0x41;
 pub const PONG_VECTOR: u64 = 0x42;
@@ -193,6 +193,7 @@ extern "C" fn ap_main(index: u64) -> ! {
     idt::load();
     apic::init_local();
     timer::init_local();
+    syscall::init_cpu();
     APIC_IDS[index].store(apic::id(), Relaxed);
     UP[index].store(true, Release);
 

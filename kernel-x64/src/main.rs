@@ -18,6 +18,7 @@ mod mem;
 mod paging;
 mod smp;
 mod sync;
+mod syscall;
 mod timer;
 
 use core::arch::asm;
@@ -146,6 +147,8 @@ extern "C" fn kmain(info: *const BootInfo) -> ! {
     );
     interrupts_and_timer(&acpi);
     smp::start(&platform, &acpi);
+    syscall::init_cpu();
+    syscall::selftest();
     exception_tests();
 }
 

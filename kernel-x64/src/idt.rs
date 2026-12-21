@@ -91,6 +91,10 @@ isr_no 65
 isr_no 66
 
 isr_common:
+    test qword ptr [rsp + 24], 3
+    jz 1f
+    swapgs
+1:
     push rax
     push rbx
     push rcx
@@ -125,6 +129,10 @@ isr_common:
     pop rbx
     pop rax
     add rsp, 16
+    test qword ptr [rsp + 8], 3
+    jz 2f
+    swapgs
+2:
     iretq
 
 .section .rodata
@@ -278,6 +286,10 @@ fn cr2() -> u64 {
 fn exc_handler(f: &mut Frame) {
     if f.vector == 8 {
         double_fault(f);
+    }
+    // A fault in ring 3 ends that task, whatever the self-test is doing.
+    if f.cs & 3 == 3 && f.vector < 32 {
+        crate::syscall::user_fault(f, cr2());
     }
     // Hardware interrupts first: they are never provoked by a self-test.
     match f.vector {

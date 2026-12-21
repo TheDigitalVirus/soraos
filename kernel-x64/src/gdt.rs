@@ -1,6 +1,8 @@
 //! Per-CPU GDT and TSS: flat 64-bit kernel segments and a TSS with the IST stack the double-fault
 //! handler runs on. Each CPU also gets its own kernel stack and a `GS` base pointing at its
-//! [`PerCpu`] block, so `index()` is one load. User segments come with the syscall work.
+//! [`PerCpu`] block, so `index()` is one load. The GDT order is fixed by `syscall`/`sysret`: kernel
+//! code and data, then user data *before* user code (`sysret` derives SS and CS from one STAR
+//! field as base+8 and base+16).
 
 use core::arch::asm;
 use core::cell::UnsafeCell;
@@ -9,13 +11,17 @@ use crate::cpu::wrmsr;
 
 pub const KERNEL_CS: u16 = 0x08;
 pub const KERNEL_DS: u16 = 0x10;
-pub const TSS_SEL: u16 = 0x18;
+/// User selectors, RPL 3.
+pub const USER_DS: u16 = 0x18 | 3;
+pub const USER_CS: u16 = 0x20 | 3;
+pub const TSS_SEL: u16 = 0x28;
 /// IST slot (1-based in the IDT) of the double-fault stack.
 pub const IST_DOUBLE_FAULT: u8 = 1;
 /// CPUs the kernel has per-CPU state for; more are left parked.
 pub const MAX_CPUS: usize = 8;
 
 const MSR_GS_BASE: u32 = 0xc000_0101;
+const MSR_KERNEL_GS_BASE: u32 = 0xc000_0102;
 
 /// A cell for the boot CPU's tables. Each CPU only writes its own entry of per-CPU arrays; the
 /// shared ones (IDT, page tables) are built before other CPUs start.
@@ -68,7 +74,11 @@ pub const AP_STACK_SIZE: usize = 64 * 1024;
 pub struct PerCpu {
     index: u64,
     kernel_stack_top: u64,
-    gdt: [u64; 5],
+    /// `GS:16`: the user stack pointer, parked by `syscall` while it switches stacks.
+    pub user_rsp: u64,
+    /// `GS:24`: the kernel stack pointer `run_user` saved, where `exit` returns to.
+    pub resume_rsp: u64,
+    gdt: [u64; 7],
     tss: Tss,
     ist: Stack<IST_STACK_SIZE>,
 }
@@ -78,7 +88,9 @@ static CPUS: Racy<[PerCpu; MAX_CPUS]> = Racy::new(
         PerCpu {
             index: 0,
             kernel_stack_top: 0,
-            gdt: [0; 5],
+            user_rsp: 0,
+            resume_rsp: 0,
+            gdt: [0; 7],
             tss: Tss::ZERO,
             ist: Stack([0; IST_STACK_SIZE]),
         }
@@ -151,14 +163,16 @@ pub fn init_cpu(index: usize) {
         g[0] = 0;
         g[1] = 0x00af_9a00_0000_ffff; // 64-bit code, DPL 0
         g[2] = 0x00cf_9200_0000_ffff; // data, DPL 0
-        g[3] = (limit & 0xffff)
+        g[3] = 0x00cf_f200_0000_ffff; // data, DPL 3
+        g[4] = 0x00af_fa00_0000_ffff; // 64-bit code, DPL 3
+        g[5] = (limit & 0xffff)
             | ((tss & 0xff_ffff) << 16)
             | (0x89u64 << 40) // present, available 64-bit TSS
             | (((limit >> 16) & 0xf) << 48)
             | (((tss >> 24) & 0xff) << 56);
-        g[4] = tss >> 32;
+        g[6] = tss >> 32;
         let p = Pointer {
-            limit: (core::mem::size_of::<[u64; 5]>() - 1) as u16,
+            limit: (core::mem::size_of::<[u64; 7]>() - 1) as u16,
             base: g.as_ptr() as u64,
         };
         asm!("lgdt [{p}]", p = in(reg) &p, options(readonly, nostack));
@@ -182,6 +196,9 @@ pub fn init_cpu(index: usize) {
         );
         asm!("ltr {s:x}", s = in(reg) TSS_SEL, options(nomem, nostack));
         // Loading a null selector may or may not clear the base: set it last.
+        // While the kernel runs GS is this block and `KERNEL_GS_BASE` holds the user's (0);
+        // every entry from ring 3 does `swapgs` and every return to it undoes that.
+        wrmsr(MSR_KERNEL_GS_BASE, 0);
         wrmsr(MSR_GS_BASE, cpu as *const PerCpu as u64);
     }
 }

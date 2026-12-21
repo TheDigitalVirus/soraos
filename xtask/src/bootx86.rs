@@ -347,6 +347,36 @@ pub fn check_log(log: &str) -> Result<Vec<String>, String> {
         return Err(format!("`{total}` not seen"));
     }
     shown.push(total);
+    // Ring 3: the syscall path, then four faults the user task must not get away with.
+    let Some(ul) = kline("kernel: user: syscall on") else {
+        return Err("`kernel: user: syscall on` not seen".into());
+    };
+    shown.push(ul.trim().to_string());
+    if kline("user: hello from ring 3").is_none() {
+        return Err("the user task's `write` did not reach the console".into());
+    }
+    let Some(ut) = kline("kernel: user: syscall test ok") else {
+        return Err("the user syscall test did not pass".into());
+    };
+    shown.push(ut.trim().to_string());
+    for (name, pf) in [
+        ("kernel read", "#PF error 0x5, cr2 0x200000"),
+        ("cli", "#GP error 0x0"),
+        ("code write", "#PF error 0x7"),
+        ("stack exec", "#PF error 0x15"),
+    ] {
+        let want = format!("kernel: user: fault test {name} ok");
+        let Some(l) = kline(&want) else {
+            return Err(format!("user fault test `{name}` did not pass"));
+        };
+        if !l.contains(pf) {
+            return Err(format!("user fault test `{name}`: unexpected fault: {l}"));
+        }
+    }
+    if kline("kernel: user: ok").is_none() {
+        return Err("`kernel: user: ok` not seen".into());
+    }
+    shown.push("kernel: user: ok (syscall/sysret; ring 3 faults: kernel read, cli, code write, stack exec)".into());
     // Every exception the kernel provokes on purpose must have been taken and handled.
     for t in ["#BP", "#UD", "#DE", "#GP", "#PF", "#DF"] {
         let want = format!("kernel: exception test {t}: ok");
@@ -552,6 +582,14 @@ kernel: smp: cpu 1 online (apic id 1, local apic id 1)\r\n\
 kernel: smp: cpu 1 timer: 5 ticks of 10000 us: min 10010 us, mean 10050 us: ok\r\n\
 kernel: smp: ping-pong with cpu 1: 100 round trips, mean 12 us: ok\r\n\
 kernel: smp: 2 cpus online\r\n\
+kernel: user: syscall on; smep on, smap on; task pages at 0x7f0000000000 (code r-x) and 0x7f0000100000 (stack rw- NX)\r\n\
+user: hello from ring 3\r\n\
+kernel: user: syscall test ok (write, add, getcpu, unknown number, bad pointer)\r\n\
+kernel: user: fault test kernel read ok (#PF error 0x5, cr2 0x200000)\r\n\
+kernel: user: fault test cli ok (#GP error 0x0)\r\n\
+kernel: user: fault test code write ok (#PF error 0x7, cr2 0x7f000000fd0)\r\n\
+kernel: user: fault test stack exec ok (#PF error 0x15, cr2 0x7f0000101ff0)\r\n\
+kernel: user: ok\r\n\
 kernel: exception test #BP: ok (error 0x0)\r\n\
 kernel: exception test #UD: ok (error 0x0)\r\n\
 kernel: exception test #DE: ok (error 0x0)\r\n\
@@ -629,6 +667,12 @@ kernel: ok\r\n";
                 "ping-pong failed",
             ),
             ("kernel: smp: 2 cpus online", "kernel: x", "cpus online"),
+            ("kernel: user: syscall on", "kernel: x", "syscall on"),
+            ("user: hello from ring 3", "user: x", "write"),
+            ("kernel: user: syscall test ok", "kernel: x", "syscall test"),
+            ("fault test cli ok", "fault test cli bad", "`cli`"),
+            ("#PF error 0x15", "#PF error 0x1", "unexpected fault"),
+            ("kernel: user: ok", "kernel: x", "user: ok"),
             ("kernel: exception test #PF: ok", "kernel: x", "#PF"),
             ("kernel: exception test #DF: ok", "kernel: x", "#DF"),
             ("kernel: exceptions ok", "kernel: x", "exceptions ok"),

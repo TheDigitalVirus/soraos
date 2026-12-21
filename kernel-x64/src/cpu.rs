@@ -33,3 +33,31 @@ pub fn mfence() {
     // SAFETY: a fence.
     unsafe { asm!("mfence", options(nostack, preserves_flags)) };
 }
+
+/// Which of SMEP (the kernel never executes user pages) and SMAP (it never touches them without
+/// `stac`) this CPU has.
+pub fn user_protections() -> (bool, bool) {
+    use core::arch::x86_64::{__cpuid, __cpuid_count};
+    if __cpuid(0).eax < 7 {
+        return (false, false);
+    }
+    let b = __cpuid_count(7, 0).ebx;
+    (b & (1 << 7) != 0, b & (1 << 20) != 0)
+}
+
+/// Turns on whatever `user_protections` reports, on the calling CPU; returns the same pair.
+pub fn enable_user_protections() -> (bool, bool) {
+    let (smep, smap) = user_protections();
+    let mut cr4: u64;
+    // SAFETY: reading CR4 has no side effects.
+    unsafe { asm!("mov {}, cr4", out(reg) cr4, options(nomem, nostack, preserves_flags)) };
+    if smep {
+        cr4 |= 1 << 20;
+    }
+    if smap {
+        cr4 |= 1 << 21;
+    }
+    // SAFETY: only bits the CPU reported as supported are set; they restrict ring 0, never widen it.
+    unsafe { asm!("mov cr4, {}", in(reg) cr4, options(nomem, nostack, preserves_flags)) };
+    (smep, smap)
+}

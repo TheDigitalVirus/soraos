@@ -23,6 +23,7 @@ use crate::serial::halt;
 
 const P: u64 = 1;
 const W: u64 = 1 << 1;
+const U: u64 = 1 << 2;
 const PWT: u64 = 1 << 3;
 const PCD: u64 = 1 << 4;
 const PS: u64 = 1 << 7;
@@ -106,12 +107,62 @@ pub fn activate_ap() {
     }
 }
 
+/// Leaf flags for a user page that holds code: present, user, read-only, executable.
+pub const USER_TEXT: u64 = P | U;
+/// Leaf flags for a user page that holds data or a stack: read-write, never executable.
+pub const USER_DATA: u64 = P | W | U | NX;
+
+/// Maps `[va, va + len)` (user addresses, below the kernel's identity map) to the frames at
+/// `[pa, ...)` with `flags` (`USER_TEXT` or `USER_DATA`). Boot CPU only. Never overwrites.
+pub fn map_user(va: u64, pa: u64, len: u64, flags: u64) {
+    if va >= 1 << 47 || va + len > 1 << 47 {
+        fatal("a user mapping outside the lower half");
+    }
+    let mut b = Builder {
+        used: USED.load(Relaxed),
+        root: ROOT.load(Relaxed) as *mut Table,
+        inter: P | W | U,
+    };
+    if b.root.is_null() {
+        fatal("map_user before init");
+    }
+    b.map(va, pa, len, flags, false);
+    USED.store(b.used, Relaxed);
+    for off in (0..len).step_by(PAGE as usize) {
+        match translate(b.root as u64, va + off) {
+            Some(m) if m.phys == pa + off && m.user => {}
+            _ => fatal("a user range could not be mapped"),
+        }
+    }
+}
+
+/// Whether every page of `[va, va + len)` is mapped and reachable from ring 3 (`write`: also
+/// writable). What a syscall checks before touching a pointer from user space.
+pub fn user_range_ok(va: u64, len: u64, write: bool) -> bool {
+    let Some(end) = va.checked_add(len) else {
+        return false;
+    };
+    if end > 1 << 47 {
+        return false;
+    }
+    let mut page = va & !(PAGE - 1);
+    while page < end.max(va + 1) {
+        match translate(ROOT.load(Relaxed), page) {
+            Some(m) if m.user && (!write || m.write) => {}
+            _ => return false,
+        }
+        page += PAGE;
+    }
+    true
+}
+
 fn map_live(phys: u64, len: u64, flags: u64) {
     let start = phys & !(PAGE - 1);
     let end = (phys + len).next_multiple_of(PAGE);
     let mut b = Builder {
         used: USED.load(Relaxed),
         root: ROOT.load(Relaxed) as *mut Table,
+        inter: P | W,
     };
     if b.root.is_null() {
         fatal("map_mmio before init");
@@ -139,6 +190,8 @@ fn fatal(msg: &str) -> ! {
 struct Builder {
     used: usize,
     root: *mut Table,
+    /// Flags of the intermediate entries this builder creates: `U` for a user mapping.
+    inter: u64,
 }
 
 impl Builder {
@@ -146,6 +199,7 @@ impl Builder {
         let mut b = Builder {
             used: 0,
             root: core::ptr::null_mut(),
+            inter: P | W,
         };
         b.root = b.alloc();
         b
@@ -169,8 +223,12 @@ impl Builder {
         if *e & P == 0 {
             let t = self.alloc();
             // Intermediate entries stay permissive; the leaf carries the real permissions.
-            *e = (t as u64) | P | W;
+            *e = (t as u64) | self.inter;
             return t;
+        }
+        // A user mapping below an existing kernel-only table would never be reachable.
+        if self.inter & U != 0 && *e & U == 0 {
+            fatal("a user mapping would share a kernel-only table");
         }
         if *e & PS != 0 {
             fatal("unexpected large page on the way down");
@@ -230,12 +288,14 @@ pub struct Mapping {
     pub phys: u64,
     pub write: bool,
     pub exec: bool,
+    /// Reachable from ring 3 (the U bit is set at every level).
+    pub user: bool,
 }
 
 /// Software walk of the tables rooted at `root` (identity-mapped, so tables are read in place).
 pub fn translate(root: u64, va: u64) -> Option<Mapping> {
     let mut table = root as *const u64;
-    let (mut write, mut nx) = (true, false);
+    let (mut write, mut nx, mut user) = (true, false, true);
     for level in (0..4u32).rev() {
         let idx = ((va >> (12 + 9 * level)) & 511) as usize;
         // SAFETY: `table` is a page-table page: 512 entries, identity-mapped.
@@ -245,12 +305,14 @@ pub fn translate(root: u64, va: u64) -> Option<Mapping> {
         }
         write &= e & W != 0;
         nx |= e & NX != 0;
+        user &= e & U != 0;
         if level == 0 || (level < 3 && e & PS != 0) {
             let size = 1u64 << (12 + 9 * level);
             return Some(Mapping {
                 phys: (e & ADDR & !(size - 1)) | (va & (size - 1)),
                 write,
                 exec: !nx,
+                user,
             });
         }
         table = (e & ADDR) as *const u64;
