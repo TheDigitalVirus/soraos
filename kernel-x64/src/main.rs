@@ -8,12 +8,16 @@ mod serial;
 #[macro_use]
 mod selftest;
 mod acpi;
+mod apic;
+mod cpu;
 mod frames;
 mod gdt;
 mod idt;
+mod io;
 mod mem;
 mod paging;
 mod sync;
+mod timer;
 
 use core::arch::asm;
 use core::sync::atomic::Ordering::Relaxed;
@@ -119,26 +123,76 @@ extern "C" fn kmain(info: *const BootInfo) -> ! {
         (fr.free as u64 * 4096) >> 20,
         fr.untracked_bytes >> 20
     );
-    match acpi::init(&mut platform) {
-        Ok(a) => say!(
-            "kernel: acpi: rev {}, {} tables; {} cpus (boot apic id {}), lapic {:#x}, {} ioapic(s) (first {:#x}), {} irq overrides, {} ecam window(s), {} ignored",
-            a.revision,
-            a.tables,
-            a.cpus,
-            a.boot_apic_id,
-            a.lapic,
-            a.ioapics,
-            a.ioapic0,
-            a.overrides,
-            a.ecams,
-            a.ignored
-        ),
+    let acpi = match acpi::init(&mut platform) {
+        Ok(a) => a,
         Err(e) => {
             say!("kernel: acpi: FAILED ({:?})", e);
             halt()
         }
-    }
+    };
+    say!(
+        "kernel: acpi: rev {}, {} tables; {} cpus (boot apic id {}), lapic {:#x}, {} ioapic(s) (first {:#x}), {} irq overrides, {} ecam window(s), {} ignored",
+        acpi.revision,
+        acpi.tables,
+        acpi.cpus,
+        acpi.boot_apic_id,
+        acpi.lapic,
+        acpi.ioapics,
+        acpi.ioapic0,
+        acpi.overrides,
+        acpi.ecams,
+        acpi.ignored
+    );
+    interrupts_and_timer(&acpi);
     exception_tests();
+}
+
+/// The interrupt controllers and the timer: quiet state, calibration, then a run of periodic
+/// ticks checked against the TSC.
+fn interrupts_and_timer(a: &acpi::Report) {
+    let apic = apic::init(a.lapic, a.ioapic0);
+    say!(
+        "kernel: apic: {} at {:#x}, id {}; i/o apic at {:#x}: version {:#x}, {} inputs masked; 8259 pic masked",
+        if apic.x2apic {
+            "x2apic (msr)"
+        } else {
+            "xapic (mmio)"
+        },
+        a.lapic,
+        apic.apic_id,
+        a.ioapic0,
+        apic.ioapic_version,
+        apic.ioapic_inputs
+    );
+    if apic.apic_id != a.boot_apic_id {
+        say!(
+            "kernel: apic: FAILED: the local APIC says id {}, CPUID says {}",
+            apic.apic_id,
+            a.boot_apic_id
+        );
+        halt()
+    }
+    let c = timer::init();
+    say!(
+        "kernel: timer: tsc {} MHz, lapic counter {} kHz, mode {}",
+        c.tsc_hz / 1_000_000,
+        c.lapic_hz / 1000,
+        if c.deadline {
+            "tsc-deadline"
+        } else {
+            "one-shot"
+        }
+    );
+    const PERIOD_NS: u64 = 10_000_000;
+    const TICKS: usize = 20;
+    let (min, mean) = timer::selftest(PERIOD_NS, TICKS);
+    say!(
+        "kernel: timer: {} ticks of {} us: min {} us, mean {} us: ok",
+        TICKS,
+        PERIOD_NS / 1000,
+        min,
+        mean
+    );
 }
 
 fn exception_tests() -> ! {

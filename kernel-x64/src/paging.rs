@@ -12,10 +12,11 @@
 //! not trusted: running out is a fatal message, not a silent overwrite.
 
 use core::arch::asm;
-use core::sync::atomic::Ordering::Relaxed;
+use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 use sora_platform::Platform;
 
+use crate::cpu::{rdmsr, wrmsr};
 use crate::gdt::Racy;
 use crate::idt;
 use crate::serial::halt;
@@ -71,6 +72,30 @@ fn layout() -> Layout {
         text: (sym(&raw const __text_start), sym(&raw const __text_end)),
         rodata: (sym(&raw const __rodata_start), sym(&raw const __rodata_end)),
         data: (sym(&raw const __data_start), sym(&raw const __kernel_end)),
+    }
+}
+
+static ROOT: AtomicU64 = AtomicU64::new(0);
+static USED: AtomicUsize = AtomicUsize::new(0);
+
+/// Maps `[phys, phys + len)` (identity, rw- NX, uncached) into the live tables, for device
+/// registers. Boot CPU only until the tables get a lock. Never overwrites an existing mapping.
+pub fn map_mmio(phys: u64, len: u64) {
+    let start = phys & !(PAGE - 1);
+    let end = (phys + len).next_multiple_of(PAGE);
+    let mut b = Builder {
+        used: USED.load(Relaxed),
+        root: ROOT.load(Relaxed) as *mut Table,
+    };
+    if b.root.is_null() {
+        fatal("map_mmio before init");
+    }
+    b.map(start, start, end - start, MMIO, false);
+    USED.store(b.used, Relaxed);
+    // A fresh mapping replaces a not-present entry, which no TLB holds; check it all the same.
+    match translate(b.root as u64, start) {
+        Some(m) if m.phys == start => {}
+        _ => fatal("an MMIO range could not be mapped"),
     }
 }
 
@@ -207,22 +232,6 @@ pub fn translate(root: u64, va: u64) -> Option<Mapping> {
     None
 }
 
-fn rdmsr(msr: u32) -> u64 {
-    let (lo, hi): (u32, u32);
-    // SAFETY: reads an architectural MSR that exists whenever NX does (checked by the caller).
-    unsafe {
-        asm!("rdmsr", in("ecx") msr, out("eax") lo, out("edx") hi, options(nomem, nostack, preserves_flags))
-    };
-    (u64::from(hi) << 32) | u64::from(lo)
-}
-
-fn wrmsr(msr: u32, v: u64) {
-    // SAFETY: only EFER.NXE is changed, with NX support checked first.
-    unsafe {
-        asm!("wrmsr", in("ecx") msr, in("eax") v as u32, in("edx") (v >> 32) as u32, options(nomem, nostack, preserves_flags))
-    };
-}
-
 fn cr0() -> u64 {
     let v: u64;
     // SAFETY: reading CR0 has no side effects.
@@ -296,6 +305,8 @@ pub fn init(platform: &Platform, bootinfo: u64) {
         asm!("mov cr0, {}", in(reg) cr0() | CR0_WP, options(nostack));
         asm!("mov cr3, {}", in(reg) root, options(nostack));
     }
+    ROOT.store(root, Relaxed);
+    USED.store(b.used, Relaxed);
     say!(
         "kernel: paging on: cr3 {:#x}, {} of {} tables, nx+wp, text r-x rodata r-- data rw-nx",
         root,

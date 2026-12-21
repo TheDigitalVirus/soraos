@@ -8,6 +8,7 @@
 use core::arch::{asm, global_asm};
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
+use crate::apic;
 use crate::gdt::{self, Racy};
 use crate::serial::halt;
 
@@ -84,6 +85,8 @@ isr_no 28
 isr 29
 isr 30
 isr_no 31
+isr_no 64
+isr_no 255
 
 isr_common:
     push rax
@@ -124,6 +127,9 @@ isr_common:
 
 .section .rodata
 .balign 8
+.global isr_irq_table
+isr_irq_table:
+    .quad isr_64, isr_255
 .global isr_table
 isr_table:
     .quad isr_0, isr_1, isr_2, isr_3, isr_4, isr_5, isr_6, isr_7, isr_8, isr_9, isr_10, isr_11, isr_12, isr_13, isr_14, isr_15, isr_16, isr_17, isr_18, isr_19, isr_20, isr_21, isr_22, isr_23, isr_24, isr_25, isr_26, isr_27, isr_28, isr_29, isr_30, isr_31
@@ -133,6 +139,8 @@ isr_table:
 
 unsafe extern "C" {
     static isr_table: [usize; 32];
+    /// Timer and spurious interrupt stubs (`apic::TIMER_VECTOR`, `apic::SPURIOUS_VECTOR`).
+    static isr_irq_table: [usize; 2];
     static __stack_top: u8;
 }
 
@@ -191,6 +199,8 @@ pub fn init() {
             let ist = if v == 8 { gdt::IST_DOUBLE_FAULT } else { 0 };
             idt[v] = gate(isr_table[v], ist);
         }
+        idt[apic::TIMER_VECTOR as usize] = gate(isr_irq_table[0], 0);
+        idt[apic::SPURIOUS_VECTOR as usize] = gate(isr_irq_table[1], 0);
         let p = Pointer {
             limit: (core::mem::size_of::<[Entry; 256]>() - 1) as u16,
             base: IDT.get() as u64,
@@ -263,6 +273,12 @@ fn cr2() -> u64 {
 fn exc_handler(f: &mut Frame) {
     if f.vector == 8 {
         double_fault(f);
+    }
+    // Hardware interrupts first: they are never provoked by a self-test.
+    match f.vector {
+        apic::TIMER_VECTOR => return crate::timer::irq(),
+        apic::SPURIOUS_VECTOR => return, // no EOI for a spurious interrupt
+        _ => {}
     }
     if f.vector == EXPECT.load(Relaxed) {
         LAST_ERROR.store(f.error, Relaxed);

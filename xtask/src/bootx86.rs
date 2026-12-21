@@ -292,6 +292,34 @@ pub fn check_log(log: &str) -> Result<Vec<String>, String> {
         ));
     }
     shown.push(al.trim().to_string());
+    // Interrupt controllers quiet, then a timer that ticks at the requested rate.
+    let Some(pl) = kline("kernel: apic:") else {
+        return Err("`kernel: apic:` not seen".into());
+    };
+    if !(pl.contains("xapic") || pl.contains("x2apic"))
+        || !pl.contains("inputs masked")
+        || !pl.contains("8259 pic masked")
+        || pl.contains("FAILED")
+    {
+        return Err(format!(
+            "the interrupt controllers did not come up quiet: {pl}"
+        ));
+    }
+    shown.push(pl.trim().to_string());
+    let Some(cl) = kline("kernel: timer: tsc") else {
+        return Err("`kernel: timer: tsc` (calibration) not seen".into());
+    };
+    if !(cl.contains("mode tsc-deadline") || cl.contains("mode one-shot")) {
+        return Err(format!("timer mode unknown: {cl}"));
+    }
+    shown.push(cl.trim().to_string());
+    let Some(tl) = kline("kernel: timer: 20 ticks") else {
+        return Err("the timer self-test did not finish (no `kernel: timer: 20 ticks`)".into());
+    };
+    if !tl.trim_end().ends_with(": ok") {
+        return Err(format!("timer self-test failed: {tl}"));
+    }
+    shown.push(tl.trim().to_string());
     // Every exception the kernel provokes on purpose must have been taken and handled.
     for t in ["#BP", "#UD", "#DE", "#GP", "#PF", "#DF"] {
         let want = format!("kernel: exception test {t}: ok");
@@ -490,6 +518,9 @@ kernel: paging test write null page: ok (error 0x2)\r\n\
 kernel: paging ok: write .text/.rodata, exec .data/stack and the null page all fault\r\n\
 kernel: frames: 63000 frames free (246 MiB), 0 MiB of RAM above the tracked range, allocator test ok\r\n\
 kernel: acpi: rev 2, 8 tables; 2 cpus (boot apic id 0), lapic 0xfee00000, 1 ioapic(s) (first 0xfec00000), 5 irq overrides, 1 ecam window(s), 0 ignored\r\n\
+kernel: apic: xapic (mmio) at 0xfee00000, id 0; i/o apic at 0xfec00000: version 0x20, 24 inputs masked; 8259 pic masked\r\n\
+kernel: timer: tsc 1000 MHz, lapic counter 62500 kHz, mode one-shot\r\n\
+kernel: timer: 20 ticks of 10000 us: min 10003 us, mean 10020 us: ok\r\n\
 kernel: exception test #BP: ok (error 0x0)\r\n\
 kernel: exception test #UD: ok (error 0x0)\r\n\
 kernel: exception test #DE: ok (error 0x0)\r\n\
@@ -549,6 +580,12 @@ kernel: ok\r\n";
             ("2 cpus", "1 cpus", "2 CPUs"),
             ("1 ioapic(s)", "0 ioapic(s)", "I/O APIC"),
             ("kernel: acpi:", "kernel: x", "acpi"),
+            ("kernel: apic:", "kernel: x", "apic"),
+            ("8259 pic masked", "pic on", "quiet"),
+            ("mode one-shot", "mode ?", "timer mode"),
+            ("kernel: timer: tsc", "kernel: x", "calibration"),
+            ("us: ok", "us: bad", "timer self-test"),
+            ("kernel: timer: 20 ticks", "kernel: x", "did not finish"),
             ("kernel: exception test #PF: ok", "kernel: x", "#PF"),
             ("kernel: exception test #DF: ok", "kernel: x", "#DF"),
             ("kernel: exceptions ok", "kernel: x", "exceptions ok"),
