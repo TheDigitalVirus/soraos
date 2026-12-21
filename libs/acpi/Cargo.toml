@@ -1,0 +1,9 @@
+[package]
+name = "sora-acpi"
+version.workspace = true
+edition.workspace = true
+
+# Pure ACPI table parsing (RSDP, XSDT/RSDT, MADT, MCFG) over a `Memory` the caller provides:
+# no allocator, no unsafe, tested on the host. The x86_64 kernel feeds it mapped RAM and turns the
+# result into `Platform` (ADR-048).
+[dependencies]

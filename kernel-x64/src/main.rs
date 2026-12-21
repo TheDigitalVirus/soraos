@@ -7,10 +7,13 @@
 mod serial;
 #[macro_use]
 mod selftest;
+mod acpi;
+mod frames;
 mod gdt;
 mod idt;
 mod mem;
 mod paging;
+mod sync;
 
 use core::arch::asm;
 use core::sync::atomic::Ordering::Relaxed;
@@ -85,7 +88,7 @@ extern "C" fn kmain(info: *const BootInfo) -> ! {
     }
     // The architecture-neutral view of the machine (ADR-048): this is what the rest of the
     // kernel will read, not `BootInfo`.
-    let platform = match sora_platform::from_bootinfo(info) {
+    let mut platform = match sora_platform::from_bootinfo(info) {
         Ok(p) => p,
         Err(e) => {
             say!("kernel: bad BootInfo for Platform ({:?})", e);
@@ -108,6 +111,33 @@ extern "C" fn kmain(info: *const BootInfo) -> ! {
     );
     paging::init(&platform, info as *const BootInfo as u64);
     paging::selftest(&platform);
+    let fr = frames::init(&platform);
+    frames::selftest(info, &platform);
+    say!(
+        "kernel: frames: {} frames free ({} MiB), {} MiB of RAM above the tracked range, allocator test ok",
+        fr.free,
+        (fr.free as u64 * 4096) >> 20,
+        fr.untracked_bytes >> 20
+    );
+    match acpi::init(&mut platform) {
+        Ok(a) => say!(
+            "kernel: acpi: rev {}, {} tables; {} cpus (boot apic id {}), lapic {:#x}, {} ioapic(s) (first {:#x}), {} irq overrides, {} ecam window(s), {} ignored",
+            a.revision,
+            a.tables,
+            a.cpus,
+            a.boot_apic_id,
+            a.lapic,
+            a.ioapics,
+            a.ioapic0,
+            a.overrides,
+            a.ecams,
+            a.ignored
+        ),
+        Err(e) => {
+            say!("kernel: acpi: FAILED ({:?})", e);
+            halt()
+        }
+    }
     exception_tests();
 }
 

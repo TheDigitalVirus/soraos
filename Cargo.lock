@@ -618,6 +618,10 @@ name = "sora-abi"
 version = "0.1.0"
 
 [[package]]
+name = "sora-acpi"
+version = "0.1.0"
+
+[[package]]
 name = "sora-agent"
 version = "0.1.0"
 dependencies = [
@@ -677,6 +681,10 @@ name = "sora-flate"
 version = "0.1.0"
 
 [[package]]
+name = "sora-frames"
+version = "0.1.0"
+
+[[package]]
 name = "sora-fs"
 version = "0.1.0"
 
@@ -715,7 +723,9 @@ dependencies = [
 name = "sora-kernel-x64"
 version = "0.1.0"
 dependencies = [
+ "sora-acpi",
  "sora-boot",
+ "sora-frames",
  "sora-platform",
 ]
 

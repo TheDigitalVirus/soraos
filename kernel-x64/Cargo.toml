@@ -15,4 +15,6 @@ bench = false
 
 [dependencies]
 sora-boot = { workspace = true }
+sora-acpi = { workspace = true }
+sora-frames = { workspace = true }
 sora-platform = { path = "../libs/platform", default-features = false }

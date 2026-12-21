@@ -1,0 +1,8 @@
+[package]
+name = "sora-frames"
+version.workspace = true
+edition.workspace = true
+
+# Physical frame allocator over a caller-provided bitmap (one bit per 4 KiB frame): no
+# allocator, no unsafe, tested on the host. Used by the x86_64 kernel (P2.3).
+[dependencies]

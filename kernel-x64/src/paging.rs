@@ -74,6 +74,12 @@ fn layout() -> Layout {
     }
 }
 
+/// The kernel image, `[start, end)`: every section, page aligned.
+pub fn kernel_image() -> (u64, u64) {
+    let l = layout();
+    (l.text.0, l.data.1)
+}
+
 fn fatal(msg: &str) -> ! {
     say!("kernel: paging: {}", msg);
     halt()

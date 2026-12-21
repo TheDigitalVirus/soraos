@@ -270,6 +270,28 @@ pub fn check_log(log: &str) -> Result<Vec<String>, String> {
         return Err("`kernel: paging ok` not seen".into());
     }
     shown.push("kernel: paging ok (W^X, NX, null page unmapped)".into());
+    // The frame allocator checked itself against the loader's map; require its verdict and a
+    // sane amount of memory.
+    let Some(fl) = kline("kernel: frames:") else {
+        return Err("`kernel: frames:` not seen".into());
+    };
+    if !fl.contains("allocator test ok") {
+        return Err(format!("frame allocator test did not pass: {fl}"));
+    }
+    shown.push(fl.trim().to_string());
+    // The machine as ACPI describes it: every CPU we gave QEMU, an I/O APIC and the PCI ECAM.
+    let Some(al) = kline("kernel: acpi:") else {
+        return Err("`kernel: acpi:` not seen".into());
+    };
+    if !al.contains(&format!("; {SMP} cpus")) {
+        return Err(format!("ACPI did not list {SMP} CPUs: {al}"));
+    }
+    if !al.contains("1 ioapic(s)") || !al.contains("1 ecam window(s)") || al.contains("FAILED") {
+        return Err(format!(
+            "ACPI is missing the I/O APIC or the PCI ECAM: {al}"
+        ));
+    }
+    shown.push(al.trim().to_string());
     // Every exception the kernel provokes on purpose must have been taken and handled.
     for t in ["#BP", "#UD", "#DE", "#GP", "#PF", "#DF"] {
         let want = format!("kernel: exception test {t}: ok");
@@ -287,6 +309,9 @@ pub fn check_log(log: &str) -> Result<Vec<String>, String> {
     shown.push("kernel: ok".into());
     Ok(shown)
 }
+
+/// CPUs QEMU gives the guest; the kernel must find all of them in the MADT.
+const SMP: u32 = 2;
 
 pub fn main(args: &[String]) -> Result<ExitCode, String> {
     Ok(if run(args)? {
@@ -345,7 +370,14 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     ])
     .args(["-cpu", if kvm { "host" } else { "max" }])
     .args([
-        "-m", "256", "-smp", "1", "-display", "none", "-serial", "stdio",
+        "-m",
+        "256",
+        "-smp",
+        &SMP.to_string(),
+        "-display",
+        "none",
+        "-serial",
+        "stdio",
     ])
     .args(["-monitor", "none", "-no-reboot"])
     .arg("-drive")
@@ -456,6 +488,8 @@ kernel: paging test exec stack: ok (error 0x11)\r\n\
 kernel: paging test read null page: ok (error 0x0)\r\n\
 kernel: paging test write null page: ok (error 0x2)\r\n\
 kernel: paging ok: write .text/.rodata, exec .data/stack and the null page all fault\r\n\
+kernel: frames: 63000 frames free (246 MiB), 0 MiB of RAM above the tracked range, allocator test ok\r\n\
+kernel: acpi: rev 2, 8 tables; 2 cpus (boot apic id 0), lapic 0xfee00000, 1 ioapic(s) (first 0xfec00000), 5 irq overrides, 1 ecam window(s), 0 ignored\r\n\
 kernel: exception test #BP: ok (error 0x0)\r\n\
 kernel: exception test #UD: ok (error 0x0)\r\n\
 kernel: exception test #DE: ok (error 0x0)\r\n\
@@ -510,6 +544,11 @@ kernel: ok\r\n";
                 "write .text",
             ),
             ("kernel: paging ok", "kernel: x", "paging ok"),
+            ("kernel: frames:", "kernel: x", "frames"),
+            ("allocator test ok", "FAILED", "frame allocator"),
+            ("2 cpus", "1 cpus", "2 CPUs"),
+            ("1 ioapic(s)", "0 ioapic(s)", "I/O APIC"),
+            ("kernel: acpi:", "kernel: x", "acpi"),
             ("kernel: exception test #PF: ok", "kernel: x", "#PF"),
             ("kernel: exception test #DF: ok", "kernel: x", "#DF"),
             ("kernel: exceptions ok", "kernel: x", "exceptions ok"),
