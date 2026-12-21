@@ -3,9 +3,10 @@
 //! themselves. They override the weak versions of `compiler_builtins`.
 
 use core::arch::asm;
+use core::ffi::c_void;
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn memcpy(dst: *mut u8, src: *const u8, n: usize) -> *mut u8 {
+pub unsafe extern "C" fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
     // SAFETY: the caller guarantees both ranges; `rep movsb` copies forward with DF clear (the
     // exception path executes `cld` before calling Rust).
     unsafe {
@@ -16,8 +17,9 @@ pub unsafe extern "C" fn memcpy(dst: *mut u8, src: *const u8, n: usize) -> *mut 
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn memmove(dst: *mut u8, src: *const u8, n: usize) -> *mut u8 {
-    if (dst as usize) <= (src as usize) || (dst as usize) >= (src as usize).wrapping_add(n) {
+pub unsafe extern "C" fn memmove(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
+    let (d, s) = (dst as *mut u8, src as *const u8);
+    if (d as usize) <= (s as usize) || (d as usize) >= (s as usize).wrapping_add(n) {
         // SAFETY: forward copy is safe when the destination is below the source or disjoint.
         return unsafe { memcpy(dst, src, n) };
     }
@@ -28,8 +30,8 @@ pub unsafe extern "C" fn memmove(dst: *mut u8, src: *const u8, n: usize) -> *mut
             "rep movsb",
             "cld",
             inout("rcx") n => _,
-            inout("rdi") dst.add(n).wrapping_sub(1) => _,
-            inout("rsi") src.add(n).wrapping_sub(1) => _,
+            inout("rdi") d.add(n).wrapping_sub(1) => _,
+            inout("rsi") s.add(n).wrapping_sub(1) => _,
             options(nostack),
         );
     }
@@ -37,7 +39,7 @@ pub unsafe extern "C" fn memmove(dst: *mut u8, src: *const u8, n: usize) -> *mut
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn memset(dst: *mut u8, c: i32, n: usize) -> *mut u8 {
+pub unsafe extern "C" fn memset(dst: *mut c_void, c: i32, n: usize) -> *mut c_void {
     // SAFETY: the caller guarantees the range.
     unsafe {
         asm!("rep stosb", inout("rcx") n => _, inout("rdi") dst => _, in("al") c as u8,
@@ -47,7 +49,8 @@ pub unsafe extern "C" fn memset(dst: *mut u8, c: i32, n: usize) -> *mut u8 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn memcmp(a: *const u8, b: *const u8, n: usize) -> i32 {
+pub unsafe extern "C" fn memcmp(a: *const c_void, b: *const c_void, n: usize) -> i32 {
+    let (a, b) = (a as *const u8, b as *const u8);
     let mut i = 0;
     while i < n {
         // SAFETY: the caller guarantees both ranges; volatile keeps this a plain loop.
@@ -61,7 +64,7 @@ pub unsafe extern "C" fn memcmp(a: *const u8, b: *const u8, n: usize) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn bcmp(a: *const u8, b: *const u8, n: usize) -> i32 {
+pub unsafe extern "C" fn bcmp(a: *const c_void, b: *const c_void, n: usize) -> i32 {
     // SAFETY: as `memcmp`.
     unsafe { memcmp(a, b, n) }
 }
