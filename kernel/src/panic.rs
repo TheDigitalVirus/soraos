@@ -3,7 +3,7 @@
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::arch::{cpu, psci};
+use crate::arch::{cpu, power};
 use crate::console::panic_write;
 use crate::irq::{self, Ipi};
 use crate::percpu;
@@ -21,7 +21,7 @@ fn panic(info: &PanicInfo) -> ! {
                 "\nnested panic: {}\nVIBEOS-PANIC\n",
                 info.message()
             ));
-            psci::system_off();
+            power::system_off();
         }
         // Another CPU is already reporting; get out of its way.
         cpu::halt();
@@ -43,5 +43,5 @@ fn panic(info: &PanicInfo) -> ! {
     panic_write(format_args!("\n{}\n", info.message()));
     crate::test::on_panic();
     panic_write(format_args!("VIBEOS-PANIC\n"));
-    psci::system_off()
+    power::system_off()
 }

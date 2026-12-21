@@ -68,10 +68,14 @@ pub mod mmu {
     pub use super::imp::mmu::{set_kernel_root, set_user_root, user_root};
 }
 
-/// Power control and secondary CPU start. aarch64 only as a name (PSCI); x86_64 needs the same
-/// three operations (off, reset, start a CPU) over ACPI and INIT-SIPI.
-pub mod psci {
-    pub use super::imp::psci::{conduit_name, cpu_on, init, system_off, system_reset};
+/// Power control and secondary CPU start (PSCI on aarch64; ACPI and INIT-SIPI on x86_64).
+pub mod power {
+    // Contract. `cpu_on` starts the CPU with hardware id `hw_id` at a physical entry address,
+    // translation off, with one argument; an implementation that needs a trampoline hides it.
+    pub use super::imp::psci::{cpu_on, system_off, system_reset};
+    pub use super::imp::psci::conduit_name as method_name;
+    // aarch64 only: the method is read from the device tree.
+    pub use super::imp::psci::init;
 }
 
 /// The one-shot per-CPU timer and the monotonic counter.

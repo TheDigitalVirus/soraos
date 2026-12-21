@@ -35,7 +35,7 @@ mod syscall;
 mod test;
 mod time;
 
-use arch::{cpu, psci};
+use arch::{cpu, power};
 use mm::layout::DIRECT_MAP_BASE;
 
 /// Rust entry point on the boot CPU, MMU on (boot page tables), IRQs masked.
@@ -84,14 +84,14 @@ extern "C" fn kmain(dtb_pa: usize, kernel_pa: usize, entry_ticks: u64, entry_el:
     }
     irq::init(fdt);
     time::timer::init(fdt);
-    if !psci::init(fdt) {
+    if !power::init(fdt) {
         warn!("no PSCI node: power off / SMP unavailable");
     }
     info!(
         "cpu0: MIDR {:#x}, timer {} Hz, PSCI via {}",
         cpu::midr(),
         time::frequency(),
-        psci::conduit_name()
+        power::method_name()
     );
 
     let boot_cpu = percpu::get(0);

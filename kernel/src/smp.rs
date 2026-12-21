@@ -8,7 +8,7 @@ use alloc::boxed::Box;
 use core::time::Duration;
 
 use crate::arch::boot::SecondaryBoot;
-use crate::arch::{cpu, mmu, psci};
+use crate::arch::{cpu, mmu, power};
 use crate::mm::kstack::KernelStack;
 use crate::mm::{self, layout::DIRECT_MAP_BASE};
 use crate::percpu::{self, MAX_CPUS};
@@ -68,7 +68,7 @@ fn start_cpu(index: usize, mpidr: u64) -> bool {
     // The secondary reads this with its MMU (and caches) off.
     cpu::dcache_clean_poc(boot_va, core::mem::size_of::<SecondaryBoot>());
     let entry = mm::kernel_virt_to_phys(secondary_entry as *const () as usize);
-    if let Err(e) = psci::cpu_on(mpidr, entry as u64, (boot_va - DIRECT_MAP_BASE) as u64) {
+    if let Err(e) = power::cpu_on(mpidr, entry as u64, (boot_va - DIRECT_MAP_BASE) as u64) {
         warn!("smp: CPU_ON({:#x}) failed: {:?}", mpidr, e);
         STACKS.lock()[index] = None;
         return false;

@@ -34,7 +34,7 @@ mod time;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 #[cfg(feature = "selftest")]
-use crate::arch::psci;
+use crate::arch::power;
 #[cfg(feature = "selftest")]
 use crate::console::panic_write;
 #[cfg(feature = "selftest")]
@@ -154,7 +154,7 @@ pub fn run_all() {
     );
     RUNNING.store(false, Ordering::Release);
     if !user {
-        psci::system_off()
+        power::system_off()
     }
 }
 

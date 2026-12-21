@@ -864,8 +864,8 @@ fn sys_poweroff(h: u32, mode: u64) -> SysResult {
     // Make every filesystem durable before the power goes.
     let _ = crate::fs::sync_all();
     if mode == 1 {
-        crate::arch::psci::system_reset()
+        crate::arch::power::system_reset()
     } else {
-        crate::arch::psci::system_off()
+        crate::arch::power::system_off()
     }
 }
