@@ -386,6 +386,24 @@ fn read_kernel(image: Handle) -> Result<(u64, usize), Status> {
     result
 }
 
+/// Diagnostic: the firmware's memory map, one line per descriptor.
+fn dump_map() {
+    let Ok(mut buf) = MapBuf::new(MAP_PAGES_START) else {
+        return;
+    };
+    let Ok((size, _, dsize)) = get_map(&mut buf) else {
+        return;
+    };
+    for d in descs(&buf, size, dsize) {
+        say!(
+            "  map: type {:>2} {:#012x} + {:#x} pages",
+            d.ty,
+            d.start,
+            d.pages
+        );
+    }
+}
+
 /// Places the segments of `elf` at their physical addresses (one `KERNEL_MEM_TYPE` allocation
 /// over the whole span, zeroed, so .bss is clean).
 fn place_kernel(data: &[u8], e: &elf::Elf) -> Result<(), Status> {
@@ -398,6 +416,7 @@ fn place_kernel(data: &[u8], e: &elf::Elf) -> Result<(), Status> {
             hi,
             efi::status_name(s)
         );
+        dump_map();
         return Err(s);
     }
     // SAFETY: the span was just allocated to us at exactly these addresses (identity mapped by

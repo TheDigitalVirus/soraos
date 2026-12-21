@@ -306,6 +306,6 @@ fn elf_real_kernel_when_given() {
     };
     let b = std::fs::read(p).unwrap();
     let e = elf::parse(&b).unwrap();
-    assert_eq!(e.entry, 0x100_0000);
-    assert_eq!(e.span().0, 0x100_0000);
+    assert_eq!(e.entry, 0x20_0000);
+    assert_eq!(e.span().0, 0x20_0000);
 }

@@ -3,7 +3,7 @@ ENTRY(_start)
 
 SECTIONS
 {
-    . = 0x1000000;
+    . = 0x200000;
 
     .text : { *(.text.boot) *(.text .text.*) }
     .rodata : ALIGN(4096) { *(.rodata .rodata.*) }
