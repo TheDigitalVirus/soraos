@@ -240,6 +240,20 @@ pub fn check_log(log: &str) -> Result<Vec<String>, String> {
         ));
     }
     shown.push(pl.trim().to_string());
+    if kline("kernel: gdt+idt+tss loaded").is_none() {
+        return Err("the kernel did not load its GDT, IDT and TSS".into());
+    }
+    // Every exception the kernel provokes on purpose must have been taken and handled.
+    for t in ["#BP", "#UD", "#DE", "#GP", "#PF", "#DF"] {
+        let want = format!("kernel: exception test {t}: ok");
+        if kline(&want).is_none() {
+            return Err(format!("exception test {t} did not pass"));
+        }
+    }
+    if kline("kernel: exceptions ok").is_none() {
+        return Err("`kernel: exceptions ok` not seen".into());
+    }
+    shown.push("kernel: exceptions ok (#BP #UD #DE #GP #PF #DF on IST)".into());
     if kline("kernel: ok").is_none() {
         return Err("`kernel: ok` not seen (the kernel did not start or rejected BootInfo)".into());
     }
@@ -352,6 +366,8 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                     || c.contains("kernel: bad")
                     || c.contains("kernel: memory map")
                     || c.contains("kernel: panic")
+                    || c.contains("kernel: EXCEPTION")
+                    || c.contains("FAILED")
                 {
                     done = true;
                     break;
@@ -404,6 +420,14 @@ boot: ok\r\n\
 kernel: SORAOS x86_64, entered at 0x1000000\r\n\
 kernel: bootinfo v1: 20 regions, 240 MiB usable, rsdp 0x7fb7014\r\n\
 kernel: platform: 3 ram ranges, 249 MiB ram, 5 reserved ranges, rsdp 0x7fb7014\r\n\
+kernel: gdt+idt+tss loaded (cs 0x8, tr 0x18)\r\n\
+kernel: exception test #BP: ok (error 0x0)\r\n\
+kernel: exception test #UD: ok (error 0x0)\r\n\
+kernel: exception test #DE: ok (error 0x0)\r\n\
+kernel: exception test #GP: ok (error 0x0)\r\n\
+kernel: exception test #PF: ok (error 0x0)\r\n\
+kernel: exception test #DF: ok (on its own IST stack)\r\n\
+kernel: exceptions ok: #BP #UD #DE #GP #PF #DF\r\n\
 kernel: ok\r\n";
 
     #[test]
@@ -438,6 +462,10 @@ kernel: ok\r\n";
         );
         for (from, to, want) in [
             ("kernel: ok", "", "kernel: ok"),
+            ("kernel: gdt+idt+tss loaded", "kernel: x", "GDT"),
+            ("kernel: exception test #PF: ok", "kernel: x", "#PF"),
+            ("kernel: exception test #DF: ok", "kernel: x", "#DF"),
+            ("kernel: exceptions ok", "kernel: x", "exceptions ok"),
             ("240 MiB", "900 MiB", "disagree"),
             ("kernel: bootinfo", "kernel: x", "bootinfo"),
             ("kernel: platform:", "kernel: p:", "platform"),

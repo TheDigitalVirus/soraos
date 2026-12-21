@@ -3,8 +3,16 @@
 #![no_std]
 #![no_main]
 
-use core::fmt::{self, Write};
+#[macro_use]
+mod serial;
+mod gdt;
+mod idt;
+mod mem;
 
+use core::arch::asm;
+use core::sync::atomic::Ordering::Relaxed;
+
+use serial::halt;
 use sora_boot::info::{BootInfo, Kind};
 
 // The loader jumps here with the CPU in 64-bit mode, interrupts off, `rdi` = &BootInfo and the
@@ -22,75 +30,6 @@ _start:
     jmp 2b
 "#
 );
-
-mod serial {
-    const COM1: u16 = 0x3f8;
-
-    unsafe fn outb(port: u16, v: u8) {
-        // SAFETY: plain port I/O; the kernel owns the machine.
-        unsafe {
-            core::arch::asm!("out dx, al", in("dx") port, in("al") v, options(nomem, nostack))
-        };
-    }
-
-    unsafe fn inb(port: u16) -> u8 {
-        let v: u8;
-        // SAFETY: as above.
-        unsafe {
-            core::arch::asm!("in al, dx", out("al") v, in("dx") port, options(nomem, nostack))
-        };
-        v
-    }
-
-    pub fn init() {
-        // SAFETY: COM1 init, 115200 8N1, FIFO on, interrupts off.
-        unsafe {
-            outb(COM1 + 1, 0x00);
-            outb(COM1 + 3, 0x80);
-            outb(COM1, 0x01);
-            outb(COM1 + 1, 0x00);
-            outb(COM1 + 3, 0x03);
-            outb(COM1 + 2, 0xc7);
-            outb(COM1 + 4, 0x0b);
-        }
-    }
-
-    pub fn put(b: u8) {
-        // SAFETY: as above; the wait is bounded so a machine without COM1 cannot hang us.
-        unsafe {
-            let mut spins = 0u32;
-            while inb(COM1 + 5) & 0x20 == 0 && spins < 100_000 {
-                spins += 1;
-            }
-            outb(COM1, b);
-        }
-    }
-}
-
-struct Com1;
-
-impl Write for Com1 {
-    fn write_str(&mut self, s: &str) -> fmt::Result {
-        for b in s.bytes() {
-            if b == b'\n' {
-                serial::put(b'\r');
-            }
-            serial::put(b);
-        }
-        Ok(())
-    }
-}
-
-macro_rules! say {
-    ($($a:tt)*) => {{ let _ = writeln!(Com1, $($a)*); }};
-}
-
-fn halt() -> ! {
-    loop {
-        // SAFETY: nothing left to run.
-        unsafe { core::arch::asm!("cli", "hlt", options(nomem, nostack)) };
-    }
-}
 
 #[unsafe(no_mangle)]
 extern "C" fn kmain(info: *const BootInfo) -> ! {
@@ -157,6 +96,75 @@ extern "C" fn kmain(info: *const BootInfo) -> ! {
         platform.reserved.len(),
         platform.rsdp.unwrap_or(0)
     );
+    gdt::init(idt::kernel_stack_top());
+    idt::init();
+    say!(
+        "kernel: gdt+idt+tss loaded (cs {:#x}, tr {:#x})",
+        gdt::KERNEL_CS,
+        gdt::TSS_SEL
+    );
+    exception_tests();
+}
+
+/// Provokes `$vector` on purpose with `$body` (one instruction of `$skip` bytes; 0 for a trap)
+/// and requires the handler to have seen it exactly once.
+macro_rules! provoke {
+    ($name:expr, $vector:expr, $skip:expr, $body:block) => {{
+        idt::SKIP.store($skip, Relaxed);
+        idt::EXPECT.store($vector, Relaxed);
+        let before = idt::HITS.load(Relaxed);
+        $body
+        idt::EXPECT.store(idt::NONE, Relaxed);
+        if idt::HITS.load(Relaxed) != before + 1 {
+            say!("kernel: exception test {} FAILED: handler not entered once", $name);
+            halt()
+        }
+        say!(
+            "kernel: exception test {}: ok (error {:#x})",
+            $name,
+            idt::LAST_ERROR.load(Relaxed)
+        );
+    }};
+}
+
+fn exception_tests() -> ! {
+    // SAFETY (all blocks): each instruction faults on purpose and the handler skips exactly the
+    // bytes of that instruction; the registers named are the only ones it touches.
+    provoke!("#BP", 3, 0, { unsafe { asm!("int3") } });
+    provoke!("#UD", 6, 2, { unsafe { asm!("ud2") } });
+    provoke!("#DE", 0, 2, {
+        unsafe { asm!("div ecx", in("ecx") 0u32, inout("eax") 1u32 => _, inout("edx") 0u32 => _) }
+    });
+    // A non-canonical address is a general protection fault; an unmapped canonical one a page
+    // fault whose CR2 is the address. Both loads are the 2-byte `mov al, [rdx]`.
+    provoke!("#GP", 13, 2, {
+        unsafe { asm!("mov al, [rdx]", in("rdx") 0x8000_0000_0000_0000u64, out("al") _) }
+    });
+    const UNMAPPED: u64 = 0x0000_7000_0000_0000;
+    provoke!("#PF", 14, 2, {
+        unsafe { asm!("mov al, [rdx]", in("rdx") UNMAPPED, out("al") _) }
+    });
+    if idt::LAST_CR2.load(Relaxed) != UNMAPPED {
+        say!(
+            "kernel: exception test #PF FAILED: cr2 {:#x}",
+            idt::LAST_CR2.load(Relaxed)
+        );
+        halt()
+    }
+    // Double fault: an interrupt with a stack pointer that cannot take the frame. The CPU
+    // cannot resume that, so the handler leaves for `after_double_fault` on the kernel stack.
+    idt::DF_CONTINUE.store(after_double_fault as *const () as usize, Relaxed);
+    // SAFETY: the kernel never returns from here; `rsp` is garbage on purpose.
+    unsafe { asm!("mov rsp, {bad}", "int3", bad = in(reg) 0u64, options(noreturn)) }
+}
+
+extern "C" fn after_double_fault() -> ! {
+    if !idt::DF_ON_IST.load(Relaxed) {
+        say!("kernel: double fault test FAILED: not on the IST stack");
+        halt()
+    }
+    say!("kernel: exception test #DF: ok (on its own IST stack)");
+    say!("kernel: exceptions ok: #BP #UD #DE #GP #PF #DF");
     say!("kernel: ok");
     halt()
 }
