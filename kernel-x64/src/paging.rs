@@ -81,6 +81,32 @@ static USED: AtomicUsize = AtomicUsize::new(0);
 /// Maps `[phys, phys + len)` (identity, rw- NX, uncached) into the live tables, for device
 /// registers. Boot CPU only until the tables get a lock. Never overwrites an existing mapping.
 pub fn map_mmio(phys: u64, len: u64) {
+    map_live(phys, len, MMIO);
+}
+
+/// Maps `[phys, phys + len)` (identity, rw- NX, cached) into the live tables: RAM below 1 MiB the
+/// boot path leaves unmapped but a driver needs (the AP trampoline page).
+pub fn map_data(phys: u64, len: u64) {
+    map_live(phys, len, DATA);
+}
+
+/// The physical address of the kernel's top-level table, for CPUs that join later.
+pub fn root() -> u64 {
+    ROOT.load(Relaxed)
+}
+
+/// Switches a secondary CPU (running on the trampoline's temporary tables) to the kernel's
+/// tables, with write protection on. NX is already enabled (the trampoline sets EFER.NXE).
+pub fn activate_ap() {
+    // SAFETY: the kernel tables map the code, stack and data this CPU is using (they are the
+    // same ones the boot CPU runs on); WP makes read-only pages binding in ring 0.
+    unsafe {
+        asm!("mov cr0, {}", in(reg) cr0() | CR0_WP | (1 << 5), options(nostack));
+        asm!("mov cr3, {}", in(reg) root(), options(nostack));
+    }
+}
+
+fn map_live(phys: u64, len: u64, flags: u64) {
     let start = phys & !(PAGE - 1);
     let end = (phys + len).next_multiple_of(PAGE);
     let mut b = Builder {
@@ -90,7 +116,7 @@ pub fn map_mmio(phys: u64, len: u64) {
     if b.root.is_null() {
         fatal("map_mmio before init");
     }
-    b.map(start, start, end - start, MMIO, false);
+    b.map(start, start, end - start, flags, false);
     USED.store(b.used, Relaxed);
     // A fresh mapping replaces a not-present entry, which no TLB holds; check it all the same.
     match translate(b.root as u64, start) {

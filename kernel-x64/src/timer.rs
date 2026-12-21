@@ -7,6 +7,7 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 use crate::apic::{self, LVT_MASKED, TIMER_VECTOR};
 use crate::cpu::{mfence, rdtsc, wrmsr};
+use crate::gdt::{self, MAX_CPUS};
 use crate::{io, serial::halt};
 
 const MSR_TSC_DEADLINE: u32 = 0x6e0;
@@ -20,11 +21,40 @@ static TSC_HZ: AtomicU64 = AtomicU64::new(0);
 static LAPIC_HZ: AtomicU64 = AtomicU64::new(0);
 static DEADLINE: AtomicBool = AtomicBool::new(false);
 
-static PERIOD_NS: AtomicU64 = AtomicU64::new(0);
-static LIMIT: AtomicU64 = AtomicU64::new(0);
-static TICKS: AtomicU64 = AtomicU64::new(0);
 const MAX_STAMPS: usize = 64;
-static STAMPS: [AtomicU64; MAX_STAMPS] = [const { AtomicU64::new(0) }; MAX_STAMPS];
+
+/// The periodic self-test's state, one per CPU (each CPU's timer interrupt is its own).
+struct CpuTimer {
+    period_ns: AtomicU64,
+    limit: AtomicU64,
+    ticks: AtomicU64,
+    stamps: [AtomicU64; MAX_STAMPS],
+}
+
+static STATE: [CpuTimer; MAX_CPUS] = [const {
+    CpuTimer {
+        period_ns: AtomicU64::new(0),
+        limit: AtomicU64::new(0),
+        ticks: AtomicU64::new(0),
+        stamps: [const { AtomicU64::new(0) }; MAX_STAMPS],
+    }
+}; MAX_CPUS];
+
+fn state() -> &'static CpuTimer {
+    &STATE[gdt::index()]
+}
+
+pub fn tsc_hz() -> u64 {
+    TSC_HZ.load(Relaxed)
+}
+
+/// Busy-waits `us` microseconds by the TSC (interrupts as they are).
+pub fn delay_us(us: u64) {
+    let end = rdtsc() + ns_to_ticks(us * 1000, tsc_hz());
+    while rdtsc() < end {
+        core::hint::spin_loop();
+    }
+}
 
 pub struct Calibration {
     pub tsc_hz: u64,
@@ -83,16 +113,23 @@ pub fn init() -> Calibration {
     TSC_HZ.store(tsc_hz, Relaxed);
     LAPIC_HZ.store(lapic_hz, Relaxed);
     DEADLINE.store(deadline, Relaxed);
-    if deadline {
-        apic::write(apic::REG_LVT_TIMER, (2 << 17) | TIMER_VECTOR as u32);
-        mfence(); // the LVT write (MMIO) must land before the deadline MSR is used
-    } else {
-        apic::write(apic::REG_LVT_TIMER, TIMER_VECTOR as u32);
-    }
+    init_local();
     Calibration {
         tsc_hz,
         lapic_hz,
         deadline,
+    }
+}
+
+/// Sets this CPU's timer mode (the frequencies are common to all CPUs); leaves it stopped but
+/// unmasked, so `arm_ns` fires it.
+pub fn init_local() {
+    apic::write(apic::REG_TIMER_DIV, DIVIDE_16);
+    if DEADLINE.load(Relaxed) {
+        apic::write(apic::REG_LVT_TIMER, (2 << 17) | TIMER_VECTOR as u32);
+        mfence(); // the LVT write (MMIO) must land before the deadline MSR is used
+    } else {
+        apic::write(apic::REG_LVT_TIMER, TIMER_VECTOR as u32);
     }
 }
 
@@ -124,13 +161,14 @@ pub fn stop() {
 
 /// Called from the interrupt path for `TIMER_VECTOR`.
 pub fn irq() {
-    let i = TICKS.fetch_add(1, Relaxed) as usize;
+    let s = state();
+    let i = s.ticks.fetch_add(1, Relaxed) as usize;
     if i < MAX_STAMPS {
-        STAMPS[i].store(rdtsc(), Relaxed);
+        s.stamps[i].store(rdtsc(), Relaxed);
     }
     apic::eoi();
-    let period = PERIOD_NS.load(Relaxed);
-    if period != 0 && (i as u64 + 1) < LIMIT.load(Relaxed) {
+    let period = s.period_ns.load(Relaxed);
+    if period != 0 && (i as u64 + 1) < s.limit.load(Relaxed) {
         arm_ns(period);
     }
 }
@@ -140,12 +178,13 @@ pub fn irq() {
 /// stall) but not absurdly so. Returns (min, mean) interval in microseconds.
 pub fn selftest(period_ns: u64, count: usize) -> (u64, u64) {
     assert!((2..=MAX_STAMPS).contains(&count));
-    TICKS.store(0, Relaxed);
-    PERIOD_NS.store(period_ns, Relaxed);
-    LIMIT.store(count as u64, Relaxed);
+    let s = state();
+    s.ticks.store(0, Relaxed);
+    s.period_ns.store(period_ns, Relaxed);
+    s.limit.store(count as u64, Relaxed);
     let start = rdtsc();
     arm_ns(period_ns);
-    while TICKS.load(Relaxed) < count as u64 {
+    while s.ticks.load(Relaxed) < count as u64 {
         // SAFETY: `sti; hlt` sleeps until an interrupt (the timer); the handler is installed and
         // returns here. Interrupts go off again below.
         unsafe { asm!("sti", "hlt") };
@@ -153,14 +192,14 @@ pub fn selftest(period_ns: u64, count: usize) -> (u64, u64) {
     // SAFETY: back to the kernel's normal state, interrupts off.
     unsafe { asm!("cli") };
     stop();
-    PERIOD_NS.store(0, Relaxed);
+    s.period_ns.store(0, Relaxed);
 
     let tsc_hz = TSC_HZ.load(Relaxed);
     let us = |d: u64| (u128::from(d) * 1_000_000 / u128::from(tsc_hz)) as u64;
     let mut prev = start;
     let (mut min, mut total) = (u64::MAX, 0u64);
-    for s in STAMPS.iter().take(count) {
-        let t = s.load(Relaxed);
+    for stamp in s.stamps.iter().take(count) {
+        let t = stamp.load(Relaxed);
         let d = us(t.wrapping_sub(prev));
         min = min.min(d);
         total += d;

@@ -16,6 +16,7 @@ mod idt;
 mod io;
 mod mem;
 mod paging;
+mod smp;
 mod sync;
 mod timer;
 
@@ -106,7 +107,7 @@ extern "C" fn kmain(info: *const BootInfo) -> ! {
         platform.reserved.len(),
         platform.rsdp.unwrap_or(0)
     );
-    gdt::init(idt::kernel_stack_top());
+    gdt::init_cpu(0);
     idt::init();
     say!(
         "kernel: gdt+idt+tss loaded (cs {:#x}, tr {:#x})",
@@ -144,6 +145,7 @@ extern "C" fn kmain(info: *const BootInfo) -> ! {
         acpi.ignored
     );
     interrupts_and_timer(&acpi);
+    smp::start(&platform, &acpi);
     exception_tests();
 }
 
@@ -239,6 +241,7 @@ extern "C" fn after_double_fault() -> ! {
 
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
+    serial::break_lock();
     serial::init();
     if let Some(l) = info.location() {
         say!("kernel: panic at {}:{}", l.file(), l.line());

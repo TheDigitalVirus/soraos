@@ -107,6 +107,58 @@ fn ioapic_write(base: u64, reg: u32, v: u32) {
     }
 }
 
+/// This CPU's local APIC id.
+pub fn id() -> u32 {
+    let v = read(REG_ID);
+    if X2APIC.load(Relaxed) { v } else { v >> 24 }
+}
+
+/// Enables this CPU's local APIC (spurious vector, local interrupts masked). The boot CPU calls
+/// it from `init`, every other CPU when it comes up (after `INIT` its APIC may be back in xAPIC
+/// mode, so x2APIC is switched on again first).
+pub fn init_local() {
+    let b = rdmsr(MSR_APIC_BASE);
+    let want = if X2APIC.load(Relaxed) {
+        b | BASE_ENABLE | BASE_X2APIC
+    } else {
+        b | BASE_ENABLE
+    };
+    if want != b {
+        wrmsr(MSR_APIC_BASE, want);
+    }
+    write(REG_SVR, 0x100 | SPURIOUS_VECTOR as u32);
+    write(REG_LVT_LINT0, LVT_MASKED);
+    write(REG_LVT_ERROR, LVT_MASKED);
+    write(REG_LVT_TIMER, LVT_MASKED | TIMER_VECTOR as u32);
+    write(REG_ESR, 0);
+}
+
+pub const ICR_INIT: u32 = 0x4500;
+pub const ICR_STARTUP: u32 = 0x4600;
+/// Fixed delivery, level "assert": OR the vector into it.
+pub const ICR_FIXED: u32 = 0x4000;
+
+/// Sends an inter-processor interrupt to the CPU with APIC id `dest`; `low` is the low ICR word.
+pub fn send_ipi(dest: u32, low: u32) {
+    if X2APIC.load(Relaxed) {
+        wrmsr(0x830, (u64::from(dest) << 32) | u64::from(low));
+        return;
+    }
+    let idle = || {
+        for _ in 0..1_000_000 {
+            if read(0x300) & (1 << 12) == 0 {
+                return;
+            }
+            core::hint::spin_loop();
+        }
+        fatal("the ICR never became idle");
+    };
+    idle();
+    write(0x310, dest << 24);
+    write(0x300, low);
+    idle();
+}
+
 /// Brings the interrupt controllers to a known quiet state. `lapic` and `ioapic` are the
 /// physical addresses the MADT gave.
 pub fn init(lapic: u64, ioapic: u64) -> Info {
@@ -131,14 +183,8 @@ pub fn init(lapic: u64, ioapic: u64) -> Info {
     }
     BASE.store(lapic, Relaxed);
     X2APIC.store(x2, Relaxed);
-
-    write(REG_SVR, 0x100 | SPURIOUS_VECTOR as u32);
-    write(REG_LVT_LINT0, LVT_MASKED);
-    write(REG_LVT_ERROR, LVT_MASKED);
-    write(REG_LVT_TIMER, LVT_MASKED | TIMER_VECTOR as u32);
-    write(REG_ESR, 0);
-    let id = read(REG_ID);
-    let apic_id = if x2 { id } else { id >> 24 };
+    init_local();
+    let apic_id = id();
 
     if ioapic == 0 {
         fatal("no I/O APIC in the MADT");

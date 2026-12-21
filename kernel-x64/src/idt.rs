@@ -8,9 +8,9 @@
 use core::arch::{asm, global_asm};
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
-use crate::apic;
 use crate::gdt::{self, Racy};
 use crate::serial::halt;
+use crate::{apic, smp};
 
 #[repr(C)]
 pub struct Frame {
@@ -87,6 +87,8 @@ isr 30
 isr_no 31
 isr_no 64
 isr_no 255
+isr_no 65
+isr_no 66
 
 isr_common:
     push rax
@@ -129,7 +131,7 @@ isr_common:
 .balign 8
 .global isr_irq_table
 isr_irq_table:
-    .quad isr_64, isr_255
+    .quad isr_64, isr_255, isr_65, isr_66
 .global isr_table
 isr_table:
     .quad isr_0, isr_1, isr_2, isr_3, isr_4, isr_5, isr_6, isr_7, isr_8, isr_9, isr_10, isr_11, isr_12, isr_13, isr_14, isr_15, isr_16, isr_17, isr_18, isr_19, isr_20, isr_21, isr_22, isr_23, isr_24, isr_25, isr_26, isr_27, isr_28, isr_29, isr_30, isr_31
@@ -140,12 +142,7 @@ isr_table:
 unsafe extern "C" {
     static isr_table: [usize; 32];
     /// Timer and spurious interrupt stubs (`apic::TIMER_VECTOR`, `apic::SPURIOUS_VECTOR`).
-    static isr_irq_table: [usize; 2];
-    static __stack_top: u8;
-}
-
-pub fn kernel_stack_top() -> usize {
-    (&raw const __stack_top) as usize
+    static isr_irq_table: [usize; 4];
 }
 
 #[repr(C)]
@@ -201,12 +198,20 @@ pub fn init() {
         }
         idt[apic::TIMER_VECTOR as usize] = gate(isr_irq_table[0], 0);
         idt[apic::SPURIOUS_VECTOR as usize] = gate(isr_irq_table[1], 0);
-        let p = Pointer {
-            limit: (core::mem::size_of::<[Entry; 256]>() - 1) as u16,
-            base: IDT.get() as u64,
-        };
-        asm!("lidt [{p}]", p = in(reg) &p, options(readonly, nostack));
+        idt[smp::PING_VECTOR as usize] = gate(isr_irq_table[2], 0);
+        idt[smp::PONG_VECTOR as usize] = gate(isr_irq_table[3], 0);
     }
+    load();
+}
+
+/// Loads the (shared) IDT on the calling CPU; the secondary CPUs call this after their GDT.
+pub fn load() {
+    let p = Pointer {
+        limit: (core::mem::size_of::<[Entry; 256]>() - 1) as u16,
+        base: IDT.get() as u64,
+    };
+    // SAFETY: the IDT is built (by `init`, on the boot CPU) before any CPU loads it.
+    unsafe { asm!("lidt [{p}]", p = in(reg) &p, options(readonly, nostack)) };
 }
 
 // ---- the handler ----------------------------------------------------------------------------
@@ -278,6 +283,8 @@ fn exc_handler(f: &mut Frame) {
     match f.vector {
         apic::TIMER_VECTOR => return crate::timer::irq(),
         apic::SPURIOUS_VECTOR => return, // no EOI for a spurious interrupt
+        smp::PING_VECTOR => return smp::ping_irq(),
+        smp::PONG_VECTOR => return smp::pong_irq(),
         _ => {}
     }
     if f.vector == EXPECT.load(Relaxed) {
@@ -295,9 +302,10 @@ fn exc_handler(f: &mut Frame) {
     }
     let name = NAMES.get(f.vector as usize).copied().unwrap_or("?");
     say!(
-        "kernel: EXCEPTION {} (vector {}) error {:#x} rip {:#x} rsp {:#x} cr2 {:#x}",
+        "kernel: EXCEPTION {} (vector {}) on cpu {} error {:#x} rip {:#x} rsp {:#x} cr2 {:#x}",
         name,
         f.vector,
+        gdt::index(),
         f.error,
         f.rip,
         f.rsp,
@@ -327,7 +335,7 @@ fn double_fault(f: &Frame) -> ! {
         asm!(
             "mov rsp, {top}",
             "jmp {cont}",
-            top = in(reg) kernel_stack_top() - 8,
+            top = in(reg) gdt::kernel_stack_top() - 8,
             cont = in(reg) cont,
             options(noreturn),
         )

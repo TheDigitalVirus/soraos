@@ -320,6 +320,33 @@ pub fn check_log(log: &str) -> Result<Vec<String>, String> {
         return Err(format!("timer self-test failed: {tl}"));
     }
     shown.push(tl.trim().to_string());
+    // The other CPUs: each one online, its own timer, IPIs both ways, then the total.
+    for cpu in 1..SMP {
+        let online = format!("kernel: smp: cpu {cpu} online");
+        let Some(l) = kline(&online) else {
+            return Err(format!("cpu {cpu} did not come online (no `{online}`)"));
+        };
+        shown.push(l.trim().to_string());
+        let Some(t) = kline(&format!("kernel: smp: cpu {cpu} timer:")) else {
+            return Err(format!("cpu {cpu}: its timer self-test did not finish"));
+        };
+        if !t.trim_end().ends_with(": ok") {
+            return Err(format!("cpu {cpu}: timer self-test failed: {t}"));
+        }
+        shown.push(t.trim().to_string());
+        let Some(p) = kline(&format!("kernel: smp: ping-pong with cpu {cpu}:")) else {
+            return Err(format!("cpu {cpu}: the IPI ping-pong did not finish"));
+        };
+        if !p.contains("100 round trips") || !p.trim_end().ends_with(": ok") {
+            return Err(format!("cpu {cpu}: ping-pong failed: {p}"));
+        }
+        shown.push(p.trim().to_string());
+    }
+    let total = format!("kernel: smp: {SMP} cpus online");
+    if kline(&total).is_none() {
+        return Err(format!("`{total}` not seen"));
+    }
+    shown.push(total);
     // Every exception the kernel provokes on purpose must have been taken and handled.
     for t in ["#BP", "#UD", "#DE", "#GP", "#PF", "#DF"] {
         let want = format!("kernel: exception test {t}: ok");
@@ -521,6 +548,10 @@ kernel: acpi: rev 2, 8 tables; 2 cpus (boot apic id 0), lapic 0xfee00000, 1 ioap
 kernel: apic: xapic (mmio) at 0xfee00000, id 0; i/o apic at 0xfec00000: version 0x20, 24 inputs masked; 8259 pic masked\r\n\
 kernel: timer: tsc 1000 MHz, lapic counter 62500 kHz, mode one-shot\r\n\
 kernel: timer: 20 ticks of 10000 us: min 10003 us, mean 10020 us: ok\r\n\
+kernel: smp: cpu 1 online (apic id 1, local apic id 1)\r\n\
+kernel: smp: cpu 1 timer: 5 ticks of 10000 us: min 10010 us, mean 10050 us: ok\r\n\
+kernel: smp: ping-pong with cpu 1: 100 round trips, mean 12 us: ok\r\n\
+kernel: smp: 2 cpus online\r\n\
 kernel: exception test #BP: ok (error 0x0)\r\n\
 kernel: exception test #UD: ok (error 0x0)\r\n\
 kernel: exception test #DE: ok (error 0x0)\r\n\
@@ -586,6 +617,18 @@ kernel: ok\r\n";
             ("kernel: timer: tsc", "kernel: x", "calibration"),
             ("us: ok", "us: bad", "timer self-test"),
             ("kernel: timer: 20 ticks", "kernel: x", "did not finish"),
+            (
+                "kernel: smp: cpu 1 online",
+                "kernel: x",
+                "did not come online",
+            ),
+            ("kernel: smp: cpu 1 timer:", "kernel: x", "its timer"),
+            (
+                "100 round trips, mean 12 us: ok",
+                "3 round trips",
+                "ping-pong failed",
+            ),
+            ("kernel: smp: 2 cpus online", "kernel: x", "cpus online"),
             ("kernel: exception test #PF: ok", "kernel: x", "#PF"),
             ("kernel: exception test #DF: ok", "kernel: x", "#DF"),
             ("kernel: exceptions ok", "kernel: x", "exceptions ok"),

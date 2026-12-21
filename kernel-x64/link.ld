@@ -12,7 +12,7 @@ SECTIONS
     __text_end = .;
 
     __rodata_start = .;
-    .rodata : { *(.rodata .rodata.*) *(.data.rel.ro .data.rel.ro.*) *(.got .got.plt) }
+    .rodata : { *(.rodata .rodata.*) *(.data.rel.ro .data.rel.ro.*) *(.got .got.plt) *(.trampoline) }
     . = ALIGN(4096);
     __rodata_end = .;
 

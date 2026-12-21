@@ -1,6 +1,7 @@
 //! COM1 (16550) output and the `say!` macro.
 
 use core::fmt::{self, Write};
+use core::sync::atomic::{AtomicBool, Ordering};
 
 const COM1: u16 = 0x3f8;
 
@@ -54,11 +55,31 @@ impl Write for Com1 {
     }
 }
 
+static LINE: AtomicBool = AtomicBool::new(false);
+
+/// One whole line, written under a lock so lines from different CPUs do not interleave. Not for
+/// interrupt handlers (none print).
+pub fn print(args: fmt::Arguments<'_>) {
+    while LINE
+        .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
+        core::hint::spin_loop();
+    }
+    let _ = Com1.write_fmt(args);
+    let _ = Com1.write_str("\n");
+    LINE.store(false, Ordering::Release);
+}
+
+/// For the panic path: a CPU that died holding the line lock must not silence the report.
+pub fn break_lock() {
+    LINE.store(false, Ordering::Release);
+}
+
 macro_rules! say {
-    ($($a:tt)*) => {{
-        use core::fmt::Write as _;
-        let _ = writeln!($crate::serial::Com1, $($a)*);
-    }};
+    ($($a:tt)*) => {
+        $crate::serial::print(format_args!($($a)*))
+    };
 }
 
 pub fn halt() -> ! {
