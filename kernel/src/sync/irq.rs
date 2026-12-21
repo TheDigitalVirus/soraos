@@ -36,7 +36,7 @@ impl Mark {
         let _ = saved;
         Mark(
             #[cfg(feature = "selftest")]
-            super::irqwatch::Mark::now(!cpu::daif_irqs_masked(saved)),
+            super::irqwatch::Mark::now(!cpu::irq_state_masked(saved)),
         )
     }
 }
@@ -46,7 +46,7 @@ impl Mark {
 #[inline]
 pub fn restore_marked(saved: u64, mark: Mark) {
     #[cfg(feature = "selftest")]
-    if !cpu::daif_irqs_masked(saved) {
+    if !cpu::irq_state_masked(saved) {
         super::irqwatch::ended(mark.0);
     }
     #[cfg(not(feature = "selftest"))]
@@ -54,12 +54,12 @@ pub fn restore_marked(saved: u64, mark: Mark) {
     restore(saved);
 }
 
-/// Restores a DAIF value saved by [`cpu::irq_save`]. When this re-enables IRQs and a reschedule
+/// Restores an interrupt state saved by [`cpu::irq_save`]. When this re-enables IRQs and a reschedule
 /// is pending on this CPU, the scheduler runs first (with IRQs still masked).
 #[inline]
 pub fn restore(saved: u64) {
-    if !cpu::daif_irqs_masked(saved) {
+    if !cpu::irq_state_masked(saved) {
         crate::sched::preempt_point_irqs_off();
     }
-    cpu::daif_write(saved);
+    cpu::irq_restore(saved);
 }

@@ -86,13 +86,13 @@ pub fn irq_save() -> u64 {
 
 /// Writes DAIF back (only use values obtained from [`irq_save`]).
 #[inline(always)]
-pub fn daif_write(daif: u64) {
+pub fn irq_restore(daif: u64) {
     // SAFETY: restores a mask state previously read from DAIF.
     unsafe { asm!("msr daif, {0}", in(reg) daif, options(nostack, preserves_flags)) };
 }
 
 #[inline(always)]
-pub fn daif_irqs_masked(daif: u64) -> bool {
+pub fn irq_state_masked(daif: u64) -> bool {
     daif & DAIF_I != 0
 }
 
@@ -138,14 +138,20 @@ pub fn mpidr() -> u64 {
     v
 }
 
+/// This CPU's hardware id, as the device tree and PSCI name it.
+#[inline]
+pub fn hw_id() -> u64 {
+    normalize_hw_id(mpidr())
+}
+
 /// MPIDR affinity fields only (Aff3..Aff0), as used by PSCI and the GIC.
 #[inline]
-pub fn mpidr_affinity(mpidr: u64) -> u64 {
+pub fn normalize_hw_id(mpidr: u64) -> u64 {
     mpidr & 0xff_00ff_ffff
 }
 
 #[inline(always)]
-pub fn tpidr_el1() -> usize {
+pub fn percpu_ptr() -> usize {
     let v: usize;
     // SAFETY: TPIDR_EL1 holds the per-CPU pointer; reading it has no side effects.
     unsafe { asm!("mrs {0}, tpidr_el1", out(reg) v, options(nomem, nostack, preserves_flags)) };

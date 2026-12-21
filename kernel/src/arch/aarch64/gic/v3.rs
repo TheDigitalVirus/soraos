@@ -191,7 +191,7 @@ impl GicV3 {
 
     fn route(&self, intid: u32) {
         let cpu = self.spi_target[intid as usize].load(Ordering::Relaxed) as usize;
-        let mpidr = percpu::get(cpu).mpidr();
+        let mpidr = percpu::get(cpu).hw_id();
         self.gicd
             .write64(GICD_IROUTER + 8 * intid as usize, affinity_route(mpidr));
     }
@@ -249,7 +249,7 @@ pub fn eoi(intid: u32) {
 }
 
 pub fn send_sgi(intid: u32, cpu: usize) {
-    let mpidr = percpu::get(cpu).mpidr();
+    let mpidr = percpu::get(cpu).hw_id();
     let aff0 = mpidr & 0xff;
     let v = (1u64 << (aff0 & 0xf))
         | ((mpidr >> 8) & 0xff) << 16

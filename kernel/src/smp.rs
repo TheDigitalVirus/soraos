@@ -28,7 +28,7 @@ pub fn init() {
     if bootargs::has("nosmp") {
         return;
     }
-    let me = cpu::mpidr_affinity(cpu::mpidr());
+    let me = cpu::hw_id();
     let mut index = 1;
     for c in platform::get().cpus.iter() {
         let mpidr = c.id;
@@ -93,6 +93,6 @@ extern "C" fn secondary_main(index: usize) -> ! {
     sched::init_cpu(c, stack);
     percpu::mark_online(c);
     ONLINE_SIGNAL.release();
-    crate::debug!("smp: cpu{} online (mpidr {:#x})", index, c.mpidr());
+    crate::debug!("smp: cpu{} online (mpidr {:#x})", index, c.hw_id());
     sched::idle_loop()
 }

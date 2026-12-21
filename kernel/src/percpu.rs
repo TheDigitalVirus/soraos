@@ -1,4 +1,4 @@
-//! Per-CPU data, reached through `TPIDR_EL1`.
+//! Per-CPU data, reached through the pointer `cpu::percpu_ptr` returns (TPIDR_EL1 on aarch64).
 //!
 //! Threads migrate between CPUs (see `sched`), so `this()` / `id()` name the CPU the caller
 //! runs on only while it cannot be preempted and moved: with IRQs masked (IRQ handlers, the
@@ -30,7 +30,7 @@ pub struct PerCpu {
     /// Must stay the first field: read by the exception entry assembly on stack overflow.
     overflow_stack_top: AtomicUsize,
     id: AtomicUsize,
-    mpidr: AtomicU64,
+    hw_id: AtomicU64,
     online: AtomicBool,
     pub sched: CpuSched,
     pub timers: CpuTimers,
@@ -59,7 +59,7 @@ impl PerCpu {
         Self {
             overflow_stack_top: AtomicUsize::new(0),
             id: AtomicUsize::new(0),
-            mpidr: AtomicU64::new(0),
+            hw_id: AtomicU64::new(0),
             online: AtomicBool::new(false),
             sched: CpuSched::new(),
             timers: CpuTimers::new(),
@@ -72,8 +72,8 @@ impl PerCpu {
         self.id.load(Ordering::Relaxed)
     }
 
-    pub fn mpidr(&self) -> u64 {
-        self.mpidr.load(Ordering::Relaxed)
+    pub fn hw_id(&self) -> u64 {
+        self.hw_id.load(Ordering::Relaxed)
     }
 
     pub fn is_online(&self) -> bool {
@@ -84,9 +84,9 @@ impl PerCpu {
 /// This CPU's block.
 #[inline(always)]
 pub fn this() -> &'static PerCpu {
-    // SAFETY: TPIDR_EL1 always holds a pointer into `CPUS` (set by the boot/secondary entry
+    // SAFETY: the per-CPU pointer always holds a pointer into `CPUS` (set by the boot/secondary entry
     // assembly before any Rust code runs) and `CPUS` is 'static.
-    unsafe { &*(cpu::tpidr_el1() as *const PerCpu) }
+    unsafe { &*(cpu::percpu_ptr() as *const PerCpu) }
 }
 
 #[inline(always)]
@@ -112,7 +112,7 @@ pub fn online_cpus() -> impl Iterator<Item = &'static PerCpu> {
 pub fn init_slot(index: usize, mpidr: u64) -> &'static PerCpu {
     let c = &CPUS[index];
     c.id.store(index, Ordering::Relaxed);
-    c.mpidr.store(cpu::mpidr_affinity(mpidr), Ordering::Relaxed);
+    c.hw_id.store(cpu::normalize_hw_id(mpidr), Ordering::Relaxed);
     let top = OVERFLOW_STACKS[index].0.get() as usize + OVERFLOW_STACK_SIZE;
     c.overflow_stack_top.store(top, Ordering::Relaxed);
     c

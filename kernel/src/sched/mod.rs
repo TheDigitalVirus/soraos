@@ -311,7 +311,7 @@ fn current_ptr() -> *const Thread {
     let p = if cpu::irqs_enabled() {
         let daif = cpu::irq_save();
         let p = percpu::this().sched.current.load(Ordering::Acquire);
-        cpu::daif_write(daif);
+        cpu::irq_restore(daif);
         p
     } else {
         percpu::this().sched.current.load(Ordering::Acquire)
@@ -341,7 +341,7 @@ pub fn current_id() -> ThreadId {
 fn home_cpu() -> usize {
     let daif = cpu::irq_save();
     let id = percpu::id();
-    cpu::daif_write(daif);
+    cpu::irq_restore(daif);
     id
 }
 

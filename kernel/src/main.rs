@@ -42,7 +42,7 @@ use mm::layout::DIRECT_MAP_BASE;
 #[unsafe(no_mangle)]
 extern "C" fn kmain(dtb_pa: usize, kernel_pa: usize, entry_ticks: u64, entry_el: u64) -> ! {
     time::early_init(entry_ticks);
-    percpu::init_slot(0, cpu::mpidr());
+    percpu::init_slot(0, cpu::hw_id());
 
     // SAFETY: the boot page tables map the 1 GiB block holding the DTB through the direct map;
     // the blob is reserved from the frame allocator and never modified.

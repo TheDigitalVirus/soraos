@@ -29,12 +29,14 @@ pub mod context {
 pub mod cpu {
     // Contract.
     pub use super::imp::cpu::{dcache_clean_pou, icache_invalidate_all};
+    // The saved interrupt state is opaque: only `irq_save` makes one.
+    pub use super::imp::cpu::{irq_restore, irq_state_masked};
+    // Hardware CPU ids and the per-CPU block pointer.
     pub use super::imp::cpu::{halt, irq_disable, irq_enable, irq_save, irqs_enabled, wfi};
-    // aarch64 only: interrupt mask as DAIF, MPIDR ids, per-CPU pointer in TPIDR_EL1,
-    // data-independent timing, PAN, cache cleaning to the point of coherency, barriers, MIDR.
-    pub use super::imp::cpu::{daif_irqs_masked, daif_write, dcache_clean_poc, dsb_ish};
-    pub use super::imp::cpu::{dit_on, enable_dit, has_pan, midr};
-    pub use super::imp::cpu::{mpidr, mpidr_affinity, tpidr_el1};
+    pub use super::imp::cpu::{hw_id, normalize_hw_id, percpu_ptr};
+    // aarch64 only: data-independent timing, PAN, cache cleaning to the point of coherency,
+    // barriers, MIDR.
+    pub use super::imp::cpu::{dcache_clean_poc, dit_on, dsb_ish, enable_dit, has_pan, midr};
 }
 
 /// Exceptions, faults and the return to user space.
