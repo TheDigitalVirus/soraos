@@ -716,6 +716,7 @@ name = "sora-kernel-x64"
 version = "0.1.0"
 dependencies = [
  "sora-boot",
+ "sora-platform",
 ]
 
 [[package]]
@@ -729,6 +730,7 @@ dependencies = [
 name = "sora-platform"
 version = "0.1.0"
 dependencies = [
+ "sora-boot",
  "sora-fdt",
 ]
 

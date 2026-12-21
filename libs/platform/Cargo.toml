@@ -4,4 +4,10 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-sora-fdt = { workspace = true }
+sora-fdt = { workspace = true, optional = true }
+sora-boot = { workspace = true }
+
+[features]
+default = ["fdt"]
+# `from_fdt` (aarch64 boot path). The x86_64 kernel turns it off: sora-fdt pulls in `alloc`.
+fdt = ["dep:sora-fdt"]

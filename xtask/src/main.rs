@@ -68,7 +68,9 @@ commands:
                         data partition); `--check` re-reads it and runs the host's tools,
                         `--data-mib N` sizes the data partition (default 256)
   run                   build and boot in QEMU (window + serial on stdio)
-  test                  build and run the in-kernel self-tests headless (with test disks)
+  test                  build and run the in-kernel self-tests headless (with test disks);
+                        `--arch aarch64|x86_64|all` (default all): the aarch64 suite and/or the
+                        x86_64 boot gate (`boot-x86`)
   screenshot OUT.png    boot headless, optionally inject input, save the screen
                         (`cargo xtask screenshot --help` for the script syntax)
   e2e                   end-to-end display/input checks: the kernel `gfxdemo` boot mode, the
@@ -927,6 +929,58 @@ fn agent_key_allowed(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Arch {
+    Aarch64,
+    X86_64,
+    All,
+}
+
+/// Removes `--arch X` from the options.
+fn take_arch(args: &[String]) -> Result<(Arch, Vec<String>), String> {
+    let mut arch = Arch::All;
+    let mut rest = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--arch" {
+            arch = match it.next().map(String::as_str) {
+                Some("aarch64" | "arm64") => Arch::Aarch64,
+                Some("x86_64" | "x64") => Arch::X86_64,
+                Some("all") => Arch::All,
+                other => {
+                    return Err(format!(
+                        "--arch wants aarch64, x86_64 or all, not {other:?}"
+                    ));
+                }
+            };
+        } else {
+            rest.push(a.clone());
+        }
+    }
+    Ok((arch, rest))
+}
+
+/// The parity rule (plan v5): a change counts only when the gates pass on every architecture.
+/// The x86_64 gate is quick, so it goes first.
+fn test_arches(o: &Opts, arch: Arch) -> Result<ExitCode, String> {
+    if arch != Arch::Aarch64 {
+        let mut x = Vec::new();
+        if !o.release {
+            x.push("--debug".to_string());
+        }
+        if o.tcg {
+            x.push("--tcg".to_string());
+        }
+        if !bootx86::run(&x)? {
+            return Ok(ExitCode::FAILURE);
+        }
+    }
+    if arch == Arch::X86_64 {
+        return Ok(ExitCode::SUCCESS);
+    }
+    test(o)
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = args.first() else {
@@ -957,7 +1011,19 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         });
     }
-    let opts = match parse(&args[1..]) {
+    // `--arch aarch64|x86_64|all` (test only): which architectures' gates to run.
+    let (arch, rest) = match take_arch(&args[1..]) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("xtask: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if arch != Arch::All && cmd != "test" {
+        eprintln!("xtask: --arch is only for `test`");
+        return ExitCode::FAILURE;
+    }
+    let opts = match parse(&rest) {
         Ok(o) => o,
         Err(e) => {
             eprintln!("xtask: {e}\n\n{USAGE}");
@@ -967,7 +1033,7 @@ fn main() -> ExitCode {
     let r = match cmd.as_str() {
         "build" => build(&opts).map(|_| ExitCode::SUCCESS),
         "run" => run(&opts),
-        "test" => test(&opts),
+        "test" => test_arches(&opts, arch),
         "help" | "--help" | "-h" => {
             print!("{USAGE}");
             Ok(ExitCode::SUCCESS)

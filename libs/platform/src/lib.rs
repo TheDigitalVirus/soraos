@@ -1,8 +1,9 @@
 //! `Platform`: what the kernel knows about the machine it booted on (ADR-048).
 //!
 //! The kernel does not read device trees or ACPI tables itself. Each architecture's boot path
-//! builds one [`Platform`]: from the FDT on aarch64 ([`from_fdt`]), from the UEFI memory map
-//! plus ACPI on x86_64 (later phases). Everything here is plain data with fixed capacities, so
+//! builds one [`Platform`]: from the FDT on aarch64 ([`from_fdt`]), from the loader's `BootInfo`
+//! (UEFI memory map, RSDP, GOP) on x86_64 ([`from_bootinfo`]; CPUs and interrupt controllers
+//! will come from ACPI in P2). Everything here is plain data with fixed capacities, so
 //! the UEFI loader can build and pass it before any allocator exists, and the whole crate is
 //! testable on the host.
 //!
@@ -12,8 +13,12 @@
 
 #![no_std]
 
+mod bootinfo;
+#[cfg(feature = "fdt")]
 mod fdt;
 
+pub use bootinfo::{BootInfoError, from_bootinfo};
+#[cfg(feature = "fdt")]
 pub use fdt::from_fdt;
 
 /// Capacity of the RAM range list.
@@ -58,6 +63,10 @@ impl<T: Copy, const N: usize> List<T, N> {
 
     pub fn is_empty(&self) -> bool {
         self.len == 0
+    }
+
+    pub fn last_mut(&mut self) -> Option<&mut T> {
+        self.items[..self.len].last_mut().and_then(|o| o.as_mut())
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &T> {
@@ -114,6 +123,18 @@ pub struct Ecam {
     pub last_bus: u8,
 }
 
+/// A linear framebuffer the firmware set up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Framebuffer {
+    pub range: Range,
+    pub width: u32,
+    pub height: u32,
+    /// Pixels per scan line.
+    pub stride: u32,
+    /// UEFI `EFI_GRAPHICS_PIXEL_FORMAT` (x86_64 only; 0 elsewhere).
+    pub format: u32,
+}
+
 /// The machine, as the boot path describes it to the kernel.
 #[derive(Clone, Debug)]
 pub struct Platform {
@@ -125,6 +146,10 @@ pub struct Platform {
     pub ecam: List<Ecam, MAX_ECAM>,
     /// Initial ramdisk, physical `[start, end)`.
     pub initrd: Option<Range>,
+    /// Physical address of the ACPI RSDP (x86_64; `None` when the firmware gave none).
+    pub rsdp: Option<u64>,
+    /// The firmware framebuffer, when there is one (filled by `from_bootinfo`).
+    pub framebuffer: Option<Framebuffer>,
     cmdline: [u8; CMDLINE_CAP],
     cmdline_len: usize,
 }
@@ -137,6 +162,8 @@ impl Platform {
             cpus: List::new(),
             ecam: List::new(),
             initrd: None,
+            rsdp: None,
+            framebuffer: None,
             cmdline: [0; CMDLINE_CAP],
             cmdline_len: 0,
         }
@@ -156,6 +183,11 @@ impl Platform {
         }
         self.cmdline[..n].copy_from_slice(&s.as_bytes()[..n]);
         self.cmdline_len = n;
+    }
+
+    /// Total bytes of RAM ranges.
+    pub fn ram_bytes(&self) -> u64 {
+        self.ram.iter().fold(0u64, |a, r| a.saturating_add(r.size))
     }
 
     /// Whether `addr` is inside any RAM range.

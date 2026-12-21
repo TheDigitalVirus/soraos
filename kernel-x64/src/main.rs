@@ -141,6 +141,22 @@ extern "C" fn kmain(info: *const BootInfo) -> ! {
         say!("kernel: memory map does not describe the kernel and BootInfo");
         halt()
     }
+    // The architecture-neutral view of the machine (ADR-048): this is what the rest of the
+    // kernel will read, not `BootInfo`.
+    let platform = match sora_platform::from_bootinfo(info) {
+        Ok(p) => p,
+        Err(e) => {
+            say!("kernel: bad BootInfo for Platform ({:?})", e);
+            halt()
+        }
+    };
+    say!(
+        "kernel: platform: {} ram ranges, {} MiB ram, {} reserved ranges, rsdp {:#x}",
+        platform.ram.len(),
+        platform.ram_bytes() >> 20,
+        platform.reserved.len(),
+        platform.rsdp.unwrap_or(0)
+    );
     say!("kernel: ok");
     halt()
 }

@@ -148,3 +148,89 @@ fn hostile_blob_does_not_panic() {
         }
     }
 }
+
+// ---- from_bootinfo --------------------------------------------------------------------------
+
+#[test]
+fn bootinfo_to_platform() {
+    use sora_boot::info::{BOOTINFO_MEM_TYPE, BootInfo, KERNEL_MEM_TYPE};
+    use sora_boot::{MemDesc, mem};
+    let d = |ty, start, pages| MemDesc { ty, start, pages };
+    let mut bi = BootInfo::empty();
+    bi.fill_regions([
+        d(mem::CONVENTIONAL, 0x0, 0xa0),        // 640 KiB
+        d(mem::RESERVED, 0xa0000, 0x60),        // legacy hole: reserved, not RAM
+        d(mem::CONVENTIONAL, 0x10_0000, 0x100), // 1 MiB
+        d(KERNEL_MEM_TYPE, 0x20_0000, 4),       // follows the usable range: RAM merges
+        d(BOOTINFO_MEM_TYPE, 0x20_4000, 2),
+        d(mem::ACPI_RECLAIM, 0x30_0000, 8),
+        d(mem::RUNTIME_SERVICES_DATA, 0x40_0000, 8), // reserved, not RAM
+        d(mem::MMIO, 0xfee0_0000, 1),
+    ])
+    .unwrap();
+    bi.rsdp = 0xfb7_e014;
+    bi.framebuffer = sora_boot::info::Framebuffer {
+        base: 0x8000_0000,
+        size: 0x3e8000,
+        width: 1280,
+        height: 800,
+        stride: 1280,
+        format: 1,
+    };
+    let p = from_bootinfo(&bi).unwrap();
+    let ram: std::vec::Vec<_> = p.ram.iter().map(|r| (r.base, r.size)).collect();
+    // 0..640K, then 1 MiB..2 MiB+24K merged with kernel and BootInfo, then the ACPI tables.
+    assert_eq!(
+        ram,
+        [
+            (0, 0xa0 * 4096),
+            (0x10_0000, 0x100_000 + 6 * 4096),
+            (0x30_0000, 8 * 4096)
+        ]
+    );
+    let res: std::vec::Vec<_> = p.reserved.iter().map(|r| (r.base, r.size)).collect();
+    assert_eq!(
+        res,
+        [
+            (0xa0000, 0x60 * 4096),
+            (0x20_0000, 6 * 4096),
+            (0x30_0000, 8 * 4096),
+            (0x40_0000, 8 * 4096)
+        ]
+    );
+    assert!(p.is_ram(0x20_0000) && !p.is_ram(0xa0000) && !p.is_ram(0x40_0000));
+    assert_eq!(p.rsdp, Some(0xfb7_e014));
+    let fb = p.framebuffer.unwrap();
+    assert_eq!(
+        (fb.width, fb.height, fb.range.base),
+        (1280, 800, 0x8000_0000)
+    );
+    assert!(p.cpus.is_empty());
+    assert_eq!(p.ram_bytes(), (0xa0 + 0x100 + 6 + 8) * 4096);
+}
+
+#[test]
+fn bootinfo_without_rsdp_or_framebuffer() {
+    use sora_boot::info::BootInfo;
+    let p = from_bootinfo(&BootInfo::empty()).unwrap();
+    assert_eq!((p.rsdp, p.framebuffer, p.ram.len()), (None, None, 0));
+}
+
+#[test]
+fn bootinfo_unknown_kind_and_overflow() {
+    use sora_boot::info::BootInfo;
+    let mut bi = BootInfo::empty();
+    bi.region_count = 1;
+    bi.regions[0].pages = 1;
+    bi.regions[0].kind = 99;
+    assert_eq!(from_bootinfo(&bi).err(), Some(BootInfoError::UnknownKind));
+    // 17 separate RAM islands do not fit MAX_RAM = 16.
+    let mut bi = BootInfo::empty();
+    bi.region_count = 17;
+    for i in 0..17 {
+        bi.regions[i].start = (i as u64 + 1) * 0x10_0000;
+        bi.regions[i].pages = 1;
+        bi.regions[i].kind = 0;
+    }
+    assert_eq!(from_bootinfo(&bi).err(), Some(BootInfoError::TooManyRam));
+}

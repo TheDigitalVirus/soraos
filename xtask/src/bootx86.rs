@@ -226,6 +226,20 @@ pub fn check_log(log: &str) -> Result<Vec<String>, String> {
         ));
     }
     shown.push(bi.trim().to_string());
+    let pl = kline("kernel: platform:").ok_or("the kernel printed no `kernel: platform:` line")?;
+    let ram_mib: u64 = pl
+        .split(" MiB ram")
+        .next()
+        .and_then(|h| h.rsplit(' ').next())
+        .and_then(|n| n.parse().ok())
+        .ok_or_else(|| format!("cannot read the RAM size from {pl:?}"))?;
+    // Platform RAM = usable + ACPI tables + kernel + BootInfo: never less than the usable part.
+    if ram_mib < kernel_mib {
+        return Err(format!(
+            "Platform has less RAM than BootInfo has usable: {pl:?}"
+        ));
+    }
+    shown.push(pl.trim().to_string());
     if kline("kernel: ok").is_none() {
         return Err("`kernel: ok` not seen (the kernel did not start or rejected BootInfo)".into());
     }
@@ -234,13 +248,29 @@ pub fn check_log(log: &str) -> Result<Vec<String>, String> {
 }
 
 pub fn main(args: &[String]) -> Result<ExitCode, String> {
+    Ok(if run(args)? {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+/// Builds, boots and checks; `Ok(false)` when the boot did not pass (the reason is printed).
+pub fn run(args: &[String]) -> Result<bool, String> {
     let o = match parse(args) {
         Ok(o) => o,
         Err(e) => {
             print!("{e}");
-            return Ok(ExitCode::FAILURE);
+            return Ok(false);
         }
     };
+    if !has_qemu() {
+        return Err(
+            "qemu-system-x86_64 not found (Ubuntu: `sudo apt install qemu-system-x86 ovmf`); \
+             `cargo xtask test --arch aarch64` skips the x86_64 gate"
+                .into(),
+        );
+    }
     let root = crate::root();
     let efi = build("sora-efi-x64", LOADER_TARGET, o.release, ".efi")?;
     let kernel = build("sora-kernel-x64", KERNEL_TARGET, o.release, "")?;
@@ -340,7 +370,7 @@ pub fn main(args: &[String]) -> Result<ExitCode, String> {
                 println!("  {l}");
             }
             println!("BOOT x86_64: ok ({})", if kvm { "kvm" } else { "tcg" });
-            Ok(ExitCode::SUCCESS)
+            Ok(true)
         }
         Err(e) => {
             eprintln!(
@@ -348,9 +378,18 @@ pub fn main(args: &[String]) -> Result<ExitCode, String> {
                 if done { "" } else { " (timeout)" },
                 work.join("serial.log").display()
             );
-            Ok(ExitCode::FAILURE)
+            Ok(false)
         }
     }
+}
+
+fn has_qemu() -> bool {
+    Command::new("qemu-system-x86_64")
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 #[cfg(test)]
@@ -364,6 +403,7 @@ memory: 61 descriptors, 241 MiB usable, 12 MiB reserved, 4 MiB mmio, ram top 0x1
 boot: ok\r\n\
 kernel: SORAOS x86_64, entered at 0x1000000\r\n\
 kernel: bootinfo v1: 20 regions, 240 MiB usable, rsdp 0x7fb7014\r\n\
+kernel: platform: 3 ram ranges, 249 MiB ram, 5 reserved ranges, rsdp 0x7fb7014\r\n\
 kernel: ok\r\n";
 
     #[test]
@@ -396,6 +436,16 @@ kernel: ok\r\n";
                 .unwrap_err()
                 .contains("memory")
         );
+        for (from, to, want) in [
+            ("kernel: ok", "", "kernel: ok"),
+            ("240 MiB", "900 MiB", "disagree"),
+            ("kernel: bootinfo", "kernel: x", "bootinfo"),
+            ("kernel: platform:", "kernel: p:", "platform"),
+            ("249 MiB ram", "100 MiB ram", "less RAM"),
+        ] {
+            let e = check_log(&GOOD.replace(from, to)).unwrap_err();
+            assert!(e.contains(want), "{from:?} -> {e}");
+        }
     }
 
     #[test]
