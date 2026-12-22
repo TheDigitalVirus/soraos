@@ -1,11 +1,11 @@
 //! x86_64 (ADR-048, P1.4b): the same interface as `aarch64`, being filled in.
 //!
-//! **Bring-up in progress.** The kernel boots as far as `start::kmain`: boot page tables,
-//! the console on COM1,
-//! exceptions (GDT, TSS, IDT), the `Platform`, `mm` (final page tables, frames, heap), interrupts (local and I/O APIC) and the
-//! timer. What is a single instruction or a plain data layout is written;
-//! the rest ( timer, SMP, context switch, user access) stops with
-//! `missing!` until it is ported from `kernel-x64`.
+//! **Bring-up in progress.** `start::kmain` runs boot page tables, the console on COM1,
+//! exceptions (GDT, TSS, IDT), the `Platform`, `mm` (final page tables, frames, heap),
+//! interrupts (local and I/O APIC), the timer, and then the generic scheduler on the boot CPU
+//! (context switch, FPU/SSE state). What is a single instruction or a plain data layout is
+//! written; the rest (SMP, user access, user mode) stops with `missing!` until it is ported
+//! from `kernel-x64`.
 
 /// A part of the port that does not exist yet.
 macro_rules! missing {

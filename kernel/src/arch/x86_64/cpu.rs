@@ -139,8 +139,13 @@ pub fn midr() -> u64 {
     u64::from(__cpuid(1).eax)
 }
 
-/// The gates have no calibrated x86_64 model yet.
+/// Whether this is QEMU's TCG, what the gates' time bounds are calibrated for: the hypervisor
+/// vendor leaf says `TCGTCGTCGTCG`.
 #[cfg(feature = "selftest")]
 pub fn is_tcg_gate_model() -> bool {
-    false
+    let id = __cpuid(0x4000_0000);
+    let tcg = u32::from_le_bytes(*b"TCGT");
+    id.ebx == tcg
+        && id.ecx == u32::from_le_bytes(*b"CGTC")
+        && id.edx == u32::from_le_bytes(*b"GTCG")
 }

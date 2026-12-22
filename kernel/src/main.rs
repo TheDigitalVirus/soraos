@@ -66,11 +66,16 @@ fn start(
         power::method_name()
     );
 
+    run_scheduler(init::init_thread_main)
+}
+
+/// Turns the boot CPU's flow into its idle thread and runs `first` as the first thread.
+fn run_scheduler(first: fn()) -> ! {
     let boot_cpu = percpu::get(0);
     sched::init_cpu(boot_cpu, None);
     percpu::mark_online(boot_cpu);
     sched::start();
-    sched::spawn("init", init::init_thread_main).expect("cannot spawn init thread");
+    sched::spawn("init", first).expect("cannot spawn init thread");
     info!(
         "sched: scheduler running ({} us after kernel entry)",
         time::now_ns() / 1000

@@ -104,13 +104,35 @@ fn short(name: &str) -> &str {
 /// `VIBEOS-TEST:` verdict; the kernel's own line is then `VIBEOS-KTEST:`).
 #[cfg(feature = "selftest")]
 pub fn run_all() {
-    RUNNING.store(true, Ordering::Release);
     let filter = bootargs::value("test");
+    let user = bootargs::has("utest");
+    run(
+        |name| filter.is_none_or(|f| name.contains(f)),
+        if user { "VIBEOS-KTEST" } else { "VIBEOS-TEST" },
+    );
+    if !user {
+        power::system_off()
+    }
+}
+
+/// Runs the tests whose name starts with one of `groups`, but for those in `skip` (for a port
+/// that does not pass them all yet), and returns how many ran.
+#[cfg(all(feature = "selftest", target_arch = "x86_64"))]
+pub fn run_groups(groups: &[&str], skip: &[&str]) -> usize {
+    run(
+        |name| {
+            let name = short(name);
+            groups.iter().any(|g| name.starts_with(g)) && !skip.contains(&name)
+        },
+        "VIBEOS-KTEST",
+    )
+}
+
+#[cfg(feature = "selftest")]
+fn run(select: impl Fn(&str) -> bool, verdict: &str) -> usize {
+    RUNNING.store(true, Ordering::Release);
     let tests = all();
-    let selected = tests
-        .iter()
-        .filter(|t| filter.is_none_or(|f| t.name.contains(f)))
-        .count();
+    let selected = tests.iter().filter(|t| select(t.name)).count();
     kprint!("VIBEOS-TEST: BEGIN {} tests\n", selected);
     let bound = irq_off_bound_ns();
     irqwatch::arm(bound);
@@ -118,7 +140,7 @@ pub fn run_all() {
     let mut passed = 0;
 
     for (i, t) in tests.iter().enumerate() {
-        if filter.is_some_and(|f| !t.name.contains(f)) {
+        if !select(t.name) {
             continue;
         }
         CURRENT.store(i, Ordering::Release);
@@ -144,18 +166,15 @@ pub fn run_all() {
             at.line()
         );
     }
-    let user = bootargs::has("utest");
     kprint!(
         "{}: PASS ({}/{}) in {} ms\n",
-        if user { "VIBEOS-KTEST" } else { "VIBEOS-TEST" },
+        verdict,
         passed,
         selected,
         start.elapsed().as_millis()
     );
     RUNNING.store(false, Ordering::Release);
-    if !user {
-        power::system_off()
-    }
+    passed
 }
 
 /// Tests that keep IRQs masked at length on purpose (or in test-only code); the watchdog does

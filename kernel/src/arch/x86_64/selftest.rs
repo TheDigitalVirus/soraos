@@ -319,3 +319,26 @@ pub fn interrupts() {
     irq::unregister(spare);
     info!("kernel: irq test: ok (IPI, PIT on interrupt {pit}, software raise)");
 }
+
+/// The kernel's own tests of the parts that are ported, run by the scheduler.
+pub fn scheduler() {
+    const GROUPS: &[&str] = &[
+        "sched::",
+        "test::sched::",
+        "test::sync::",
+        "test::time::",
+        "test::irq::",
+        "test::irqoff::",
+        "test::mm::",
+        "test::heap::",
+    ];
+    const SKIP: &[&str] = &[
+        // Reaches user memory: `arch::usercopy` comes with user mode.
+        "test::mm::page_table_user_map_unmap",
+        // Reads the device tree to know what is reserved.
+        "test::mm::reserved_memory_never_free",
+    ];
+    let ran = crate::test::run_groups(GROUPS, SKIP);
+    assert!(ran > 0, "no kernel tests selected");
+    info!("kernel: scheduler test: ok ({ran} kernel tests)");
+}

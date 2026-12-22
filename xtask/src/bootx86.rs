@@ -473,6 +473,7 @@ fn check_generic_log(log: &str) -> Result<Vec<String>, String> {
         "kernel: memory test: ok",
         "kernel: timer test: ok",
         "kernel: irq test: ok",
+        "kernel: scheduler test: ok",
         GENERIC_LAST,
     ] {
         let l = after
@@ -525,7 +526,8 @@ fn boot(
     .args(["-cpu", if kvm { "host" } else { "max" }])
     .args([
         "-m",
-        "256",
+        // As `cargo xtask run`: the kernel tests commit VMOs of up to 256 MiB.
+        "512",
         "-smp",
         &SMP.to_string(),
         "-display",
@@ -801,8 +803,9 @@ kernel: ok\r\n";
 [    0.000000 I0] kernel: memory test: ok\r\n\
 [    0.000000 I0] kernel: timer test: ok\r\n\
 [    0.000000 I0] kernel: irq test: ok\r\n\
+[    0.000000 I0] kernel: scheduler test: ok\r\n\
 [    0.000000 I0] kernel: sora-kernel: ok\r\n";
-        assert_eq!(check_generic_log(good).unwrap().len(), 12);
+        assert_eq!(check_generic_log(good).unwrap().len(), 13);
         for gone in [
             "boot: ok",
             "0xffffffff8",
@@ -810,6 +813,7 @@ kernel: ok\r\n";
             "platform:",
             "memory test: ok",
             "irq test: ok",
+            "scheduler test: ok",
             "sora-kernel: ok",
         ] {
             let e = check_generic_log(&good.replace(gone, "x"));

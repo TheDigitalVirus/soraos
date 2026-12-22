@@ -170,8 +170,8 @@ pub fn init() {
 
 extern "C" fn handle(tf: &mut TrapFrame) {
     if tf.vector >= 32 {
-        // Preemption on the way out comes with the context switch.
         super::irqchip::interrupt(tf.vector as u32);
+        crate::sched::preempt_from_irq();
         return;
     }
     if tf.vector == PAGE_FAULT {

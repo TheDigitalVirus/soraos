@@ -91,6 +91,7 @@ extern "C" fn kmain(info_pa: usize) -> ! {
     percpu::init_slot(0, cpu::hw_id());
     console::install(Uart::com1());
     idt::init();
+    super::fpu::init_cpu();
     // The clock: the log's time stamps start at kernel entry.
     timer::calibrate();
     time::early_init(entry);
@@ -133,7 +134,13 @@ extern "C" fn kmain(info_pa: usize) -> ! {
     time::timer::init(firmware);
     #[cfg(feature = "selftest")]
     super::selftest::interrupts();
-    // The scheduler and the rest of `start` are the next steps of the port.
+    // Drivers, SMP and processes (the rest of `init`) are the next steps of the port.
+    crate::run_scheduler(first_thread)
+}
+
+/// The first thread, until `init`'s stages run here.
+fn first_thread() {
+    #[cfg(feature = "selftest")]
+    super::selftest::scheduler();
     info!("kernel: sora-kernel: ok");
-    cpu::halt()
 }
