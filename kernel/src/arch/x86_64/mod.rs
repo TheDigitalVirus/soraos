@@ -1,7 +1,8 @@
 //! x86_64 (ADR-048, P1.4b): the same interface as `aarch64`, being filled in.
 //!
 //! **Bring-up in progress.** The kernel boots as far as `start::kmain`: boot page tables,
-//! COM1 and the `Platform`. What is a single instruction or a plain data layout is written;
+//! the console on COM1 and
+//! the `Platform`. What is a single instruction or a plain data layout is written;
 //! the rest (final paging, interrupts, timer, SMP, context switch, user access) stops with
 //! `missing!` until it is ported from `kernel-x64`.
 
@@ -25,7 +26,7 @@ pub mod mmu;
 pub mod psci;
 mod start;
 pub mod timer;
-mod uart;
+pub mod uart;
 pub mod usercopy;
 
 pub use exceptions::TrapFrame;

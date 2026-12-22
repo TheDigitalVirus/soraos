@@ -96,6 +96,18 @@ pub fn percpu_ptr() -> usize {
     (u64::from(lo) | (u64::from(hi) << 32)) as usize
 }
 
+/// Points [`percpu_ptr`] of this CPU at `block`.
+///
+/// # Safety
+/// `block` is this CPU's per-CPU block; loading GS afterwards would lose it.
+pub unsafe fn set_percpu_ptr(block: usize) {
+    // SAFETY: writes IA32_GS_BASE, which nothing else in the kernel uses.
+    unsafe {
+        asm!("wrmsr", in("ecx") 0xc000_0101u32, in("eax") block as u32,
+            in("edx") (block >> 32) as u32, options(nostack, preserves_flags))
+    };
+}
+
 /// Full barrier for memory a device sees.
 #[inline(always)]
 pub fn io_barrier() {

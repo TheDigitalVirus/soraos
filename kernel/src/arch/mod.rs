@@ -134,6 +134,13 @@ pub mod timer {
     pub use super::imp::timer::interrupt;
 }
 
+/// The console UART (PL011 on aarch64, the 16550 at COM1 on x86_64). `token` and `from_token`
+/// carry it where only a number fits: the panic path.
+pub mod uart {
+    // Contract.
+    pub use super::imp::uart::{FIFO_DEPTH, INT_TX, Uart};
+}
+
 /// Access to user memory with a fault fixup (LDTR/STTR and PAN on aarch64; SMAP on x86_64).
 pub mod usercopy {
     // Contract.

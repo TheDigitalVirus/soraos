@@ -6,14 +6,13 @@
 //! `KERNEL_VBASE`. Everything is writable and executable until the final tables replace them.
 
 use core::arch::global_asm;
-use core::fmt::Write as _;
 
 use sora_boot::info::{BootInfo, Kind};
 
 use super::layout::{DIRECT_MAP_BASE, KERNEL_LOAD, KERNEL_VBASE};
-use super::uart::Com1;
 use crate::arch::cpu;
-use crate::platform;
+use crate::arch::uart::Uart;
+use crate::{console, info, percpu, platform};
 
 global_asm!(
     r#"
@@ -76,59 +75,44 @@ __boot_stack_top:
     load = const KERNEL_LOAD,
 );
 
-/// Prints one line on COM1 (boot CPU only: no lock).
-macro_rules! say {
-    ($($a:tt)*) => {
-        let _ = writeln!(Com1, $($a)*);
-    };
-}
-
 /// Rust entry, running in the upper half.
 #[unsafe(no_mangle)]
 extern "C" fn kmain(info_pa: usize) -> ! {
-    Com1::init();
+    // The console's line header asks which CPU this is: the per-CPU block comes first. No time
+    // stamps until the TSC is calibrated.
+    // SAFETY: the boot CPU's own block; no segment register is loaded after this.
+    unsafe { super::cpu::set_percpu_ptr(core::ptr::from_ref(percpu::get(0)) as usize) };
+    percpu::init_slot(0, cpu::hw_id());
+    console::install(Uart::com1());
     let here = kmain as *const () as usize;
-    say!("kernel: SORAOS (sora-kernel) x86_64, running at {here:#x}");
+    info!("kernel: SORAOS (sora-kernel) x86_64, running at {here:#x}");
     // SAFETY: the loader's block, reserved (`Kind::BootInfo`), below 4 GiB, read through the
     // direct map of the boot tables; `from_ptr` checks its magic and version.
     let info = unsafe { BootInfo::from_ptr((DIRECT_MAP_BASE + info_pa) as *const BootInfo) };
-    let info = match info {
-        Ok(i) => i,
-        Err(e) => {
-            say!("kernel: bad BootInfo ({e:?})");
-            cpu::halt()
-        }
-    };
+    let info = info.unwrap_or_else(|e| panic!("bad BootInfo: {e:?}"));
     // The image must be where the map says the kernel is, or the boot tables are wrong.
     let pa = (here - KERNEL_VBASE + KERNEL_LOAD) as u64;
-    if !info
-        .regions()
-        .iter()
-        .any(|r| r.kind() == Some(Kind::Kernel) && (r.start..r.end()).contains(&pa))
-    {
-        say!("kernel: memory map does not put the kernel at {pa:#x}");
-        cpu::halt()
-    }
-    say!(
+    assert!(
+        info.regions()
+            .iter()
+            .any(|r| r.kind() == Some(Kind::Kernel) && (r.start..r.end()).contains(&pa)),
+        "memory map does not put the kernel at {pa:#x}"
+    );
+    info!(
         "kernel: bootinfo v{}: {} regions, {} MiB usable",
         info.version,
         info.regions().len(),
         info.usable_bytes() >> 20
     );
-    let platform = match platform::init_from_bootinfo(info) {
-        Ok(p) => p,
-        Err(e) => {
-            say!("kernel: bad BootInfo for Platform ({e:?})");
-            cpu::halt()
-        }
-    };
-    say!(
+    let platform = platform::init_from_bootinfo(info)
+        .unwrap_or_else(|e| panic!("bad BootInfo for Platform: {e:?}"));
+    info!(
         "kernel: platform: {} ram ranges, {} MiB ram, {} reserved ranges",
         platform.ram.len(),
         platform.ram_bytes() >> 20,
         platform.reserved.len()
     );
     // Memory, interrupts and the rest of `start` are the next steps of the port.
-    say!("kernel: sora-kernel: ok");
+    info!("kernel: sora-kernel: ok");
     cpu::halt()
 }

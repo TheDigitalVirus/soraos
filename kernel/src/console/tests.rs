@@ -691,7 +691,7 @@ ktest!(
 
 // ---- what reaches the data register ---------------------------------------------------------
 
-/// The last bytes written to the UART's data register (through `Pl011::write_fifo`).
+/// The last bytes written to the UART's data register (through `Uart::write_fifo`).
 const TAP: usize = 8192;
 static TAP_BYTES: [AtomicU8; TAP] = [const { AtomicU8::new(0) }; TAP];
 static TAP_END: AtomicUsize = AtomicUsize::new(0);
@@ -699,7 +699,7 @@ static TAP_END: AtomicUsize = AtomicUsize::new(0);
 /// output is asynchronous: the design makes none, ever.
 static MASKED_WRITES: AtomicU64 = AtomicU64::new(0);
 
-/// Called by `Pl011::write_fifo` with what it is about to write.
+/// Called by `Uart::write_fifo` with what it is about to write.
 pub(super) fn writing(b: &[u8]) {
     if ASYNC.load(Ordering::Acquire)
         && !crate::arch::cpu::irqs_enabled()
@@ -1117,7 +1117,7 @@ static HELD: crate::sync::SpinLock<([u8; super::FIFO_DEPTH], usize)> =
     crate::sync::SpinLock::new(([0; super::FIFO_DEPTH], 0));
 
 /// Queues `line` and claims the transmitter with its first burst (kept in [`HELD`]).
-fn hold(line: &[u8]) -> (super::Pl011, [u8; super::FIFO_DEPTH], usize) {
+fn hold(line: &[u8]) -> (super::Uart, [u8; super::FIFO_DEPTH], usize) {
     let mut buf = [0; super::FIFO_DEPTH];
     let claim = {
         let mut c = super::lock();

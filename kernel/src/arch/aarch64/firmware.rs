@@ -10,6 +10,6 @@ pub fn blob(fdt: &Firmware) -> Option<(usize, usize)> {
 }
 
 /// Physical range of the console UART's registers (QEMU `virt`'s PL011 if the tree names none).
-pub fn console_mmio(fdt: &Firmware) -> (usize, usize) {
-    crate::console::uart_from_dtb(fdt).unwrap_or((0x0900_0000, 0x1000))
+pub fn console_mmio(fdt: &Firmware) -> Option<(usize, usize)> {
+    Some(crate::console::uart_from_dtb(fdt).unwrap_or((0x0900_0000, 0x1000)))
 }

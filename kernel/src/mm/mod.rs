@@ -23,6 +23,7 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 
 #[allow(unused_imports)]
 use crate::arch::{Firmware, firmware};
+use crate::arch::uart::Uart;
 #[cfg(feature = "selftest")]
 pub use crate::arch::mmu::MapError;
 pub use crate::arch::mmu::{MapFlags, PAGE_SIZE, PageTable};
@@ -294,16 +295,24 @@ pub fn init(platform: &Platform, firmware: &Firmware, kernel_pa: usize) {
     let kernel_root = kpt.hw_root();
     vm::set_kernel_space(kpt);
 
-    let (upa, ulen) = firmware::console_mmio(firmware);
-    let uart = vm::ioremap(upa, ulen.max(0x1000)).expect("mm: ioremap console");
+    // A memory-mapped console moves to its final mapping with the switch.
+    let uart = firmware::console_mmio(firmware).map(|(upa, ulen)| {
+        let regs = vm::ioremap(upa, ulen.max(0x1000)).expect("mm: ioremap console");
+        // SAFETY: the window just mapped, for good.
+        unsafe { Uart::from_token(regs.base().as_usize()) }
+    });
     let empty = frame::alloc_zeroed_frame().expect("mm: no memory for empty TTBR0");
     vm::set_empty_root(empty.as_u64());
-    crate::console::swap_uart(uart, || {
+    let switch = || {
         // SAFETY: the new table maps the kernel image, the direct map (stacks, per-CPU data)
         // and the console at the addresses in use; TTBR0 identity mapping is no longer needed.
         unsafe { mmu::set_kernel_root(kernel_root) };
         mmu::set_user_root(empty.as_u64());
-    });
+    };
+    match uart {
+        Some(uart) => crate::console::swap_uart(uart, switch),
+        None => switch(),
+    }
 
     // Buddy allocator over the whole RAM span. Its metadata (a byte per page) and the kernel
     // page descriptors (`kpage`, ~16 bytes per page) grow with RAM: they are carved out of the

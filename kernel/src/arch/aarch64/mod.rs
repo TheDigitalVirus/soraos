@@ -14,6 +14,7 @@ pub mod mmu;
 pub mod psci;
 mod start;
 pub mod timer;
+pub mod uart;
 pub mod usercopy;
 
 pub use exceptions::TrapFrame;

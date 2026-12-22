@@ -1,6 +1,7 @@
 //! Kernel console and logging (`error!`, `warn!`, `info!`, `debug!`).
 //!
-//! Output goes to the UART named by `/chosen/stdout-path` (PL011). Lines are timestamped with
+//! Output goes to the architecture's console UART (`arch::uart`): on aarch64 the PL011 named by
+//! `/chosen/stdout-path`, on x86_64 the 16550 at COM1. Lines are timestamped with
 //! the time since kernel entry and the CPU number.
 //!
 //! # Transmit path
@@ -104,11 +105,9 @@ use core::fmt::{self, Write};
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 
 use crate::arch::cpu;
+use crate::arch::uart::{FIFO_DEPTH, INT_TX, Uart};
 use crate::dtb::Fdt;
-use crate::mm::layout::DIRECT_MAP_BASE;
-use crate::mm::mmio::MmioRegion;
 use crate::sync::{SpinLock, WaitQueue};
-use pl011::{FIFO_DEPTH, INT_TX, Pl011};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[repr(u8)]
@@ -143,7 +142,7 @@ static CONSOLE: SpinLock<Console> = SpinLock::new(Console {
         polls: 0,
     },
 });
-/// Copy of the UART base for the panic path (which must not wait on the console lock).
+/// The UART's token for the panic path (which must not wait on the console lock).
 static RAW_BASE: AtomicUsize = AtomicUsize::new(0);
 
 /// Transmit ring size.
@@ -203,7 +202,7 @@ static ROOM_TURN: AtomicU64 = AtomicU64::new(0);
 
 /// The UART and the transmit ring (bytes not yet written to the UART).
 struct Console {
-    uart: Option<Pl011>,
+    uart: Option<Uart>,
     ring: [u8; TX_RING],
     head: usize,
     len: usize,
@@ -424,7 +423,7 @@ impl Console {
     /// The transmitter's holder takes its next burst. On finding the ring empty it gives the
     /// transmitter up, here under the lock, so output queued while it held it was left to it
     /// ([`write_out`]) and is in this ring. With no UART, the ring is discarded.
-    fn next_burst(&mut self, out: &mut [u8; FIFO_DEPTH]) -> Option<(Pl011, usize)> {
+    fn next_burst(&mut self, out: &mut [u8; FIFO_DEPTH]) -> Option<(Uart, usize)> {
         let uart = match self.uart {
             Some(u) if !self.idle() => u,
             _ => {
@@ -510,12 +509,12 @@ enum Claim {
     /// Someone else holds the transmitter.
     Busy,
     /// The transmitter and a burst of this many bytes: write them, then clear [`TX_BUSY`].
-    Got(Pl011, usize),
+    Got(Uart, usize),
 }
 
 /// Writes a claimed burst, polling for FIFO room (early boot, [`flush`], an overflowing line;
 /// QEMU's FIFO is never busy). The caller then releases the transmitter or goes on with it.
-fn send_polled(uart: Pl011, b: &[u8]) {
+fn send_polled(uart: Uart, b: &[u8]) {
     while !uart.tx_empty() {
         core::hint::spin_loop();
     }
@@ -605,7 +604,7 @@ static SYNC_HOLDER: AtomicBool = AtomicBool::new(false);
 /// taken only to take each, until [`Console::next_burst`] finds it empty and releases the
 /// transmitter, or until [`Console::held_done`] stops it.
 #[inline(never)]
-fn write_held(uart: Pl011, buf: &mut [u8; FIFO_DEPTH], n: usize) {
+fn write_held(uart: Uart, buf: &mut [u8; FIFO_DEPTH], n: usize) {
     let mut next = Some((uart, n));
     while let Some((uart, n)) = next {
         #[cfg(feature = "selftest")]
@@ -827,14 +826,15 @@ mod section {
     }
 }
 
-/// QEMU `virt` PL011; used only if the device tree does not name a usable console.
-const FALLBACK_UART_PA: usize = 0x0900_0000;
-/// The boot page tables map the first GiB of physical space as device memory.
-const EARLY_DEVICE_LIMIT: usize = 1 << 30;
+/// Self-tests: what is about to reach the data register.
+#[cfg(feature = "selftest")]
+pub fn tap(b: &[u8]) {
+    tests::writing(b);
+}
 
-fn install(regs: MmioRegion) {
-    RAW_BASE.store(regs.base().as_usize(), Ordering::Release);
-    let uart = Pl011::new(regs);
+/// Makes `uart` the console: the boot code of each architecture, once, as early as it can.
+pub fn install(uart: Uart) {
+    RAW_BASE.store(uart.token(), Ordering::Release);
     uart.init();
     let mut c = lock();
     c.imsc = uart.imsc();
@@ -857,21 +857,9 @@ pub fn uart_from_dtb(fdt: &Fdt) -> Option<(usize, usize)> {
     Some((pa as usize, len as usize))
 }
 
-/// Earliest console: through the boot device mapping, before the real page tables exist.
-pub fn early_init(fdt: Option<&Fdt>) {
-    let pa = fdt
-        .and_then(uart_from_dtb)
-        .map(|(pa, _)| pa)
-        .filter(|&pa| pa < EARLY_DEVICE_LIMIT)
-        .unwrap_or(FALLBACK_UART_PA);
-    // SAFETY: the boot page tables map [0, 1 GiB) of physical space as device memory at
-    // DIRECT_MAP_BASE until `swap_uart` installs the final mapping.
-    install(unsafe { MmioRegion::from_raw(DIRECT_MAP_BASE + pa, 0x1000) });
-}
-
 /// Runs `switch` (the page-table switch) with the console locked and installs the UART mapping
 /// it returns, so no output can hit the old mapping after it disappears.
-pub fn swap_uart(regs: MmioRegion, switch: impl FnOnce()) {
+pub fn swap_uart(uart: Uart, switch: impl FnOnce()) {
     let mut c = lock();
     // A holder of the transmitter writes through the old mapping with the lock released. There
     // is none: this runs once, on the boot CPU before any other CPU, interrupt or thread, and a
@@ -881,8 +869,8 @@ pub fn swap_uart(regs: MmioRegion, switch: impl FnOnce()) {
         "console: the transmitter is held across the page-table switch"
     );
     switch();
-    RAW_BASE.store(regs.base().as_usize(), Ordering::Release);
-    c.uart = Some(Pl011::new(regs));
+    RAW_BASE.store(uart.token(), Ordering::Release);
+    c.uart = Some(uart);
 }
 
 pub fn set_max_level(level: Level) {
@@ -1093,7 +1081,7 @@ fn leave_line(t: u64) {
 /// timeout only guards against a UART that never raises it). QEMU's FIFO is never busy.
 #[cold]
 #[inline(never)]
-fn wait_for_room(uart: Pl011) {
+fn wait_for_room(uart: Uart) {
     while !uart.tx_empty() {
         {
             let mut c = lock();
@@ -1128,7 +1116,7 @@ fn poll_pause() {
 
 /// What the drain thread does next.
 enum Next {
-    Write(Pl011, usize),
+    Write(Uart, usize),
     /// Someone else holds the transmitter.
     Yield,
     /// The ring is empty and a new line can wake the thread.
@@ -1423,8 +1411,8 @@ pub fn panic_write(args: fmt::Arguments) {
     if base == 0 {
         return;
     }
-    // SAFETY: RAW_BASE always holds the currently installed (mapped) UART window.
-    let mut uart = Pl011::new(unsafe { MmioRegion::from_raw(base, 0x1000) });
+    // SAFETY: RAW_BASE always holds the token of the installed (still mapped) UART.
+    let mut uart = unsafe { Uart::from_token(base) };
     let _ = uart.write_fmt(args);
 }
 

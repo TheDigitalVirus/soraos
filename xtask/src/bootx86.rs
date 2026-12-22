@@ -407,7 +407,7 @@ pub fn check_log(log: &str) -> Result<Vec<String>, String> {
 const SMP: u32 = 2;
 
 /// The `BOOT x86_64 (sora-kernel)` gate: the generic kernel, self-tests included, boots through
-/// our loader as far as the port goes (boot tables, upper half, COM1, `Platform`).
+/// our loader as far as the port goes (boot tables, upper half, console on COM1, `Platform`).
 pub fn run_generic(args: &[String]) -> Result<bool, String> {
     let o = match parse(args) {
         Ok(o) => o,
@@ -446,6 +446,12 @@ pub fn run_generic(args: &[String]) -> Result<bool, String> {
 
 const GENERIC_LAST: &str = "kernel: sora-kernel: ok";
 
+/// The text of a line of the generic kernel's console, after its `[time level cpu] ` header.
+fn console_text(line: &str) -> Option<&str> {
+    let (header, text) = line.trim_start().strip_prefix('[')?.split_once("] ")?;
+    header.ends_with("I0").then_some(text)
+}
+
 /// Checks the serial log of a boot of the generic kernel; returns the lines worth showing.
 fn check_generic_log(log: &str) -> Result<Vec<String>, String> {
     let log = clean(log);
@@ -462,7 +468,7 @@ fn check_generic_log(log: &str) -> Result<Vec<String>, String> {
     ] {
         let l = after
             .lines()
-            .find(|l| l.trim_start().starts_with(want))
+            .find(|l| console_text(l).is_some_and(|t| t.starts_with(want)))
             .ok_or_else(|| format!("no `{want}` line"))?;
         shown.push(l.trim().to_string());
     }
@@ -775,10 +781,10 @@ kernel: ok\r\n";
     #[test]
     fn generic_kernel_log() {
         let good = "boot: ok\r\n\
-kernel: SORAOS (sora-kernel) x86_64, running at 0xffffffff80001000\r\n\
-kernel: bootinfo v1: 20 regions, 240 MiB usable\r\n\
-kernel: platform: 3 ram ranges, 249 MiB ram, 5 reserved ranges\r\n\
-kernel: sora-kernel: ok\r\n";
+[    0.000000 I0] kernel: SORAOS (sora-kernel) x86_64, running at 0xffffffff80001000\r\n\
+[    0.000000 I0] kernel: bootinfo v1: 20 regions, 240 MiB usable\r\n\
+[    0.000000 I0] kernel: platform: 3 ram ranges, 249 MiB ram, 5 reserved ranges\r\n\
+[    0.000000 I0] kernel: sora-kernel: ok\r\n";
         assert_eq!(check_generic_log(good).unwrap().len(), 4);
         for gone in [
             "boot: ok",

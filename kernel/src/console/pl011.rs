@@ -35,6 +35,18 @@ impl Pl011 {
         Self { regs }
     }
 
+    /// What [`Pl011::from_token`] takes to rebuild this UART: the mapped base (never 0).
+    pub fn token(&self) -> usize {
+        self.regs.base().as_usize()
+    }
+
+    /// # Safety
+    /// `token` comes from [`Pl011::token`] or is the base of a mapped PL011, mapped still.
+    pub unsafe fn from_token(token: usize) -> Self {
+        // SAFETY: the caller's guarantee.
+        Self::new(unsafe { MmioRegion::from_raw(token, 0x1000) })
+    }
+
     /// Enables the FIFOs so output can be written in bursts. Every register access is a
     /// trap under virtualization, so polling once per burst instead of per byte halves the
     /// cost of console output.
@@ -107,7 +119,7 @@ impl Pl011 {
     pub fn write_fifo(&self, b: &[u8]) {
         debug_assert!(b.len() <= FIFO_DEPTH);
         #[cfg(feature = "selftest")]
-        super::tests::writing(b);
+        super::tap(b);
         for &c in b {
             self.regs.write32(DR, c as u32);
         }
