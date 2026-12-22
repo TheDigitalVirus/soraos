@@ -52,10 +52,17 @@ pub mod fpu {
     pub use super::imp::fpu::{FpState, restore, save};
 }
 
-/// The interrupt controller. aarch64 only as a whole: the generic IRQ layer still drives the GIC
-/// directly; it needs a controller interface that the LAPIC/IOAPIC pair can also implement.
-pub mod gic {
-    pub use super::imp::gic::{get, init, try_get};
+/// The interrupt controller (GIC on aarch64; local APIC and I/O APIC on x86_64). Ids are small
+/// integers below `irq::MAX_IRQS`; the generic layer keeps the handler table.
+pub mod irqchip {
+    // Contract.
+    pub use super::imp::irqchip::{ack, eoi, init_cpu, is_ready, name, num_irqs};
+    pub use super::imp::irqchip::{disable, enable, send_ipi, set_target, set_trigger};
+    // Software-raised device interrupt, for the self-tests.
+    #[cfg(feature = "selftest")]
+    pub use super::imp::irqchip::set_pending;
+    // aarch64 only: the controller is found in the device tree.
+    pub use super::imp::irqchip::init;
 }
 
 /// Page tables and TLB.

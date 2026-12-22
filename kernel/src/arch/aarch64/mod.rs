@@ -6,6 +6,7 @@ pub mod cpu;
 pub mod exceptions;
 pub mod fpu;
 pub mod gic;
+pub mod irqchip;
 pub mod mmu;
 pub mod psci;
 pub mod timer;

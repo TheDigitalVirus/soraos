@@ -1,4 +1,4 @@
-//! Interrupt registration and dispatch (architecture-neutral layer over the GIC).
+//! Interrupt registration and dispatch (architecture-neutral layer over `arch::irqchip`).
 //!
 //! ```ignore
 //! fn my_irq(intid: u32, ctx: usize) { let dev = unsafe { &*(ctx as *const MyDev) }; ... }
@@ -9,7 +9,7 @@
 
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::arch::gic;
+use crate::arch::irqchip;
 use crate::dtb::{Fdt, IrqSpec, Trigger};
 
 pub type Handler = fn(intid: u32, ctx: usize);
@@ -46,11 +46,11 @@ static HANDLERS: [Slot; MAX_IRQS] = [const {
 
 /// Brings up the interrupt controller from the device tree and installs the IPI handlers.
 pub fn init(fdt: &Fdt) {
-    let g = gic::init(fdt).unwrap_or_else(|e| panic!("irq: {e}"));
+    irqchip::init(fdt).unwrap_or_else(|e| panic!("irq: {e}"));
     crate::info!(
-        "irq: GICv{} with {} interrupt lines",
-        g.version(),
-        g.num_irqs()
+        "irq: {} with {} interrupt lines",
+        irqchip::name(),
+        irqchip::num_irqs()
     );
     register(
         Ipi::Reschedule as u32,
@@ -63,7 +63,7 @@ pub fn init(fdt: &Fdt) {
 
 /// Per-CPU interrupt controller setup for a secondary CPU.
 pub fn init_cpu() {
-    gic::get().init_cpu();
+    irqchip::init_cpu();
 }
 
 /// Installs `handler` for `intid` (does not enable it). `ctx` is passed back verbatim.
@@ -98,31 +98,33 @@ pub fn unregister(intid: u32) {
 
 /// Enables `intid` (for PPIs/SGIs: on the calling CPU only).
 pub fn enable(intid: u32) {
-    gic::get().enable(intid);
+    irqchip::enable(intid);
 }
 
 pub fn disable(intid: u32) {
-    gic::get().disable(intid);
+    irqchip::disable(intid);
 }
 
 pub fn set_trigger(intid: u32, trigger: Trigger) {
-    gic::get().set_trigger(intid, trigger == Trigger::Edge);
+    irqchip::set_trigger(intid, trigger == Trigger::Edge);
 }
 
 /// Routes SPI `intid` to `cpu`.
 pub fn set_affinity(intid: u32, cpu: usize) {
-    gic::get().set_target(intid, cpu);
+    irqchip::set_target(intid, cpu);
 }
 
 pub fn send_ipi(cpu: usize, ipi: Ipi) {
-    gic::get().send_sgi(ipi as u32, cpu);
+    irqchip::send_ipi(ipi as u32, cpu);
 }
 
 /// Called by the exception vectors: handles every pending interrupt.
 pub fn dispatch() {
-    let Some(g) = gic::try_get() else { return };
+    if !irqchip::is_ready() {
+        return;
+    }
     crate::sched::irq_enter();
-    while let Some(ack) = g.ack() {
+    while let Some(ack) = irqchip::ack() {
         let slot = &HANDLERS[ack.intid as usize];
         let h = slot.handler.load(Ordering::Acquire);
         if h != 0 {
@@ -131,9 +133,9 @@ pub fn dispatch() {
             f(ack.intid, slot.ctx.load(Ordering::Relaxed));
         } else {
             crate::warn!("irq: unhandled interrupt {}, disabling", ack.intid);
-            g.disable(ack.intid);
+            irqchip::disable(ack.intid);
         }
-        g.eoi(ack);
+        irqchip::eoi(ack);
     }
     crate::sched::irq_exit();
 }
