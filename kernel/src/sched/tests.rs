@@ -797,10 +797,18 @@ ktest!(
                 let ida = timer::add_wake(da, at.clone());
                 let idb = timer::add_wake(db, me.clone());
                 with_queue(&[&pt, &qt], |us| {
-                    pt.vruntime.store(us(0), Ordering::Relaxed);
+                    // P runs until A wakes and must reach 1.2 ms: above B, so that B heads the
+                    // queue behind A, and short of the 1.5 ms where A would preempt P at once.
+                    // Counted from here, so it does not depend on how long the set-up took.
+                    let left = da.as_nanos().saturating_sub(Instant::now().as_nanos()) / 1000;
+                    pt.vruntime
+                        .store(us(1200u64.saturating_sub(left)), Ordering::Relaxed);
                     qt.vruntime.store(us(5000), Ordering::Relaxed);
                     at.vruntime.store(us(500), Ordering::Relaxed);
-                    me.vruntime.store(us(900), Ordering::Relaxed);
+                    // What B ran since its switch-in is added when it blocks: take it off now.
+                    let ran = time::ticks().saturating_sub(me.run_start.load(Ordering::Relaxed));
+                    me.vruntime
+                        .store(us(900).saturating_sub(ran), Ordering::Relaxed);
                 });
                 go2.store(true, Ordering::Release);
                 while Instant::now() < db {
