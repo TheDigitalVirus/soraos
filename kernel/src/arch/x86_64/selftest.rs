@@ -1,12 +1,18 @@
-//! Boot self-test of the exception path, until the port runs the kernel's test suite: each
-//! fault is provoked on purpose, taken, checked and returned from.
+//! Boot self-test of the exception path and of `mm`, until the port runs the kernel's test
+//! suite: each fault is provoked on purpose, taken, checked and returned from.
 
 use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering};
 
+use alloc::vec::Vec;
+
 use super::exceptions::TrapFrame;
 use super::gdt;
+use super::layout::{DIRECT_MAP_BASE, KERNEL_LOAD, KERNEL_VBASE};
 use crate::info;
+use crate::mm::addr::{PhysAddr, VirtAddr};
+use crate::mm::kstack::KernelStack;
+use crate::mm::{self, AddressSpace, MapFlags, PAGE_SIZE, frame, vm};
 
 const NONE: u64 = u64::MAX;
 /// The vector being provoked.
@@ -90,4 +96,140 @@ pub fn exceptions() {
         "double fault not on its IST stack"
     );
     taken("#DF");
+}
+
+/// Provokes a page fault with `run`, which resumes at the address it leaves in `r11`, and
+/// checks its error code and address.
+fn fault(what: &str, address: usize, error: u64, run: impl FnOnce()) {
+    EXPECT.store(14, Ordering::Relaxed);
+    run();
+    assert!(EXPECT.load(Ordering::Relaxed) == NONE, "{what}: no fault");
+    assert_eq!(
+        ADDRESS.load(Ordering::Relaxed),
+        address as u64,
+        "{what}: CR2"
+    );
+    assert_eq!(ERROR.load(Ordering::Relaxed), error, "{what}: error code");
+}
+
+fn read_faults(what: &str, address: usize) {
+    fault(what, address, 0x0, || {
+        // SAFETY: the load faults; the handler resumes at the label in r11.
+        unsafe {
+            asm!("lea r11, [rip + 2f]", "mov al, [{a}]", "2:",
+                a = in(reg) address, out("r11") _, out("rax") _)
+        };
+    });
+}
+
+fn write_faults(what: &str, address: usize, error: u64) {
+    fault(what, address, error, || {
+        // SAFETY: the store faults, so nothing is written; as above.
+        unsafe {
+            asm!("lea r11, [rip + 2f]", "mov byte ptr [{a}], 0", "2:",
+                a = in(reg) address, out("r11") _)
+        };
+    });
+}
+
+fn exec_faults(what: &str, address: usize) {
+    // Present (1) and instruction fetch (0x10).
+    fault(what, address, 0x11, || {
+        // SAFETY: the fetch faults; the handler resumes at r11, where the stack pointer from
+        // before the call comes back.
+        unsafe {
+            asm!("mov r10, rsp", "lea r11, [rip + 2f]", "call {a}", "2:", "mov rsp, r10",
+                a = in(reg) address, out("r10") _, out("r11") _)
+        };
+    });
+}
+
+/// A `ret` in `.data`, which must not be executable.
+static mut DATA_RET: u8 = 0xc3;
+static RODATA_BYTE: u8 = 0x5a;
+
+/// The final tables, the heap and the address spaces.
+pub fn memory() {
+    // W^X on the image and its alias in the direct map; no identity map left.
+    let text = memory as *const () as usize;
+    let alias = DIRECT_MAP_BASE + KERNEL_LOAD + (text - KERNEL_VBASE);
+    write_faults("text is read-only", text, 0x3);
+    write_faults("text alias is read-only", alias, 0x3);
+    write_faults(
+        "rodata is read-only",
+        core::ptr::from_ref(&RODATA_BYTE) as usize,
+        0x3,
+    );
+    exec_faults("data is not executable", &raw const DATA_RET as usize);
+    exec_faults("direct map is not executable", alias);
+    read_faults("null page", 0);
+    read_faults("identity map", KERNEL_LOAD);
+    info!("kernel: paging test: ok");
+
+    let before = mm::free_pages();
+    {
+        let v: Vec<u64> = (0..100_000).collect();
+        assert_eq!(v.iter().sum::<u64>(), 100_000 * 99_999 / 2, "heap");
+        let stack = KernelStack::new().expect("kernel stack");
+        let top = (stack.top() - 8) as *mut u64;
+        // SAFETY: inside the mapped stack, which nothing else uses.
+        unsafe {
+            top.write_volatile(0x1234);
+            assert_eq!(top.read_volatile(), 0x1234, "kernel stack");
+        }
+        read_faults("stack guard", stack.bottom() - 8);
+    }
+
+    // A kernel mapping: write through it, read through the direct map, protect, unmap.
+    let pa = frame::alloc_zeroed_frame().expect("frame");
+    let va = vm::vmap_reserve(PAGE_SIZE).expect("vmap");
+    let at = va.as_usize();
+    vm::kernel_space()
+        .map(va, pa, PAGE_SIZE, MapFlags::RW)
+        .expect("map");
+    let read_frame = |pa: PhysAddr| {
+        // SAFETY: a frame this test owns, through the direct map.
+        unsafe { pa.to_virt().as_ptr::<u64>().read_volatile() }
+    };
+    // SAFETY: just mapped read-write onto the frame.
+    unsafe { va.as_mut_ptr::<u64>().write_volatile(0xfeed) };
+    assert_eq!(read_frame(pa), 0xfeed, "kernel mapping");
+    assert_eq!(vm::virt_to_phys(va), Some(pa), "translate");
+    vm::kernel_space()
+        .protect(va, PAGE_SIZE, MapFlags::READ)
+        .expect("protect");
+    write_faults("protected page", at, 0x3);
+    vm::kernel_space()
+        .unmap(va, PAGE_SIZE, |_, _| {})
+        .expect("unmap");
+    read_faults("unmapped page", at);
+
+    // A device window: the local APIC's version register.
+    let apic = vm::ioremap(0xfee0_0000, PAGE_SIZE).expect("ioremap");
+    let version = apic.read32(0x30);
+    assert!(version != 0 && version != u32::MAX, "local APIC version");
+
+    // A user address space: its own mapping, the kernel still there, gone with it.
+    {
+        let user = VirtAddr::new(0x40_0000);
+        let mut space = AddressSpace::new().expect("address space");
+        space
+            .map(user, pa, PAGE_SIZE, MapFlags::RW | MapFlags::USER)
+            .expect("user map");
+        let (_, flags) = space.translate(user).expect("user translate");
+        assert!(flags.contains(MapFlags::USER), "user flag");
+        space.activate();
+        // SAFETY: mapped read-write just above; SMAP is not on yet.
+        unsafe { user.as_mut_ptr::<u64>().write_volatile(0xbeef) };
+        assert_eq!(read_frame(pa), 0xbeef, "user mapping");
+        vm::activate_kernel_only();
+        read_faults("user page outside its space", user.as_usize());
+        space.unmap(user, PAGE_SIZE, |_, _| {}).expect("user unmap");
+        assert_eq!(space.count_mapped(user, PAGE_SIZE), 0, "count");
+    }
+    frame::free_pages(pa, 1);
+    // The heap may keep what it took; everything else came back.
+    let after = mm::free_pages();
+    assert!(after + 512 >= before, "pages lost: {before} -> {after}");
+    info!("kernel: memory test: ok");
 }

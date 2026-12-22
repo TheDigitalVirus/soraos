@@ -469,6 +469,8 @@ fn check_generic_log(log: &str) -> Result<Vec<String>, String> {
         "kernel: exception test #UD: ok",
         "kernel: exception test #PF: ok",
         "kernel: exception test #DF: ok",
+        "kernel: paging test: ok",
+        "kernel: memory test: ok",
         GENERIC_LAST,
     ] {
         let l = after
@@ -793,13 +795,16 @@ kernel: ok\r\n";
 [    0.000000 I0] kernel: exception test #UD: ok (error 0x0)\r\n\
 [    0.000000 I0] kernel: exception test #PF: ok (error 0x0)\r\n\
 [    0.000000 I0] kernel: exception test #DF: ok (error 0x0)\r\n\
+[    0.000000 I0] kernel: paging test: ok\r\n\
+[    0.000000 I0] kernel: memory test: ok\r\n\
 [    0.000000 I0] kernel: sora-kernel: ok\r\n";
-        assert_eq!(check_generic_log(good).unwrap().len(), 8);
+        assert_eq!(check_generic_log(good).unwrap().len(), 10);
         for gone in [
             "boot: ok",
             "0xffffffff8",
             "bootinfo",
             "platform:",
+            "memory test: ok",
             "sora-kernel: ok",
         ] {
             let e = check_generic_log(&good.replace(gone, "x"));

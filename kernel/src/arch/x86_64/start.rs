@@ -3,17 +3,17 @@
 //!
 //! The boot tables are static data: the first 4 GiB in 2 MiB pages, seen both at their own
 //! addresses (this code runs there until it jumps) and at `DIRECT_MAP_BASE`, plus the image at
-//! `KERNEL_VBASE`. Everything is writable and executable until the final tables replace them.
+//! `KERNEL_VBASE`. Everything is writable and executable until `mm::init` replaces them.
 
 use core::arch::global_asm;
 
 use sora_boot::info::{BootInfo, Kind};
 
 use super::layout::{DIRECT_MAP_BASE, KERNEL_LOAD, KERNEL_VBASE};
-use super::{gdt, idt};
+use super::{Firmware, gdt, idt};
 use crate::arch::cpu;
 use crate::arch::uart::Uart;
-use crate::{console, info, percpu, platform};
+use crate::{console, info, mm, percpu, platform};
 
 global_asm!(
     r#"
@@ -118,7 +118,12 @@ extern "C" fn kmain(info_pa: usize) -> ! {
     );
     #[cfg(feature = "selftest")]
     super::selftest::exceptions();
-    // Memory, interrupts and the rest of `start` are the next steps of the port.
+    let firmware = Firmware { rsdp: info.rsdp };
+    // The final page tables, the frame allocator and the heap. `info` is not used past here.
+    mm::init(platform, &firmware, KERNEL_LOAD);
+    #[cfg(feature = "selftest")]
+    super::selftest::memory();
+    // Interrupts and the rest of `start` are the next steps of the port.
     info!("kernel: sora-kernel: ok");
     cpu::halt()
 }

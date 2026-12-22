@@ -249,9 +249,15 @@ pub fn init(platform: &Platform, firmware: &Firmware, kernel_pa: usize) {
     }
     reserved.sort();
 
-    // Early bump allocator: right after the image, inside the boot-mapped 1 GiB block, below
-    // the next reserved range and inside the RAM region holding the kernel.
-    let early_start = align_up(kernel_end_pa, PAGE_SIZE);
+    // Early bump allocator: right after the image (and whatever is reserved against its end),
+    // inside the boot-mapped 1 GiB block, below the next reserved range and inside the RAM
+    // region holding the kernel.
+    let mut early_start = align_up(kernel_end_pa, PAGE_SIZE);
+    for &(s, e) in reserved.as_slice() {
+        if (s..e).contains(&early_start) {
+            early_start = e;
+        }
+    }
     let mut early_limit = align_down(kernel_pa, 1 << 30) + (1 << 30);
     if let Some(&(_, e)) = ram
         .as_slice()
@@ -301,13 +307,13 @@ pub fn init(platform: &Platform, firmware: &Firmware, kernel_pa: usize) {
         // SAFETY: the window just mapped, for good.
         unsafe { Uart::from_token(regs.base().as_usize()) }
     });
-    let empty = frame::alloc_zeroed_frame().expect("mm: no memory for empty TTBR0");
-    vm::set_empty_root(empty.as_u64());
+    let empty = mmu::empty_user_root(kernel_root).expect("mm: no memory for empty TTBR0");
+    vm::set_empty_root(empty);
     let switch = || {
         // SAFETY: the new table maps the kernel image, the direct map (stacks, per-CPU data)
         // and the console at the addresses in use; TTBR0 identity mapping is no longer needed.
         unsafe { mmu::set_kernel_root(kernel_root) };
-        mmu::set_user_root(empty.as_u64());
+        mmu::set_user_root(empty);
     };
     match uart {
         Some(uart) => crate::console::swap_uart(uart, switch),

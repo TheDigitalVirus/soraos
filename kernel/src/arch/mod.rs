@@ -111,6 +111,8 @@ pub mod mmu {
     // Address spaces: an opaque root value (`PageTable::hw_root`) for the user half and for the
     // kernel half (TTBR0 and TTBR1 on aarch64; x86_64 has one register, CR3, for both).
     pub use super::imp::mmu::{set_kernel_root, set_user_root, user_root};
+    // The user root that maps nothing (kernel threads run on it).
+    pub use super::imp::mmu::empty_user_root;
 }
 
 /// Power control and secondary CPU start (PSCI on aarch64; ACPI and INIT-SIPI on x86_64).

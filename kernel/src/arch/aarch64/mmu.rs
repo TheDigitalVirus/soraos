@@ -562,6 +562,11 @@ pub fn flush_tlb_asid(asid: u16) {
     };
 }
 
+/// A user root that maps nothing: an empty table of its own (TTBR1 keeps the kernel).
+pub fn empty_user_root(_kernel_root: u64) -> Option<u64> {
+    crate::mm::frame::alloc_zeroed_frame().map(|pa| pa.as_u64())
+}
+
 /// Installs a user (lower half) translation table.
 pub fn set_user_root(ttbr: u64) {
     // SAFETY: the caller hands a TTBR value of a live table; the kernel itself runs from TTBR1,
