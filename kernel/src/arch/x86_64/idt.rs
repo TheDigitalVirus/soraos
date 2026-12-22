@@ -8,6 +8,7 @@ use core::cell::UnsafeCell;
 use super::exceptions::{FaultInfo, TrapFrame};
 use super::gdt;
 
+const NMI: u64 = 2;
 const DOUBLE_FAULT: u64 = 8;
 const PAGE_FAULT: u64 = 14;
 
@@ -160,15 +161,27 @@ pub fn init() {
                 zero: 0,
             };
         }
-        let p = Pointer {
-            limit: (core::mem::size_of::<[Gate; 256]>() - 1) as u16,
-            base: IDT.0.get() as u64,
-        };
-        asm!("lidt [{p}]", p = in(reg) &p, options(readonly, nostack));
     }
+    load();
+}
+
+/// Points this CPU at the table [`init`] filled.
+pub fn load() {
+    let p = Pointer {
+        limit: (core::mem::size_of::<[Gate; 256]>() - 1) as u16,
+        base: IDT.0.get() as u64,
+    };
+    // SAFETY: a filled table that lives forever.
+    unsafe { asm!("lidt [{p}]", p = in(reg) &p, options(readonly, nostack)) };
 }
 
 extern "C" fn handle(tf: &mut TrapFrame) {
+    // The kernel's own NMI is the TLB shootdown: it may interrupt anything, so it touches no
+    // lock and returns at once. (With ring 3 and `syscall` it will need an IST stack.)
+    if tf.vector == NMI {
+        super::mmu::shootdown_nmi();
+        return;
+    }
     if tf.vector >= 32 {
         super::irqchip::interrupt(tf.vector as u32);
         crate::sched::preempt_from_irq();

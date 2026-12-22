@@ -6,6 +6,11 @@ use core::sync::atomic::{AtomicU8, Ordering};
 
 use crate::dtb::Fdt;
 
+use sora_platform::CpuEnable;
+
+/// CPUs `cpu_on` can start.
+pub const ENABLE_METHOD: CpuEnable = CpuEnable::Psci;
+
 const PSCI_VERSION: u64 = 0x8400_0000;
 const CPU_ON_64: u64 = 0xc400_0003;
 const SYSTEM_OFF: u64 = 0x8400_0008;

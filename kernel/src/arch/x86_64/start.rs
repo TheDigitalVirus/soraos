@@ -115,13 +115,21 @@ extern "C" fn kmain(info_pa: usize) -> ! {
         info.regions().len(),
         info.usable_bytes() >> 20
     );
-    let platform = platform::init_from_bootinfo(info)
+    // The CPUs `smp` will start. An id above 254 needs x2APIC destinations: left out.
+    let madt = super::acpi::madt_at_boot(info.rsdp);
+    let cpus = madt
+        .iter()
+        .flat_map(|m| m.cpus.iter())
+        .filter(|c| c.enabled && c.apic_id < 255)
+        .map(|c| u64::from(c.apic_id));
+    let platform = platform::init_from_bootinfo(info, cpus)
         .unwrap_or_else(|e| panic!("bad BootInfo for Platform: {e:?}"));
     info!(
-        "kernel: platform: {} ram ranges, {} MiB ram, {} reserved ranges",
+        "kernel: platform: {} ram ranges, {} MiB ram, {} reserved ranges, {} cpus",
         platform.ram.len(),
         platform.ram_bytes() >> 20,
-        platform.reserved.len()
+        platform.reserved.len(),
+        platform.cpus.len()
     );
     #[cfg(feature = "selftest")]
     super::selftest::exceptions();
@@ -134,13 +142,14 @@ extern "C" fn kmain(info_pa: usize) -> ! {
     time::timer::init(firmware);
     #[cfg(feature = "selftest")]
     super::selftest::interrupts();
-    // Drivers, SMP and processes (the rest of `init`) are the next steps of the port.
+    // Drivers and processes (the rest of `init`) are the next steps of the port.
     crate::run_scheduler(first_thread)
 }
 
 /// The first thread, until `init`'s stages run here.
 fn first_thread() {
+    crate::smp::init();
     #[cfg(feature = "selftest")]
-    super::selftest::scheduler();
+    super::selftest::threads();
     info!("kernel: sora-kernel: ok");
 }

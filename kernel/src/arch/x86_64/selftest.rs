@@ -5,6 +5,7 @@ use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering};
 use core::time::Duration;
 
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use super::exceptions::TrapFrame;
@@ -17,7 +18,7 @@ use crate::mm::kstack::KernelStack;
 use crate::mm::{self, AddressSpace, MapFlags, PAGE_SIZE, frame, vm};
 use crate::time::timer::TimerAction;
 use crate::time::{self, Instant};
-use crate::{info, irq};
+use crate::{info, irq, percpu, sched};
 
 const NONE: u64 = u64::MAX;
 /// The vector being provoked.
@@ -299,14 +300,17 @@ pub fn interrupts() {
     irq::register(pit, count_irq, 0).expect("PIT interrupt");
     irq::set_trigger(pit, Trigger::Edge);
     FIRED.store(0, Ordering::Relaxed);
-    // SAFETY: channel 0 raises only this interrupt. Mode 0 holds the output low until the
-    // count (1 ms) runs out, so enabling the input now sees one rising edge.
+    // SAFETY: channel 0 raises only this interrupt. Selecting mode 0 takes the output low,
+    // and it rises once when the count runs out.
+    unsafe { outb(0x43, 0x30) };
+    // Enabled before the count starts: an edge on a masked input is lost, and the host may
+    // stall the emulator for longer than the count.
+    irq::enable(pit);
+    // SAFETY: as above; a count of 1 ms.
     unsafe {
-        outb(0x43, 0x30);
         outb(0x40, 0xa9);
         outb(0x40, 0x04);
     }
-    irq::enable(pit);
     wait_fired("PIT", 1);
     irq::unregister(pit);
 
@@ -320,8 +324,80 @@ pub fn interrupts() {
     info!("kernel: irq test: ok (IPI, PIT on interrupt {pit}, software raise)");
 }
 
+/// The tests that run in a thread: on one CPU the kernel's test suite, as on aarch64 (its
+/// timing bounds are calibrated there); on more, what only SMP can break.
+pub fn threads() {
+    if percpu::online_count() == 1 {
+        scheduler();
+    } else {
+        smp();
+    }
+}
+
+/// Runs `f` on CPU `cpu` and returns what it returns.
+fn on_cpu(cpu: usize, f: impl FnOnce() -> u64 + Send + 'static) -> u64 {
+    let out = Arc::new(AtomicU64::new(0));
+    let o = out.clone();
+    sched::spawn_on(cpu, "smp-test", move || o.store(f(), Ordering::Release))
+        .expect("spawn_on")
+        .join();
+    out.load(Ordering::Acquire)
+}
+
+/// Reads the word at `va`, which the caller keeps mapped.
+fn peek(va: usize) -> u64 {
+    // SAFETY: the caller's contract.
+    unsafe { (va as *const u64).read_volatile() }
+}
+
+/// A kernel page changes frames under CPU `cpu`, which has it in its TLB: it must see the new
+/// one. Without the shootdown it goes on reading the old frame.
+fn remap_seen_by(cpu: usize, rounds: usize) {
+    let va = vm::vmap_reserve(PAGE_SIZE).expect("vmap");
+    let frames = [0, 1].map(|i| {
+        let pa = frame::alloc_zeroed_frame().expect("frame");
+        // SAFETY: a frame this test owns, through the direct map.
+        unsafe { pa.to_virt().as_mut_ptr::<u64>().write_volatile(100 + i) };
+        pa
+    });
+    for round in 0..rounds {
+        let i = round % 2;
+        vm::kernel_space()
+            .map(va, frames[i], PAGE_SIZE, MapFlags::RW)
+            .expect("map");
+        let at = va.as_usize();
+        let got = on_cpu(cpu, move || peek(at));
+        assert_eq!(got, 100 + i as u64, "stale TLB entry on cpu{cpu}");
+        vm::kernel_space()
+            .unmap(va, PAGE_SIZE, |_, _| {})
+            .expect("unmap");
+    }
+    frames.iter().for_each(|&pa| frame::free_pages(pa, 1));
+}
+
+/// Threads and timers on every CPU, and TLB shootdowns, also from two CPUs at once.
+fn smp() {
+    let n = percpu::online_count();
+    for cpu in 0..n {
+        let got = on_cpu(cpu, || {
+            sched::sleep(Duration::from_millis(2));
+            percpu::id() as u64
+        });
+        assert_eq!(got, cpu as u64, "pinned thread");
+    }
+    for cpu in 1..n {
+        remap_seen_by(cpu, 20);
+    }
+    // Both ways at once: each waits for the other with its own interrupts masked.
+    let here = sched::spawn_on(0, "shoot-0", || remap_seen_by(1, 100)).expect("spawn_on");
+    let there = sched::spawn_on(1, "shoot-1", || remap_seen_by(0, 100)).expect("spawn_on");
+    here.join();
+    there.join();
+    info!("kernel: smp test: ok ({n} cpus: pinned threads, timers, TLB shootdown)");
+}
+
 /// The kernel's own tests of the parts that are ported, run by the scheduler.
-pub fn scheduler() {
+fn scheduler() {
     const GROUPS: &[&str] = &[
         "sched::",
         "test::sched::",

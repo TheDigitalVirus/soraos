@@ -379,10 +379,35 @@ pub fn set_target(intid: u32, cpu: usize) {
     redirect(intid, Some(percpu::get(cpu).hw_id() as u32), |low| low);
 }
 
+/// ICR low word: level "assert", and the delivery modes used.
+const ICR_ASSERT: u32 = 0x4000;
+const ICR_NMI: u32 = 0x400;
+const ICR_INIT: u32 = 0x500;
+const ICR_STARTUP: u32 = 0x600;
+
 /// Sends a fixed interrupt with `vector` to the CPU with APIC id `dest`.
 fn send(dest: u32, vector: u32) {
-    // Fixed delivery, physical destination, level "assert".
-    let low = 0x4000 | vector;
+    command(dest, vector);
+}
+
+/// Sends a non-maskable interrupt to CPU `cpu` (kernel CPU index).
+pub(super) fn send_nmi(cpu: usize) {
+    command(percpu::get(cpu).hw_id() as u32, ICR_NMI);
+}
+
+/// The INIT that resets the CPU with APIC id `dest` into wait-for-SIPI.
+pub(super) fn send_init(dest: u32) {
+    command(dest, ICR_INIT);
+}
+
+/// The startup IPI: the CPU begins in real mode at physical `page << 12`.
+pub(super) fn send_startup(dest: u32, page: u8) {
+    command(dest, ICR_STARTUP | u32::from(page));
+}
+
+/// Writes the interrupt command register: physical destination `dest`, delivery as `what`.
+fn command(dest: u32, what: u32) {
+    let low = ICR_ASSERT | what;
     let saved = super::cpu::irq_save();
     if apic().x2 {
         // SAFETY: the x2APIC ICR; the fences make earlier stores visible to the target first.
@@ -403,10 +428,21 @@ fn send(dest: u32, vector: u32) {
     super::cpu::irq_restore(saved);
 }
 
-/// Raises a device interrupt by software (tests): its vector, sent to this CPU.
+/// Raises a device interrupt by software (tests): its vector, sent to the CPU the input is
+/// routed to.
 #[cfg(feature = "selftest")]
 pub fn set_pending(intid: u32) {
-    send(my_apic_id(), vector_of(intid));
+    let gsi = intid - GSI_INTID;
+    let io = apic()
+        .ioapics
+        .iter()
+        .find(|io| (io.gsi_base..io.gsi_base + io.inputs).contains(&gsi))
+        .unwrap_or_else(|| panic!("no I/O APIC input for interrupt {intid}"));
+    let dest = {
+        let _lock = IOAPIC_LOCK.lock();
+        io_read(io, 0x11 + 2 * (gsi - io.gsi_base)) >> 24
+    };
+    send(dest, vector_of(intid));
 }
 
 /// Sends the inter-processor interrupt `intid` to CPU `cpu` (kernel CPU index).

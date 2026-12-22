@@ -7,16 +7,21 @@
 //!
 //! In user tables every table entry records how many present entries the table it points to
 //! holds (bits 61:52, which the walker ignores), so unmapping frees a table as soon as it
-//! becomes empty. TLB maintenance is local to the CPU: shootdowns come with SMP. PCIDs are not
-//! used yet, so a CR3 write drops every non-global entry.
+//! becomes empty. PCIDs are not used yet, so a CR3 write drops every non-global entry.
+//!
+//! A CPU's TLB is its own: after removing or changing a mapping, `shootdown` has every other
+//! CPU flush before the memory behind it is reused. It interrupts them with an NMI, not an
+//! ordinary IPI: callers hold locks with interrupts masked (`kernel_space()`), and a target
+//! spinning on one of those would never take a maskable interrupt.
 
 use core::arch::asm;
 use core::arch::x86_64::__cpuid;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering, fence};
 
 use super::layout::{IOREMAP_BASE, KSTACK_BASE, VMAP_BASE};
 use crate::mm::addr::{PhysAddr, VirtAddr};
 use crate::mm::kpage::{self, Use};
+use crate::percpu::{self, MAX_CPUS};
 
 pub use super::super::mapping::{MapError, MapFlags};
 
@@ -51,6 +56,13 @@ const TLB_FLUSH_ALL_THRESHOLD: usize = 32;
 
 /// The live kernel table (0 until `set_kernel_root`).
 static KERNEL_ROOT: AtomicU64 = AtomicU64::new(0);
+
+/// The CPUs on the kernel tables, one bit per kernel CPU index: the targets of a shootdown.
+static TARGETS: AtomicU32 = AtomicU32::new(0);
+const _: () = assert!(MAX_CPUS <= 32);
+/// Counts shootdowns; `SEEN[cpu]` is the last one `cpu` has flushed for.
+static REQUESTED: AtomicU64 = AtomicU64::new(0);
+static SEEN: [AtomicU64; MAX_CPUS] = [const { AtomicU64::new(0) }; MAX_CPUS];
 
 /// A 4-level translation table tree.
 pub struct PageTable {
@@ -396,6 +408,8 @@ impl PageTable {
         if npages > TLB_FLUSH_ALL_THRESHOLD {
             self.flush_all();
         }
+        // Before the caller, or the loop below, frees what was mapped.
+        shootdown();
         while freed != 0 {
             let next = read_entry(freed, 0);
             kpage::free(PhysAddr::new(freed as usize), Use::PageTable);
@@ -433,6 +447,7 @@ impl PageTable {
         if npages > TLB_FLUSH_ALL_THRESHOLD {
             self.flush_all();
         }
+        shootdown();
         Ok(())
     }
 
@@ -493,6 +508,43 @@ impl Drop for PageTable {
         let entries = if self.kernel { ENTRIES } else { KERNEL_HALF };
         Self::free_tables(self.root.as_usize() as u64, 0, entries);
     }
+}
+
+/// Has every other CPU flush its whole TLB, and waits until they have. The caller has already
+/// changed the tables and flushed what it must locally.
+fn shootdown() {
+    // The tables' stores come before reading who is there: a CPU not seen here flushes after
+    // them when it joins (`set_kernel_root`).
+    fence(Ordering::SeqCst);
+    let saved = super::cpu::irq_save();
+    let me = percpu::id();
+    let others = TARGETS.load(Ordering::SeqCst) & !(1 << me);
+    if others != 0 {
+        // This thread may have moved since the caller's local flush.
+        flush_tlb_all();
+        let request = REQUESTED.fetch_add(1, Ordering::SeqCst) + 1;
+        let targets = || (0..MAX_CPUS).filter(move |c| others & (1 << c) != 0);
+        targets().for_each(super::irqchip::send_nmi);
+        let end = super::timer::counter() + super::timer::frequency();
+        for c in targets() {
+            while SEEN[c].load(Ordering::Acquire) < request {
+                assert!(
+                    super::timer::counter() < end,
+                    "TLB shootdown: cpu{c} did not answer in 1 s"
+                );
+                core::hint::spin_loop();
+            }
+        }
+    }
+    super::cpu::irq_restore(saved);
+}
+
+/// The NMI of [`shootdown`]. Requests that arrive while it runs are served by another NMI, and
+/// one merged into a pending NMI is covered because the count is read here.
+pub(super) fn shootdown_nmi() {
+    let request = REQUESTED.load(Ordering::SeqCst);
+    flush_tlb_all();
+    SEEN[percpu::id()].fetch_max(request, Ordering::Release);
 }
 
 /// Drops the translation of `va` on this CPU, global or not.
@@ -564,6 +616,8 @@ pub fn user_root() -> u64 {
 /// `root` must be a complete kernel address space that maps the running code and stack.
 pub unsafe fn set_kernel_root(root: u64) {
     KERNEL_ROOT.store(root, Ordering::Relaxed);
+    // Joins the shootdown targets before the flush below, so none is missed in between.
+    TARGETS.fetch_or(1 << percpu::id(), Ordering::SeqCst);
     // SAFETY: the caller guarantees the table; NXE comes first, since the table uses NX, and
     // toggling PGE after the load drops whatever global entries the old tables left.
     unsafe {

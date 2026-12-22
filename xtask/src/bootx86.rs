@@ -421,22 +421,38 @@ pub fn run_generic(args: &[String]) -> Result<bool, String> {
     let efi = build("sora-efi-x64", LOADER_TARGET, o.release, &[], ".efi")?;
     let features = ["--features", "selftest"];
     let kernel = build("sora-kernel", KERNEL_TARGET, o.release, &features, "")?;
-    let work = root.join("target/boot-x86-sora");
-    let (log, done, kvm) = boot(&o, &efi, &kernel, &work, GENERIC_LAST)?;
-    match check_generic_log(&log) {
+    // One CPU runs the kernel's tests; a second boot, with more, checks SMP.
+    for cpus in [1, SMP] {
+        let work = root.join(format!("target/boot-x86-sora{cpus}"));
+        if !check_generic_boot(&o, &efi, &kernel, &work, cpus)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn check_generic_boot(
+    o: &Opts,
+    efi: &Path,
+    kernel: &Path,
+    work: &Path,
+    cpus: u32,
+) -> Result<bool, String> {
+    let (log, done, kvm) = boot(o, efi, kernel, work, cpus, GENERIC_LAST)?;
+    match check_generic_log(&log, cpus) {
         Ok(lines) => {
             for l in lines {
                 println!("  {l}");
             }
             println!(
-                "BOOT x86_64 (sora-kernel): ok ({})",
+                "BOOT x86_64 (sora-kernel, {cpus} cpu): ok ({})",
                 if kvm { "kvm" } else { "tcg" }
             );
             Ok(true)
         }
         Err(e) => {
             eprintln!(
-                "BOOT x86_64 (sora-kernel): FAILED: {e}{}\nserial log: {}",
+                "BOOT x86_64 (sora-kernel, {cpus} cpu): FAILED: {e}{}\nserial log: {}",
                 if done { "" } else { " (timeout)" },
                 work.join("serial.log").display()
             );
@@ -450,11 +466,13 @@ const GENERIC_LAST: &str = "kernel: sora-kernel: ok";
 /// The text of a line of the generic kernel's console, after its `[time level cpu] ` header.
 fn console_text(line: &str) -> Option<&str> {
     let (header, text) = line.trim_start().strip_prefix('[')?.split_once("] ")?;
-    header.ends_with("I0").then_some(text)
+    // An info line, from any CPU: threads move.
+    let cpu = header.rsplit(' ').next()?.strip_prefix('I')?;
+    cpu.parse::<u32>().is_ok().then_some(text)
 }
 
 /// Checks the serial log of a boot of the generic kernel; returns the lines worth showing.
-fn check_generic_log(log: &str) -> Result<Vec<String>, String> {
+fn check_generic_log(log: &str, cpus: u32) -> Result<Vec<String>, String> {
     let log = clean(log);
     let after = log
         .split_once("boot: ok")
@@ -473,7 +491,11 @@ fn check_generic_log(log: &str) -> Result<Vec<String>, String> {
         "kernel: memory test: ok",
         "kernel: timer test: ok",
         "kernel: irq test: ok",
-        "kernel: scheduler test: ok",
+        if cpus == 1 {
+            "kernel: scheduler test: ok"
+        } else {
+            "kernel: smp test: ok"
+        },
         GENERIC_LAST,
     ] {
         let l = after
@@ -493,6 +515,7 @@ fn boot(
     efi: &Path,
     kernel: &Path,
     work: &Path,
+    cpus: u32,
     last: &str,
 ) -> Result<(String, bool, bool), String> {
     let root = crate::root();
@@ -529,7 +552,7 @@ fn boot(
         // As `cargo xtask run`: the kernel tests commit VMOs of up to 256 MiB.
         "512",
         "-smp",
-        &SMP.to_string(),
+        &cpus.to_string(),
         "-display",
         "none",
         "-serial",
@@ -625,7 +648,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let efi = build("sora-efi-x64", LOADER_TARGET, o.release, &[], ".efi")?;
     let kernel = build("sora-kernel-x64", KERNEL_TARGET, o.release, &[], "")?;
     let work = root.join("target/boot-x86");
-    let (log, done, kvm) = boot(&o, &efi, &kernel, &work, "kernel: ok")?;
+    let (log, done, kvm) = boot(&o, &efi, &kernel, &work, SMP, "kernel: ok")?;
 
     match check_log(&log) {
         Ok(lines) => {
@@ -805,7 +828,12 @@ kernel: ok\r\n";
 [    0.000000 I0] kernel: irq test: ok\r\n\
 [    0.000000 I0] kernel: scheduler test: ok\r\n\
 [    0.000000 I0] kernel: sora-kernel: ok\r\n";
-        assert_eq!(check_generic_log(good).unwrap().len(), 13);
+        assert_eq!(check_generic_log(good, 1).unwrap().len(), 13);
+        let two = good
+            .replace("scheduler test", "smp test")
+            .replace("I0] kernel: sora", "I1] kernel: sora");
+        assert_eq!(check_generic_log(&two, 2).unwrap().len(), 13);
+        assert!(check_generic_log(good, 2).unwrap_err().contains("smp test"));
         for gone in [
             "boot: ok",
             "0xffffffff8",
@@ -816,7 +844,7 @@ kernel: ok\r\n";
             "scheduler test: ok",
             "sora-kernel: ok",
         ] {
-            let e = check_generic_log(&good.replace(gone, "x"));
+            let e = check_generic_log(&good.replace(gone, "x"), 1);
             assert!(e.is_err(), "passed without {gone:?}");
         }
     }

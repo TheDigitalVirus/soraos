@@ -1,4 +1,4 @@
-//! Secondary CPU bring-up through PSCI CPU_ON.
+//! Secondary CPU bring-up through `arch::power` (PSCI CPU_ON, or INIT-SIPI on x86_64).
 //!
 //! Each secondary enters the `arch` secondary entry with the MMU off, switches to the final
 //! kernel page tables, then runs [`secondary_main`]: interrupt controller, timer, idle thread.
@@ -35,8 +35,8 @@ pub fn init() {
             warn!("smp: more than {} CPUs, ignoring the rest", MAX_CPUS);
             break;
         }
-        if c.enable != platform::CpuEnable::Psci {
-            warn!("smp: cpu {:#x} has no PSCI enable-method", mpidr);
+        if c.enable != power::ENABLE_METHOD {
+            warn!("smp: cpu {:#x} has no supported enable-method", mpidr);
             continue;
         }
         if start_cpu(index, mpidr) {
@@ -79,7 +79,7 @@ fn start_cpu(index: usize, mpidr: u64) -> bool {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn secondary_main(index: usize) -> ! {
+pub(crate) extern "C" fn secondary_main(index: usize) -> ! {
     let c = percpu::get(index);
     crate::arch::cpu::init_secondary_timing();
     mmu::set_user_root(mm::vm::kernel_only_root());

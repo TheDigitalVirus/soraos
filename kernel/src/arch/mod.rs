@@ -121,6 +121,8 @@ pub mod power {
     // translation off, with one argument; an implementation that needs a trampoline hides it.
     pub use super::imp::psci::{cpu_on, system_off, system_reset};
     pub use super::imp::psci::conduit_name as method_name;
+    /// The enable method a `Platform` CPU must have for `cpu_on` to start it.
+    pub use super::imp::psci::ENABLE_METHOD;
     // Boot: finds how to reach the firmware.
     pub use super::imp::psci::init;
 }

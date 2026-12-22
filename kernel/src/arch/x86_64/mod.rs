@@ -2,10 +2,10 @@
 //!
 //! **Bring-up in progress.** `start::kmain` runs boot page tables, the console on COM1,
 //! exceptions (GDT, TSS, IDT), the `Platform`, `mm` (final page tables, frames, heap),
-//! interrupts (local and I/O APIC), the timer, and then the generic scheduler on the boot CPU
-//! (context switch, FPU/SSE state). What is a single instruction or a plain data layout is
-//! written; the rest (SMP, user access, user mode) stops with `missing!` until it is ported
-//! from `kernel-x64`.
+//! interrupts (local and I/O APIC), the timer, and then the generic scheduler (context switch,
+//! FPU/SSE state) on every CPU, the others started by INIT-SIPI. What is a single instruction or
+//! a plain data layout is written; the rest (user access, user mode) stops with `missing!` until
+//! it is ported from `kernel-x64`.
 
 /// A part of the port that does not exist yet.
 macro_rules! missing {

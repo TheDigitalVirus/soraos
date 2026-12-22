@@ -3,7 +3,7 @@
 
 use crate::sync::Once;
 
-pub use sora_platform::{CpuEnable, Platform};
+pub use sora_platform::Platform;
 
 static PLATFORM: Once<Platform> = Once::new();
 
@@ -20,13 +20,23 @@ pub fn init(fdt: &sora_fdt::Fdt<'_>) -> &'static Platform {
     p
 }
 
-/// Builds the global [`Platform`] from the loader's `BootInfo` (x86_64). CPUs and interrupt
-/// controllers come later, from ACPI.
+/// Builds the global [`Platform`] from the loader's `BootInfo` (x86_64) and the APIC ids of
+/// the CPUs ACPI lists. Interrupt controllers come later.
 #[cfg(target_arch = "x86_64")]
 pub fn init_from_bootinfo(
     info: &sora_boot::info::BootInfo,
+    cpus: impl Iterator<Item = u64>,
 ) -> Result<&'static Platform, sora_platform::BootInfoError> {
-    let p = sora_platform::from_bootinfo(info)?;
+    let mut p = sora_platform::from_bootinfo(info)?;
+    for id in cpus {
+        let cpu = sora_platform::Cpu {
+            id,
+            enable: sora_platform::CpuEnable::Startup,
+        };
+        if p.cpus.push(cpu).is_err() {
+            break;
+        }
+    }
     Ok(PLATFORM.call_once(|| p))
 }
 

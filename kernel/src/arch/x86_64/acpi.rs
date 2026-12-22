@@ -36,9 +36,33 @@ impl Memory for Tables {
     }
 }
 
-/// The MADT (interrupt controllers) under the RSDP at physical `rsdp`.
-pub fn madt(rsdp: u64) -> Result<Madt, Error> {
-    let rsdp = parse_rsdp(&Tables, rsdp)?;
-    let table = find_table(&Tables, &rsdp, *b"APIC")?.ok_or(Error::Truncated)?;
+/// The tables through the boot tables' direct map (the first 4 GiB), before `mm`.
+struct BootTables;
+
+impl Memory for BootTables {
+    fn slice(&self, addr: u64, len: usize) -> Option<&[u8]> {
+        let start = usize::try_from(addr).ok()?;
+        let end = start.checked_add(len)?;
+        if start == 0 || len > MAX_LEN || end > 1 << 32 {
+            return None;
+        }
+        // SAFETY: mapped by the boot tables; the firmware no longer changes its tables.
+        Some(unsafe { core::slice::from_raw_parts((DIRECT_MAP_BASE + start) as *const u8, len) })
+    }
+}
+
+fn madt_in(memory: &impl Memory, rsdp: u64) -> Result<Madt, Error> {
+    let rsdp = parse_rsdp(memory, rsdp)?;
+    let table = find_table(memory, &rsdp, *b"APIC")?.ok_or(Error::Truncated)?;
     parse_madt(table)
+}
+
+/// The MADT (CPUs and interrupt controllers) under the RSDP at physical `rsdp`.
+pub fn madt(rsdp: u64) -> Result<Madt, Error> {
+    madt_in(&Tables, rsdp)
+}
+
+/// [`madt`] while the boot tables are live.
+pub fn madt_at_boot(rsdp: u64) -> Result<Madt, Error> {
+    madt_in(&BootTables, rsdp)
 }
