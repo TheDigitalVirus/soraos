@@ -1,7 +1,7 @@
 //! vibeOS kernel.
 //!
-//! Boot path (boot CPU): `arch::boot` (asm) -> [`kmain`]: clock, per-CPU, device tree, console,
-//! memory, interrupts, timer, PSCI, scheduler; then the `init` thread runs the ordered late-init
+//! Boot path (boot CPU): `arch` entry (asm, then Rust: clock, per-CPU, machine description,
+//! early console) -> [`start`]: memory, interrupts, timer, PSCI, scheduler; then the `init` thread runs the ordered late-init
 //! stages in [`init::LATE_INIT`] (SMP, drivers, processes...).
 
 #![no_std]
@@ -36,48 +36,16 @@ mod test;
 mod time;
 
 use arch::{cpu, power};
-use mm::layout::DIRECT_MAP_BASE;
 
-/// Rust entry point on the boot CPU, MMU on (boot page tables), IRQs masked.
-#[unsafe(no_mangle)]
-extern "C" fn kmain(dtb_pa: usize, kernel_pa: usize, entry_ticks: u64, entry_el: u64) -> ! {
-    time::early_init(entry_ticks);
-    percpu::init_slot(0, cpu::hw_id());
-
-    // SAFETY: the boot page tables map the 1 GiB block holding the DTB through the direct map;
-    // the blob is reserved from the frame allocator and never modified.
-    let fdt = unsafe { dtb::init((DIRECT_MAP_BASE + dtb_pa) as *const u8) };
-    console::early_init(fdt.as_ref().ok().copied());
-    let fdt = fdt.unwrap_or_else(|e| panic!("invalid device tree at {dtb_pa:#x}: {e:?}"));
-    let platform = platform::init(fdt);
-    bootargs::init(platform.cmdline());
-    if bootargs::has("debug") {
-        console::set_max_level(console::Level::Debug);
-    }
-    info!(
-        "vibeOS: entered at EL{}, kernel at {:#x}, DTB at {:#x}, bootargs \"{}\"",
-        entry_el,
-        kernel_pa,
-        dtb_pa,
-        bootargs::get()
-    );
-    // The virtual counter starts near 0 when QEMU starts the VM (TCG and HVF), so raw values
-    // are times since power-on; the UEFI loader records when it started.
-    if let Some(t) = fdt
-        .chosen()
-        .and_then(|c| c.prop_u64("vibeos,loader-ticks"))
-        .filter(|&t| t <= entry_ticks)
-    {
-        let ms = |ticks: u64| ticks * 1000 / time::frequency().max(1);
-        info!(
-            "boot: UEFI firmware {} ms, loader {} ms (kernel entered {} ms after power-on)",
-            ms(t),
-            ms(entry_ticks - t),
-            ms(entry_ticks)
-        );
-    }
-
-    mm::init(platform, fdt, kernel_pa);
+/// The architecture-neutral half of the boot CPU's bring-up. The entry point of each
+/// architecture (`arch`) calls it with the MMU on (boot page tables), IRQs masked, the early
+/// console up and the [`platform`] built.
+fn start(
+    platform: &'static platform::Platform,
+    firmware: &'static arch::Firmware,
+    kernel_pa: usize,
+) -> ! {
+    mm::init(platform, firmware, kernel_pa);
     proc::usercopy::init();
     if cpu::enable_data_independent_timing(bootargs::has("nodit")) {
         info!(
@@ -85,9 +53,9 @@ extern "C" fn kmain(dtb_pa: usize, kernel_pa: usize, entry_ticks: u64, entry_el:
             cpu::TIMING_CONTROL_NAME
         );
     }
-    irq::init(fdt);
-    time::timer::init(fdt);
-    if !power::init(fdt) {
+    irq::init(firmware);
+    time::timer::init(firmware);
+    if !power::init(firmware) {
         warn!("no PSCI node: power off / SMP unavailable");
     }
     info!(

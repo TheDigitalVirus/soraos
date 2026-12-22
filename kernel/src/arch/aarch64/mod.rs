@@ -4,12 +4,14 @@ pub mod boot;
 pub mod context;
 pub mod cpu;
 pub mod exceptions;
+pub mod firmware;
 pub mod fpu;
 pub mod gic;
 pub mod irqchip;
 pub mod mmio;
 pub mod mmu;
 pub mod psci;
+mod start;
 pub mod timer;
 pub mod usercopy;
 

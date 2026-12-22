@@ -53,6 +53,14 @@ pub struct SecondaryBoot {
     pub cpu_index: u64,
 }
 
+/// Address (kernel virtual) of the code a secondary CPU starts in, MMU off.
+pub fn secondary_entry_address() -> usize {
+    unsafe extern "C" {
+        fn secondary_entry();
+    }
+    secondary_entry as *const () as usize
+}
+
 impl BootStack {
     pub fn top(&self) -> usize {
         self.0.get() as usize + BOOT_STACK_SIZE

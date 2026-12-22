@@ -6,8 +6,17 @@
 //!
 //! Every name here means the same thing on every architecture. No behaviour lives in this file.
 
+mod mapping;
+
+#[cfg(target_arch = "aarch64")]
 mod aarch64;
+#[cfg(target_arch = "aarch64")]
 use aarch64 as imp;
+
+#[cfg(target_arch = "x86_64")]
+mod x86_64;
+#[cfg(target_arch = "x86_64")]
+use x86_64 as imp;
 
 /// The registers saved on entry from user space or on a kernel fault. Generic code uses its
 /// methods (`new_user`, `pc`, `set_pc`, `syscall_args`, ...), never the registers.
@@ -19,7 +28,7 @@ pub use imp::Firmware;
 
 /// Secondary CPU bring-up data.
 pub mod boot {
-    pub use super::imp::boot::SecondaryBoot;
+    pub use super::imp::boot::{SecondaryBoot, secondary_entry_address};
 }
 
 /// Thread context switch.
@@ -55,6 +64,12 @@ pub mod cpu {
 pub mod exceptions {
     // Contract.
     pub use super::imp::exceptions::{FaultInfo, TRAP_FRAME_SIZE, return_to_user};
+}
+
+/// What the generic layer asks of the machine description the boot code found.
+pub mod firmware {
+    // Contract.
+    pub use super::imp::firmware::{blob, console_mmio};
 }
 
 /// Floating-point and vector state of a thread.

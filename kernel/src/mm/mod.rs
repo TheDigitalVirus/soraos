@@ -22,15 +22,17 @@ pub mod vm;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 #[allow(unused_imports)]
-pub use crate::arch::mmu::{MapError, MapFlags, PAGE_SIZE, PageTable};
+use crate::arch::{Firmware, firmware};
+#[cfg(feature = "selftest")]
+pub use crate::arch::mmu::MapError;
+pub use crate::arch::mmu::{MapFlags, PAGE_SIZE, PageTable};
 pub use addr::{PhysAddr, VirtAddr};
 #[allow(unused_imports)]
 pub use vm::{AddressSpace, ioremap, kernel_space, virt_to_phys};
 
 use crate::arch::mmu;
-use crate::dtb::Fdt;
 use crate::platform::Platform;
-use layout::{DIRECT_MAP_BASE, KERNEL_VBASE};
+use layout::KERNEL_VBASE;
 
 mod sym {
     unsafe extern "C" {
@@ -207,7 +209,7 @@ const fn align_down(v: usize, a: usize) -> usize {
 
 /// Builds the final kernel page tables, switches to them, and brings up the frame allocator
 /// (the heap works as soon as this returns).
-pub fn init(platform: &Platform, fdt: &Fdt, kernel_pa: usize) {
+pub fn init(platform: &Platform, firmware: &Firmware, kernel_pa: usize) {
     KERNEL_PA.store(kernel_pa, Ordering::Relaxed);
     let kernel_end_pa = kernel_pa + kernel_image_size();
 
@@ -229,9 +231,11 @@ pub fn init(platform: &Platform, fdt: &Fdt, kernel_pa: usize) {
         )
     };
     reserved.push_reserved(kernel_pa, kernel_end_pa);
-    let dtb_pa = fdt.as_ptr() as usize - DIRECT_MAP_BASE;
-    let (s, e) = page_out(dtb_pa as u64, (dtb_pa + fdt.total_size()) as u64);
-    reserved.push_reserved(s, e);
+    // The firmware's description of the machine (the device tree blob), if it sits in RAM.
+    if let Some((pa, len)) = firmware::blob(firmware) {
+        let (s, e) = page_out(pa as u64, (pa + len) as u64);
+        reserved.push_reserved(s, e);
+    }
     if let Some(r) = platform.initrd {
         let (s, e) = page_out(r.base, r.end());
         reserved.push_reserved(s, e);
@@ -290,7 +294,7 @@ pub fn init(platform: &Platform, fdt: &Fdt, kernel_pa: usize) {
     let kernel_root = kpt.hw_root();
     vm::set_kernel_space(kpt);
 
-    let (upa, ulen) = crate::console::uart_from_dtb(fdt).unwrap_or((0x0900_0000, 0x1000));
+    let (upa, ulen) = firmware::console_mmio(firmware);
     let uart = vm::ioremap(upa, ulen.max(0x1000)).expect("mm: ioremap console");
     let empty = frame::alloc_zeroed_frame().expect("mm: no memory for empty TTBR0");
     vm::set_empty_root(empty.as_u64());

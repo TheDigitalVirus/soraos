@@ -88,6 +88,25 @@ fn build(package: &str, target: &str, release: bool, ext: &str) -> Result<PathBu
     }
 }
 
+/// The `ARCH x86_64` gate: the generic kernel (`sora-kernel`, self-tests included) must still
+/// build and link for x86_64. It does not boot there yet (P1.4c), so nothing is run.
+pub fn check_generic_kernel(release: bool) -> Result<bool, String> {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let mut c = Command::new(cargo);
+    c.current_dir(crate::root())
+        .args(["build", "-p", "sora-kernel", "--features", "selftest"])
+        .args(["--target", KERNEL_TARGET]);
+    if release {
+        c.arg("--release");
+    }
+    let ok = c.status().map_err(|e| format!("cargo: {e}"))?.success();
+    println!(
+        "ARCH x86_64 (sora-kernel builds): {}",
+        if ok { "ok" } else { "FAILED" }
+    );
+    Ok(ok)
+}
+
 /// OVMF code and variable-store template.
 fn firmware(root: &Path) -> Result<(PathBuf, PathBuf), String> {
     let env = |k: &str| std::env::var_os(k).map(PathBuf::from);

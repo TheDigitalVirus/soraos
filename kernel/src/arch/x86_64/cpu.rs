@@ -1,0 +1,132 @@
+//! CPU registers and instructions.
+
+use core::arch::asm;
+use core::arch::x86_64::__cpuid;
+
+/// RFLAGS.IF.
+const IF: u64 = 1 << 9;
+
+/// What the generic layer calls the data-independent timing control in its log.
+pub const DIT_NAME: &str = "DOITM";
+
+/// Not supported yet: always `false`.
+pub fn enable_dit(_off: bool) -> bool {
+    false
+}
+
+pub fn enable_dit_secondary() {}
+
+fn rflags() -> u64 {
+    let v: u64;
+    // SAFETY: reads the flags through the stack.
+    unsafe { asm!("pushfq", "pop {0}", out(reg) v, options(preserves_flags)) };
+    v
+}
+
+/// Masks IRQs and returns the previous RFLAGS.
+#[inline(always)]
+pub fn irq_save() -> u64 {
+    let f = rflags();
+    irq_disable();
+    f
+}
+
+#[inline(always)]
+pub fn irq_restore(saved: u64) {
+    if saved & IF != 0 {
+        irq_enable();
+    }
+}
+
+pub fn irq_state_masked(saved: u64) -> bool {
+    saved & IF == 0
+}
+
+pub fn irqs_enabled() -> bool {
+    rflags() & IF != 0
+}
+
+#[inline(always)]
+pub fn irq_enable() {
+    // SAFETY: the kernel runs in ring 0.
+    unsafe { asm!("sti", options(nostack)) };
+}
+
+#[inline(always)]
+pub fn irq_disable() {
+    // SAFETY: the kernel runs in ring 0.
+    unsafe { asm!("cli", options(nostack)) };
+}
+
+/// Waits for an interrupt; may return spuriously. With IRQs masked `hlt` would not wake (unlike
+/// `wfi`), so it only pauses: the idle loop needs `sti; hlt` here before x86_64 runs it.
+pub fn wfi() {
+    if irqs_enabled() {
+        // SAFETY: ring 0.
+        unsafe { asm!("hlt", options(nomem, nostack, preserves_flags)) };
+    } else {
+        core::hint::spin_loop();
+    }
+}
+
+pub fn halt() -> ! {
+    loop {
+        // SAFETY: ring 0; stops until an NMI or reset.
+        unsafe { asm!("cli", "hlt", options(nomem, nostack)) };
+    }
+}
+
+/// Initial APIC id of this CPU.
+pub fn hw_id() -> u64 {
+    u64::from(__cpuid(1).ebx >> 24)
+}
+
+pub fn normalize_hw_id(id: u64) -> u64 {
+    id
+}
+
+/// The per-CPU block: the GS base.
+pub fn percpu_ptr() -> usize {
+    let (lo, hi): (u32, u32);
+    // SAFETY: reading IA32_GS_BASE has no side effects.
+    unsafe {
+        asm!("rdmsr", in("ecx") 0xc000_0101u32, out("eax") lo, out("edx") hi,
+            options(nomem, nostack, preserves_flags))
+    };
+    (u64::from(lo) | (u64::from(hi) << 32)) as usize
+}
+
+/// Full barrier for memory a device sees.
+#[inline(always)]
+pub fn io_barrier() {
+    // SAFETY: a barrier only.
+    unsafe { asm!("mfence", options(nostack, preserves_flags)) };
+}
+
+/// TLB shootdowns are completed by their IPIs; a full barrier before a thread migrates.
+#[inline(always)]
+pub fn dsb_ish() {
+    io_barrier();
+}
+
+/// Devices snoop the caches: nothing to clean.
+pub fn dcache_clean_poc(_addr: usize, _len: usize) {}
+
+/// The instruction cache is coherent with data writes.
+pub fn dcache_clean_pou(_addr: usize, _len: usize) {}
+
+pub fn icache_invalidate_all() {}
+
+/// Name of the value `midr` returns, for the boot log.
+pub const MODEL_ID_NAME: &str = "CPUID";
+
+/// Family, model and stepping (CPUID leaf 1, EAX).
+pub fn midr() -> u64 {
+    u64::from(__cpuid(1).eax)
+}
+
+/// The gates have no calibrated x86_64 model yet.
+#[cfg(feature = "selftest")]
+pub fn is_tcg_gate_model() -> bool {
+    false
+}

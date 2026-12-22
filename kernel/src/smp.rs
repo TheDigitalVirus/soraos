@@ -1,23 +1,19 @@
 //! Secondary CPU bring-up through PSCI CPU_ON.
 //!
-//! Each secondary enters `secondary_entry` (boot.rs) with the MMU off, switches to the final
-//! kernel page tables, then runs [`secondary_main`]: GIC CPU interface, timer, idle thread.
+//! Each secondary enters the `arch` secondary entry with the MMU off, switches to the final
+//! kernel page tables, then runs [`secondary_main`]: interrupt controller, timer, idle thread.
 //! Disable with the `nosmp` boot argument.
 
 use alloc::boxed::Box;
 use core::time::Duration;
 
-use crate::arch::boot::SecondaryBoot;
+use crate::arch::boot::{self, SecondaryBoot};
 use crate::arch::{cpu, mmu, power};
 use crate::mm::kstack::KernelStack;
 use crate::mm::{self, layout::DIRECT_MAP_BASE};
 use crate::percpu::{self, MAX_CPUS};
 use crate::sync::{Semaphore, SpinLock};
 use crate::{bootargs, info, irq, platform, sched, time, warn};
-
-unsafe extern "C" {
-    fn secondary_entry();
-}
 
 /// Stack handed to each secondary (becomes its idle thread's stack).
 static STACKS: SpinLock<[Option<KernelStack>; MAX_CPUS]> =
@@ -67,7 +63,7 @@ fn start_cpu(index: usize, mpidr: u64) -> bool {
     let boot_va = &*boot as *const SecondaryBoot as usize;
     // The secondary reads this with its MMU (and caches) off.
     cpu::clean_dcache_to_memory(boot_va, core::mem::size_of::<SecondaryBoot>());
-    let entry = mm::kernel_virt_to_phys(secondary_entry as *const () as usize);
+    let entry = mm::kernel_virt_to_phys(boot::secondary_entry_address());
     if let Err(e) = power::cpu_on(mpidr, entry as u64, (boot_va - DIRECT_MAP_BASE) as u64) {
         warn!("smp: CPU_ON({:#x}) failed: {:?}", mpidr, e);
         STACKS.lock()[index] = None;

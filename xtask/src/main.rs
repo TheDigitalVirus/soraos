@@ -971,7 +971,7 @@ fn test_arches(o: &Opts, arch: Arch) -> Result<ExitCode, String> {
         if o.tcg {
             x.push("--tcg".to_string());
         }
-        if !bootx86::run(&x)? {
+        if !bootx86::check_generic_kernel(o.release)? || !bootx86::run(&x)? {
             return Ok(ExitCode::FAILURE);
         }
     }
