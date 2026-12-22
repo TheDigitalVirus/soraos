@@ -1,9 +1,9 @@
 //! The registers saved on entry to the kernel, and fault decoding. The IDT and the entry stubs
-//! are still only in `kernel-x64`.
+//! are in `idt`.
 
 use core::fmt;
 
-/// General registers, then the frame the CPU pushes; `cr2` is saved by the page fault stub.
+/// General registers, then the frame the CPU pushes; the handler fills `cr2` in for page faults.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct TrapFrame {
@@ -135,10 +135,25 @@ impl fmt::Display for TrapFrame {
             "  RIP {:#018x}  RSP {:#018x}  CR2 {:#018x}",
             self.rip, self.rsp, self.cr2
         )?;
+        writeln!(
+            f,
+            "  RAX {:#018x}  RBX {:#018x}  RCX {:#018x}  RDX {:#018x}",
+            self.rax, self.rbx, self.rcx, self.rdx
+        )?;
+        writeln!(
+            f,
+            "  RSI {:#018x}  RDI {:#018x}  RBP {:#018x}  R8  {:#018x}",
+            self.rsi, self.rdi, self.rbp, self.r8
+        )?;
+        writeln!(
+            f,
+            "  R9  {:#018x}  R10 {:#018x}  R11 {:#018x}  R12 {:#018x}",
+            self.r9, self.r10, self.r11, self.r12
+        )?;
         write!(
             f,
-            "  RAX {:#018x}  RFLAGS {:#010x}",
-            self.rax, self.rflags
+            "  R13 {:#018x}  R14 {:#018x}  R15 {:#018x}  RFLAGS {:#x}",
+            self.r13, self.r14, self.r15, self.rflags
         )
     }
 }

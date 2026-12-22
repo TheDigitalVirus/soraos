@@ -10,6 +10,7 @@ use core::arch::global_asm;
 use sora_boot::info::{BootInfo, Kind};
 
 use super::layout::{DIRECT_MAP_BASE, KERNEL_LOAD, KERNEL_VBASE};
+use super::{gdt, idt};
 use crate::arch::cpu;
 use crate::arch::uart::Uart;
 use crate::{console, info, percpu, platform};
@@ -80,10 +81,13 @@ __boot_stack_top:
 extern "C" fn kmain(info_pa: usize) -> ! {
     // The console's line header asks which CPU this is: the per-CPU block comes first. No time
     // stamps until the TSC is calibrated.
+    // The GDT first: loading it clears the GS base.
+    gdt::init_cpu(0);
     // SAFETY: the boot CPU's own block; no segment register is loaded after this.
     unsafe { super::cpu::set_percpu_ptr(core::ptr::from_ref(percpu::get(0)) as usize) };
     percpu::init_slot(0, cpu::hw_id());
     console::install(Uart::com1());
+    idt::init();
     let here = kmain as *const () as usize;
     info!("kernel: SORAOS (sora-kernel) x86_64, running at {here:#x}");
     // SAFETY: the loader's block, reserved (`Kind::BootInfo`), below 4 GiB, read through the
@@ -112,6 +116,8 @@ extern "C" fn kmain(info_pa: usize) -> ! {
         platform.ram_bytes() >> 20,
         platform.reserved.len()
     );
+    #[cfg(feature = "selftest")]
+    super::selftest::exceptions();
     // Memory, interrupts and the rest of `start` are the next steps of the port.
     info!("kernel: sora-kernel: ok");
     cpu::halt()

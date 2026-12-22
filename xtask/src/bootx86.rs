@@ -407,7 +407,8 @@ pub fn check_log(log: &str) -> Result<Vec<String>, String> {
 const SMP: u32 = 2;
 
 /// The `BOOT x86_64 (sora-kernel)` gate: the generic kernel, self-tests included, boots through
-/// our loader as far as the port goes (boot tables, upper half, console on COM1, `Platform`).
+/// our loader as far as the port goes (boot tables, upper half, console on COM1, `Platform`,
+/// exceptions).
 pub fn run_generic(args: &[String]) -> Result<bool, String> {
     let o = match parse(args) {
         Ok(o) => o,
@@ -464,6 +465,10 @@ fn check_generic_log(log: &str) -> Result<Vec<String>, String> {
         "kernel: SORAOS (sora-kernel) x86_64, running at 0xffffffff8",
         "kernel: bootinfo",
         "kernel: platform:",
+        "kernel: exception test #BP: ok",
+        "kernel: exception test #UD: ok",
+        "kernel: exception test #PF: ok",
+        "kernel: exception test #DF: ok",
         GENERIC_LAST,
     ] {
         let l = after
@@ -784,8 +789,12 @@ kernel: ok\r\n";
 [    0.000000 I0] kernel: SORAOS (sora-kernel) x86_64, running at 0xffffffff80001000\r\n\
 [    0.000000 I0] kernel: bootinfo v1: 20 regions, 240 MiB usable\r\n\
 [    0.000000 I0] kernel: platform: 3 ram ranges, 249 MiB ram, 5 reserved ranges\r\n\
+[    0.000000 I0] kernel: exception test #BP: ok (error 0x0)\r\n\
+[    0.000000 I0] kernel: exception test #UD: ok (error 0x0)\r\n\
+[    0.000000 I0] kernel: exception test #PF: ok (error 0x0)\r\n\
+[    0.000000 I0] kernel: exception test #DF: ok (error 0x0)\r\n\
 [    0.000000 I0] kernel: sora-kernel: ok\r\n";
-        assert_eq!(check_generic_log(good).unwrap().len(), 4);
+        assert_eq!(check_generic_log(good).unwrap().len(), 8);
         for gone in [
             "boot: ok",
             "0xffffffff8",
