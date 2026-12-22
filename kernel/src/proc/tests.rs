@@ -270,16 +270,3 @@ ktest!(
         );
     }
 );
-
-ktest!(
-    fn user_threads_start_with_fiq_masked() {
-        // Nothing routes FIQs; EL0 runs with them masked like the kernel does.
-        let tf = crate::arch::TrapFrame::new_user(0x20_0000, 0x30_0000, 0);
-        assert!(tf.spsr & (1 << 6) != 0, "FIQ unmasked at EL0");
-        assert!(
-            tf.spsr & (1 << 7) == 0 && tf.spsr & (1 << 8) == 0,
-            "IRQ/SError masked"
-        );
-        assert!(tf.is_from_user());
-    }
-);

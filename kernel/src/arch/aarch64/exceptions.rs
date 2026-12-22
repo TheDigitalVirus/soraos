@@ -71,6 +71,30 @@ impl TrapFrame {
     pub fn is_from_user(&self) -> bool {
         self.spsr & 0xf == 0
     }
+
+    /// The interrupted instruction (or where execution resumes).
+    pub fn pc(&self) -> u64 {
+        self.elr
+    }
+
+    pub fn set_pc(&mut self, pc: u64) {
+        self.elr = pc;
+    }
+
+    /// The raw syndrome of the exception (ESR_EL1), for diagnostics only.
+    pub fn syndrome(&self) -> u64 {
+        self.esr
+    }
+
+    /// Syscall number (`x8`) and arguments (`x0..x5`).
+    pub fn syscall_args(&self) -> (u64, [u64; 6]) {
+        let x = &self.x;
+        (x[8], [x[0], x[1], x[2], x[3], x[4], x[5]])
+    }
+
+    pub fn set_syscall_result(&mut self, value: u64) {
+        self.x[0] = value;
+    }
 }
 
 /// Exception classes (ESR_EL1.EC) we decode.
@@ -111,15 +135,20 @@ pub fn ec_name(ec: u64) -> &'static str {
     }
 }
 
-/// Decoded abort information for data/instruction aborts.
+/// A synchronous exception, decoded for the generic fault handlers.
 #[derive(Clone, Copy, Debug)]
 pub struct FaultInfo {
-    pub ec: u64,
+    /// Faulting address (meaningful only if `memory`).
     pub addr: u64,
+    /// A memory access faulted (data or instruction abort); otherwise some other exception.
+    pub memory: bool,
+    /// The access was a write.
     pub write: bool,
-    /// Fault status code (DFSC/IFSC): 0b0001xx translation, 0b0010xx access flag,
-    /// 0b0011xx permission; low 2 bits = level.
-    pub status: u64,
+    /// The access was an instruction fetch.
+    pub exec: bool,
+    /// No translation exists for the address: the fault a lazily committed page takes.
+    pub not_present: bool,
+    esr: u64,
 }
 
 impl FaultInfo {
@@ -127,22 +156,32 @@ impl FaultInfo {
         let ec = tf.esr >> 26;
         let iss = tf.esr & 0x1ff_ffff;
         let is_data = ec == ec::DABT_LOWER || ec == ec::DABT_SAME;
+        let exec = ec == ec::IABT_LOWER || ec == ec::IABT_SAME;
         Self {
-            ec,
             addr: tf.far,
+            memory: is_data || exec,
             write: is_data && iss & (1 << 6) != 0,
-            status: iss & 0x3f,
+            exec,
+            // DFSC/IFSC 0b0001xx: translation fault (low 2 bits = level).
+            not_present: (is_data || exec) && (iss & 0x3f) >> 2 == 0b0001,
+            esr: tf.esr,
         }
     }
 
+    /// Why a memory access faulted.
     pub fn kind(&self) -> &'static str {
-        match self.status >> 2 {
+        match (self.esr & 0x3f) >> 2 {
             0b0001 => "translation",
             0b0010 => "access flag",
             0b0011 => "permission",
             0b0000 => "address size",
             _ => "other",
         }
+    }
+
+    /// Name of the exception class.
+    pub fn describe(&self) -> &'static str {
+        ec_name(self.esr >> 26)
     }
 }
 
@@ -360,7 +399,7 @@ pub unsafe fn return_to_user(tf: *const TrapFrame) -> ! {
 #[unsafe(no_mangle)]
 extern "C" fn el1_sync(tf: &mut TrapFrame) {
     let info = FaultInfo::from_frame(tf);
-    let ec = info.ec;
+    let ec = tf.esr >> 26;
     if (ec == ec::DABT_SAME || ec == ec::IABT_SAME) && crate::proc::kernel_fault_fixup(tf, &info) {
         return;
     }
@@ -453,3 +492,16 @@ extern "C" fn el1_stack_overflow_handler(tf: &mut TrapFrame) -> ! {
         tf.far, tf.elr, tf
     );
 }
+
+crate::ktest!(
+    fn user_threads_start_with_fiq_masked() {
+        // Nothing routes FIQs; EL0 runs with them masked like the kernel does.
+        let tf = TrapFrame::new_user(0x20_0000, 0x30_0000, 0);
+        assert!(tf.spsr & (1 << 6) != 0, "FIQ unmasked at EL0");
+        assert!(
+            tf.spsr & (1 << 7) == 0 && tf.spsr & (1 << 8) == 0,
+            "IRQ/SError masked"
+        );
+        assert!(tf.is_from_user());
+    }
+);

@@ -20,12 +20,12 @@ use sora_abi::sys;
 pub type SysResult = Result<u64, Error>;
 
 pub fn dispatch(tf: &mut TrapFrame) {
-    let a = [tf.x[0], tf.x[1], tf.x[2], tf.x[3], tf.x[4], tf.x[5]];
-    let r = handlers::call(tf.x[8], &a);
-    tf.x[0] = match r {
+    let (nr, a) = tf.syscall_args();
+    let r = handlers::call(nr, &a);
+    tf.set_syscall_result(match r {
         Ok(v) => v,
         Err(e) => (-e.0) as u64,
-    };
+    });
     // Every reference the handler took is dropped: a good moment to free channel cycles
     // its closes or transfers may have left behind.
     crate::object::channel::collect_pending();

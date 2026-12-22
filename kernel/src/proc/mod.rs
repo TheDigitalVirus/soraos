@@ -31,7 +31,7 @@ use core::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering
 use sora_abi::{EXIT_FAULT, limits, obj, rights, signals, state};
 
 use crate::arch::TrapFrame;
-use crate::arch::exceptions::{FaultInfo, TRAP_FRAME_SIZE, ec, ec_name};
+use crate::arch::exceptions::{FaultInfo, TRAP_FRAME_SIZE};
 use crate::arch::{cpu, exceptions};
 use crate::object::channel::Charge;
 use crate::object::{
@@ -646,11 +646,8 @@ fn fault_log_allowed() -> bool {
 /// A synchronous exception from EL0 that is not a syscall. IRQs are masked.
 pub fn user_fault(tf: &mut TrapFrame, info: &FaultInfo) {
     let p = current();
-    let is_abort = info.ec == ec::DABT_LOWER || info.ec == ec::IABT_LOWER;
-    let translation = info.status >> 2 == 0b0001;
-    if is_abort && translation {
-        let exec = info.ec == ec::IABT_LOWER;
-        match p.vm.fault(info.addr as usize, info.write, exec) {
+    if info.not_present {
+        match p.vm.fault(info.addr as usize, info.write, info.exec) {
             Ok(()) => return,
             Err(_) if !fault_log_allowed() => {}
             Err(kind) => {
@@ -660,25 +657,25 @@ pub fn user_fault(tf: &mut TrapFrame, info: &FaultInfo) {
                     p.name(),
                     kind.describe(),
                     info.addr,
-                    if exec {
+                    if info.exec {
                         "exec"
                     } else if info.write {
                         "write"
                     } else {
                         "read"
                     },
-                    tf.elr
+                    tf.pc()
                 );
             }
         }
     } else if !fault_log_allowed() {
-    } else if is_abort {
+    } else if info.memory {
         warn!(
             "proc: pid {} '{}' killed: {} fault ({}) at {:#x}, pc {:#x}",
             p.pid,
             p.name(),
             info.kind(),
-            if info.ec == ec::IABT_LOWER {
+            if info.exec {
                 "exec"
             } else if info.write {
                 "write"
@@ -686,16 +683,16 @@ pub fn user_fault(tf: &mut TrapFrame, info: &FaultInfo) {
                 "read"
             },
             info.addr,
-            tf.elr
+            tf.pc()
         );
     } else {
         warn!(
             "proc: pid {} '{}' killed: {} (ESR {:#x}) at pc {:#x}",
             p.pid,
             p.name(),
-            ec_name(info.ec),
-            tf.esr,
-            tf.elr
+            info.describe(),
+            tf.syndrome(),
+            tf.pc()
         );
     }
     p.kill(EXIT_FAULT);
@@ -710,8 +707,8 @@ pub fn user_serror(tf: &mut TrapFrame) {
             "proc: pid {} '{}' killed: SError (ESR {:#x}) at pc {:#x}",
             p.pid,
             p.name(),
-            tf.esr,
-            tf.elr
+            tf.syndrome(),
+            tf.pc()
         );
     }
     p.kill(EXIT_FAULT);
@@ -720,11 +717,11 @@ pub fn user_serror(tf: &mut TrapFrame) {
 /// Kernel-mode data/instruction abort. Faults inside the user-copy routines are resolved
 /// (lazy commit) and retried, or redirected to the routine's error exit.
 pub fn kernel_fault_fixup(tf: &mut TrapFrame, info: &FaultInfo) -> bool {
-    let Some(target) = usercopy::fixup_target(tf.elr) else {
+    let Some(target) = usercopy::fixup_target(tf.pc()) else {
         return false;
     };
     let addr = info.addr as usize;
-    if addr < limits::USER_END && info.status >> 2 == 0b0001 && info.ec == ec::DABT_SAME {
+    if addr < limits::USER_END && info.not_present && !info.exec {
         let t = sched::current();
         if let Some(ut) = t.user()
             && ut.process.vm.fault(addr, info.write, false).is_ok()
@@ -732,7 +729,7 @@ pub fn kernel_fault_fixup(tf: &mut TrapFrame, info: &FaultInfo) -> bool {
             return true;
         }
     }
-    tf.elr = target;
+    tf.set_pc(target);
     true
 }
 

@@ -12,7 +12,8 @@
 mod aarch64;
 use aarch64 as imp;
 
-/// The registers saved on entry from user space or on a kernel fault.
+/// The registers saved on entry from user space or on a kernel fault. Generic code uses its
+/// methods (`new_user`, `pc`, `set_pc`, `syscall_args`, ...), never the registers.
 pub use imp::TrapFrame;
 
 /// Secondary CPU bring-up data.
@@ -44,8 +45,6 @@ pub mod cpu {
 pub mod exceptions {
     // Contract.
     pub use super::imp::exceptions::{FaultInfo, TRAP_FRAME_SIZE, return_to_user};
-    // aarch64 only: the ESR exception classes.
-    pub use super::imp::exceptions::{ec, ec_name};
 }
 
 /// Floating-point and vector state of a thread.
