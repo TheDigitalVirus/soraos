@@ -1,5 +1,5 @@
-//! The machine description (ADR-048): built once at boot from the device tree (aarch64) and
-//! read by the subsystems that used to parse the device tree themselves.
+//! The machine description (ADR-048): built once at boot from the device tree (aarch64) or
+//! the loader's `BootInfo` (x86_64) and read by the subsystems that used to parse the device tree themselves.
 
 use crate::sync::Once;
 
@@ -18,6 +18,16 @@ pub fn init(fdt: &sora_fdt::Fdt<'_>) -> &'static Platform {
         );
     }
     p
+}
+
+/// Builds the global [`Platform`] from the loader's `BootInfo` (x86_64). CPUs and interrupt
+/// controllers come later, from ACPI.
+#[cfg(target_arch = "x86_64")]
+pub fn init_from_bootinfo(
+    info: &sora_boot::info::BootInfo,
+) -> Result<&'static Platform, sora_platform::BootInfoError> {
+    let p = sora_platform::from_bootinfo(info)?;
+    Ok(PLATFORM.call_once(|| p))
 }
 
 /// The machine description; panics if called before [`init`].

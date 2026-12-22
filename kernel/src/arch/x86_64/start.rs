@@ -1,0 +1,134 @@
+//! x86_64 entry: the loader jumps to `_start` at its physical address, in long mode, interrupts
+//! off, `rdi` = the physical address of `BootInfo`, on the firmware's page tables.
+//!
+//! The boot tables are static data: the first 4 GiB in 2 MiB pages, seen both at their own
+//! addresses (this code runs there until it jumps) and at `DIRECT_MAP_BASE`, plus the image at
+//! `KERNEL_VBASE`. Everything is writable and executable until the final tables replace them.
+
+use core::arch::global_asm;
+use core::fmt::Write as _;
+
+use sora_boot::info::{BootInfo, Kind};
+
+use super::layout::{DIRECT_MAP_BASE, KERNEL_LOAD, KERNEL_VBASE};
+use super::uart::Com1;
+use crate::arch::cpu;
+use crate::platform;
+
+global_asm!(
+    r#"
+.section .text.head, "ax"
+.global _start
+_start:
+    cli
+    cld
+    /* RIP-relative: physical addresses here. */
+    lea rax, [rip + __boot_pml4]
+    mov cr3, rax
+    movabs rax, offset __boot_high
+    jmp rax
+__boot_high:
+    lea rsp, [rip + __boot_stack_top]
+    xor ebp, ebp
+    call kmain
+.Lhang:
+    hlt
+    jmp .Lhang
+
+/* Entries hold physical addresses: symbol - KERNEL_VBASE + KERNEL_LOAD. P | W = 3, PS = 0x80. */
+.section .data.boot_tables, "aw"
+.balign 4096
+__boot_pml4:
+    .quad __boot_pdpt_low - {vbase} + {load} + 3     /* identity */
+    .fill 255, 8, 0
+    .quad __boot_pdpt_low - {vbase} + {load} + 3     /* direct map (entry 256) */
+    .fill 254, 8, 0
+    .quad __boot_pdpt_high - {vbase} + {load} + 3    /* image (entry 511) */
+__boot_pdpt_low:
+    .quad __boot_pd_low - {vbase} + {load} + 3
+    .quad __boot_pd_low - {vbase} + {load} + 0x1003
+    .quad __boot_pd_low - {vbase} + {load} + 0x2003
+    .quad __boot_pd_low - {vbase} + {load} + 0x3003
+    .fill 508, 8, 0
+__boot_pdpt_high:
+    .fill 510, 8, 0
+    .quad __boot_pd_high - {vbase} + {load} + 3      /* 0xffffffff80000000 */
+    .quad 0
+__boot_pd_low:
+    .set page, 0
+    .rept 2048
+    .quad page * 0x200000 + 0x83
+    .set page, page + 1
+    .endr
+__boot_pd_high:
+    .set page, 0
+    .rept 512
+    .quad page * 0x200000 + {load} + 0x83
+    .set page, page + 1
+    .endr
+
+.section .bss.boot_stack, "aw", @nobits
+.balign 16
+    .skip 0x10000
+__boot_stack_top:
+"#,
+    vbase = const KERNEL_VBASE,
+    load = const KERNEL_LOAD,
+);
+
+/// Prints one line on COM1 (boot CPU only: no lock).
+macro_rules! say {
+    ($($a:tt)*) => {
+        let _ = writeln!(Com1, $($a)*);
+    };
+}
+
+/// Rust entry, running in the upper half.
+#[unsafe(no_mangle)]
+extern "C" fn kmain(info_pa: usize) -> ! {
+    Com1::init();
+    let here = kmain as *const () as usize;
+    say!("kernel: SORAOS (sora-kernel) x86_64, running at {here:#x}");
+    // SAFETY: the loader's block, reserved (`Kind::BootInfo`), below 4 GiB, read through the
+    // direct map of the boot tables; `from_ptr` checks its magic and version.
+    let info = unsafe { BootInfo::from_ptr((DIRECT_MAP_BASE + info_pa) as *const BootInfo) };
+    let info = match info {
+        Ok(i) => i,
+        Err(e) => {
+            say!("kernel: bad BootInfo ({e:?})");
+            cpu::halt()
+        }
+    };
+    // The image must be where the map says the kernel is, or the boot tables are wrong.
+    let pa = (here - KERNEL_VBASE + KERNEL_LOAD) as u64;
+    if !info
+        .regions()
+        .iter()
+        .any(|r| r.kind() == Some(Kind::Kernel) && (r.start..r.end()).contains(&pa))
+    {
+        say!("kernel: memory map does not put the kernel at {pa:#x}");
+        cpu::halt()
+    }
+    say!(
+        "kernel: bootinfo v{}: {} regions, {} MiB usable",
+        info.version,
+        info.regions().len(),
+        info.usable_bytes() >> 20
+    );
+    let platform = match platform::init_from_bootinfo(info) {
+        Ok(p) => p,
+        Err(e) => {
+            say!("kernel: bad BootInfo for Platform ({e:?})");
+            cpu::halt()
+        }
+    };
+    say!(
+        "kernel: platform: {} ram ranges, {} MiB ram, {} reserved ranges",
+        platform.ram.len(),
+        platform.ram_bytes() >> 20,
+        platform.reserved.len()
+    );
+    // Memory, interrupts and the rest of `start` are the next steps of the port.
+    say!("kernel: sora-kernel: ok");
+    cpu::halt()
+}

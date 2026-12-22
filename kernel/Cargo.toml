@@ -21,3 +21,6 @@ sora-fdt = { workspace = true }
 sora-platform = { workspace = true }
 sora-net = { workspace = true }
 sora-crypto = { workspace = true }
+
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+sora-boot = { workspace = true }

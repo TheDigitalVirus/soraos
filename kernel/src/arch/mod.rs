@@ -96,6 +96,13 @@ pub mod mmio {
     pub use super::imp::mmio::{read8, read16, read32, read64, write8, write16, write32, write64};
 }
 
+/// Where the kernel half's windows start, and where the user half ends.
+pub mod layout {
+    // Contract.
+    pub use super::imp::layout::{DIRECT_MAP_BASE, DIRECT_MAP_SIZE, IOREMAP_BASE, KERNEL_VBASE};
+    pub use super::imp::layout::{KSTACK_BASE, USER_END, VMAP_BASE};
+}
+
 /// Page tables and TLB.
 pub mod mmu {
     // Contract.

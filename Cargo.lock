@@ -712,6 +712,7 @@ name = "sora-kernel"
 version = "0.1.0"
 dependencies = [
  "sora-abi",
+ "sora-boot",
  "sora-crypto",
  "sora-fdt",
  "sora-fs",

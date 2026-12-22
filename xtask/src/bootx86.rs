@@ -1,5 +1,6 @@
 //! `cargo xtask boot-x86`: builds the x86_64 UEFI loader (`BOOTX64.EFI`, crate `sora-efi-x64`),
 //! boots it under QEMU + OVMF and checks what it prints on COM1. This is the gate `BOOT x86_64`.
+//! `cargo xtask test` also boots the generic kernel (`sora-kernel`) the same way.
 //!
 //! The ESP is a QEMU `fat:` directory (no image to write yet); the kernel hand-off comes with
 //! P1.5b and then moves this onto the normal image path.
@@ -61,12 +62,19 @@ fn parse(args: &[String]) -> Result<Opts, String> {
 }
 
 /// Builds `package` for `target` and returns the produced file (`<bin>` + `ext`).
-fn build(package: &str, target: &str, release: bool, ext: &str) -> Result<PathBuf, String> {
+fn build(
+    package: &str,
+    target: &str,
+    release: bool,
+    extra: &[&str],
+    ext: &str,
+) -> Result<PathBuf, String> {
     let root = crate::root();
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut c = Command::new(cargo);
     c.current_dir(&root)
-        .args(["build", "-p", package, "--bin", package, "--target", target]);
+        .args(["build", "-p", package, "--bin", package, "--target", target])
+        .args(extra);
     if release {
         c.arg("--release");
     }
@@ -86,25 +94,6 @@ fn build(package: &str, target: &str, release: bool, ext: &str) -> Result<PathBu
     } else {
         Err(format!("{} was not produced", p.display()))
     }
-}
-
-/// The `ARCH x86_64` gate: the generic kernel (`sora-kernel`, self-tests included) must still
-/// build and link for x86_64. It does not boot there yet (P1.4c), so nothing is run.
-pub fn check_generic_kernel(release: bool) -> Result<bool, String> {
-    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-    let mut c = Command::new(cargo);
-    c.current_dir(crate::root())
-        .args(["build", "-p", "sora-kernel", "--features", "selftest"])
-        .args(["--target", KERNEL_TARGET]);
-    if release {
-        c.arg("--release");
-    }
-    let ok = c.status().map_err(|e| format!("cargo: {e}"))?.success();
-    println!(
-        "ARCH x86_64 (sora-kernel builds): {}",
-        if ok { "ok" } else { "FAILED" }
-    );
-    Ok(ok)
 }
 
 /// OVMF code and variable-store template.
@@ -417,16 +406,9 @@ pub fn check_log(log: &str) -> Result<Vec<String>, String> {
 /// CPUs QEMU gives the guest; the kernel must find all of them in the MADT.
 const SMP: u32 = 2;
 
-pub fn main(args: &[String]) -> Result<ExitCode, String> {
-    Ok(if run(args)? {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    })
-}
-
-/// Builds, boots and checks; `Ok(false)` when the boot did not pass (the reason is printed).
-pub fn run(args: &[String]) -> Result<bool, String> {
+/// The `BOOT x86_64 (sora-kernel)` gate: the generic kernel, self-tests included, boots through
+/// our loader as far as the port goes (boot tables, upper half, COM1, `Platform`).
+pub fn run_generic(args: &[String]) -> Result<bool, String> {
     let o = match parse(args) {
         Ok(o) => o,
         Err(e) => {
@@ -434,19 +416,72 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             return Ok(false);
         }
     };
-    if !has_qemu() {
-        return Err(
-            "qemu-system-x86_64 not found (Ubuntu: `sudo apt install qemu-system-x86 ovmf`); \
-             `cargo xtask test --arch aarch64` skips the x86_64 gate"
-                .into(),
-        );
-    }
     let root = crate::root();
-    let efi = build("sora-efi-x64", LOADER_TARGET, o.release, ".efi")?;
-    let kernel = build("sora-kernel-x64", KERNEL_TARGET, o.release, "")?;
+    let efi = build("sora-efi-x64", LOADER_TARGET, o.release, &[], ".efi")?;
+    let features = ["--features", "selftest"];
+    let kernel = build("sora-kernel", KERNEL_TARGET, o.release, &features, "")?;
+    let work = root.join("target/boot-x86-sora");
+    let (log, done, kvm) = boot(&o, &efi, &kernel, &work, GENERIC_LAST)?;
+    match check_generic_log(&log) {
+        Ok(lines) => {
+            for l in lines {
+                println!("  {l}");
+            }
+            println!(
+                "BOOT x86_64 (sora-kernel): ok ({})",
+                if kvm { "kvm" } else { "tcg" }
+            );
+            Ok(true)
+        }
+        Err(e) => {
+            eprintln!(
+                "BOOT x86_64 (sora-kernel): FAILED: {e}{}\nserial log: {}",
+                if done { "" } else { " (timeout)" },
+                work.join("serial.log").display()
+            );
+            Ok(false)
+        }
+    }
+}
+
+const GENERIC_LAST: &str = "kernel: sora-kernel: ok";
+
+/// Checks the serial log of a boot of the generic kernel; returns the lines worth showing.
+fn check_generic_log(log: &str) -> Result<Vec<String>, String> {
+    let log = clean(log);
+    let after = log
+        .split_once("boot: ok")
+        .map(|(_, rest)| rest)
+        .ok_or("the loader did not reach `boot: ok`")?;
+    let mut shown = Vec::new();
+    for want in [
+        "kernel: SORAOS (sora-kernel) x86_64, running at 0xffffffff8",
+        "kernel: bootinfo",
+        "kernel: platform:",
+        GENERIC_LAST,
+    ] {
+        let l = after
+            .lines()
+            .find(|l| l.trim_start().starts_with(want))
+            .ok_or_else(|| format!("no `{want}` line"))?;
+        shown.push(l.trim().to_string());
+    }
+    Ok(shown)
+}
+
+/// Boots `kernel` with the loader `efi` from a scratch ESP under `work`, until the log has the
+/// line `last` or a failure, or the timeout. Returns the log, whether it ended by itself and
+/// whether KVM was used.
+fn boot(
+    o: &Opts,
+    efi: &Path,
+    kernel: &Path,
+    work: &Path,
+    last: &str,
+) -> Result<(String, bool, bool), String> {
+    let root = crate::root();
     let (code, vars_tpl) = firmware(&root)?;
 
-    let work = root.join("target/boot-x86");
     let esp = work.join("esp/EFI/BOOT");
     std::fs::create_dir_all(&esp).map_err(|e| format!("{}: {e}", esp.display()))?;
     std::fs::copy(&efi, esp.join("BOOTX64.EFI")).map_err(|e| e.to_string())?;
@@ -524,7 +559,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                 log.push_str(&l);
                 log.push('\n');
                 let c = clean(&l);
-                if c.contains("kernel: ok")
+                if c.contains(last)
                     || c.contains("boot: FAILED")
                     || c.contains("kernel: bad")
                     || c.contains("kernel: memory map")
@@ -542,6 +577,38 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let _ = child.kill();
     let _ = child.wait();
     let _ = std::fs::write(work.join("serial.log"), &log);
+    Ok((log, done, kvm))
+}
+
+pub fn main(args: &[String]) -> Result<ExitCode, String> {
+    Ok(if run(args)? {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+/// Builds, boots and checks; `Ok(false)` when the boot did not pass (the reason is printed).
+pub fn run(args: &[String]) -> Result<bool, String> {
+    let o = match parse(args) {
+        Ok(o) => o,
+        Err(e) => {
+            print!("{e}");
+            return Ok(false);
+        }
+    };
+    if !has_qemu() {
+        return Err(
+            "qemu-system-x86_64 not found (Ubuntu: `sudo apt install qemu-system-x86 ovmf`); \
+             `cargo xtask test --arch aarch64` skips the x86_64 gate"
+                .into(),
+        );
+    }
+    let root = crate::root();
+    let efi = build("sora-efi-x64", LOADER_TARGET, o.release, &[], ".efi")?;
+    let kernel = build("sora-kernel-x64", KERNEL_TARGET, o.release, &[], "")?;
+    let work = root.join("target/boot-x86");
+    let (log, done, kvm) = boot(&o, &efi, &kernel, &work, "kernel: ok")?;
 
     match check_log(&log) {
         Ok(lines) => {
@@ -702,6 +769,26 @@ kernel: ok\r\n";
         ] {
             let e = check_log(&GOOD.replace(from, to)).unwrap_err();
             assert!(e.contains(want), "{from:?} -> {e}");
+        }
+    }
+
+    #[test]
+    fn generic_kernel_log() {
+        let good = "boot: ok\r\n\
+kernel: SORAOS (sora-kernel) x86_64, running at 0xffffffff80001000\r\n\
+kernel: bootinfo v1: 20 regions, 240 MiB usable\r\n\
+kernel: platform: 3 ram ranges, 249 MiB ram, 5 reserved ranges\r\n\
+kernel: sora-kernel: ok\r\n";
+        assert_eq!(check_generic_log(good).unwrap().len(), 4);
+        for gone in [
+            "boot: ok",
+            "0xffffffff8",
+            "bootinfo",
+            "platform:",
+            "sora-kernel: ok",
+        ] {
+            let e = check_generic_log(&good.replace(gone, "x"));
+            assert!(e.is_err(), "passed without {gone:?}");
         }
     }
 
