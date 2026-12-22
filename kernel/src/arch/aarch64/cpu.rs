@@ -264,3 +264,10 @@ crate::ktest!(
         assert!(dit(), "PSTATE.DIT lost across a context switch");
     }
 );
+
+/// Full barrier for memory a device sees: earlier loads, stores and MMIO writes complete first.
+#[inline(always)]
+pub fn io_barrier() {
+    // SAFETY: a barrier only.
+    unsafe { asm!("dsb sy", options(nostack, preserves_flags)) };
+}

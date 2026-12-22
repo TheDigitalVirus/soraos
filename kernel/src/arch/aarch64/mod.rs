@@ -7,8 +7,10 @@ pub mod exceptions;
 pub mod fpu;
 pub mod gic;
 pub mod irqchip;
+pub mod mmio;
 pub mod mmu;
 pub mod psci;
 pub mod timer;
+pub mod usercopy;
 
 pub use exceptions::TrapFrame;

@@ -14,6 +14,17 @@ pub fn counter() -> u64 {
     v
 }
 
+/// The virtual counter, unordered: no ISB, unlike `counter` (which keeps the read from moving
+/// across the code it times). Here it may drift by a few instructions, nothing at the scale of a
+/// bound in milliseconds, and an ISB per guard was most of the IRQ watchdog's cost.
+#[inline(always)]
+pub fn counter_unordered() -> u64 {
+    let v: u64;
+    // SAFETY: reading CNTVCT_EL0 has no side effects (EL1 always may).
+    unsafe { asm!("mrs {0}, cntvct_el0", out(reg) v, options(nomem, nostack, preserves_flags)) };
+    v
+}
+
 /// EL0 gets no access to the generic timer or counters (`CNTKCTL_EL1 = 0`): userspace reads
 /// time through `CLOCK_GET`, and the reset value of this register is architecturally UNKNOWN,
 /// so it is written explicitly on every CPU.

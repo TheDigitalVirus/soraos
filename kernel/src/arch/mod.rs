@@ -29,14 +29,15 @@ pub mod context {
 pub mod cpu {
     // Contract.
     pub use super::imp::cpu::{dcache_clean_pou, icache_invalidate_all};
+    pub use super::imp::cpu::io_barrier;
     // The saved interrupt state is opaque: only `irq_save` makes one.
     pub use super::imp::cpu::{irq_restore, irq_state_masked};
     // Hardware CPU ids and the per-CPU block pointer.
     pub use super::imp::cpu::{halt, irq_disable, irq_enable, irq_save, irqs_enabled, wfi};
     pub use super::imp::cpu::{hw_id, normalize_hw_id, percpu_ptr};
-    // aarch64 only: data-independent timing, PAN, cache cleaning to the point of coherency,
+    // aarch64 only: data-independent timing, cache cleaning to the point of coherency,
     // barriers, MIDR.
-    pub use super::imp::cpu::{dcache_clean_poc, dit_on, dsb_ish, enable_dit, has_pan, midr};
+    pub use super::imp::cpu::{dcache_clean_poc, dit_on, dsb_ish, enable_dit, midr};
 }
 
 /// Exceptions, faults and the return to user space.
@@ -65,6 +66,12 @@ pub mod irqchip {
     pub use super::imp::irqchip::init;
 }
 
+/// Single-instruction loads and stores of device registers.
+pub mod mmio {
+    // Contract.
+    pub use super::imp::mmio::{read8, read16, read32, read64, write8, write16, write32, write64};
+}
+
 /// Page tables and TLB.
 pub mod mmu {
     // Contract.
@@ -89,6 +96,18 @@ pub mod power {
 pub mod timer {
     // Contract.
     pub use super::imp::timer::{counter, disarm, frequency, set_deadline};
+    #[cfg(feature = "selftest")]
+    pub use super::imp::timer::counter_unordered;
     // aarch64 only: user access to the counter registers.
     pub use super::imp::timer::deny_el0_access;
+}
+
+/// Access to user memory with a fault fixup (LDTR/STTR and PAN on aarch64; SMAP on x86_64).
+pub mod usercopy {
+    // Contract.
+    pub use super::imp::usercopy::{copy_from_user, copy_to_user, load_user_u32};
+    pub use super::imp::usercopy::{fixup_target, user_access_guarded};
+    // For the self-test of the guard.
+    #[cfg(feature = "selftest")]
+    pub use super::imp::usercopy::probe_privileged_store;
 }

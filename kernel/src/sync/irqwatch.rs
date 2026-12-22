@@ -29,10 +29,10 @@
 //! [`SpinLock::lock`]: super::SpinLock::lock
 //! [`IrqGuard`]: super::IrqGuard
 
-use core::arch::asm;
 use core::panic::Location;
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
+use crate::arch::timer as hw;
 use crate::time;
 
 /// Sections longer than this are logged once armed.
@@ -96,17 +96,6 @@ impl Worst {
     }
 }
 
-/// The virtual counter, unordered: no ISB, unlike `time::ticks` (which keeps the read from moving
-/// across the code it times). Here it may drift by a few instructions, nothing at the scale of a
-/// bound in milliseconds, and an ISB per guard was most of the watchdog's cost.
-#[inline(always)]
-fn counter() -> u64 {
-    let v: u64;
-    // SAFETY: reading CNTVCT_EL0 has no side effects (EL1 always may).
-    unsafe { asm!("mrs {0}, cntvct_el0", out(reg) v, options(nomem, nostack, preserves_flags)) };
-    v
-}
-
 /// When and where a section masked IRQs.
 #[derive(Clone, Copy)]
 pub struct Mark {
@@ -121,7 +110,7 @@ impl Mark {
     #[track_caller]
     pub fn now(masks: bool) -> Self {
         Mark {
-            ticks: if masks { counter() } else { 0 },
+            ticks: if masks { hw::counter_unordered() } else { 0 },
             at: Location::caller(),
         }
     }
@@ -131,7 +120,7 @@ impl Mark {
 /// re-enabled.
 #[inline]
 pub fn ended(mark: Mark) {
-    let t = counter().wrapping_sub(mark.ticks);
+    let t = hw::counter_unordered().wrapping_sub(mark.ticks);
     if t > LIMIT_TICKS.load(Ordering::Relaxed) {
         record(t, mark.at);
     }

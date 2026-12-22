@@ -113,12 +113,10 @@ impl FwCfg {
         let pa = d.pa(0).as_u64();
         // The descriptor and data must be in memory before the device looks (QEMU reads guest
         // RAM directly; on hardware-accelerated guests that is coherent, the barrier orders).
-        // SAFETY: barrier only.
-        unsafe { core::arch::asm!("dsb sy", options(nostack, preserves_flags)) };
+        crate::arch::cpu::io_barrier();
         self.regs.write32(REG_DMA, ((pa >> 32) as u32).to_be());
         self.regs.write32(REG_DMA + 4, (pa as u32).to_be());
-        // SAFETY: barrier only.
-        unsafe { core::arch::asm!("dsb sy", options(nostack, preserves_flags)) };
+        crate::arch::cpu::io_barrier();
         match u32::from_be(d.read::<u32>(0)) {
             0 => Ok(()),
             c if c & CTL_ERROR != 0 => Err(FwCfgError::Device),

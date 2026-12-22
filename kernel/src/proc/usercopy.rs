@@ -7,139 +7,25 @@
 //! instead of the kernel panicking. Read-only user pages are read-only for the kernel too, so a
 //! syscall cannot be tricked into writing into a process's text.
 //!
-//! User memory is accessed with the unprivileged `LDTR`/`STTR` instructions: they are checked
-//! against EL0's permissions, so they work with PAN set and cannot touch kernel memory. On CPUs
+//! The routines live in `arch::usercopy`. On aarch64 they use the unprivileged `LDTR`/`STTR`
+//! instructions, checked against EL0's permissions. On CPUs
 //! with PAN (ARMv8.1+, e.g. the HVF host) the kernel runs with `PSTATE.PAN` set, so any *other*
 //! access to user memory faults — at no cost on the syscall path (no PAN toggling).
 //!
 //! Never call these while holding the process VM lock (the fault path takes it).
 
-use core::arch::global_asm;
 use core::mem::{MaybeUninit, size_of};
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use sora_abi::limits::{USER_END, USER_MIN};
 
+use crate::arch::usercopy as hw;
 use crate::object::{Error, KResult};
-
-global_asm!(
-    r#"
-.section .text
-.balign 16
-.global user_access_start
-user_access_start:
-
-// x0 = dst (kernel), x1 = src (user), x2 = len -> x0 = 0 (ok) / 1 (fault). Unaligned
-// accesses are fine on Normal memory (SCTLR_EL1.A = 0).
-.global user_copy_from_asm
-user_copy_from_asm:
-    cmp     x2, #8
-    b.lo    2f
-1:  ldtr    x3, [x1]
-    add     x1, x1, #8
-    str     x3, [x0], #8
-    sub     x2, x2, #8
-    cmp     x2, #8
-    b.hs    1b
-2:  cbz     x2, 4f
-3:  ldtrb   w3, [x1]
-    add     x1, x1, #1
-    strb    w3, [x0], #1
-    subs    x2, x2, #1
-    b.ne    3b
-4:  mov     x0, #0
-    ret
-
-// x0 = dst (user), x1 = src (kernel), x2 = len -> x0 = 0 (ok) / 1 (fault).
-.global user_copy_to_asm
-user_copy_to_asm:
-    cmp     x2, #8
-    b.lo    2f
-1:  ldr     x3, [x1], #8
-    sttr    x3, [x0]
-    add     x0, x0, #8
-    sub     x2, x2, #8
-    cmp     x2, #8
-    b.hs    1b
-2:  cbz     x2, 4f
-3:  ldrb    w3, [x1], #1
-    sttrb   w3, [x0]
-    add     x0, x0, #1
-    subs    x2, x2, #1
-    b.ne    3b
-4:  mov     x0, #0
-    ret
-
-// x0 = address, w1 = value: a *privileged* store (self-test of PAN only).
-.global pan_probe_store_asm
-pan_probe_store_asm:
-    str     w1, [x0]
-    mov     x0, #0
-    ret
-
-// x0 = user address (4-byte aligned) -> x0 = value, x1 = 0 ok / 1 fault. An unprivileged load
-// followed by a barrier: acquire ordering, like LDAR.
-.global user_load_u32_asm
-user_load_u32_asm:
-    ldtr    w0, [x0]
-    dmb     ish
-    mov     x1, #0
-    ret
-
-.global user_access_end
-user_access_end:
-
-// Fault landing pads (outside the covered range).
-.global user_copy_fault
-user_copy_fault:
-    mov     x0, #1
-    ret
-.global user_load_fault
-user_load_fault:
-    mov     x0, #0
-    mov     x1, #1
-    ret
-"#
-);
-
-unsafe extern "C" {
-    fn user_copy_from_asm(dst: *mut u8, src: *const u8, len: usize) -> u64;
-    fn user_copy_to_asm(dst: *mut u8, src: *const u8, len: usize) -> u64;
-    fn pan_probe_store_asm(addr: usize, v: u32) -> u64;
-    fn user_load_u32_asm(addr: usize) -> U32Result;
-    static user_access_start: u8;
-    static user_access_end: u8;
-}
-
-#[repr(C)]
-struct U32Result {
-    value: u64,
-    fault: u64,
-}
-
-fn addr_of(f: unsafe extern "C" fn()) -> usize {
-    f as usize
-}
-
-unsafe extern "C" {
-    fn user_copy_fault();
-    fn user_load_fault();
-}
 
 /// If `pc` is inside a user-access routine, returns the address to resume at after an
 /// unrecoverable fault.
 pub fn fixup_target(pc: u64) -> Option<u64> {
-    let start = &raw const user_access_start as u64;
-    let end = &raw const user_access_end as u64;
-    if !(start..end).contains(&pc) {
-        return None;
-    }
-    let load = user_load_u32_asm as *const () as u64;
-    if pc >= load {
-        Some(addr_of(user_load_fault) as u64)
-    } else {
-        Some(addr_of(user_copy_fault) as u64)
-    }
+    hw::fixup_target(pc)
 }
 
 /// True if `pc` is inside a user-access routine (faults there may touch user memory).
@@ -152,7 +38,7 @@ static PAN: AtomicBool = AtomicBool::new(false);
 
 /// Records whether the boot code enabled PAN (it does whenever the CPU has it).
 pub fn init() {
-    PAN.store(crate::arch::cpu::has_pan(), Ordering::Relaxed);
+    PAN.store(hw::user_access_guarded(), Ordering::Relaxed);
 }
 
 /// Is PAN enforced (kernel accesses to user memory outside these routines fault)?
@@ -189,9 +75,9 @@ unsafe fn copy_from_user_raw(dst: *mut u8, len: usize, src: usize) -> KResult<()
     }
     // SAFETY: `dst` is writable for `len` bytes (caller); the source range is in the user half
     // and every access to it is covered by the fault fixup.
-    match unsafe { user_copy_from_asm(dst, src as *const u8, len) } {
-        0 => Ok(()),
-        _ => Err(Error::FAULT),
+    match unsafe { hw::copy_from_user(dst, src, len) } {
+        true => Ok(()),
+        false => Err(Error::FAULT),
     }
 }
 
@@ -202,9 +88,10 @@ pub fn copy_to_user(dst: usize, src: &[u8]) -> KResult<()> {
         return Ok(());
     }
     // SAFETY: as in `copy_from_user`, with the roles swapped.
-    match unsafe { user_copy_to_asm(dst as *mut u8, src.as_ptr(), src.len()) } {
-        0 => Ok(()),
-        _ => Err(Error::FAULT),
+    if unsafe { hw::copy_to_user(dst, src.as_ptr(), src.len()) } {
+        Ok(())
+    } else {
+        Err(Error::FAULT)
     }
 }
 
@@ -294,12 +181,7 @@ pub fn load_user_u32(addr: usize) -> KResult<u32> {
     }
     check_range(addr, 4)?;
     // SAFETY: aligned address in the user half; faults are fixed up.
-    let r = unsafe { user_load_u32_asm(addr) };
-    if r.fault != 0 {
-        Err(Error::FAULT)
-    } else {
-        Ok(r.value as u32)
-    }
+    unsafe { hw::load_user_u32(addr) }.ok_or(Error::FAULT)
 }
 
 /// Copies a user byte string of at most `max` bytes into a kernel vector.
@@ -337,11 +219,11 @@ crate::ktest!(
         let src = 0x1234_5678u32.to_le_bytes();
         // A privileged store faults (PAN) and the fixup reports it.
         // SAFETY: the store is covered by the fault fixup.
-        let raw = unsafe { pan_probe_store_asm(va, 0xdead) };
+        let stored = unsafe { hw::probe_privileged_store(va, 0xdead) };
         // The unprivileged user-access routines are unaffected.
         let ok = copy_to_user(va, &src);
         vm::activate_kernel_only();
-        assert_eq!(raw, 1, "kernel wrote user memory with PAN set");
+        assert!(!stored, "kernel wrote user memory with PAN set");
         assert_eq!(ok, Ok(()));
         // SAFETY: our own frame through the direct map.
         let seen = unsafe { (page.as_mut_ptr() as *const u32).read_volatile() };

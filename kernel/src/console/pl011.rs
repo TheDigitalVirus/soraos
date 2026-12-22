@@ -2,8 +2,6 @@
 //! holds the console's transmitter (see `console`), the transmit interrupt telling when the
 //! FIFO has room again or kicking the console's drain thread.
 
-use core::arch::asm;
-
 use crate::mm::mmio::MmioRegion;
 
 const DR: usize = 0x00;
@@ -113,8 +111,8 @@ impl Pl011 {
         for &c in b {
             self.regs.write32(DR, c as u32);
         }
-        // SAFETY: a barrier only (device writes complete before the transmitter is released).
-        unsafe { asm!("dsb sy", options(nostack, preserves_flags)) };
+        // Device writes complete before the transmitter is released.
+        crate::arch::cpu::io_barrier();
     }
 
     /// Writes `s` (LF -> CRLF), polling for an empty FIFO once per `FIFO_DEPTH` bytes: the
