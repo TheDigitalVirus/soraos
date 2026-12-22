@@ -9,8 +9,8 @@
 
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::arch::irqchip;
-use crate::dtb::{Fdt, IrqSpec, Trigger};
+use crate::arch::{Firmware, irqchip};
+use crate::dtb::{IrqSpec, Trigger};
 
 pub type Handler = fn(intid: u32, ctx: usize);
 
@@ -44,9 +44,9 @@ static HANDLERS: [Slot; MAX_IRQS] = [const {
     }
 }; MAX_IRQS];
 
-/// Brings up the interrupt controller from the device tree and installs the IPI handlers.
-pub fn init(fdt: &Fdt) {
-    irqchip::init(fdt).unwrap_or_else(|e| panic!("irq: {e}"));
+/// Brings up the interrupt controller and installs the IPI handlers.
+pub fn init(firmware: &Firmware) {
+    irqchip::init(firmware).unwrap_or_else(|e| panic!("irq: {e}"));
     crate::info!(
         "irq: {} with {} interrupt lines",
         irqchip::name(),

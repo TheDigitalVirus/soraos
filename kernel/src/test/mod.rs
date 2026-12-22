@@ -183,10 +183,9 @@ fn irq_off_bound_ns() -> u64 {
     if let Some(us) = bootargs::value("irqoff").and_then(|v| v.parse::<u64>().ok()) {
         return us.max(1) * 1000;
     }
-    const CORTEX_A72: u64 = 0x410f_d080;
     if crate::percpu::online_count() > 1 {
         u64::MAX
-    } else if crate::arch::cpu::midr() & 0xff0f_fff0 == CORTEX_A72 {
+    } else if crate::arch::cpu::is_tcg_gate_model() {
         15_000_000
     } else {
         10_000_000

@@ -4,10 +4,7 @@
 //! implementation module is private, so anything not listed is out of reach. A new architecture
 //! provides modules with the same names and items.
 //!
-//! Each module has two lists. The first is the **contract**: names that mean the same thing on
-//! every architecture. The second, marked *aarch64 only*, is what generic code still uses but
-//! that names an ARM concept; each of these needs a neutral replacement (or its caller has to move
-//! under `arch`) before x86_64 can build this kernel. No behaviour lives in this file.
+//! Every name here means the same thing on every architecture. No behaviour lives in this file.
 
 mod aarch64;
 use aarch64 as imp;
@@ -15,6 +12,10 @@ use aarch64 as imp;
 /// The registers saved on entry from user space or on a kernel fault. Generic code uses its
 /// methods (`new_user`, `pc`, `set_pc`, `syscall_args`, ...), never the registers.
 pub use imp::TrapFrame;
+
+/// What the boot code hands the drivers to find the machine (the device tree on aarch64, the
+/// ACPI tables on x86_64).
+pub use imp::Firmware;
 
 /// Secondary CPU bring-up data.
 pub mod boot {
@@ -36,9 +37,18 @@ pub mod cpu {
     // Hardware CPU ids and the per-CPU block pointer.
     pub use super::imp::cpu::{halt, irq_disable, irq_enable, irq_save, irqs_enabled, wfi};
     pub use super::imp::cpu::{hw_id, normalize_hw_id, percpu_ptr};
-    // aarch64 only: data-independent timing, cache cleaning to the point of coherency,
-    // barriers, MIDR.
-    pub use super::imp::cpu::{dcache_clean_poc, dit_on, dsb_ish, enable_dit, midr};
+    // Data-independent timing of user and kernel code (`false` where the CPU lacks it).
+    pub use super::imp::cpu::DIT_NAME as TIMING_CONTROL_NAME;
+    pub use super::imp::cpu::enable_dit as enable_data_independent_timing;
+    pub use super::imp::cpu::enable_dit_secondary as init_secondary_timing;
+    // Memory seen by a CPU or device that does not snoop the caches, and the barrier that
+    // completes this CPU's TLB and cache maintenance before a thread migrates.
+    pub use super::imp::cpu::dcache_clean_poc as clean_dcache_to_memory;
+    pub use super::imp::cpu::dsb_ish as maintenance_barrier;
+    // CPU model, for the boot log and the calibration of self-test bounds.
+    pub use super::imp::cpu::{MODEL_ID_NAME, midr as model_id};
+    #[cfg(feature = "selftest")]
+    pub use super::imp::cpu::is_tcg_gate_model;
 }
 
 /// Exceptions, faults and the return to user space.
@@ -61,7 +71,7 @@ pub mod irqchip {
     // Software-raised device interrupt, for the self-tests.
     #[cfg(feature = "selftest")]
     pub use super::imp::irqchip::set_pending;
-    // aarch64 only: the controller is found in the device tree.
+    // Boot: finds and starts the controller.
     pub use super::imp::irqchip::init;
 }
 
@@ -87,7 +97,7 @@ pub mod power {
     // translation off, with one argument; an implementation that needs a trampoline hides it.
     pub use super::imp::psci::{cpu_on, system_off, system_reset};
     pub use super::imp::psci::conduit_name as method_name;
-    // aarch64 only: the method is read from the device tree.
+    // Boot: finds how to reach the firmware.
     pub use super::imp::psci::init;
 }
 
@@ -97,8 +107,9 @@ pub mod timer {
     pub use super::imp::timer::{counter, disarm, frequency, set_deadline};
     #[cfg(feature = "selftest")]
     pub use super::imp::timer::counter_unordered;
-    // aarch64 only: user access to the counter registers.
-    pub use super::imp::timer::deny_el0_access;
+    // The timer's interrupt, and the per-CPU setup (user space gets no counter access).
+    pub use super::imp::timer::deny_el0_access as init_cpu;
+    pub use super::imp::timer::interrupt;
 }
 
 /// Access to user memory with a fault fixup (LDTR/STTR and PAN on aarch64; SMAP on x86_64).

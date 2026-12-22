@@ -14,3 +14,6 @@ pub mod timer;
 pub mod usercopy;
 
 pub use exceptions::TrapFrame;
+
+/// How this architecture learns about the machine at boot: the device tree.
+pub type Firmware = crate::dtb::Fdt;

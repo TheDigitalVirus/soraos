@@ -217,7 +217,7 @@ fn ramfb_configure(fw: &FwCfg, file: FwFile, fb: &Framebuffer) -> Result<(), fw_
     cfg[20..24].copy_from_slice(&m.height.to_be_bytes());
     cfg[24..28].copy_from_slice(&m.stride.to_be_bytes());
     // The pixels (zeroed by the allocator) must be in memory before QEMU starts scanning.
-    cpu::dcache_clean_poc(fb.as_ptr() as usize, fb.size_bytes());
+    cpu::clean_dcache_to_memory(fb.as_ptr() as usize, fb.size_bytes());
     fw.write(file.select, &cfg)
 }
 
@@ -279,10 +279,10 @@ impl DisplayDevice for LinearFb {
             let row = |y: u32| base + y as usize * m.stride as usize;
             if r.x == 0 && r.w == m.width {
                 let len = (r.h as usize - 1) * m.stride as usize + r.w as usize * 4;
-                cpu::dcache_clean_poc(row(r.y), len);
+                cpu::clean_dcache_to_memory(row(r.y), len);
             } else {
                 for y in r.y..r.bottom() {
-                    cpu::dcache_clean_poc(row(y) + r.x as usize * 4, r.w as usize * 4);
+                    cpu::clean_dcache_to_memory(row(y) + r.x as usize * 4, r.w as usize * 4);
                 }
             }
         }

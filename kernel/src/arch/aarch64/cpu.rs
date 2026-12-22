@@ -41,6 +41,14 @@ pub fn enable_dit(off: bool) -> bool {
     true
 }
 
+/// Turns data-independent timing on for a secondary CPU if the boot CPU did.
+pub fn enable_dit_secondary() {
+    enable_dit(!dit_on());
+}
+
+/// What the generic layer calls the data-independent timing control in its log.
+pub const DIT_NAME: &str = "PSTATE.DIT";
+
 static DIT_ON: AtomicBool = AtomicBool::new(false);
 
 /// Whether DIT was turned on at boot (new user threads get it in their SPSR).
@@ -270,4 +278,14 @@ crate::ktest!(
 pub fn io_barrier() {
     // SAFETY: a barrier only.
     unsafe { asm!("dsb sy", options(nostack, preserves_flags)) };
+}
+
+/// Name of the register `midr` reads, for the boot log.
+pub const MODEL_ID_NAME: &str = "MIDR";
+
+/// Is this the CPU model the gates emulate under TCG (Cortex-A72)? Timing bounds of the
+/// self-tests are calibrated for it.
+pub fn is_tcg_gate_model() -> bool {
+    const CORTEX_A72: u64 = 0x410f_d080;
+    midr() & 0xff0f_fff0 == CORTEX_A72
 }

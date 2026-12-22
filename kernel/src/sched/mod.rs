@@ -593,7 +593,7 @@ unsafe fn schedule_locked(cpu: &'static PerCpu, yielding: bool) {
         // The outgoing thread may resume on another CPU: complete the TLB/cache maintenance
         // it issued (`tlbi ... is` is only waited for by a `dsb` on the issuing CPU).
         if !prev.is_pinned() {
-            cpu::dsb_ish();
+            cpu::maintenance_barrier();
         }
         // SAFETY: IRQs are masked, both contexts belong to live threads (prev is kept alive by
         // the queue, `reap` or `idle`), and the next thread releases the run-queue lock.

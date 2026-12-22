@@ -79,8 +79,11 @@ extern "C" fn kmain(dtb_pa: usize, kernel_pa: usize, entry_ticks: u64, entry_el:
 
     mm::init(platform, fdt, kernel_pa);
     proc::usercopy::init();
-    if cpu::enable_dit(bootargs::has("nodit")) {
-        info!("cpu: data-independent timing (PSTATE.DIT) on for the kernel and user threads");
+    if cpu::enable_data_independent_timing(bootargs::has("nodit")) {
+        info!(
+            "cpu: data-independent timing ({}) on for the kernel and user threads",
+            cpu::TIMING_CONTROL_NAME
+        );
     }
     irq::init(fdt);
     time::timer::init(fdt);
@@ -88,8 +91,9 @@ extern "C" fn kmain(dtb_pa: usize, kernel_pa: usize, entry_ticks: u64, entry_el:
         warn!("no PSCI node: power off / SMP unavailable");
     }
     info!(
-        "cpu0: MIDR {:#x}, timer {} Hz, PSCI via {}",
-        cpu::midr(),
+        "cpu0: {} {:#x}, timer {} Hz, PSCI via {}",
+        cpu::MODEL_ID_NAME,
+        cpu::model_id(),
         time::frequency(),
         power::method_name()
     );

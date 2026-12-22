@@ -66,7 +66,7 @@ fn start_cpu(index: usize, mpidr: u64) -> bool {
     STACKS.lock()[index] = Some(stack);
     let boot_va = &*boot as *const SecondaryBoot as usize;
     // The secondary reads this with its MMU (and caches) off.
-    cpu::dcache_clean_poc(boot_va, core::mem::size_of::<SecondaryBoot>());
+    cpu::clean_dcache_to_memory(boot_va, core::mem::size_of::<SecondaryBoot>());
     let entry = mm::kernel_virt_to_phys(secondary_entry as *const () as usize);
     if let Err(e) = power::cpu_on(mpidr, entry as u64, (boot_va - DIRECT_MAP_BASE) as u64) {
         warn!("smp: CPU_ON({:#x}) failed: {:?}", mpidr, e);
@@ -85,7 +85,7 @@ fn start_cpu(index: usize, mpidr: u64) -> bool {
 #[unsafe(no_mangle)]
 extern "C" fn secondary_main(index: usize) -> ! {
     let c = percpu::get(index);
-    crate::arch::cpu::enable_dit(!crate::arch::cpu::dit_on());
+    crate::arch::cpu::init_secondary_timing();
     mmu::set_user_root(mm::vm::kernel_only_root());
     irq::init_cpu();
     time::timer::init_cpu();

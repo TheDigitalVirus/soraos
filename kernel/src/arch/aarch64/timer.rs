@@ -3,6 +3,8 @@
 
 use core::arch::asm;
 
+use crate::dtb::IrqSpec;
+
 /// Current virtual counter value.
 #[inline(always)]
 pub fn counter() -> u64 {
@@ -68,4 +70,16 @@ pub fn disarm() {
             options(nostack, preserves_flags)
         )
     };
+}
+
+/// The interrupt of the one-shot timer (the EL1 virtual timer), from the device tree.
+pub fn interrupt(fdt: &super::Firmware) -> IrqSpec {
+    let node = fdt
+        .find_compatible("arm,armv8-timer")
+        .next()
+        .expect("no arm,armv8-timer node in device tree");
+    // interrupts: secure phys, non-secure phys, virtual, hypervisor.
+    node.interrupts()
+        .nth(2)
+        .expect("timer node without virtual timer interrupt")
 }
