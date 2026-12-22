@@ -2,8 +2,9 @@
 //!
 //! **Bring-up in progress.** The kernel boots as far as `start::kmain`: boot page tables,
 //! the console on COM1,
-//! exceptions (GDT, TSS, IDT), the `Platform` and `mm` (final page tables, frames, heap). What is a single instruction or a plain data layout is written;
-//! the rest (interrupts, timer, SMP, context switch, user access) stops with
+//! exceptions (GDT, TSS, IDT), the `Platform`, `mm` (final page tables, frames, heap), interrupts (local and I/O APIC) and the
+//! timer. What is a single instruction or a plain data layout is written;
+//! the rest ( timer, SMP, context switch, user access) stops with
 //! `missing!` until it is ported from `kernel-x64`.
 
 /// A part of the port that does not exist yet.
@@ -13,6 +14,7 @@ macro_rules! missing {
     };
 }
 
+mod acpi;
 pub mod boot;
 pub mod context;
 pub mod cpu;
@@ -25,6 +27,7 @@ pub mod irqchip;
 pub mod layout;
 pub mod mmio;
 pub mod mmu;
+mod port;
 pub mod psci;
 #[cfg(feature = "selftest")]
 mod selftest;

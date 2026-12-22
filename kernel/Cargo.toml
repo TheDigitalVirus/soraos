@@ -23,4 +23,5 @@ sora-net = { workspace = true }
 sora-crypto = { workspace = true }
 
 [target.'cfg(target_arch = "x86_64")'.dependencies]
+sora-acpi = { workspace = true }
 sora-boot = { workspace = true }

@@ -1,6 +1,6 @@
-//! The IDT and the exception entry: one stub per vector 0..31 into a common path that saves a
-//! [`TrapFrame`] and calls `handle`. Interrupt vectors and entries from ring 3 (`swapgs`) come
-//! with the interrupt controller and user mode. Until then every exception is a kernel bug.
+//! The IDT and the entry of exceptions and interrupts: one stub per vector into a common path
+//! that saves a [`TrapFrame`] and calls `handle`. Entries from ring 3 (`swapgs`) come with user
+//! mode. Until then every exception is a kernel bug.
 
 use core::arch::{asm, global_asm};
 use core::cell::UnsafeCell;
@@ -75,6 +75,20 @@ isr_common:
     add rsp, 24         /* CR2 slot, vector, error code */
     iretq
 
+/* Interrupts, 16 bytes apart: `push 0; push vector` (as bytes: imm8, imm32) and the jump. */
+.balign 16
+.global __irq_stubs
+__irq_stubs:
+.set vector, 32
+.rept 224
+    .balign 16
+    .byte 0x6a, 0
+    .byte 0x68
+    .long vector
+    jmp isr_common
+    .set vector, vector + 1
+.endr
+
 .section .rodata
 .balign 8
 .global __isr_table
@@ -88,6 +102,7 @@ __isr_table:
 
 unsafe extern "C" {
     static __isr_table: [usize; 32];
+    static __irq_stubs: [[u8; 16]; 224];
 }
 
 #[repr(C)]
@@ -125,14 +140,15 @@ struct Pointer {
     base: u64,
 }
 
-/// Fills the exception gates and loads the IDT on the boot CPU. After [`gdt::init_cpu`] (the
+/// Fills the gates and loads the IDT on the boot CPU. After [`gdt::init_cpu`] (the
 /// gates name its code segment).
 pub fn init() {
     // SAFETY: boot CPU, interrupts off, nobody else uses the table yet; `__isr_table` is the
     // assembly table above.
     unsafe {
         let idt = &mut *IDT.0.get();
-        for (vector, &entry) in __isr_table.iter().enumerate() {
+        let stubs = __irq_stubs.iter().map(|s| s.as_ptr() as usize);
+        for (vector, entry) in __isr_table.iter().copied().chain(stubs).enumerate() {
             let double = vector as u64 == DOUBLE_FAULT;
             idt[vector] = Gate {
                 lo: entry as u16,
@@ -153,6 +169,11 @@ pub fn init() {
 }
 
 extern "C" fn handle(tf: &mut TrapFrame) {
+    if tf.vector >= 32 {
+        // Preemption on the way out comes with the context switch.
+        super::irqchip::interrupt(tf.vector as u32);
+        return;
+    }
     if tf.vector == PAGE_FAULT {
         // SAFETY: reading CR2 has no side effects; interrupts are off, so it is this fault's.
         unsafe { asm!("mov {}, cr2", out(reg) tf.cr2, options(nomem, nostack)) };

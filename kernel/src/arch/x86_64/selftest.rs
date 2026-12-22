@@ -1,18 +1,23 @@
-//! Boot self-test of the exception path and of `mm`, until the port runs the kernel's test
+//! Boot self-test of the exception path, of `mm` and of the interrupts, until the port runs the kernel's test
 //! suite: each fault is provoked on purpose, taken, checked and returned from.
 
 use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering};
+use core::time::Duration;
 
 use alloc::vec::Vec;
 
 use super::exceptions::TrapFrame;
-use super::gdt;
 use super::layout::{DIRECT_MAP_BASE, KERNEL_LOAD, KERNEL_VBASE};
-use crate::info;
+use super::port::outb;
+use super::{cpu, gdt, irqchip, timer};
+use crate::dtb::Trigger;
 use crate::mm::addr::{PhysAddr, VirtAddr};
 use crate::mm::kstack::KernelStack;
 use crate::mm::{self, AddressSpace, MapFlags, PAGE_SIZE, frame, vm};
+use crate::time::timer::TimerAction;
+use crate::time::{self, Instant};
+use crate::{info, irq};
 
 const NONE: u64 = u64::MAX;
 /// The vector being provoked.
@@ -232,4 +237,85 @@ pub fn memory() {
     let after = mm::free_pages();
     assert!(after + 512 >= before, "pages lost: {before} -> {after}");
     info!("kernel: memory test: ok");
+}
+
+static FIRED: AtomicU64 = AtomicU64::new(0);
+
+fn count_timer(_arg: usize) {
+    FIRED.fetch_add(1, Ordering::Relaxed);
+}
+
+fn count_irq(_intid: u32, _ctx: usize) {
+    FIRED.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Waits, interrupts on, for the `n`th interrupt counted; panics after a second.
+fn wait_fired(what: &str, n: u64) {
+    let end = Instant::now() + Duration::from_secs(1);
+    cpu::irq_enable();
+    while FIRED.load(Ordering::Relaxed) < n {
+        assert!(Instant::now() < end, "{what}: no interrupt");
+        core::hint::spin_loop();
+    }
+    cpu::irq_disable();
+}
+
+/// Timer, inter-processor, device and software-raised interrupts, through the generic layer.
+pub fn interrupts() {
+    const PERIOD: Duration = Duration::from_millis(5);
+    const TICKS: u64 = 10;
+    FIRED.store(0, Ordering::Relaxed);
+    let mut min = u64::MAX;
+    for n in 1..=TICKS {
+        let start = time::now_ns();
+        time::timer::add(Instant::now() + PERIOD, TimerAction::Call(count_timer, 0));
+        wait_fired("timer", n);
+        min = min.min(time::now_ns() - start);
+    }
+    assert!(min >= PERIOD.as_nanos() as u64, "timer early: {min} ns");
+    // And asleep, as the idle loop waits.
+    time::timer::add(Instant::now() + PERIOD, TimerAction::Call(count_timer, 0));
+    while FIRED.load(Ordering::Relaxed) <= TICKS {
+        cpu::wfi();
+    }
+    assert!(!cpu::irqs_enabled(), "wfi left interrupts on");
+    let (hz, mode) = timer::apic_clock();
+    info!(
+        "kernel: timer test: ok ({TICKS} ticks of 5000 us, min {} us; tsc {} Hz, apic timer {hz} Hz, {mode})",
+        min / 1000,
+        timer::frequency()
+    );
+
+    // An IPI to this CPU.
+    const IPI: u32 = 2;
+    irq::register(IPI, count_irq, 0).expect("test IPI");
+    FIRED.store(0, Ordering::Relaxed);
+    irqchip::send_ipi(IPI, 0);
+    wait_fired("IPI", 1);
+    irq::unregister(IPI);
+
+    // A real device line through the I/O APIC: one shot of PIT channel 0 (ISA IRQ 0).
+    let pit = irqchip::isa_intid(0);
+    irq::register(pit, count_irq, 0).expect("PIT interrupt");
+    irq::set_trigger(pit, Trigger::Edge);
+    FIRED.store(0, Ordering::Relaxed);
+    // SAFETY: channel 0 raises only this interrupt. Mode 0 holds the output low until the
+    // count (1 ms) runs out, so enabling the input now sees one rising edge.
+    unsafe {
+        outb(0x43, 0x30);
+        outb(0x40, 0xa9);
+        outb(0x40, 0x04);
+    }
+    irq::enable(pit);
+    wait_fired("PIT", 1);
+    irq::unregister(pit);
+
+    // A software-raised device interrupt, on an input nothing uses.
+    let spare = irqchip::num_irqs() - 1;
+    irq::register(spare, count_irq, 0).expect("spare interrupt");
+    FIRED.store(0, Ordering::Relaxed);
+    irqchip::set_pending(spare);
+    wait_fired("software raise", 1);
+    irq::unregister(spare);
+    info!("kernel: irq test: ok (IPI, PIT on interrupt {pit}, software raise)");
 }

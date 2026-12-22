@@ -58,14 +58,16 @@ pub fn irq_disable() {
     unsafe { asm!("cli", options(nostack)) };
 }
 
-/// Waits for an interrupt; may return spuriously. With IRQs masked `hlt` would not wake (unlike
-/// `wfi`), so it only pauses: the idle loop needs `sti; hlt` here before x86_64 runs it.
+/// Waits for an interrupt; may return spuriously. With IRQs masked, `hlt` alone would not
+/// wake (unlike `wfi`): they open for the wait, so the interrupt is taken here, and close again.
 pub fn wfi() {
     if irqs_enabled() {
         // SAFETY: ring 0.
         unsafe { asm!("hlt", options(nomem, nostack, preserves_flags)) };
     } else {
-        core::hint::spin_loop();
+        // SAFETY: ring 0; `sti` takes effect after `hlt` starts, so nothing slips in between.
+        // The handler runs on this stack, so no `nostack`.
+        unsafe { asm!("sti", "hlt", "cli") };
     }
 }
 

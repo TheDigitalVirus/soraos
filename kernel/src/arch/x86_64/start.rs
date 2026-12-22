@@ -10,10 +10,11 @@ use core::arch::global_asm;
 use sora_boot::info::{BootInfo, Kind};
 
 use super::layout::{DIRECT_MAP_BASE, KERNEL_LOAD, KERNEL_VBASE};
-use super::{Firmware, gdt, idt};
+use super::{Firmware, gdt, idt, timer};
 use crate::arch::cpu;
 use crate::arch::uart::Uart;
-use crate::{console, info, mm, percpu, platform};
+use crate::sync::Once;
+use crate::{console, info, irq, mm, percpu, platform, time};
 
 global_asm!(
     r#"
@@ -76,11 +77,13 @@ __boot_stack_top:
     load = const KERNEL_LOAD,
 );
 
+static FIRMWARE: Once<Firmware> = Once::new();
+
 /// Rust entry, running in the upper half.
 #[unsafe(no_mangle)]
 extern "C" fn kmain(info_pa: usize) -> ! {
-    // The console's line header asks which CPU this is: the per-CPU block comes first. No time
-    // stamps until the TSC is calibrated.
+    let entry = timer::counter();
+    // The console's line header asks which CPU this is: the per-CPU block comes first.
     // The GDT first: loading it clears the GS base.
     gdt::init_cpu(0);
     // SAFETY: the boot CPU's own block; no segment register is loaded after this.
@@ -88,6 +91,9 @@ extern "C" fn kmain(info_pa: usize) -> ! {
     percpu::init_slot(0, cpu::hw_id());
     console::install(Uart::com1());
     idt::init();
+    // The clock: the log's time stamps start at kernel entry.
+    timer::calibrate();
+    time::early_init(entry);
     let here = kmain as *const () as usize;
     info!("kernel: SORAOS (sora-kernel) x86_64, running at {here:#x}");
     // SAFETY: the loader's block, reserved (`Kind::BootInfo`), below 4 GiB, read through the
@@ -118,12 +124,16 @@ extern "C" fn kmain(info_pa: usize) -> ! {
     );
     #[cfg(feature = "selftest")]
     super::selftest::exceptions();
-    let firmware = Firmware { rsdp: info.rsdp };
+    let firmware = FIRMWARE.call_once(|| Firmware { rsdp: info.rsdp });
     // The final page tables, the frame allocator and the heap. `info` is not used past here.
-    mm::init(platform, &firmware, KERNEL_LOAD);
+    mm::init(platform, firmware, KERNEL_LOAD);
     #[cfg(feature = "selftest")]
     super::selftest::memory();
-    // Interrupts and the rest of `start` are the next steps of the port.
+    irq::init(firmware);
+    time::timer::init(firmware);
+    #[cfg(feature = "selftest")]
+    super::selftest::interrupts();
+    // The scheduler and the rest of `start` are the next steps of the port.
     info!("kernel: sora-kernel: ok");
     cpu::halt()
 }
