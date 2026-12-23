@@ -34,6 +34,7 @@ mod tlsfront;
 mod tlsserve;
 mod uefi;
 mod userland;
+mod userx86;
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};

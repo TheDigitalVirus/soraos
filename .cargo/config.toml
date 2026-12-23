@@ -6,6 +6,11 @@ xtask = "run --quiet --package xtask --"
 [target.aarch64-unknown-none]
 rustflags = ["-C", "link-arg=-zmax-page-size=4096", "-C", "link-arg=-zseparate-loadable-segments", "-C", "force-unwind-tables=no"]
 
+# x86_64 userspace (ADR-047): the same layout, on the target xtask derives from
+# `x86_64-unknown-none` with SSE2 (`xtask/src/userx86.rs`).
+[target.x86_64-unknown-sora]
+rustflags = ["-C", "link-arg=-zmax-page-size=4096", "-C", "link-arg=-zseparate-loadable-segments", "-C", "force-unwind-tables=no"]
+
 # x86_64 kernel (kernel-x64): a non-relocatable executable at the fixed physical address of its
 # linker script. The target's default is a position-independent executable (ET_DYN), which the
 # loader rejects and which would need relocations.

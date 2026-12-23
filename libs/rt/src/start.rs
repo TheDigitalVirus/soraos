@@ -18,10 +18,34 @@ unsafe extern "Rust" {
     fn __vibe_main() -> i32;
 }
 
-/// ELF entry point: the kernel jumps here with `x0` = startup block (see
-/// `sora_abi::StartupInfo`) and a 16-byte aligned stack.
+/// ELF entry point on x86_64: the kernel jumps here with `rdi` = startup block and a 16-byte
+/// aligned stack. The System V ABI wants `rsp + 8` aligned on entry to a function, as after a
+/// call, and SSE code faults on a misaligned stack: realign and call.
+#[cfg(target_arch = "x86_64")]
+#[unsafe(no_mangle)]
+#[unsafe(naked)]
+unsafe extern "C" fn _start() -> ! {
+    core::arch::naked_asm!(
+        "xor ebp, ebp",
+        "and rsp, -16",
+        "call {start}",
+        "ud2",
+        start = sym start,
+    )
+}
+
+/// ELF entry point on aarch64: the kernel jumps here with `x0` = startup block and a 16-byte
+/// aligned stack.
+#[cfg(not(target_arch = "x86_64"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn _start(info: *mut StartupInfo) -> ! {
+    // SAFETY: the kernel's contract with the entry point.
+    unsafe { start(info) }
+}
+
+/// # Safety
+/// `info` is null or the startup block the kernel wrote (see `sora_abi::StartupInfo`).
+unsafe extern "C" fn start(info: *mut StartupInfo) -> ! {
     // SAFETY: the kernel passes a valid, initialised startup block at the top of our stack;
     // it lives as long as the main thread's stack (the whole process).
     if !info.is_null() && unsafe { (*info).magic } == STARTUP_MAGIC {

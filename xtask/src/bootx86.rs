@@ -68,6 +68,7 @@ fn build(
     release: bool,
     extra: &[&str],
     ext: &str,
+    env: Option<(&str, &Path)>,
 ) -> Result<PathBuf, String> {
     let root = crate::root();
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
@@ -77,6 +78,9 @@ fn build(
         .args(extra);
     if release {
         c.arg("--release");
+    }
+    if let Some((name, value)) = env {
+        c.env(name, value);
     }
     let st = c.status().map_err(|e| format!("cargo: {e}"))?;
     if !st.success() {
@@ -418,9 +422,18 @@ pub fn run_generic(args: &[String]) -> Result<bool, String> {
         }
     };
     let root = crate::root();
-    let efi = build("sora-efi-x64", LOADER_TARGET, o.release, &[], ".efi")?;
-    let features = ["--features", "selftest"];
-    let kernel = build("sora-kernel", KERNEL_TARGET, o.release, &features, "")?;
+    let efi = build("sora-efi-x64", LOADER_TARGET, o.release, &[], ".efi", None)?;
+    // The userspace program the kernel's self-test runs, until there is a system image.
+    let probe = crate::userx86::build(&root, "fpcheck", o.release)?;
+    let features = ["--features", "user-probe"];
+    let kernel = build(
+        "sora-kernel",
+        KERNEL_TARGET,
+        o.release,
+        &features,
+        "",
+        Some(("SORA_USER_PROBE", &probe)),
+    )?;
     // One CPU runs the kernel's tests; a second boot, with more, checks SMP.
     for cpus in [1, SMP] {
         let work = root.join(format!("target/boot-x86-sora{cpus}"));
@@ -541,6 +554,7 @@ fn check_generic_log(log: &str, cpus: u32) -> Result<Vec<String>, String> {
             "kernel: smp test: ok"
         },
         "kernel: ring3 test: ok",
+        "kernel: float test: ok",
         &format!("kernel: driver test: ok ({VIRTIO_FUNCTIONS} virtio functions on msi-x"),
         GENERIC_LAST,
     ] {
@@ -693,8 +707,8 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         );
     }
     let root = crate::root();
-    let efi = build("sora-efi-x64", LOADER_TARGET, o.release, &[], ".efi")?;
-    let kernel = build("sora-kernel-x64", KERNEL_TARGET, o.release, &[], "")?;
+    let efi = build("sora-efi-x64", LOADER_TARGET, o.release, &[], ".efi", None)?;
+    let kernel = build("sora-kernel-x64", KERNEL_TARGET, o.release, &[], "", None)?;
     let work = root.join("target/boot-x86");
     let (log, done, kvm) = boot(&o, &efi, &kernel, &work, SMP, &[], "kernel: ok")?;
 
@@ -876,13 +890,14 @@ kernel: ok\r\n";
 [    0.000000 I0] kernel: irq test: ok\r\n\
 [    0.000000 I0] kernel: scheduler test: ok\r\n\
 [    0.000000 I0] kernel: ring3 test: ok\r\n\
+[    0.000000 I0] kernel: float test: ok\r\n\
 [    0.000000 I0] kernel: driver test: ok (7 virtio functions on msi-x, 9 kernel tests)\r\n\
 [    0.000000 I0] kernel: sora-kernel: ok\r\n";
-        assert_eq!(check_generic_log(good, 1).unwrap().len(), 15);
+        assert_eq!(check_generic_log(good, 1).unwrap().len(), 16);
         let two = good
             .replace("scheduler test", "smp test")
             .replace("I0] kernel: sora", "I1] kernel: sora");
-        assert_eq!(check_generic_log(&two, 2).unwrap().len(), 15);
+        assert_eq!(check_generic_log(&two, 2).unwrap().len(), 16);
         assert!(check_generic_log(good, 2).unwrap_err().contains("smp test"));
         for gone in [
             "boot: ok",
@@ -893,6 +908,7 @@ kernel: ok\r\n";
             "irq test: ok",
             "scheduler test: ok",
             "ring3 test: ok",
+            "float test: ok",
             "7 virtio functions",
             "sora-kernel: ok",
         ] {

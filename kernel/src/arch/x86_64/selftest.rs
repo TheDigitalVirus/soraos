@@ -344,6 +344,8 @@ pub fn threads() {
         ring3();
         ring3_smp();
     }
+    #[cfg(feature = "user-probe")]
+    float_probe();
     // The heap may keep what it took; the user processes gave everything back.
     let after = mm::free_pages();
     assert!(after + 1024 >= before, "pages lost: {before} -> {after}");
@@ -790,6 +792,38 @@ fn counting(p: &UserProcess, offset: usize, past: u64) {
         assert!(!p.is_terminated(), "{}: died", p.name());
         sched::sleep(Duration::from_millis(1));
     }
+}
+
+/// `fpcheck`, built by xtask for `x86_64-unknown-sora` (ADR-047): a program the compiler made,
+/// with hardware floating point, through the ELF loader.
+#[cfg(feature = "user-probe")]
+fn float_probe() {
+    use crate::proc::elf;
+    use sora_abi::vm::{READ, WRITE};
+
+    static PROBE: &[u8] = include_bytes!(env!("SORA_USER_PROBE"));
+    const PROBE_STACK: usize = 16 * PAGE_SIZE;
+
+    let p = Process::new(b"fpcheck", 0).expect("process");
+    let read = |offset: usize, buf: &mut [u8]| {
+        let part = PROBE
+            .get(offset..offset + buf.len())
+            .ok_or(Error::BAD_ELF)?;
+        buf.copy_from_slice(part);
+        Ok(())
+    };
+    let image = elf::Image {
+        data: &read,
+        size: PROBE.len(),
+        vmo: None,
+    };
+    // Above the program, which the linker puts at the start of the user window.
+    let entry = elf::load(&p.vm, &image).expect("fpcheck: load");
+    map(&p, STACK, PROBE_STACK, READ | WRITE, &[]);
+    p.create_thread(entry as u64, (STACK + PROBE_STACK) as u64, 0, None)
+        .expect("user thread");
+    assert_eq!(exit_of(&p), 0, "fpcheck");
+    info!("kernel: float test: ok (fpcheck, built for x86_64-unknown-sora)");
 }
 
 /// User threads on the generic process layer, pinned to no CPU.
