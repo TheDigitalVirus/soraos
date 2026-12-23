@@ -138,6 +138,13 @@ pub mod power {
     pub use super::imp::psci::init;
 }
 
+/// The real-time clock: the PL031 on aarch64, the CMOS clock on x86_64.
+pub mod rtc {
+    // Contract. `probe` returns the clock and the Unix time it shows; `resample` reads it
+    // again where that is cheap.
+    pub use super::imp::rtc::{Clock, probe};
+}
+
 /// The one-shot per-CPU timer and the monotonic counter.
 pub mod timer {
     // Contract.

@@ -28,6 +28,8 @@ const CR0_MP: u64 = 1 << 1;
 const CR0_EM: u64 = 1 << 2;
 const CR0_TS: u64 = 1 << 3;
 const CR0_NE: u64 = 1 << 5;
+const CR4_TSD: u64 = 1 << 2;
+const CR4_PCE: u64 = 1 << 8;
 const CR4_FSGSBASE: u64 = 1 << 16;
 /// First address past the lower half.
 const LOWER_HALF_END: u64 = 1 << 47;
@@ -136,13 +138,15 @@ pub fn init_cpu() {
     wrmsr(MSR_SFMASK, SFMASK);
     wrmsr(MSR_KERNEL_GS_BASE, 0);
     // SAFETY: x87/SSE errors as exceptions (#MF, #XM) and no lazy-FPU traps; ring 3 gets no
-    // `wrgsbase`, which the `swapgs` pairing relies on.
+    // `wrgsbase`, which the `swapgs` pairing relies on, and no `rdtsc` or `rdpmc`: as on
+    // aarch64, user space reads time through `CLOCK_GET`.
     unsafe {
         asm!("mov {t}, cr0", "and {t}, {clear}", "or {t}, {set}", "mov cr0, {t}",
             t = out(reg) _, clear = in(reg) !(CR0_EM | CR0_TS), set = in(reg) CR0_MP | CR0_NE,
             options(nostack));
-        asm!("mov {t}, cr4", "and {t}, {clear}", "mov cr4, {t}",
-            t = out(reg) _, clear = in(reg) !CR4_FSGSBASE, options(nostack));
+        asm!("mov {t}, cr4", "and {t}, {clear}", "or {t}, {set}", "mov cr4, {t}",
+            t = out(reg) _, clear = in(reg) !(CR4_FSGSBASE | CR4_PCE), set = in(reg) CR4_TSD,
+            options(nostack));
     }
     usercopy::init_cpu();
 }

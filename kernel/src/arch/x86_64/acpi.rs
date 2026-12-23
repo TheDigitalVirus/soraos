@@ -2,7 +2,7 @@
 //! the map already covers; a page it does not cover is mapped read-only on first use.
 
 use sora_acpi::{
-    EcamWindow, Error, Fixed, MAX_ECAM, Madt, Memory, find_table, parse_madt, parse_mcfg,
+    EcamWindow, Error, Fixed, MAX_ECAM, Madt, Memory, Power, find_table, parse_madt, parse_mcfg,
     parse_rsdp,
 };
 
@@ -68,6 +68,12 @@ pub fn madt(rsdp: u64) -> Result<Madt, Error> {
 /// [`madt`] while the boot tables are live.
 pub fn madt_at_boot(rsdp: u64) -> Result<Madt, Error> {
     madt_in(&BootTables, rsdp)
+}
+
+/// How to power off and reset (FADT and DSDT), once `mm` is up.
+pub fn power(rsdp: u64) -> Result<Power, Error> {
+    let rsdp = parse_rsdp(&Tables, rsdp)?;
+    sora_acpi::power(&Tables, &rsdp)
 }
 
 /// The PCI ECAM windows (MCFG), while the boot tables are live; none without the table.

@@ -1,7 +1,6 @@
 //! Helper child processes (`tests child:<mode> ...`).
 
 use alloc::vec::Vec;
-#[cfg(target_arch = "aarch64")]
 use core::arch::asm;
 
 use sora_rt::abi::signals;
@@ -177,9 +176,7 @@ pub fn run(mode: &str, args: &[&str]) -> i32 {
             crate::t_display::fuzz_child(args.first().and_then(|a| a.parse().ok()).unwrap_or(1))
         }
         "ptbomb" => crate::t_review::pt_bomb_child(),
-        #[cfg(target_arch = "aarch64")]
         "timerpoke" => crate::t_review::timer_poke_child(args),
-        #[cfg(target_arch = "aarch64")]
         "devabuse" => crate::t_review::dev_abuse_child(args),
         "qfill" => crate::t_review::queue_fill_child(),
         "soakfuzz" => crate::t_soak::fuzz_child(args),
@@ -252,7 +249,6 @@ pub fn run(mode: &str, args: &[&str]) -> i32 {
                 1
             }
         }
-        #[cfg(target_arch = "aarch64")]
         "fpu" => {
             let id: u64 = args.first().and_then(|a| a.parse().ok()).unwrap_or(1);
             if crate::t_stress::fp_work(id, Duration::from_millis(40)) {
@@ -350,18 +346,41 @@ fn crash(kind: &str) -> i32 {
                     options(noreturn)
                 );
             }
+            #[cfg(target_arch = "x86_64")]
+            "stack_overflow" => {
+                asm!(
+                    "2: sub rsp, 4096",
+                    "mov qword ptr [rsp], 0",
+                    "jmp 2b",
+                    options(noreturn)
+                );
+            }
             #[cfg(target_arch = "aarch64")]
             "undefined" => {
                 asm!("udf #0", options(noreturn));
+            }
+            #[cfg(target_arch = "x86_64")]
+            "undefined" => {
+                asm!("ud2", options(noreturn));
             }
             #[cfg(target_arch = "aarch64")]
             "brk" => {
                 asm!("brk #1", options(noreturn));
             }
+            #[cfg(target_arch = "x86_64")]
+            "brk" => {
+                asm!("int3", options(noreturn));
+            }
             #[cfg(target_arch = "aarch64")]
             "sysreg" => {
                 let v: u64;
                 asm!("mrs {}, sctlr_el1", out(reg) v);
+                core::hint::black_box(v);
+            }
+            #[cfg(target_arch = "x86_64")]
+            "sysreg" => {
+                let v: u64;
+                asm!("mov {}, cr0", out(reg) v);
                 core::hint::black_box(v);
             }
             "write_text" => {
@@ -380,6 +399,16 @@ fn crash(kind: &str) -> i32 {
                     options(noreturn)
                 );
             }
+            #[cfg(target_arch = "x86_64")]
+            "misaligned_sp" => {
+                // A misaligned stack is legal here; a non-canonical one is not.
+                asm!(
+                    "mov rsp, {bad}",
+                    "push rax",
+                    bad = in(reg) 0x8000_0000_0000_0000u64,
+                    options(noreturn)
+                );
+            }
             #[cfg(target_arch = "aarch64")]
             "unaligned_atomic" => {
                 let b = alloc::boxed::Box::new([0u64; 4]);
@@ -387,6 +416,13 @@ fn crash(kind: &str) -> i32 {
                 let v: u64;
                 asm!("ldxr {}, [{}]", out(reg) v, in(reg) p);
                 core::hint::black_box(v);
+            }
+            #[cfg(target_arch = "x86_64")]
+            "unaligned_atomic" => {
+                // Plain atomics work unaligned here; an aligned SSE access does not.
+                let b = alloc::boxed::Box::new([0u64; 4]);
+                let p = (b.as_ptr() as usize + 1) as *const u64;
+                asm!("movaps xmm0, [{}]", in(reg) p, out("xmm0") _);
             }
             "use_after_unmap" => {
                 let v = Vmo::create(8192).unwrap();

@@ -65,7 +65,6 @@ pub static TESTS: &[Test] = &[
         name: "polish::bench_hot_paths",
         f: bench_hot_paths,
     },
-    #[cfg(target_arch = "aarch64")]
     Test {
         name: "polish::el0_cannot_read_the_counters",
         f: el0_counters,
@@ -81,7 +80,6 @@ pub fn child(mode: &str, args: &[&str]) -> i32 {
         "cyclehalf" => cycle_half_child(),
         "cyclestorm" => cycle_storm_child(args),
         "mapper" => mapper_child(),
-        #[cfg(target_arch = "aarch64")]
         "counterpoke" => counter_poke_child(args),
         "cursorexit" => cursor_exit_child(),
         _ => 2,
@@ -870,27 +868,50 @@ fn bench_hot_paths() {
 
 // ---- small hardening items ---------------------------------------------------------------------
 
+/// The hardware counters user mode could read.
 #[cfg(target_arch = "aarch64")]
-/// `child:polish.counterpoke <vct|pct|frq>`: reads a generic-timer register from EL0; must trap
-/// (`CNTKCTL_EL1 = 0`); exits 0 if it did not.
+const COUNTERS: [&str; 3] = ["vct", "pct", "vtl"];
+#[cfg(target_arch = "x86_64")]
+const COUNTERS: [&str; 3] = ["tsc", "tscp", "pmc"];
+
+/// `child:polish.counterpoke <counter>`: reads it from user mode; must trap (`CNTKCTL_EL1 = 0`,
+/// `CR4.TSD`, `CR4.PCE = 0`); exits 0 if it did not.
 fn counter_poke_child(args: &[&str]) -> i32 {
+    read_counter(args.first().copied().unwrap_or(COUNTERS[0]));
+    0
+}
+
+#[cfg(target_arch = "aarch64")]
+fn read_counter(which: &str) {
     let v: u64;
     // SAFETY: probing system registers from EL0; a trap kills this process.
     unsafe {
-        match args.first().copied().unwrap_or("vct") {
+        match which {
             "pct" => core::arch::asm!("mrs {0}, cntpct_el0", out(reg) v),
             "vtl" => core::arch::asm!("mrs {0}, cntv_tval_el0", out(reg) v),
             _ => core::arch::asm!("mrs {0}, cntvct_el0", out(reg) v),
         }
     }
     core::hint::black_box(v);
-    0
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(target_arch = "x86_64")]
+fn read_counter(which: &str) {
+    let v: u32;
+    // SAFETY: reads a counter; refused in user mode, which kills this process.
+    unsafe {
+        match which {
+            "tsc" => core::arch::asm!("rdtsc", out("eax") v, out("edx") _),
+            "tscp" => core::arch::asm!("rdtscp", out("eax") v, out("edx") _, out("ecx") _),
+            _ => core::arch::asm!("rdpmc", in("ecx") 0u32, out("eax") v, out("edx") _),
+        }
+    }
+    core::hint::black_box(v);
+}
+
 /// Userspace reads time through `CLOCK_GET`; the counters and timers are the kernel's.
 fn el0_counters() {
-    for op in ["vct", "pct", "vtl"] {
+    for op in COUNTERS {
         let p = crate::child("polish.counterpoke", &[op], Vec::new(), None);
         check_eq!(p.wait().unwrap(), sora_rt::abi::EXIT_FAULT);
     }

@@ -562,7 +562,9 @@ fn hostile() {
     let chh = ch.raw() as u64;
     let good = SockAddr::v4([127, 0, 0, 1], 9);
     let ga = &good as *const SockAddr as u64;
-    let mut buf = [0u8; 64];
+    // Larger than any reply: the random walk below lets the kernel write a `NetInfo` (280
+    // bytes) or a `SocketInfo` here.
+    let mut buf = [0u8; 2048];
     let bp = buf.as_mut_ptr() as u64;
     let me = u.local_addr().unwrap();
     for &p in bad {

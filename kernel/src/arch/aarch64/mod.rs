@@ -13,6 +13,7 @@ pub mod mmio;
 pub mod mmu;
 pub mod pci;
 pub mod psci;
+pub mod rtc;
 mod start;
 pub mod timer;
 pub mod uart;

@@ -1,69 +1,50 @@
-//! PL031 real-time clock (QEMU `virt` has one): wall-clock time for `CLOCK_WALL`.
+//! Wall-clock time for `CLOCK_WALL`, from the machine's real-time clock (`arch::rtc`: the
+//! PL031 on aarch64, the CMOS clock on a PC).
 //!
-//! The PL031 counts whole seconds since the Unix epoch (QEMU seeds it with the host's UTC
-//! time). Sub-second resolution comes from the monotonic clock: wall = monotonic + `offset`.
-//! Every read also samples the RTC and nudges `offset` so the estimate stays inside the second
-//! the RTC reports; starting from the beginning of the first observed second, corrections only
-//! move it forward, so after a few reads it converges to the true second boundary.
+//! The clock counts whole seconds. Sub-second resolution comes from the monotonic clock:
+//! wall = monotonic + `offset`. Where reading the clock is cheap, every read also samples it
+//! and nudges `offset` so the estimate stays inside the second it reports; starting from the
+//! beginning of the first observed second, corrections only move it forward, so after a few
+//! reads it converges to the true second boundary. Where it is not (CMOS), the boot's sample
+//! stands.
 //!
-//! Optional: with no PL031 in the device tree [`wall_ns`] returns `None`.
+//! Optional: without a clock [`wall_ns`] returns `None`.
 
-use crate::mm::mmio::MmioRegion;
+use crate::arch::rtc::Clock;
 use crate::sync::{Once, SpinLock};
-use crate::{dtb, info, mm, time, warn};
-
-const RTCDR: usize = 0x000;
-const RTCCR: usize = 0x00c;
-const PERIPH_ID0: usize = 0xfe0;
+use crate::{info, time};
 
 const NS: i64 = 1_000_000_000;
 
 struct Rtc {
-    regs: MmioRegion,
+    clock: Clock,
     /// Wall-clock ns minus monotonic ns.
     offset: SpinLock<i64>,
 }
 
 static RTC: Once<Rtc> = Once::new();
 
-/// `LATE_INIT` stage: finds and maps the PL031.
+/// `LATE_INIT` stage: finds the clock and takes the first sample.
 pub fn init() {
-    let Some(fdt) = dtb::try_get() else {
-        return; // no device tree, so no PL031 (the PC's CMOS clock has no driver yet)
-    };
-    let Some(node) = fdt.find_compatible("arm,pl031").next() else {
-        info!("rtc: no PL031, wall clock unavailable");
+    let Some((clock, secs)) = crate::arch::rtc::probe() else {
         return;
     };
-    let Some((pa, len)) = node.reg().next() else {
-        warn!("rtc: PL031 node without reg");
-        return;
-    };
-    let regs = match mm::ioremap(pa as usize, (len as usize).max(0x1000)) {
-        Ok(r) => r,
-        Err(_) => {
-            warn!("rtc: cannot map PL031 at {:#x}", pa);
-            return;
-        }
-    };
-    if regs.read32(PERIPH_ID0) & 0xff != 0x31 {
-        warn!("rtc: device at {:#x} is not a PL031", pa);
-        return;
-    }
-    if regs.read32(RTCCR) & 1 == 0 {
-        regs.write32(RTCCR, 1);
-    }
-    let secs = regs.read32(RTCDR) as i64;
     let mono = time::now_ns() as i64;
-    let _ = RTC.set(Rtc {
-        regs,
-        offset: SpinLock::new(secs * NS - mono),
-    });
-    let (y, mo, d, h, mi, s) = civil(secs as u64);
+    let (y, mo, d, h, mi, s) = civil(secs);
     info!(
-        "rtc: PL031 at {:#x}, {:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
-        pa, y, mo, d, h, mi, s
+        "rtc: {}, {:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
+        clock.name(),
+        y,
+        mo,
+        d,
+        h,
+        mi,
+        s
     );
+    let _ = RTC.set(Rtc {
+        clock,
+        offset: SpinLock::new(secs as i64 * NS - mono),
+    });
 }
 
 /// Nanoseconds since the Unix epoch (UTC), or `None` without an RTC.
@@ -71,13 +52,15 @@ pub fn wall_ns() -> Option<u64> {
     let r = RTC.get()?;
     let mut off = r.offset.lock();
     let mono = time::now_ns() as i64;
-    let lo = r.regs.read32(RTCDR) as i64 * NS;
-    let hi = lo + NS - 1;
-    let est = mono + *off;
-    if est < lo {
-        *off = lo - mono;
-    } else if est > hi {
-        *off = hi - mono;
+    if let Some(secs) = r.clock.resample() {
+        let lo = secs as i64 * NS;
+        let hi = lo + NS - 1;
+        let est = mono + *off;
+        if est < lo {
+            *off = lo - mono;
+        } else if est > hi {
+            *off = hi - mono;
+        }
     }
     Some((mono + *off) as u64)
 }

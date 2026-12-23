@@ -99,9 +99,12 @@ impl Builder {
             size,
         });
         let arg = Box::into_raw(start);
+        // The thread starts in a function: on x86_64 one is entered with `rsp + 8` 16-byte
+        // aligned, as after a `call` (the slot, zero in fresh memory, is the return address).
+        let top = stack + size - if cfg!(target_arch = "x86_64") { 8 } else { 0 };
         match sys::thread_create(
             trampoline::<F, T> as *const () as u64,
-            (stack + size) as u64,
+            top as u64,
             arg as u64,
             self.cpu,
         ) {

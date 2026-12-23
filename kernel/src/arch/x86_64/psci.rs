@@ -1,5 +1,6 @@
 //! Power control and secondary CPU start: ACPI and INIT-SIPI-SIPI. The module name follows
-//! aarch64; the contract calls it `arch::power`. Power off and reset are not ported yet.
+//! aarch64; the contract calls it `arch::power`. Power off is the ACPI S5 state; reset is the
+//! FADT's reset register, else the chipset's, else the keyboard controller's line.
 //!
 //! A started CPU begins in real mode at a page below 1 MiB, so `cpu_on` copies a trampoline
 //! there: real mode -> protected mode -> long mode on temporary tables (the kernel's upper half
@@ -10,14 +11,25 @@ use core::arch::global_asm;
 use core::cell::UnsafeCell;
 use core::time::Duration;
 
+use sora_acpi::Power;
 use sora_platform::CpuEnable;
 
 use super::boot::SecondaryBoot;
 use super::layout::{DIRECT_MAP_BASE, KERNEL_LOAD, KERNEL_VBASE};
-use super::{Firmware, irqchip};
+use super::port::{inb, inw, outb, outw};
+use super::{Firmware, cpu, irqchip};
 use crate::mm::addr::VirtAddr;
 use crate::mm::kernel_space;
+use crate::sync::Once;
 use crate::time::Instant;
+
+/// What the FADT and the DSDT said, read at boot: powering off must not need `mm`.
+static POWER: Once<Power> = Once::new();
+
+/// `PM1_CNT`: ACPI mode is on; the sleep type; go.
+const SCI_EN: u16 = 1 << 0;
+const SLP_TYP_SHIFT: u16 = 10;
+const SLP_EN: u16 = 1 << 13;
 
 /// CPUs `cpu_on` can start.
 pub const ENABLE_METHOD: CpuEnable = CpuEnable::Startup;
@@ -136,8 +148,13 @@ pub enum PowerError {
     NoResponse(u8),
 }
 
-pub fn init(_firmware: &Firmware) -> bool {
-    false
+/// Reads how to power off and reset; needs `mm`. True when the machine can be powered off.
+pub fn init(firmware: &Firmware) -> bool {
+    let Ok(power) = super::acpi::power(firmware.rsdp) else {
+        return false;
+    };
+    let power = POWER.call_once(|| power);
+    power.pm1a_cnt != 0 && power.s5.is_some()
 }
 
 pub fn conduit_name() -> &'static str {
@@ -220,10 +237,61 @@ pub fn cpu_on(id: u64, entry: u64, context: u64) -> Result<(), PowerError> {
     Ok(())
 }
 
+/// Enters S5. Halts this CPU if the firmware gave no way to.
 pub fn system_off() -> ! {
-    super::cpu::halt()
+    // Queued console output must not be lost.
+    crate::console::flush();
+    cpu::irq_disable();
+    if let Some(p) = POWER.get()
+        && let Some((a, b)) = p.s5
+        && p.pm1a_cnt != 0
+    {
+        // SAFETY: the ports are ACPI's power management registers, as the FADT names them;
+        // they reach no memory.
+        unsafe {
+            // UEFI hands over in ACPI mode already; a firmware that did not is asked to.
+            if p.smi_cmd != 0 && p.acpi_enable != 0 && inw(p.pm1a_cnt) & SCI_EN == 0 {
+                outb(p.smi_cmd, p.acpi_enable);
+                delay(Duration::from_millis(10));
+            }
+            for (port, typ) in [(p.pm1a_cnt, a), (p.pm1b_cnt, b)] {
+                if port != 0 {
+                    let kept = inw(port) & !(7 << SLP_TYP_SHIFT);
+                    outw(port, kept | (u16::from(typ) << SLP_TYP_SHIFT) | SLP_EN);
+                }
+            }
+        }
+        delay(Duration::from_millis(500));
+    }
+    crate::warn!("acpi: the machine did not power off; halted");
+    crate::console::flush();
+    cpu::halt()
 }
 
 pub fn system_reset() -> ! {
-    super::cpu::halt()
+    crate::console::flush();
+    cpu::irq_disable();
+    // SAFETY: the reset register the FADT names, the chipset's reset control register and the
+    // keyboard controller's command port: each resets the machine or does nothing to memory.
+    unsafe {
+        if let Some((port, value)) = POWER.get().and_then(|p| p.reset) {
+            outb(port, value);
+            delay(Duration::from_millis(50));
+        }
+        outb(0xcf9, 0x02);
+        outb(0xcf9, 0x06);
+        delay(Duration::from_millis(50));
+        // Wait for the controller to take input, then pulse the CPU's reset line.
+        for _ in 0..1000 {
+            if inb(0x64) & 2 == 0 {
+                break;
+            }
+            delay(Duration::from_micros(10));
+        }
+        outb(0x64, 0xfe);
+        delay(Duration::from_millis(50));
+    }
+    crate::warn!("acpi: the machine did not reset; halted");
+    crate::console::flush();
+    cpu::halt()
 }

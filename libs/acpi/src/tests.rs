@@ -238,3 +238,60 @@ fn mcfg_rejects_backwards_bus_range() {
     b.extend_from_slice(&[0, 0, 9, 3, 0, 0, 0, 0]);
     assert_eq!(parse_mcfg(&sdt(b"MCFG", &b)).unwrap_err(), Error::BadEntry);
 }
+
+/// A machine with an RSDT that lists `fadt`, and `dsdt` where the FADT points.
+fn power_machine(flags: u32, dsdt_aml: &[u8]) -> (Mem, u64) {
+    let (mut mem, rsdp) = machine(false, madt_body());
+    let dsdt = sdt(b"DSDT", dsdt_aml);
+    let dsdt_at = 0xa00usize;
+    mem.data[dsdt_at..dsdt_at + dsdt.len()].copy_from_slice(&dsdt);
+    // Offsets are those of the whole table, 36 bytes of header included.
+    let mut body = vec![0u8; 129 - 36];
+    let mut put = |at: usize, v: &[u8]| body[at - 36..at - 36 + v.len()].copy_from_slice(v);
+    put(40, &((BASE as usize + dsdt_at) as u32).to_le_bytes());
+    put(48, &0xb2u32.to_le_bytes());
+    put(52, &[0xf1]);
+    put(64, &0x604u32.to_le_bytes());
+    put(112, &flags.to_le_bytes());
+    put(116, &[1, 8, 0, 1]);
+    put(120, &0xcf9u64.to_le_bytes());
+    put(128, &[0x0f]);
+    let fadt = sdt(b"FACP", &body);
+    let fadt_at = 0xc00usize;
+    mem.data[fadt_at..fadt_at + fadt.len()].copy_from_slice(&fadt);
+    let root = sdt(b"RSDT", &((BASE as usize + fadt_at) as u32).to_le_bytes());
+    mem.data[0x800..0x800 + root.len()].copy_from_slice(&root);
+    (mem, rsdp)
+}
+
+#[test]
+fn power_off_and_reset_come_from_the_fadt_and_the_dsdt() {
+    // A decoy (a reference, not a `Name`), then `Name (\_S5, Package (4) { 5, 0, 0, 0 })`.
+    let mut aml = b"XXXX_S5_".to_vec();
+    aml.extend_from_slice(&[0x08, b'\\']);
+    aml.extend_from_slice(b"_S5_");
+    aml.extend_from_slice(&[0x12, 0x07, 0x04, 0x0a, 0x05, 0x00, 0x00, 0x00]);
+    let (mem, rsdp) = power_machine(1 << 10, &aml);
+    let rsdp = parse_rsdp(&mem, rsdp).unwrap();
+    assert_eq!(
+        power(&mem, &rsdp),
+        Ok(Power {
+            pm1a_cnt: 0x604,
+            pm1b_cnt: 0,
+            s5: Some((5, 0)),
+            smi_cmd: 0xb2,
+            acpi_enable: 0xf1,
+            reset: Some((0xcf9, 0x0f)),
+        })
+    );
+}
+
+#[test]
+fn a_dsdt_without_s5_and_a_fadt_without_a_reset_register() {
+    // Truncated after the package opcode: no panic, no state.
+    let aml = b"\x08_S5_\x12";
+    let (mem, rsdp) = power_machine(0, aml);
+    let rsdp = parse_rsdp(&mem, rsdp).unwrap();
+    let p = power(&mem, &rsdp).unwrap();
+    assert_eq!((p.s5, p.reset), (None, None));
+}

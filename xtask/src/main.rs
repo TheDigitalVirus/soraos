@@ -71,7 +71,7 @@ commands:
   run                   build and boot in QEMU (window + serial on stdio)
   test                  build and run the in-kernel self-tests headless (with test disks);
                         `--arch aarch64|x86_64|all` (default all): the aarch64 suite and/or the
-                        x86_64 boot gate (`boot-x86`)
+                        x86_64 boot gates (`boot-x86`) and suite
   screenshot OUT.png    boot headless, optionally inject input, save the screen
                         (`cargo xtask screenshot --help` for the script syntax)
   e2e                   end-to-end display/input checks: the kernel `gfxdemo` boot mode, the
@@ -662,8 +662,22 @@ fn start_relay() {
     }
 }
 
-fn test(o: &Opts) -> Result<ExitCode, String> {
-    let kernel = build(o)?;
+/// The test suite (kernel self-tests, then `/bin/tests`) on one architecture; true if it
+/// passed. The host side (peers, disks, command line, verdict) is the same for both.
+fn test(o: &Opts, arch: Arch) -> Result<bool, String> {
+    let (x86, kernel, o) = match arch {
+        Arch::X86_64 => {
+            let suite = bootx86::Suite::build(o.release)?;
+            // `--uefi` is aarch64's: x86_64 always boots through our loader.
+            let o = Opts {
+                uefi: false,
+                ..o.clone()
+            };
+            (Some(suite), PathBuf::new(), o)
+        }
+        _ => (None, build(o)?, o.clone()),
+    };
+    let o = &o;
     // Hermetic peers for the network tests (host loopback only), unless there is no NIC.
     let servers = if o.no_net {
         None
@@ -748,23 +762,40 @@ fn test(o: &Opts) -> Result<ExitCode, String> {
         fs.sync().map_err(|e| e.to_string())?;
     }
     cfg.drives.splice(0..0, drives);
+    let (mut command, qemu_name, accel, machine) = match &x86 {
+        Some(suite) => {
+            let (command, kvm) = suite.qemu(&cfg, o.tcg)?;
+            let accel = if kvm { Accel::Kvm } else { Accel::Tcg };
+            (command, "qemu-system-x86_64", accel, String::from("q35"))
+        }
+        None => (
+            cfg.command(),
+            "qemu-system-aarch64",
+            cfg.accel,
+            format!("GICv{}", cfg.gic),
+        ),
+    };
+    let arch_name = if x86.is_some() { "x86_64" } else { "aarch64" };
     // The limit only bounds a hung guest: generous, since the suite alone takes about 60 s under
     // software emulation (and several times its usual time with tens of GiB of RAM to set up).
-    let default_secs = if cfg.accel == Accel::Tcg { 240 } else { 120 };
+    // x86_64 adds the firmware's start and the loader reading the system image.
+    let default_secs = match (accel, &x86) {
+        (Accel::Tcg, Some(_)) => 420,
+        (Accel::Tcg, None) => 240,
+        (_, Some(_)) => 180,
+        (_, None) => 120,
+    };
     let timeout = Duration::from_secs(o.timeout.unwrap_or(default_secs));
     eprintln!(
-        "xtask: testing with {:?}, {} CPU(s), GICv{}, timeout {}s",
-        cfg.accel,
+        "xtask: testing {arch_name} with {accel:?}, {} CPU(s), {machine}, timeout {}s",
         cfg.smp,
-        cfg.gic,
         timeout.as_secs()
     );
-    let mut child = cfg
-        .command()
+    let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("qemu-system-aarch64: {e}"))?;
+        .map_err(|e| format!("{qemu_name}: {e}"))?;
     let stdout = child.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
@@ -799,11 +830,20 @@ fn test(o: &Opts) -> Result<ExitCode, String> {
         }
         match rx.recv_timeout(deadline - now) {
             Ok(line) => {
+                // The x86_64 firmware colours and clears the terminal.
+                let line = if x86.is_some() {
+                    bootx86::clean(&line)
+                } else {
+                    line
+                };
                 let _ = writeln!(out, "{line}");
                 lines.push(line.clone());
                 if line.contains("VIBEOS-TEST: PASS") && verdict.is_none() {
                     verdict = Some(true);
-                } else if line.contains("VIBEOS-TEST: FAIL") || line.contains("VIBEOS-PANIC") {
+                } else if line.contains("VIBEOS-TEST: FAIL")
+                    || line.contains("VIBEOS-PANIC")
+                    || line.starts_with("boot: FAILED")
+                {
                     verdict = Some(false);
                 }
             }
@@ -812,9 +852,17 @@ fn test(o: &Opts) -> Result<ExitCode, String> {
         }
     }
     // Give QEMU a moment to power off by itself, then make sure it is gone.
-    let grace = Instant::now() + Duration::from_secs(5);
+    let grace = Instant::now() + Duration::from_secs(if x86.is_some() { 20 } else { 5 });
     while child.try_wait().map_err(|e| e.to_string())?.is_none() && Instant::now() < grace {
         std::thread::sleep(Duration::from_millis(20));
+    }
+    // On x86_64 the power off is the kernel's own ACPI code: a guest still there failed it.
+    if x86.is_some()
+        && verdict == Some(true)
+        && child.try_wait().map_err(|e| e.to_string())?.is_none()
+    {
+        eprintln!("xtask: the machine did not power off after the suite");
+        verdict = Some(false);
     }
     let _ = child.kill();
     let _ = child.wait();
@@ -885,23 +933,23 @@ fn test(o: &Opts) -> Result<ExitCode, String> {
     }
     match verdict {
         Some(true) => {
-            eprintln!("xtask: tests PASSED in {secs:.2}s");
-            Ok(ExitCode::SUCCESS)
+            eprintln!("xtask: {arch_name} tests PASSED in {secs:.2}s");
+            Ok(true)
         }
         Some(false) => {
-            eprintln!("xtask: tests FAILED after {secs:.2}s");
-            Ok(ExitCode::FAILURE)
+            eprintln!("xtask: {arch_name} tests FAILED after {secs:.2}s");
+            Ok(false)
         }
         None if Instant::now() >= deadline => {
             eprintln!(
-                "xtask: TIMEOUT after {}s without a verdict",
+                "xtask: {arch_name} TIMEOUT after {}s without a verdict",
                 timeout.as_secs()
             );
-            Ok(ExitCode::FAILURE)
+            Ok(false)
         }
         None => {
-            eprintln!("xtask: QEMU exited without a verdict after {secs:.2}s");
-            Ok(ExitCode::FAILURE)
+            eprintln!("xtask: {arch_name}: QEMU exited without a verdict after {secs:.2}s");
+            Ok(false)
         }
     }
 }
@@ -964,7 +1012,7 @@ fn take_arch(args: &[String]) -> Result<(Arch, Vec<String>), String> {
 }
 
 /// The parity rule (plan v5): a change counts only when the gates pass on every architecture.
-/// The x86_64 gate is quick, so it goes first.
+/// The x86_64 boot gates are quick, so they go first; then the test suite on each.
 fn test_arches(o: &Opts, arch: Arch) -> Result<ExitCode, String> {
     if arch != Arch::Aarch64 {
         let mut x = Vec::new();
@@ -974,14 +1022,14 @@ fn test_arches(o: &Opts, arch: Arch) -> Result<ExitCode, String> {
         if o.tcg {
             x.push("--tcg".to_string());
         }
-        if !bootx86::run(&x)? || !bootx86::run_generic(&x)? {
+        if !bootx86::run(&x)? || !bootx86::run_generic(&x)? || !test(o, Arch::X86_64)? {
             return Ok(ExitCode::FAILURE);
         }
     }
-    if arch == Arch::X86_64 {
-        return Ok(ExitCode::SUCCESS);
+    if arch != Arch::X86_64 && !test(o, Arch::Aarch64)? {
+        return Ok(ExitCode::FAILURE);
     }
-    test(o)
+    Ok(ExitCode::SUCCESS)
 }
 
 fn main() -> ExitCode {

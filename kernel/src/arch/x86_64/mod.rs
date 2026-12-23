@@ -23,6 +23,7 @@ pub mod mmu;
 pub mod pci;
 mod port;
 pub mod psci;
+pub mod rtc;
 #[cfg(feature = "selftest")]
 mod selftest;
 mod start;

@@ -1,5 +1,6 @@
 //! ACPI tables the kernel needs to learn the machine: RSDP, XSDT/RSDT, MADT (CPUs, local APIC,
-//! I/O APICs, interrupt overrides) and MCFG (PCI ECAM windows).
+//! I/O APICs, interrupt overrides), MCFG (PCI ECAM windows) and, to power off and reset, the
+//! FADT with the DSDT's `\_S5` package.
 //!
 //! Everything is read through [`Memory`], so the parser never touches a raw pointer: the kernel
 //! implements it over RAM it has mapped (and refuses addresses outside it), the tests over a
@@ -362,6 +363,96 @@ pub fn parse_mcfg(t: &[u8]) -> Result<Fixed<EcamWindow, MAX_ECAM>, Error> {
         o += 16;
     }
     Ok(out)
+}
+
+/// How to power off and reset, from the FADT and the DSDT.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Power {
+    /// The `PM1a_CNT` and `PM1b_CNT` I/O ports (0: none).
+    pub pm1a_cnt: u16,
+    pub pm1b_cnt: u16,
+    /// `SLP_TYPa` and `SLP_TYPb` of the S5 (soft off) state; `None` without a `\_S5` package.
+    pub s5: Option<(u8, u8)>,
+    /// The SMI command port and the value written there to switch ACPI mode on (0: none).
+    pub smi_cmd: u16,
+    pub acpi_enable: u8,
+    /// The reset register (port, value), when the FADT has one in I/O space.
+    pub reset: Option<(u16, u8)>,
+}
+
+/// FADT flag: the reset register is supported.
+const RESET_REG_SUP: u32 = 1 << 10;
+/// Generic address structure: system I/O space.
+const SPACE_IO: u8 = 1;
+
+/// Reads the FADT and, from the DSDT it points at, the S5 sleep types.
+pub fn power<M: Memory>(mem: &M, rsdp: &Rsdp) -> Result<Power, Error> {
+    let fadt = find_table(mem, rsdp, *b"FACP")?.ok_or(Error::Truncated)?;
+    // ACPI 1.0's table ends at byte 116.
+    if fadt.len() < 116 {
+        return Err(Error::Truncated);
+    }
+    let port = |o: usize| le32(fadt, o).and_then(|v| u16::try_from(v).ok());
+    let mut power = Power {
+        pm1a_cnt: port(64).unwrap_or(0),
+        pm1b_cnt: port(68).unwrap_or(0),
+        s5: None,
+        smi_cmd: port(48).unwrap_or(0),
+        acpi_enable: fadt[52],
+        reset: None,
+    };
+    let flags = le32(fadt, 112).ok_or(Error::Truncated)?;
+    if flags & RESET_REG_SUP != 0
+        && fadt.get(116) == Some(&SPACE_IO)
+        && let Some(port) = le64(fadt, 120).and_then(|v| u16::try_from(v).ok())
+        && let Some(&value) = fadt.get(128)
+        && port != 0
+    {
+        power.reset = Some((port, value));
+    }
+    // `X_DSDT` (64-bit) wins over `DSDT` when the table is long enough and it is set.
+    let dsdt = match le64(fadt, 140) {
+        Some(x) if x != 0 => x,
+        _ => u64::from(le32(fadt, 40).ok_or(Error::Truncated)?),
+    };
+    let dsdt = read_table(mem, dsdt)?;
+    power.s5 = s5_sleep_types(&dsdt[SDT_HEADER..]);
+    Ok(power)
+}
+
+/// Finds `Name (\_S5, Package () { SLP_TYPa, SLP_TYPb, ... })` in AML without interpreting it:
+/// the object is a constant by specification, and this is the only one the kernel needs.
+fn s5_sleep_types(aml: &[u8]) -> Option<(u8, u8)> {
+    const NAME_OP: u8 = 0x08;
+    const PACKAGE_OP: u8 = 0x12;
+    (0..aml.len().saturating_sub(4)).find_map(|i| {
+        if &aml[i..i + 4] != b"_S5_" {
+            return None;
+        }
+        let before = &aml[..i];
+        if !(before.ends_with(&[NAME_OP]) || before.ends_with(&[NAME_OP, b'\\'])) {
+            return None;
+        }
+        let mut o = i + 4;
+        if aml.get(o) != Some(&PACKAGE_OP) {
+            return None;
+        }
+        o += 1;
+        // PkgLength: bits 7:6 of its first byte count the bytes that follow it. Then
+        // NumElements.
+        o += 1 + usize::from(aml.get(o)? >> 6) + 1;
+        let mut integer = || {
+            let (value, len) = match *aml.get(o)? {
+                0x00 => (0, 1),                // ZeroOp
+                0x01 => (1, 1),                // OneOp
+                0x0a => (*aml.get(o + 1)?, 2), // BytePrefix
+                _ => return None,
+            };
+            o += len;
+            Some(value & 7)
+        };
+        Some((integer()?, integer()?))
+    })
 }
 
 #[cfg(test)]

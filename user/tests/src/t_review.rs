@@ -27,12 +27,10 @@ pub static TESTS: &[Test] = &[
         name: "review::page_tables_keep_the_reserve",
         f: page_tables_keep_reserve,
     },
-    #[cfg(target_arch = "aarch64")]
     Test {
         name: "review::el0_cannot_touch_the_kernel_timer",
         f: el0_timer_access,
     },
-    #[cfg(target_arch = "aarch64")]
     Test {
         name: "review::odd_accesses_to_device_mapped_memory",
         f: device_memory_abuse,
@@ -281,54 +279,90 @@ fn page_tables_keep_reserve() {
     );
 }
 
+/// Ways to program (or stop the interrupts of) the timer the scheduler runs on.
 #[cfg(target_arch = "aarch64")]
-/// `child:timerpoke <op>`: touches the EL1 virtual timer / counter registers from EL0. Each
-/// access must trap (the process is killed); if it does not, the child reports `0`.
+const TIMER_OPS: [&str; 3] = ["ctl", "cval", "pctl"];
+#[cfg(target_arch = "x86_64")]
+const TIMER_OPS: [&str; 3] = ["deadline", "pit", "cli"];
+
+/// `child:timerpoke <op>`: touches the timer from user mode. Each access must trap (the
+/// process is killed); if it does not, the child reports `0`.
 pub fn timer_poke_child(args: &[&str]) -> i32 {
-    let op = args.first().copied().unwrap_or("ctl");
+    let op = args.first().copied().unwrap_or(TIMER_OPS[0]);
     let deadline = sora_rt::time::Instant::after(sora_rt::time::Duration::from_millis(300));
     while sora_rt::time::Instant::now() < deadline {
-        // SAFETY: probing system registers from EL0; a trap kills this process.
-        unsafe {
-            match op {
-                "ctl" => core::arch::asm!("msr cntv_ctl_el0, xzr"),
-                "cval" => core::arch::asm!("msr cntv_cval_el0, {0}", in(reg) u64::MAX),
-                "pctl" => core::arch::asm!("msr cntp_ctl_el0, xzr"),
-                _ => {
-                    let v: u64;
-                    core::arch::asm!("mrs {0}, cntvct_el0", out(reg) v);
-                    core::hint::black_box(v);
-                }
-            }
-        }
+        poke_timer(op);
     }
     0
 }
 
 #[cfg(target_arch = "aarch64")]
-/// EL0 must not be able to program the timer the scheduler runs on (CNTKCTL_EL1).
+fn poke_timer(op: &str) {
+    // SAFETY: probing system registers from EL0; a trap kills this process.
+    unsafe {
+        match op {
+            "ctl" => core::arch::asm!("msr cntv_ctl_el0, xzr"),
+            "cval" => core::arch::asm!("msr cntv_cval_el0, {0}", in(reg) u64::MAX),
+            "pctl" => core::arch::asm!("msr cntp_ctl_el0, xzr"),
+            _ => {
+                let v: u64;
+                core::arch::asm!("mrs {0}, cntvct_el0", out(reg) v);
+                core::hint::black_box(v);
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+fn poke_timer(op: &str) {
+    // SAFETY: privileged instructions from user mode; each faults and kills this process.
+    unsafe {
+        match op {
+            // IA32_TSC_DEADLINE, the local APIC timer's deadline.
+            "deadline" => {
+                core::arch::asm!("wrmsr", in("ecx") 0x6e0u32, in("eax") 0u32, in("edx") 0u32)
+            }
+            // The PIT's command port (IOPL is 0).
+            "pit" => core::arch::asm!("out 0x43, al", in("al") 0x30u8),
+            // Interrupts off would starve the scheduler.
+            _ => core::arch::asm!("cli"),
+        }
+    }
+}
+
+/// User mode must not be able to program the timer the scheduler runs on.
 fn el0_timer_access() {
-    for op in ["ctl", "cval", "pctl"] {
+    for op in TIMER_OPS {
         let p = crate::child("timerpoke", &[op], Vec::new(), Some(0));
         let code = p.wait().unwrap();
         check_eq!(code, sora_rt::abi::EXIT_FAULT);
     }
 }
 
+/// Accesses that device or uncached memory may refuse.
 #[cfg(target_arch = "aarch64")]
+const DEVICE_OPS: &[&str] = &["ldxr", "ldadd", "cas", "zva", "unaligned"];
+#[cfg(target_arch = "x86_64")]
+const DEVICE_OPS: &[&str] = &["xchg", "xadd", "cas", "clflush", "unaligned", "split"];
+
 /// `child:devabuse <cache> <op>`: maps the framebuffer with memory type `cache` and does
-/// accesses Device / non-cacheable memory does not support (exclusives, atomics, DC ZVA,
-/// unaligned). Getting killed is fine; taking the kernel down is not.
+/// accesses Device / non-cacheable memory may not support (exclusives, atomics, cache
+/// operations, unaligned). Getting killed is fine; taking the kernel down is not.
 pub fn dev_abuse_child(args: &[&str]) -> i32 {
     let cache: u32 = args.first().and_then(|a| a.parse().ok()).unwrap_or(2);
-    let op = args.get(1).copied().unwrap_or("ldxr");
+    let op = args.get(1).copied().unwrap_or(DEVICE_OPS[0]);
     let Some(d) = sora_rt::display::Display::take_startup() else {
         return 0;
     };
     let Ok(fb) = d.map_framebuffer_with(cache) else {
         return 0;
     };
-    let p = fb.as_mut_ptr() as usize + 4096;
+    abuse(op, fb.as_mut_ptr() as usize + 4096);
+    0
+}
+
+#[cfg(target_arch = "aarch64")]
+fn abuse(op: &str, p: usize) {
     // SAFETY: inside our own framebuffer mapping; faults kill only this process.
     unsafe {
         match op {
@@ -347,14 +381,32 @@ pub fn dev_abuse_child(args: &[&str]) -> i32 {
             _ => {}
         }
     }
-    0
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(target_arch = "x86_64")]
+fn abuse(op: &str, p: usize) {
+    // SAFETY: inside our own framebuffer mapping; faults kill only this process.
+    unsafe {
+        match op {
+            "xchg" => core::arch::asm!("xchg [{p}], {v}", p = in(reg) p, v = inout(reg) 1u64 => _),
+            "xadd" => {
+                core::arch::asm!("lock xadd [{p}], {v}", p = in(reg) p, v = inout(reg) 1u64 => _)
+            }
+            "cas" => core::arch::asm!("lock cmpxchg [{p}], {v}",
+                p = in(reg) p, v = in(reg) 1u64, inout("rax") 0u64 => _),
+            "clflush" => core::arch::asm!("clflush [{p}]", p = in(reg) p),
+            "unaligned" => core::arch::asm!("mov {t}, [{p}]", p = in(reg) p + 3, t = out(reg) _),
+            // A locked access across a cache line.
+            "split" => core::arch::asm!("lock add qword ptr [{p}], 1", p = in(reg) p + 60),
+            _ => {}
+        }
+    }
+}
+
 fn device_memory_abuse() {
     let Some(d) = crate::t_display::display() else { return };
     for cache in ["1", "2"] {
-        for op in ["ldxr", "ldadd", "cas", "zva", "unaligned"] {
+        for &op in DEVICE_OPS {
             let h = d
                 .duplicate(sora_rt::abi::rights::BASIC | sora_rt::abi::rights::READ | sora_rt::abi::rights::WRITE | sora_rt::abi::rights::MAP)
                 .unwrap()

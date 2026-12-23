@@ -5,9 +5,7 @@
 use alloc::string::ToString;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-#[cfg(target_arch = "aarch64")]
 use core::arch::asm;
-#[cfg(target_arch = "aarch64")]
 use core::sync::atomic::AtomicBool;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
@@ -26,7 +24,6 @@ pub static TESTS: &[Test] = &[
         name: "sched::spread_processes",
         f: spread_processes,
     },
-    #[cfg(target_arch = "aarch64")]
     Test {
         name: "sched::fp_simd_across_migrations",
         f: fp_migration,
@@ -41,7 +38,6 @@ pub static TESTS: &[Test] = &[
     },
 ];
 
-#[cfg(target_arch = "aarch64")]
 fn migrations() -> u64 {
     sysinfo::system().unwrap().migrations
 }
@@ -161,7 +157,102 @@ fn fp_sleepy(id: u64, dur: Duration) -> bool {
     true
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(target_arch = "x86_64")]
+/// The same with the 16 XMM registers and MXCSR.
+fn fp_sleepy(id: u64, dur: Duration) -> bool {
+    let mut pattern = [0u64; 32];
+    for (i, p) in pattern.iter_mut().enumerate() {
+        *p = id.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ ((i as u64) << 56) ^ (i as u64 * 0x0101);
+    }
+    // MXCSR with every exception masked, and this thread's rounding control (bits 13..15).
+    let mode = 0x1f80u32 | ((id % 4) as u32) << 13;
+    let default = 0x1f80u32;
+    let t = Instant::now();
+    while t.elapsed() < dur {
+        let mut out = [0u64; 32];
+        let mut mxcsr = 0u32;
+        // SAFETY: only reads `pattern`, `mode` and `default` and writes `out` (256 bytes each
+        // way) and `mxcsr`; every XMM register and what the system calls take are declared
+        // clobbered; MXCSR is restored to the default below.
+        unsafe {
+            asm!(
+                "ldmxcsr [{mode}]",
+                "movdqu xmm0, [{src} + 0]",
+                "movdqu xmm1, [{src} + 16]",
+                "movdqu xmm2, [{src} + 32]",
+                "movdqu xmm3, [{src} + 48]",
+                "movdqu xmm4, [{src} + 64]",
+                "movdqu xmm5, [{src} + 80]",
+                "movdqu xmm6, [{src} + 96]",
+                "movdqu xmm7, [{src} + 112]",
+                "movdqu xmm8, [{src} + 128]",
+                "movdqu xmm9, [{src} + 144]",
+                "movdqu xmm10, [{src} + 160]",
+                "movdqu xmm11, [{src} + 176]",
+                "movdqu xmm12, [{src} + 192]",
+                "movdqu xmm13, [{src} + 208]",
+                "movdqu xmm14, [{src} + 224]",
+                "movdqu xmm15, [{src} + 240]",
+                "mov {cnt}, 40000",
+                "2:",
+                "dec {cnt}",
+                "test {cnt}, 0x3ff",
+                "jnz 3f",
+                "test {cnt}, 0x400",
+                "jnz 4f",
+                "mov rax, 15", // THREAD_YIELD
+                "syscall",
+                "jmp 3f",
+                "4:",
+                "mov rax, 2", // CLOCK_GET -> rax = now (ns)
+                "syscall",
+                "lea rdx, [rax + 20000]",
+                "xor edi, edi",
+                "xor esi, esi",
+                "mov rax, 6", // OBJECT_WAIT_MANY(null, 0, now + 20 us): a short sleep
+                "syscall",
+                "3:",
+                "test {cnt}, {cnt}",
+                "jnz 2b",
+                "movdqu [{dst} + 0], xmm0",
+                "movdqu [{dst} + 16], xmm1",
+                "movdqu [{dst} + 32], xmm2",
+                "movdqu [{dst} + 48], xmm3",
+                "movdqu [{dst} + 64], xmm4",
+                "movdqu [{dst} + 80], xmm5",
+                "movdqu [{dst} + 96], xmm6",
+                "movdqu [{dst} + 112], xmm7",
+                "movdqu [{dst} + 128], xmm8",
+                "movdqu [{dst} + 144], xmm9",
+                "movdqu [{dst} + 160], xmm10",
+                "movdqu [{dst} + 176], xmm11",
+                "movdqu [{dst} + 192], xmm12",
+                "movdqu [{dst} + 208], xmm13",
+                "movdqu [{dst} + 224], xmm14",
+                "movdqu [{dst} + 240], xmm15",
+                "stmxcsr [{mxcsr}]",
+                "ldmxcsr [{default}]",
+                mode = in(reg) &mode,
+                default = in(reg) &default,
+                mxcsr = in(reg) &mut mxcsr,
+                src = in(reg) pattern.as_ptr(),
+                dst = in(reg) out.as_mut_ptr(),
+                cnt = out(reg) _,
+                out("rax") _, out("rcx") _, out("r11") _,
+                out("rdi") _, out("rsi") _, out("rdx") _,
+                out("xmm0") _, out("xmm1") _, out("xmm2") _, out("xmm3") _,
+                out("xmm4") _, out("xmm5") _, out("xmm6") _, out("xmm7") _,
+                out("xmm8") _, out("xmm9") _, out("xmm10") _, out("xmm11") _,
+                out("xmm12") _, out("xmm13") _, out("xmm14") _, out("xmm15") _,
+            );
+        }
+        if out != pattern || mxcsr & 0x6000 != mode & 0x6000 {
+            return false;
+        }
+    }
+    true
+}
+
 /// Rotates a short-lived pinned spinner over every CPU until `stop`, so free threads keep
 /// being pushed, stolen and placed on other CPUs.
 fn bouncer(stop: Arc<AtomicBool>) -> thread::JoinHandle<()> {
@@ -185,7 +276,6 @@ fn bouncer(stop: Arc<AtomicBool>) -> thread::JoinHandle<()> {
     .unwrap()
 }
 
-#[cfg(target_arch = "aarch64")]
 fn fp_migration() {
     let cpus = crate::cpus() as u64;
     let m0 = migrations();
@@ -377,7 +467,7 @@ fn soak() {
                     }
                     2 => {
                         let cpu = if below(&mut rng, 2) == 0 { Some(below(&mut rng, cpus as u64) as u32) } else { None };
-                        let mode = if below(&mut rng, 2) == 0 || cfg!(not(target_arch = "aarch64")) {
+                        let mode = if below(&mut rng, 2) == 0 {
                             "spin"
                         } else {
                             "fpu"

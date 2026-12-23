@@ -448,23 +448,42 @@ ktest!(
     }
 );
 
+/// What the firmware says is not ours, as physical `(start, end)` pairs: from the device tree
+/// its memreserve entries, `/reserved-memory`, firmware framebuffers, the initrd and itself.
+#[cfg(target_arch = "aarch64")]
+fn firmware_reserved() -> Vec<(u64, u64)> {
+    let fdt = crate::dtb::get();
+    let mut ranges: Vec<(u64, u64)> = fdt
+        .mem_reservations()
+        .chain(fdt.reserved_memory())
+        .chain(
+            fdt.find_compatible("simple-framebuffer")
+                .flat_map(|n| n.reg().take(1)),
+        )
+        .map(|(b, s)| (b, b.saturating_add(s)))
+        .collect();
+    ranges.extend(fdt.initrd());
+    let dtb_pa = (fdt.as_ptr() as usize - crate::mm::layout::DIRECT_MAP_BASE) as u64;
+    ranges.push((dtb_pa, dtb_pa + fdt.total_size() as u64));
+    ranges
+}
+
+/// The same from the `Platform` (the loader's memory map): its reserved ranges and the initrd.
+#[cfg(target_arch = "x86_64")]
+fn firmware_reserved() -> Vec<(u64, u64)> {
+    let platform = crate::platform::get();
+    platform
+        .reserved
+        .iter()
+        .chain(platform.initrd.iter())
+        .map(|r| (r.base, r.end()))
+        .collect()
+}
+
 ktest!(
     fn reserved_memory_never_free() {
-        // Everything the device tree says is not ours (memreserve, /reserved-memory, firmware
-        // framebuffers) plus what the boot handed over (kernel image, DTB, initrd).
-        let fdt = crate::dtb::get();
-        let mut ranges: Vec<(u64, u64)> = fdt
-            .mem_reservations()
-            .chain(fdt.reserved_memory())
-            .chain(
-                fdt.find_compatible("simple-framebuffer")
-                    .flat_map(|n| n.reg().take(1)),
-            )
-            .map(|(b, s)| (b, b.saturating_add(s)))
-            .collect();
-        ranges.extend(fdt.initrd());
-        let dtb_pa = (fdt.as_ptr() as usize - crate::mm::layout::DIRECT_MAP_BASE) as u64;
-        ranges.push((dtb_pa, dtb_pa + fdt.total_size() as u64));
+        // What the firmware says is not ours plus what the boot handed over.
+        let mut ranges = firmware_reserved();
         let kpa = crate::mm::kernel_virt_to_phys(crate::mm::layout::KERNEL_VBASE) as u64;
         ranges.push((kpa, kpa + crate::mm::kernel_image_size() as u64));
         // The boot's own: the early page tables and the frame metadata.

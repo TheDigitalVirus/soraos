@@ -1,7 +1,8 @@
 //! `cargo xtask boot-x86`: builds the x86_64 UEFI loader (`BOOTX64.EFI`, crate `sora-efi-x64`),
 //! boots it under QEMU + OVMF and checks what it prints on COM1. This is the gate `BOOT x86_64`.
 //! `cargo xtask test` also boots the generic kernel (`sora-kernel`) the same way: its
-//! self-tests, then as a system, with the system image, up to the shell on the serial line.
+//! self-tests, then as a system, with the system image, up to the shell on the serial line, and
+//! last to run the test suite (`Suite`, driven by `test` in `main.rs`, as on aarch64).
 //!
 //! The ESP is a QEMU `fat:` directory (no image to write yet): `EFI/BOOT/BOOTX64.EFI`, and
 //! under `sora` the `kernel`, the `sysimg` and, if any, the `cmdline`.
@@ -14,6 +15,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
+
+use crate::qemu::{Gpu, QemuConfig};
 
 const LOADER_TARGET: &str = "x86_64-unknown-uefi";
 const KERNEL_TARGET: &str = "x86_64-unknown-none";
@@ -168,7 +171,7 @@ fn prebuilt(_: &Path) -> Result<(PathBuf, PathBuf), String> {
 }
 
 /// Strips terminal escape sequences (OVMF colours its console) and carriage returns.
-fn clean(s: &str) -> String {
+pub fn clean(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut it = s.chars().peekable();
     while let Some(c) = it.next() {
@@ -414,6 +417,9 @@ pub fn check_log(log: &str) -> Result<Vec<String>, String> {
     Ok(shown)
 }
 
+/// RAM of the boot gates, as `cargo xtask run`: the kernel tests commit VMOs of up to 256 MiB.
+const MEM_MB: u32 = 512;
+
 /// CPUs QEMU gives the guest; the kernel must find all of them in the MADT.
 const SMP: u32 = 2;
 
@@ -435,10 +441,10 @@ fn build_system(release: bool) -> Result<System, String> {
     Ok(System { image, probe })
 }
 
-/// The kernel as a system runs it, copied to `work`: the next build of the package (with the
-/// self-tests) writes the same file.
-fn build_kernel(release: bool, work: &Path) -> Result<PathBuf, String> {
-    let kernel = build("sora-kernel", KERNEL_TARGET, release, &[], "", None)?;
+/// The kernel built with `extra` cargo arguments, copied to `work`: the next build of the
+/// package (with other features) writes the same file.
+fn build_kernel(release: bool, work: &Path, extra: &[&str]) -> Result<PathBuf, String> {
+    let kernel = build("sora-kernel", KERNEL_TARGET, release, extra, "", None)?;
     std::fs::create_dir_all(work).map_err(|e| format!("{}: {e}", work.display()))?;
     let copy = work.join("sora-kernel");
     std::fs::copy(&kernel, &copy).map_err(|e| format!("{}: {e}", copy.display()))?;
@@ -460,7 +466,7 @@ pub fn run_generic(args: &[String]) -> Result<bool, String> {
     let efi = build("sora-efi-x64", LOADER_TARGET, o.release, &[], ".efi", None)?;
     let system = build_system(o.release)?;
     let user_work = root.join("target/boot-x86-user");
-    let user_kernel = build_kernel(o.release, &user_work)?;
+    let user_kernel = build_kernel(o.release, &user_work, &[])?;
     let features = ["--features", "user-probe"];
     let kernel = build(
         "sora-kernel",
@@ -499,11 +505,121 @@ const SHELL_STEPS: [Step; 3] = [
     },
 ];
 
+/// What the test suite boots: the loader, the kernel with the `selftest` feature and the
+/// system image with `/bin/tests` (`crate::selftest()` is on under `test`).
+pub struct Suite {
+    efi: PathBuf,
+    kernel: PathBuf,
+    image: PathBuf,
+}
+
+impl Suite {
+    pub fn build(release: bool) -> Result<Suite, String> {
+        if !has_qemu() {
+            return Err(
+                "qemu-system-x86_64 not found (Ubuntu: `sudo apt install qemu-system-x86 ovmf`)"
+                    .into(),
+            );
+        }
+        let efi = build("sora-efi-x64", LOADER_TARGET, true, &[], ".efi", None)?;
+        let system = build_system(release)?;
+        let work = Suite::work();
+        let kernel = build_kernel(release, &work, &["--features", "selftest"])?;
+        Ok(Suite {
+            efi,
+            kernel,
+            image: system.image,
+        })
+    }
+
+    fn work() -> PathBuf {
+        crate::root().join("target/boot-x86-suite")
+    }
+
+    /// The QEMU that boots the suite with what `cfg` asks for (command line, CPUs, memory,
+    /// disks, network, entropy, display size), and whether it uses KVM.
+    pub fn qemu(&self, cfg: &QemuConfig, tcg: bool) -> Result<(Command, bool), String> {
+        // The loader takes no more (`sora_boot::CMDLINE_MAX`).
+        if cfg.append.len() > 1024 {
+            return Err(format!(
+                "the command line is {} bytes; the x86_64 loader takes 1024",
+                cfg.append.len()
+            ));
+        }
+        let files = Esp {
+            efi: &self.efi,
+            kernel: &self.kernel,
+            sysimg: Some(&self.image),
+            cmdline: Some(&cfg.append),
+        };
+        let o = Opts {
+            release: true,
+            tcg,
+            timeout: 0,
+            run: false,
+        };
+        qemu(
+            &o,
+            &files,
+            &Suite::work(),
+            cfg.smp,
+            cfg.mem_mb,
+            &suite_devices(cfg),
+        )
+    }
+}
+
+/// The devices of `cfg`, all virtio-pci.
+fn suite_devices(cfg: &QemuConfig) -> Vec<String> {
+    let mut args: Vec<String> = Vec::new();
+    let mut device = |d: String| {
+        args.push("-device".into());
+        args.push(format!("{d},disable-legacy=on"));
+    };
+    if cfg.gpu != Gpu::None {
+        let (w, h) = cfg.screen;
+        device(format!("virtio-gpu-pci,xres={w},yres={h}"));
+    }
+    device("virtio-keyboard-pci".into());
+    device("virtio-tablet-pci".into());
+    if cfg.rng {
+        device("virtio-rng-pci".into());
+    }
+    if cfg.net.is_some() {
+        device("virtio-net-pci,netdev=n0,romfile=".into());
+    }
+    for i in 0..cfg.drives.len() {
+        device(format!("virtio-blk-pci,drive=hd{i}"));
+    }
+    args.extend(["-vga".into(), "none".into()]);
+    for (i, d) in cfg.drives.iter().enumerate() {
+        let ro = if d.read_only { ",readonly=on" } else { "" };
+        args.push("-drive".into());
+        args.push(format!(
+            "if=none,id=hd{i},format=raw,file={}{ro}",
+            d.path.display()
+        ));
+    }
+    if let Some(forward) = &cfg.net {
+        let mut net = String::from("user,id=n0");
+        for f in forward {
+            net.push_str(",hostfwd=");
+            net.push_str(f);
+        }
+        args.extend(["-netdev".into(), net]);
+    }
+    args.extend(cfg.extra.iter().cloned());
+    args
+}
+
 /// The command line of a system boot: the desktop's mode, whatever the size QEMU's window
 /// reports to the display device.
 const SYSTEM_CMDLINE: &str = "res=1280x800";
 
 const DESKTOP_UP: &str = "compositor: ready, first frame on screen";
+
+/// Added to the log by [`boot`] when QEMU ended by itself.
+const POWERED_OFF: &str = "xtask: qemu exited";
 
 fn check_user_boot(
     o: &Opts,
@@ -520,7 +636,15 @@ fn check_user_boot(
         cmdline: Some(SYSTEM_CMDLINE),
     };
     let (log, done, kvm) = boot(o, &files, work, SMP, &devices, &SHELL_STEPS)?;
-    match check_user_log(&log) {
+    let checked = check_user_log(&log).and_then(|lines| {
+        // `exit` at the shell ends in ACPI S5: QEMU leaves by itself.
+        if log.contains(POWERED_OFF) {
+            Ok(lines)
+        } else {
+            Err("the machine did not power off".into())
+        }
+    });
+    match checked {
         Ok(lines) => {
             for l in lines {
                 println!("  {l}");
@@ -589,7 +713,7 @@ fn run_system(o: &Opts) -> Result<bool, String> {
     let efi = build("sora-efi-x64", LOADER_TARGET, o.release, &[], ".efi", None)?;
     let system = build_system(o.release)?;
     let work = root.join("target/boot-x86-run");
-    let kernel = build_kernel(o.release, &work)?;
+    let kernel = build_kernel(o.release, &work, &[])?;
     let devices = test_devices(&work)?;
     let files = Esp {
         efi: &efi,
@@ -597,7 +721,7 @@ fn run_system(o: &Opts) -> Result<bool, String> {
         sysimg: Some(&system.image),
         cmdline: Some(SYSTEM_CMDLINE),
     };
-    let (mut q, _) = qemu(o, &files, &work, SMP, &devices)?;
+    let (mut q, _) = qemu(o, &files, &work, SMP, MEM_MB, &devices)?;
     let st = q.status().map_err(|e| qemu_error(&e))?;
     Ok(st.success())
 }
@@ -758,6 +882,7 @@ fn qemu(
     files: &Esp,
     work: &Path,
     cpus: u32,
+    mem_mb: u32,
     devices: &[String],
 ) -> Result<(Command, bool), String> {
     let root = crate::root();
@@ -799,6 +924,9 @@ fn qemu(
             .open("/dev/kvm")
             .is_ok();
     let mut q = Command::new("qemu-system-x86_64");
+    // The host's API keys stay in xtask.
+    q.env_remove("ANTHROPIC_API_KEY")
+        .env_remove("DEEPSEEK_API_KEY");
     q.args([
         "-machine",
         if kvm {
@@ -810,8 +938,7 @@ fn qemu(
     .args(["-cpu", if kvm { "host" } else { "max" }])
     .args([
         "-m",
-        // As `cargo xtask run`: the kernel tests commit VMOs of up to 256 MiB.
-        "512",
+        &mem_mb.to_string(),
         "-smp",
         &cpus.to_string(),
         "-serial",
@@ -854,7 +981,7 @@ fn boot(
     devices: &[String],
     steps: &[Step],
 ) -> Result<(String, bool, bool), String> {
-    let (mut q, kvm) = qemu(o, files, work, cpus, devices)?;
+    let (mut q, kvm) = qemu(o, files, work, cpus, MEM_MB, devices)?;
     q.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
@@ -902,6 +1029,18 @@ fn boot(
                 }
             }
             Err(_) => break,
+        }
+    }
+    // A guest that was told to power off gets a while to do it.
+    if step.is_none() {
+        let grace = Instant::now() + Duration::from_secs(if o.run { 0 } else { 10 });
+        while log.contains("powering off") && Instant::now() < grace {
+            if child.try_wait().is_ok_and(|s| s.is_some()) {
+                log.push_str(POWERED_OFF);
+                log.push('\n');
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
     let _ = child.kill();

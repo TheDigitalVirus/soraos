@@ -167,6 +167,9 @@ extern "C" fn kmain(info_pa: usize) -> ! {
     super::selftest::memory();
     irq::init(firmware);
     time::timer::init(firmware);
+    if !super::psci::init(firmware) {
+        crate::warn!("acpi: no S5 state: power off halts the CPUs");
+    }
     #[cfg(feature = "selftest")]
     super::selftest::interrupts();
     crate::run_scheduler(first_thread)
@@ -174,17 +177,18 @@ extern "C" fn kmain(info_pa: usize) -> ! {
 
 /// The first thread: the other CPUs, then the rest of the boot up to `/bin/init`.
 ///
-/// The self-test kernel stops short of user space instead: its driver tests write raw blocks
-/// to the disks a system would mount.
+/// The self-test kernel stops short of user space instead, its driver tests having written
+/// raw blocks to the disks a system would mount. Booted to run the test suite (`test` or
+/// `utest` on the command line), it skips them and goes on as the system does.
 fn first_thread() {
     crate::smp::init();
     #[cfg(feature = "selftest")]
-    {
+    if !(bootargs::has("test") || bootargs::has("utest")) {
         super::selftest::threads();
         crate::init::run_stages(&["smp", "proc"]);
         super::selftest::drivers();
         info!("kernel: sora-kernel: ok");
+        return;
     }
-    #[cfg(not(feature = "selftest"))]
     crate::init::finish_boot(&["smp"]);
 }
