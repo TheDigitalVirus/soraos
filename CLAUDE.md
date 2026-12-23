@@ -503,7 +503,8 @@ cargo test -p sora-tls --release -- --ignored --test-threads 1   # + openssl s_s
                              # X.509 corpus regenerated live (OpenSSL 3+, python3; throw-away keys under target/)
 ```
 
-`cargo xtask <cmd> --tcg` forces software emulation; `--release` selects the release profile; `--uefi` boots
+`--arch x86_64` runs `build`, `run`, `screenshot` and `fstest` on the x86_64 port (always UEFI, virtio-pci);
+`test` and `e2e` run both architectures unless `--arch` names one. `cargo xtask <cmd> --tcg` forces software emulation; `--release` selects the release profile; `--uefi` boots
 through EDK2 from the disk image; `--no-rng` boots without virtio-rng (the CSPRNG must fail closed);
 `--gpu virtio|ramfb|none` picks the display device; `--ca-bundle FILE` picks the CA bundle the image's trust
 store is built from; `--bus pci` puts the

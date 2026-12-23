@@ -103,6 +103,7 @@ Options worth knowing: `--release`, `--smp N`, `--mem MB`, `--res 1920x1200`, `-
 cargo xtask test      # boot headless: kernel self-tests, then the userspace suite
 cargo xtask e2e       # boot headless: check screen pixels and injected input end to end
 cargo xtask fstest    # persistence across reboots and power cuts
+                      # test and e2e run x86_64 and aarch64; --arch picks one
 cargo test -p sora-gfx    # host unit tests of a pure library (same for the others)
 ```
 

@@ -158,32 +158,40 @@ extern "C" fn kmain(info_pa: usize) -> ! {
     if bootargs::has("debug") {
         console::set_max_level(console::Level::Debug);
     }
+    // This port's own boot tests, for the boot gates only (`archtest`): the other self-test
+    // boots go as the system does, fragmented memory (`fragment=K`) included.
     #[cfg(feature = "selftest")]
-    super::selftest::exceptions();
+    if bootargs::has("archtest") {
+        super::selftest::exceptions();
+    }
     let firmware = FIRMWARE.call_once(|| Firmware { rsdp: info.rsdp });
     // The final page tables, the frame allocator and the heap. `info` is not used past here.
     mm::init(platform, firmware, KERNEL_LOAD);
     #[cfg(feature = "selftest")]
-    super::selftest::memory();
+    if bootargs::has("archtest") {
+        super::selftest::memory();
+    }
     irq::init(firmware);
     time::timer::init(firmware);
     if !super::psci::init(firmware) {
         crate::warn!("acpi: no S5 state: power off halts the CPUs");
     }
     #[cfg(feature = "selftest")]
-    super::selftest::interrupts();
+    if bootargs::has("archtest") {
+        super::selftest::interrupts();
+    }
     crate::run_scheduler(first_thread)
 }
 
 /// The first thread: the other CPUs, then the rest of the boot up to `/bin/init`.
 ///
-/// The self-test kernel stops short of user space instead, its driver tests having written
-/// raw blocks to the disks a system would mount. Booted to run the test suite (`test` or
-/// `utest` on the command line), it skips them and goes on as the system does.
+/// The self-test kernel asked for this port's own boot tests (`archtest` on the command line,
+/// as the boot gates do) runs them and stops short of user space: its driver tests write raw
+/// blocks to the disks a system would mount.
 fn first_thread() {
     crate::smp::init();
     #[cfg(feature = "selftest")]
-    if !(bootargs::has("test") || bootargs::has("utest")) {
+    if bootargs::has("archtest") {
         super::selftest::threads();
         crate::init::run_stages(&["smp", "proc"]);
         super::selftest::drivers();

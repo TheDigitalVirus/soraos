@@ -45,7 +45,8 @@
 //!
 //! `--only kernel|user|desktop|terminal|apps|files|editor|settings|display|net|ssh` runs one phase. PNG
 //! copies of the screenshots go to `target/e2e/`, serial logs to
-//! `target/e2e/serial-<phase>.log`.
+//! `target/e2e/serial-<phase>.log` for aarch64, `target/e2e-x86_64/` for x86_64. Without
+//! `--arch aarch64|x86_64` both run, x86_64 first.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -294,7 +295,33 @@ pub(crate) fn shot(s: &mut Session, name: &str, out: &Path) -> Result<Image, Str
 
 type Phase = fn(&mut Session, &Path) -> Result<Report, String>;
 
+/// Both architectures unless `--arch` names one, as `test`: each in a process of its own,
+/// since the host servers of a run are set up once per process.
 pub fn main(args: &[String]) -> Result<ExitCode, String> {
+    let (arch, rest) = crate::take_arch(args)?;
+    let names: &[&str] = match arch {
+        crate::Arch::Aarch64 | crate::Arch::X86_64 => return run_arch(args),
+        crate::Arch::All => &["x86_64", "aarch64"],
+    };
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut passed = true;
+    for name in names {
+        eprintln!("xtask: e2e on {name}");
+        let status = std::process::Command::new(&exe)
+            .args(["e2e", "--arch", name])
+            .args(&rest)
+            .status()
+            .map_err(|e| format!("{}: {e}", exe.display()))?;
+        passed &= status.success();
+    }
+    Ok(if passed {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+fn run_arch(args: &[String]) -> Result<ExitCode, String> {
     let (pos, own, rest) = split_args(args, &["--quiet"], &["--only"]);
     if !pos.is_empty() {
         return Err(format!("e2e takes no positional arguments ({pos:?})"));
@@ -341,7 +368,11 @@ pub fn main(args: &[String]) -> Result<ExitCode, String> {
             "--only takes kernel, user, desktop, terminal, apps, files, editor, settings, display, net, netui, agent or ssh, not '{o}'"
         ));
     }
-    let out: PathBuf = crate::root().join("target").join("e2e");
+    // One directory per architecture: the screenshots of one stay beside the other's.
+    let x86 = crate::parse(&rest)?.x86;
+    let out: PathBuf = crate::root()
+        .join("target")
+        .join(if x86 { "e2e-x86_64" } else { "e2e" });
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     let (mut checks, mut failures, mut bad) = (0, 0, 0);
     for (name, flag, ready, phase) in phases {

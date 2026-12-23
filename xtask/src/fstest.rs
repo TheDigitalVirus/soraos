@@ -53,7 +53,7 @@ enum Act {
 
 struct Ctx {
     o: crate::Opts,
-    kernel: PathBuf,
+    target: crate::Target,
     verbose: bool,
     dir: PathBuf,
 }
@@ -71,22 +71,30 @@ impl Ctx {
         timeout: Duration,
         mut on_line: impl FnMut(&str) -> Act,
     ) -> Result<Run, String> {
-        let mut cfg = crate::qemu_config(&self.o, self.kernel.clone(), Display::Headless, append);
-        cfg.drives = drives;
-        let mut child = cfg
-            .command()
+        let mut machine = self
+            .target
+            .machine(&self.o, Display::Headless, append, |cfg| {
+                cfg.drives = drives
+            })?;
+        let mut child = machine
+            .command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| format!("qemu-system-aarch64: {e}"))?;
+            .map_err(|e| format!("QEMU: {e}"))?;
+        let x86 = self.o.x86;
         let out = child.stdout.take().unwrap();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             for l in BufReader::new(out).split(b'\n').map_while(Result::ok) {
-                let s = String::from_utf8_lossy(&l)
+                let mut s = String::from_utf8_lossy(&l)
                     .trim_end_matches('\r')
                     .to_string();
+                // The x86_64 firmware colours and clears the terminal.
+                if x86 {
+                    s = crate::bootx86::clean(&s);
+                }
                 if tx.send(s).is_err() {
                     break;
                 }
@@ -438,11 +446,11 @@ pub fn main(args: &[String]) -> Result<ExitCode, String> {
         }
     }
     let o = crate::parse(&common)?;
-    let kernel = crate::build(&o)?;
+    let target = crate::Target::build(&o)?;
     let dir = crate::root().join("target").join("vibeos");
     let c = Ctx {
         o,
-        kernel,
+        target,
         verbose,
         dir,
     };

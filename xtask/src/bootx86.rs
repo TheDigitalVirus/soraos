@@ -16,7 +16,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use crate::qemu::{Gpu, QemuConfig};
+use crate::qemu::{Display, Gpu, QemuConfig};
 
 const LOADER_TARGET: &str = "x86_64-unknown-uefi";
 const KERNEL_TARGET: &str = "x86_64-unknown-none";
@@ -524,7 +524,12 @@ impl Suite {
         let efi = build("sora-efi-x64", LOADER_TARGET, true, &[], ".efi", None)?;
         let system = build_system(release)?;
         let work = Suite::work();
-        let kernel = build_kernel(release, &work, &["--features", "selftest"])?;
+        let features: &[&str] = if crate::selftest() {
+            &["--features", "selftest"]
+        } else {
+            &[]
+        };
+        let kernel = build_kernel(release, &work, features)?;
         Ok(Suite {
             efi,
             kernel,
@@ -556,7 +561,7 @@ impl Suite {
             release: true,
             tcg,
             timeout: 0,
-            run: false,
+            run: cfg.display == Display::Window,
         };
         qemu(
             &o,
@@ -738,7 +743,7 @@ fn check_generic_boot(
         efi,
         kernel,
         sysimg: None,
-        cmdline: None,
+        cmdline: Some("archtest"),
     };
     let last = [Step {
         expect: GENERIC_LAST,

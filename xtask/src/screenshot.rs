@@ -113,7 +113,8 @@ pub fn split_args(
 fn crate_value_opt(a: &str) -> bool {
     matches!(
         a,
-        "--smp"
+        "--arch"
+            | "--smp"
             | "--mem"
             | "--gic"
             | "--append"
@@ -134,8 +135,6 @@ fn crate_value_opt(a: &str) -> bool {
 impl Session {
     pub fn start(so: &SessionOpts) -> Result<Session, String> {
         let o = &so.common;
-        let kernel = crate::build(o)?;
-        let mut cfg = crate::qemu_config(o, kernel, Display::Headless, &so.append);
         let dir = crate::root().join("target").join("vibeos");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let mut sock = dir.join(format!("qmp-{}.sock", std::process::id()));
@@ -144,36 +143,47 @@ impl Session {
             sock = std::env::temp_dir().join(format!("vibeos-qmp-{}.sock", std::process::id()));
         }
         let _ = std::fs::remove_file(&sock);
-        cfg.extra.extend([
+        let qmp = [
             "-qmp".into(),
             format!("unix:{},server=on,wait=off", sock.display()),
-        ]);
-        let timeout = Duration::from_secs(o.timeout.unwrap_or(60));
+        ];
+        let mut machine =
+            crate::Target::build(o)?.machine(o, Display::Headless, &so.append, |cfg| {
+                cfg.extra.extend(qmp);
+            })?;
+        // x86_64 adds the firmware's start and the loader reading the system image.
+        let default_secs = if o.x86 { 90 } else { 60 };
+        let timeout = Duration::from_secs(o.timeout.unwrap_or(default_secs));
         let deadline = Instant::now() + timeout;
         eprintln!(
             "xtask: {:?} accel, {} CPU(s), headless with QMP, timeout {}s",
-            cfg.accel,
-            cfg.smp,
+            machine.accel,
+            machine.smp,
             timeout.as_secs()
         );
-        let mut child = cfg
-            .command()
+        let mut child = machine
+            .command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
-            .map_err(|e| format!("qemu-system-aarch64: {e}"))?;
+            .map_err(|e| format!("QEMU: {e}"))?;
         let stdin = child.stdin.take();
         let serial = Arc::new(SerialLog::default());
         let stdout = child.stdout.take().unwrap();
         let log = serial.clone();
         let quiet = so.quiet;
+        let x86 = o.x86;
         std::thread::spawn(move || {
             let mut out = std::io::stdout();
             for line in BufReader::new(stdout).split(b'\n') {
                 let Ok(l) = line else { break };
-                let l = String::from_utf8_lossy(&l)
+                let mut l = String::from_utf8_lossy(&l)
                     .trim_end_matches('\r')
                     .to_string();
+                // The x86_64 firmware colours and clears the terminal.
+                if x86 {
+                    l = crate::bootx86::clean(&l);
+                }
                 if !quiet {
                     let _ = writeln!(out, "{l}");
                 }

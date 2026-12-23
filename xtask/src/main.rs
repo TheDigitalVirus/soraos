@@ -94,6 +94,8 @@ commands:
                         tool: ls, cat, put, get, fsck, mkfs, ...; `cargo xtask disk help`)
 
 options:
+  --arch ARCH           aarch64 or x86_64, for build, run, screenshot and fstest (default
+                        aarch64) and e2e (default: both)
   --release             release profile
   --selftest            build/run/screenshot: the test configuration (kernel self-tests and
                         `gfxdemo`, /bin/tests in the image); always on for test, e2e, fstest
@@ -193,6 +195,8 @@ struct Opts {
     agent_key: Option<String>,
     /// `run --agent-origin`: where that key may be sent (default: the provider's API).
     agent_origin: Option<String>,
+    /// `--arch x86_64`: boot the x86_64 port (default: aarch64). `test` takes `--arch` itself.
+    x86: bool,
 }
 
 fn parse(args: &[String]) -> Result<Opts, String> {
@@ -223,6 +227,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         ssh_key: None,
         agent_key: None,
         agent_origin: None,
+        x86: false,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -233,6 +238,13 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         };
         match a.as_str() {
             "--release" => o.release = true,
+            "--arch" => {
+                o.x86 = match val("--arch")?.as_str() {
+                    "aarch64" | "arm64" => false,
+                    "x86_64" | "x64" => true,
+                    v => return Err(format!("bad --arch {v} (aarch64 or x86_64)")),
+                }
+            }
             "--selftest" => SELFTEST.store(true, Ordering::Relaxed),
             "--tcg" => o.tcg = true,
             "--headless" => o.headless = true,
@@ -457,6 +469,9 @@ fn image_cmd(args: &[String]) -> Result<ExitCode, String> {
         }
     }
     let o = parse(&rest)?;
+    if o.x86 {
+        return Err("image is aarch64's: there is no x86_64 disk image yet".into());
+    }
     let kernel = build(&o)?;
     let out = kernel.with_file_name(if selftest() {
         "vibeos-selftest.img"
@@ -542,6 +557,71 @@ fn qemu_config(o: &Opts, kernel: PathBuf, display: Display, append: &str) -> Qem
     }
 }
 
+/// A QEMU ready to start, for `run`, `screenshot`, `e2e` and `fstest`.
+pub(crate) struct Machine {
+    pub(crate) command: Command,
+    pub(crate) accel: Accel,
+    pub(crate) smp: u32,
+}
+
+/// What one architecture boots, built once for as many machines as wanted.
+pub(crate) enum Target {
+    Aarch64(PathBuf),
+    X86(bootx86::Suite),
+}
+
+impl Target {
+    pub(crate) fn build(o: &Opts) -> Result<Target, String> {
+        if !o.x86 {
+            return build(o).map(Target::Aarch64);
+        }
+        if o.uefi {
+            return Err("--uefi is aarch64's: x86_64 always boots through UEFI".into());
+        }
+        if o.gpu == Gpu::Ramfb {
+            return Err("x86_64 has no ramfb yet (--gpu virtio or none)".into());
+        }
+        bootx86::Suite::build(o.release).map(Target::X86)
+    }
+
+    /// The QEMU that boots this as `o` asks, with `append` on the kernel's command line and
+    /// whatever `adjust` changes in the configuration.
+    pub(crate) fn machine(
+        &self,
+        o: &Opts,
+        display: Display,
+        append: &str,
+        adjust: impl FnOnce(&mut QemuConfig),
+    ) -> Result<Machine, String> {
+        match self {
+            Target::Aarch64(kernel) => {
+                let mut cfg = qemu_config(o, kernel.clone(), display, append);
+                adjust(&mut cfg);
+                Ok(Machine {
+                    command: cfg.command(),
+                    accel: cfg.accel,
+                    smp: cfg.smp,
+                })
+            }
+            Target::X86(suite) => {
+                let mut append = append.to_string();
+                // The desktop's mode, whatever size QEMU's window reports to the device.
+                if display == Display::Window && !o.desktop.iter().any(|a| a.starts_with("res=")) {
+                    append.push_str(&format!(" res={}x{}", o.screen.0, o.screen.1));
+                }
+                let mut cfg = qemu_config(o, PathBuf::new(), display, &append);
+                adjust(&mut cfg);
+                let (command, kvm) = suite.qemu(&cfg, o.tcg)?;
+                Ok(Machine {
+                    command,
+                    accel: if kvm { Accel::Kvm } else { Accel::Tcg },
+                    smp: cfg.smp,
+                })
+            }
+        }
+    }
+}
+
 /// The host's current offset from UTC in minutes (`date +%z`), if it can be read.
 fn host_utc_offset() -> Option<i32> {
     let out = Command::new("date").arg("+%z").output().ok()?;
@@ -604,7 +684,6 @@ fn run(o: &Opts) -> Result<ExitCode, String> {
         return Err("--agent-origin goes with --agent-key".into());
     }
     let o = &o;
-    let kernel = build(o)?;
     if o.relay {
         start_relay();
     }
@@ -613,15 +692,18 @@ fn run(o: &Opts) -> Result<ExitCode, String> {
     } else {
         Display::Window
     };
-    let cfg = qemu_config(o, kernel, display, "");
+    let mut machine = Target::build(o)?.machine(o, display, "", |_| {})?;
     eprintln!(
-        "xtask: {:?} accel, {} CPU(s), {} MiB, GICv{}",
-        cfg.accel, cfg.smp, cfg.mem_mb, cfg.gic
+        "xtask: {} with {:?}, {} CPU(s), {} MiB",
+        arch_name(o.x86),
+        machine.accel,
+        machine.smp,
+        o.mem_mb
     );
-    let mut child = cfg
-        .command()
+    let mut child = machine
+        .command
         .spawn()
-        .map_err(|e| format!("qemu-system-aarch64: {e}"))?;
+        .map_err(|e| format!("qemu-system-{}: {e}", arch_name(o.x86)))?;
     let deadline = o.timeout.map(|s| Instant::now() + Duration::from_secs(s));
     loop {
         if let Some(st) = child.try_wait().map_err(|e| e.to_string())? {
@@ -639,6 +721,10 @@ fn run(o: &Opts) -> Result<ExitCode, String> {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+fn arch_name(x86: bool) -> &'static str {
+    if x86 { "x86_64" } else { "aarch64" }
 }
 
 /// `run --relay`: the relay in this process, for as long as QEMU runs.
@@ -981,14 +1067,14 @@ fn agent_key_allowed(args: &[String]) -> Result<(), String> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Arch {
+pub(crate) enum Arch {
     Aarch64,
     X86_64,
     All,
 }
 
 /// Removes `--arch X` from the options.
-fn take_arch(args: &[String]) -> Result<(Arch, Vec<String>), String> {
+pub(crate) fn take_arch(args: &[String]) -> Result<(Arch, Vec<String>), String> {
     let mut arch = Arch::All;
     let mut rest = Vec::new();
     let mut it = args.iter();
@@ -1062,18 +1148,19 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         });
     }
-    // `--arch aarch64|x86_64|all` (test only): which architectures' gates to run.
-    let (arch, rest) = match take_arch(&args[1..]) {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("xtask: {e}");
-            return ExitCode::FAILURE;
+    // `--arch aarch64|x86_64|all`: which architectures' gates `test` runs. The other commands
+    // take one architecture, with the common options.
+    let (arch, rest) = if cmd != "test" {
+        (Arch::All, args[1..].to_vec())
+    } else {
+        match take_arch(&args[1..]) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("xtask: {e}");
+                return ExitCode::FAILURE;
+            }
         }
     };
-    if arch != Arch::All && cmd != "test" {
-        eprintln!("xtask: --arch is only for `test`");
-        return ExitCode::FAILURE;
-    }
     let opts = match parse(&rest) {
         Ok(o) => o,
         Err(e) => {
@@ -1082,6 +1169,7 @@ fn main() -> ExitCode {
         }
     };
     let r = match cmd.as_str() {
+        "build" if opts.x86 => bootx86::Suite::build(opts.release).map(|_| ExitCode::SUCCESS),
         "build" => build(&opts).map(|_| ExitCode::SUCCESS),
         "run" => run(&opts),
         "test" => test_arches(&opts, arch),
