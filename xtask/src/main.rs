@@ -43,7 +43,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use qemu::{Accel, Bus, DiskBus, Display, Gpu, InputDevices, NvmeDisk, QemuConfig};
+use qemu::{Accel, Bus, DiskBus, Display, Gpu, InputDevices, PcDisk, QemuConfig};
 
 const KERNEL_TARGET: &str = "aarch64-unknown-none-softfloat";
 
@@ -132,9 +132,10 @@ options:
   --disk FILE           attach FILE as a virtio-blk disk (created, 64 MiB, if missing);
                         `run` attaches target/vibeos/disk.img (256 MiB, mounted at /data)
                         by default
-  --disk-bus virtio|nvme
-                        where that disk is attached (default virtio): `nvme` makes it an
-                        NVMe disk, `nvme0n1`, and adds `data=nvme0n1` (run and fstest)
+  --disk-bus virtio|nvme|sata
+                        where that disk is attached (default virtio): `nvme` makes it the
+                        NVMe disk `nvme0n1`, `sata` the SATA disk `sda`, with a `data=`
+                        that names it (run and fstest)
   --no-disk             run: boot without the default disk
   --no-net              no network card (default: virtio-net on QEMU user networking, so
                         the guest has 10.0.2.15 by DHCP, the host is 10.0.2.2)
@@ -269,7 +270,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--disk-bus" => {
                 let v = val("--disk-bus")?;
                 o.disk_bus = DiskBus::parse(&v)
-                    .ok_or_else(|| format!("bad --disk-bus {v} (virtio or nvme)"))?;
+                    .ok_or_else(|| format!("bad --disk-bus {v} (virtio, nvme or sata)"))?;
             }
             "--gpu" => {
                 let v = val("--gpu")?;
@@ -538,17 +539,14 @@ fn qemu_config(o: &Opts, kernel: PathBuf, display: Display, append: &str) -> Qem
                 .ok()
         })
         .collect();
-    let (drives, nvme) = match o.disk_bus {
+    let (drives, pc_disks) = match o.disk_bus {
         DiskBus::Virtio => (user_disks, Vec::new()),
-        DiskBus::Nvme => {
-            // A blank NVMe disk is only formatted when the command line names it.
+        bus => {
+            // A blank disk of these is only formatted when the command line names it.
             if !user_disks.is_empty() && !cmdline.split(' ').any(|a| a.starts_with("data=")) {
-                cmdline.push_str(" data=nvme0n1");
+                cmdline.push_str(&format!(" data={}", bus.first()));
             }
-            let disks = user_disks.into_iter().map(|d| NvmeDisk {
-                path: d.path,
-                block: 512,
-            });
+            let disks = user_disks.into_iter().map(|d| PcDisk::data(d, bus));
             (Vec::new(), disks.collect())
         }
     };
@@ -582,7 +580,7 @@ fn qemu_config(o: &Opts, kernel: PathBuf, display: Display, append: &str) -> Qem
         gic: o.gic,
         extra,
         drives,
-        nvme,
+        pc_disks,
         screen: o.screen,
         gpu: o.gpu,
         input: o.input,
@@ -884,8 +882,7 @@ fn test(o: &Opts, arch: Arch) -> Result<bool, String> {
         fs.sync().map_err(|e| e.to_string())?;
     }
     cfg.drives.splice(0..0, drives);
-    let nvme_dir = root().join("target").join("vibeos");
-    cfg.nvme = disk::test_nvme(&nvme_dir)?;
+    cfg.pc_disks = disk::test_pc_disks(&root().join("target").join("vibeos"))?;
     let (mut command, qemu_name, accel, machine) = match &x86 {
         Some(suite) => {
             let (command, kvm) = suite.qemu(&cfg, o.tcg)?;
@@ -1058,9 +1055,9 @@ fn test(o: &Opts, arch: Arch) -> Result<bool, String> {
     // (A filter on the command line may leave out the test that writes the mark.)
     if verdict == Some(true)
         && !o.append.contains("test=")
-        && let Err(e) = disk::check_nvme(&nvme_dir)
+        && let Err(e) = disk::check_pc_disks(&cfg.pc_disks)
     {
-        eprintln!("xtask: NVME CHECK FAILED: {e}");
+        eprintln!("xtask: DISK CHECK FAILED: {e}");
         verdict = Some(false);
     }
     match verdict {

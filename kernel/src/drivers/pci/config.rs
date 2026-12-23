@@ -32,6 +32,13 @@ pub const CMD_BUS_MASTER: u16 = 1 << 2;
 pub const CMD_INTX_DISABLE: u16 = 1 << 10;
 pub const STATUS_CAP_LIST: u16 = 1 << 4;
 
+/// MSI message control.
+pub const MSI_ENABLE: u16 = 1 << 0;
+pub const MSI_64BIT: u16 = 1 << 7;
+/// Messages allocated (log2).
+const MSI_MULTIPLE: u16 = 7 << 4;
+const MSI_MASKING: u16 = 1 << 8;
+
 pub mod cap {
     pub const MSI: u8 = 0x05;
     pub const VENDOR: u8 = 0x09;
@@ -53,6 +60,25 @@ pub trait ConfigAccess: Sync {
     fn read8(&self, a: Address, off: u16) -> u8 {
         (self.read32(a, off & !3) >> (8 * (off & 3))) as u8
     }
+}
+
+/// Programs the MSI capability at `c` for one message, `data` written to `doorbell`, and turns
+/// it on. (The layout depends on whether the function takes 64-bit addresses.)
+pub fn program_msi(cfg: &dyn ConfigAccess, a: Address, c: u16, doorbell: u64, data: u32) {
+    let ctrl = cfg.read16(a, c + 2) & !(MSI_ENABLE | MSI_MULTIPLE);
+    cfg.write16(a, c + 2, ctrl);
+    cfg.write32(a, c + 4, doorbell as u32);
+    let data_at = if ctrl & MSI_64BIT != 0 {
+        cfg.write32(a, c + 8, (doorbell >> 32) as u32);
+        c + 12
+    } else {
+        c + 8
+    };
+    cfg.write16(a, data_at, data as u16);
+    if ctrl & MSI_MASKING != 0 {
+        cfg.write32(a, data_at + 4, 0);
+    }
+    cfg.write16(a, c + 2, ctrl | MSI_ENABLE);
 }
 
 /// A generic ECAM window (`pci-host-ecam-generic`): 4 KiB of config space per function,

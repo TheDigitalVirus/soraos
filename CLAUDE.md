@@ -117,16 +117,19 @@ only on context switch between user threads.
   (keyboard + tablet), virtio-blk, virtio-rng, virtio-net, PL031 RTC. Later: virtio-sound.
 - PCI (`kernel/src/drivers/pci/`): generic ECAM host bridges from the device tree, bus scan, BARs (the
   firmware's assignment kept when complete, else assigned by the kernel), INTx through `interrupt-map`
-  (shared, level) and MSI-X through a GICv2m frame (HVF; TCG with `--gic 2`; not the GICv3 ITS). Every
+  (shared, level), MSI and MSI-X through a GICv2m frame (HVF; TCG with `--gic 2`; not the GICv3 ITS). Every
   virtio device works on either transport (`virtio/transport.rs`: virtio-mmio or modern virtio-pci).
 - PS/2 (x86_64 only, `kernel/src/arch/x86_64/input.rs`): the i8042's keyboard (scan set 1) and mouse
   (IntelliMouse wheel when offered) register as input devices next to virtio-input, on ISA lines 1 and 12.
   The mouse is relative: programs that follow the pointer handle `REL_X`/`REL_Y` as well as `ABS_X`/`ABS_Y`.
-- NVMe (both architectures, `kernel/src/drivers/nvme.rs`): every controller's namespaces are block devices
-  `nvme0n1`, ... (partitions `nvme0n1p2`), one I/O queue per controller, MSI-X or INTx. These are a machine's
-  own disks: a sora-fs volume on one is mounted, but a blank one is formatted only when `data=` names it
-  (`BlockDevice::may_format`); later disk drivers follow the same rule. `test` gives QEMU two of them (512 B
-  and 4 KiB blocks) and checks in the image files that the writes arrived.
+- NVMe and SATA (both architectures, `kernel/src/drivers/{nvme,ahci}.rs`): block devices `nvme0n1`, ... and
+  `sda`, ... (partitions `nvme0n1p2`, `sda2`), on MSI-X, MSI or INTx (`PciDevice::hook_interrupt`). AHCI runs one
+  command at a time per disk (no NCQ) and ignores optical drives. These are a machine's own disks: a sora-fs
+  volume on one is mounted, but a blank one is formatted only when `data=` names it (`BlockDevice::may_format`);
+  later disk drivers follow the same rule. `test` gives QEMU two of each (`disk::test_pc_disks`), each with a bad
+  sector, and checks in the image files that the writes arrived; the kernel's test (`drivers/disk_tests.rs`)
+  only writes to disks whose serial number starts with `sora-test`. On x86_64 the boot disk (ESP) is on q35's
+  AHCI, so it shows up as the last `sdX`: never pick a disk to write to by its name alone.
 - Displays (`kernel/src/drivers/display.rs`): virtio-gpu, else a firmware `simple-framebuffer` node (arm64) or
   the UEFI framebuffer in `Platform` (x86_64: a RAM shadow copied to the write-combining aperture on present), else
   QEMU `ramfb` (through `fw_cfg`), else headless; `display=virtio|simplefb|ramfb|none` forces one. The
@@ -518,8 +521,8 @@ through EDK2 from the disk image; `--no-rng` boots without virtio-rng (the CSPRN
 `--gpu virtio|ramfb|fb|none` picks the display device (`fb` = `ramfb`; on x86_64 it is a standard VGA card
 whose UEFI framebuffer is the display); `--input virtio|ps2` picks the keyboard and pointer (x86_64 only:
 `ps2` leaves out virtio-keyboard and virtio-tablet; `e2e` then drives the pointer as a mouse);
-`--disk-bus virtio|nvme` says where `run` and `fstest` attach the data disk (`nvme`: as `nvme0n1`, with
-`data=nvme0n1`); `--ca-bundle FILE` picks the CA bundle the image's trust
+`--disk-bus virtio|nvme|sata` says where `run` and `fstest` attach the data disk (`nvme`: as `nvme0n1`,
+`sata`: as `sda`, with the `data=` that names it); `--ca-bundle FILE` picks the CA bundle the image's trust
 store is built from; `--bus pci` puts the
 virtio devices on PCI (`--bus mixed`: some on each bus).
 `run`/`build`/`screenshot` ship the production kernel and an image without `/bin/tests`; `test`/`e2e`/`fstest`

@@ -13,7 +13,7 @@ use super::layout::{DIRECT_MAP_BASE, KERNEL_LOAD, KERNEL_VBASE};
 use super::port::outb;
 use super::{cpu, gdt, irqchip, timer};
 use crate::drivers::input::{self, DeviceKind};
-use crate::drivers::{block, display, entropy, pci, virtio};
+use crate::drivers::{ahci, block, display, entropy, nvme, pci, virtio};
 use crate::dtb::Trigger;
 use crate::mm::addr::{PhysAddr, VirtAddr};
 use crate::mm::kstack::KernelStack;
@@ -451,11 +451,17 @@ pub fn drivers() {
         assert!(d.msix_enabled(), "{}: not on MSI-X", d.address);
         functions += 1;
     }
-    for d in pci::devices().iter().filter(|d| d.class.0 == 0x01_08_02) {
+    for d in pci::devices() {
+        // QEMU's AHCI has MSI, and no MSI-X.
+        let (on, kind) = match d.class.0 {
+            nvme::CLASS => (d.msix_enabled(), "MSI-X"),
+            ahci::CLASS => (d.msi_enabled(), "MSI"),
+            _ => continue,
+        };
         assert!(d.claimed_by().is_some(), "{}: no driver", d.address);
-        assert!(d.msix_enabled(), "{}: not on MSI-X", d.address);
+        assert!(on, "{}: not on {kind}", d.address);
     }
-    for disk in ["vda", "vdb", "nvme0n1", "nvme1n1"] {
+    for disk in ["vda", "vdb", "nvme0n1", "nvme1n1", "sda", "sdb"] {
         assert!(block::find(disk).is_some(), "no {disk}");
     }
     assert!(entropy::available(), "no virtio-rng");

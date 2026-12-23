@@ -1,5 +1,5 @@
 //! PCI: generic ECAM host bridges (`arch::pci`: the device tree on aarch64, ACPI on x86_64),
-//! enumeration, resource assignment, legacy INTx and MSI-X.
+//! enumeration, resource assignment, legacy INTx, MSI and MSI-X.
 //!
 //! The `pci` late-init stage ([`init`]) scans every host bridge once and publishes the
 //! functions it found as [`PciDevice`]s; bus drivers (virtio) then pick theirs:
@@ -18,7 +18,8 @@
 //!
 //! Resource policy (firmware assignment kept when complete, else everything assigned here):
 //! see [`scan`]. Interrupt support on QEMU `virt`: see [`irq`]; on x86_64 the firmware's
-//! assignment is always kept and there is MSI-X only.
+//! assignment is always kept and there are MSI-X and MSI only. A device that needs one interrupt
+//! takes whichever it has with [`PciDevice::hook_interrupt`].
 
 pub mod config;
 pub mod host;
@@ -33,6 +34,7 @@ use core::fmt;
 use crate::bootargs;
 use crate::console::Level;
 use crate::dtb::IrqSpec;
+use crate::irq::Handler;
 use crate::mm::{self, mmio::MmioRegion};
 use crate::sync::Once;
 use crate::time::Instant;
@@ -86,6 +88,7 @@ pub enum PciError {
     /// No mapping for the region (or it lies outside its BAR).
     Map,
     NoMsix,
+    NoMsi,
     Irq(IrqError),
 }
 
@@ -276,6 +279,51 @@ impl PciDevice {
         Ok(first)
     }
 
+    /// Enables plain MSI with one vector and disables INTx; as [`enable_msix`](Self::enable_msix)
+    /// otherwise. Returns the vector's INTID.
+    pub fn enable_msi(&self) -> Result<u32, PciError> {
+        let c = self.find_capability(cap::MSI).ok_or(PciError::NoMsi)?;
+        let alloc = PCI.get().expect("pci").hosts[self.host]
+            .msi
+            .as_ref()
+            .ok_or(PciError::NoMsi)?;
+        let wide = self.read16(c + 2) & config::MSI_64BIT != 0;
+        if !wide && alloc.frame.doorbell >> 32 != 0 {
+            return Err(PciError::NoMsi);
+        }
+        let intid = alloc
+            .alloc(1)
+            .ok_or(PciError::Irq(IrqError::Unavailable))?;
+        let data = alloc.frame.data + (intid - alloc.frame.base);
+        config::program_msi(self.cfg(), self.address, c, alloc.frame.doorbell, data);
+        let cmd = self.read16(config::COMMAND);
+        self.write16(config::COMMAND, cmd | config::CMD_INTX_DISABLE);
+        Ok(intid)
+    }
+
+    pub fn msi_enabled(&self) -> bool {
+        self.find_capability(cap::MSI)
+            .is_some_and(|c| self.read16(c + 2) & config::MSI_ENABLE != 0)
+    }
+
+    /// Gives a function that needs one interrupt the best it has: MSI-X, MSI, else its INTx
+    /// line (then `handler` also runs for the devices that share it). Call after
+    /// [`enable`](Self::enable). Returns the kind, for the log.
+    pub fn hook_interrupt(&self, handler: Handler, ctx: usize) -> Result<&'static str, PciError> {
+        if let Ok(intid) = self.enable_msix(1) {
+            register_msi(intid, handler, ctx).map_err(PciError::Irq)?;
+            return Ok("MSI-X");
+        }
+        self.disable_msix();
+        if let Ok(intid) = self.enable_msi() {
+            register_msi(intid, handler, ctx).map_err(PciError::Irq)?;
+            return Ok("MSI");
+        }
+        let line = self.intx.ok_or(PciError::Irq(IrqError::Unavailable))?;
+        register_intx(line, handler, ctx).map_err(PciError::Irq)?;
+        Ok("INTx")
+    }
+
     pub fn msix_enabled(&self) -> bool {
         self.msix_cap()
             .is_some_and(|c| self.read16(c + 2) & (1 << 15) != 0)
@@ -390,7 +438,13 @@ pub fn log_devices() {
             d.ids.vendor,
             d.ids.device,
             d.class.0,
-            if d.msix_enabled() { "msi-x" } else { "intx" },
+            if d.msix_enabled() {
+                "msi-x"
+            } else if d.msi_enabled() {
+                "msi"
+            } else {
+                "intx"
+            },
             d.intx.map_or(0, |s| s.intid),
             d.claimed_by().unwrap_or("-")
         );

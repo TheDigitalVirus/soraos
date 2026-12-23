@@ -6,7 +6,7 @@
 //!   cleanly (the power-off sync must commit it); host `fsck` + a host-side read of the
 //!   image; boot 2 (default disk selection, no `data=`) verifies everything.
 //! * **foreign**: a disk with foreign bytes, a sora-fs volume with both superblocks damaged,
-//!   a blank NVMe disk (`--disk-bus nvme`), and no disk at all: the system boots without
+//!   a blank NVMe or SATA disk (`--disk-bus`), and no disk at all: the system boots without
 //!   `/data` and the images are untouched.
 //! * **powercut**: `--iterations` times: boot a write-heavy workload, `SIGKILL` QEMU after a
 //!   random delay, host `fsck` (must be clean), boot a verifier that checks the disk holds a
@@ -20,7 +20,7 @@ use std::process::{ExitCode, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use crate::qemu::{Accel, DiskBus, Display, Drive, NvmeDisk};
+use crate::qemu::{Accel, DiskBus, Display, Drive, PcDisk};
 
 const USAGE: &str = "\
 usage: cargo xtask fstest [--iterations N] [--only persist|foreign|powercut|bench] [--bench]
@@ -79,13 +79,11 @@ impl Ctx {
                     cfg.drives = drives;
                     return;
                 }
-                // `--disk-bus nvme`: the same images, as `nvme0n1`.
-                cfg.append = cfg.append.replace("data=vda", "data=nvme0n1");
-                let disks = drives.into_iter().map(|d| NvmeDisk {
-                    path: d.path,
-                    block: 512,
-                });
-                cfg.nvme = disks.collect();
+                // `--disk-bus nvme` or `sata`: the same images, there.
+                let bus = self.o.disk_bus;
+                let named = format!("data={}", bus.first());
+                cfg.append = cfg.append.replace("data=vda", &named);
+                cfg.pc_disks = drives.into_iter().map(|d| PcDisk::data(d, bus)).collect();
             })?;
         let mut child = machine
             .command
@@ -282,7 +280,12 @@ fn foreign(c: &Ctx) -> Result<(), String> {
     std::fs::write(&img, &data).map_err(|e| e.to_string())?;
     let before = file_hash(&img)?;
     let r = c.boot_pass("foreign disk", "utest=manual::nodata", vec![drive(&img)])?;
-    if !r.has("NODATA-OK") || !r.has("not a sora-fs volume, left untouched") {
+    // (Of this disk: on x86_64 the boot disk is there too, and is not a volume either.)
+    let refused = format!(
+        "{}: not a sora-fs volume, left untouched",
+        c.o.disk_bus.first()
+    );
+    if !r.has("NODATA-OK") || !r.has(&refused) {
         r.dump();
         return Err("foreign disk: missing markers".into());
     }
@@ -308,20 +311,22 @@ fn foreign(c: &Ctx) -> Result<(), String> {
         return Err("damaged volume was modified".into());
     }
     eprintln!("  damaged volume: refused, untouched");
-    if c.o.disk_bus == DiskBus::Nvme {
-        // A blank NVMe disk that `data=` does not name is somebody's: not formatted.
+    if c.o.disk_bus != DiskBus::Virtio {
+        // A blank physical disk that `data=` does not name is somebody's: not formatted.
         let img = c.img("fstest-blank.img");
         blank(&img, 16)?;
         let before = file_hash(&img)?;
         let r = c.boot_pass("blank disk", "utest=manual::nodata", vec![drive(&img)])?;
-        if !r.has("NODATA-OK") || !r.has("blank, left untouched") {
+        if !r.has("NODATA-OK")
+            || !r.has(&format!("{}: blank, left untouched", c.o.disk_bus.first()))
+        {
             r.dump();
             return Err("blank disk: missing markers".into());
         }
         if file_hash(&img)? != before {
             return Err("blank disk was modified".into());
         }
-        eprintln!("  blank NVMe disk without data=: not formatted, untouched");
+        eprintln!("  blank physical disk without data=: not formatted, untouched");
     }
     let r = c.boot_pass("no disk", "utest=manual::nodata", Vec::new())?;
     if !r.has("NODATA-OK") {

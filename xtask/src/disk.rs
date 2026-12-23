@@ -2,9 +2,9 @@
 //! default, and the `cargo xtask disk` passthrough to the `vibefs` host tool (all under
 //! `target/vibeos/`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use crate::qemu::{Drive, NvmeDisk};
+use crate::qemu::{DiskBus, Drive, PcDisk};
 
 /// Size of the writable test disk (`vda`).
 pub const TEST_DISK_MIB: u64 = 16;
@@ -50,42 +50,68 @@ pub fn test_drives() -> Result<Vec<Drive>, String> {
     ])
 }
 
-/// Size of each NVMe test disk.
-const TEST_NVME_MIB: u64 = 16;
-/// What the kernel's test leaves in the last 4 KiB of them (`drivers/nvme.rs`).
-const NVME_MARK: &[u8] = b"sora-nvme-mark\n\0";
+/// Size of each NVMe and SATA test disk.
+const TEST_PC_DISK_MIB: u64 = 16;
+/// The kernel's disk test only writes to disks whose serial number starts so
+/// (`drivers/disk_tests.rs`), and leaves the mark in their last 4 KiB.
+const TEST_SERIAL: &str = "sora-test";
+/// The sector of this byte is bad: QEMU fails every access to it.
+const BAD_BYTE: u64 = 12 << 20;
+const TEST_MARK: &[u8] = b"sora-disk-mark\n\0";
 
-/// Fresh blank NVMe disks under `dir`: `nvme0n1` with 512-byte blocks, `nvme1n1` with 4 KiB.
-pub fn test_nvme(dir: &std::path::Path) -> Result<Vec<NvmeDisk>, String> {
+/// Fresh blank disks under `dir`: `nvme0n1` with 512-byte blocks, `nvme1n1` with 4 KiB, and
+/// the SATA disks `sda` and `sdb`.
+pub fn test_pc_disks(dir: &Path) -> Result<Vec<PcDisk>, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    [512u32, 4096]
-        .into_iter()
-        .enumerate()
-        .map(|(i, block)| {
-            let path = dir.join(format!("test-nvme{i}.img"));
-            let f = std::fs::File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            f.set_len(TEST_NVME_MIB << 20).map_err(|e| e.to_string())?;
-            Ok(NvmeDisk { path, block })
+    let faults = dir.join("test-pc-faults.cfg");
+    let rules: String = ["read_aio", "write_aio"]
+        .iter()
+        .map(|event| {
+            let sector = BAD_BYTE / 512;
+            format!("[inject-error]\nevent = \"{event}\"\nerrno = \"5\"\nsector = \"{sector}\"\n")
         })
-        .collect()
+        .collect();
+    std::fs::write(&faults, rules).map_err(|e| format!("{}: {e}", faults.display()))?;
+    [
+        (DiskBus::Nvme, 512),
+        (DiskBus::Nvme, 4096),
+        (DiskBus::Sata, 512),
+        (DiskBus::Sata, 512),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (bus, block))| {
+        let path = dir.join(format!("test-pc{i}.img"));
+        let f = std::fs::File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        f.set_len(TEST_PC_DISK_MIB << 20)
+            .map_err(|e| e.to_string())?;
+        Ok(PcDisk {
+            path,
+            bus,
+            block,
+            serial: format!("{TEST_SERIAL}{i}"),
+            faults: Some(faults.clone()),
+        })
+    })
+    .collect()
 }
 
-/// After the tests: what the kernel wrote to its NVMe disks is in the image files.
-pub fn check_nvme(dir: &std::path::Path) -> Result<(), String> {
+/// After the tests: what the kernel wrote to those disks is in the image files.
+pub fn check_pc_disks(disks: &[PcDisk]) -> Result<(), String> {
     use std::io::{Read, Seek, SeekFrom};
-    for i in 0..2 {
-        let path = dir.join(format!("test-nvme{i}.img"));
+    for d in disks {
+        let path = d.path.display();
         let mut end = [0u8; 4096];
-        std::fs::File::open(&path)
+        std::fs::File::open(&d.path)
             .and_then(|mut f| {
                 f.seek(SeekFrom::End(-4096))?;
                 f.read_exact(&mut end)
             })
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        if !end.chunks_exact(NVME_MARK.len()).all(|c| c == NVME_MARK) {
+            .map_err(|e| format!("{path}: {e}"))?;
+        if !end.chunks_exact(TEST_MARK.len()).all(|c| c == TEST_MARK) {
             return Err(format!(
-                "{}: the kernel's mark is not there: nvme{i}n1 was not written",
-                path.display()
+                "{path}: the kernel's mark is not there: the {:?} disk was not written",
+                d.bus
             ));
         }
     }

@@ -4,8 +4,8 @@
 //!
 //! A request takes a slot (its command identifier and its PRP list), so the I/O path
 //! allocates nothing, but for a buffer that is not 4-byte aligned, which PRPs cannot describe
-//! and which goes through a bounce buffer. Completions arrive by MSI-X, or by the shared
-//! INTx line where there is none (aarch64 without an MSI frame).
+//! and which goes through a bounce buffer. Completions arrive by MSI-X or MSI, or by the
+//! shared INTx line (aarch64 without an MSI frame).
 //!
 //! A command that does not complete stops its controller for good: bus mastering goes off
 //! before the request fails, so the device cannot write into a buffer that was given back.
@@ -33,7 +33,7 @@ use crate::time::Instant;
 use crate::{info, sched, warn};
 
 /// Mass storage, non-volatile memory, NVM Express.
-const CLASS: u32 = 0x01_08_02;
+pub const CLASS: u32 = 0x01_08_02;
 
 // Controller registers.
 const CAP: usize = 0x00;
@@ -314,24 +314,6 @@ fn map(d: &PciDevice, len: usize) -> Result<MmioRegion, &'static str> {
     d.map_bar_range(0, 0, len).map_err(|_| "BAR0 does not map")
 }
 
-/// Hooks the controller's interrupt: vector 0 of MSI-X, else its INTx line.
-fn interrupts(c: &'static Controller) -> Result<&'static str, &'static str> {
-    let ctx = c as *const Controller as usize;
-    match c.pci.enable_msix(1) {
-        Ok(first) => {
-            pci::register_msi(first, interrupt, ctx).map_err(|_| "no interrupt")?;
-            Ok("MSI-X")
-        }
-        Err(_) => {
-            c.pci.disable_msix();
-            let line = c.pci.intx().ok_or("no MSI-X and no INTx line")?;
-            pci::register_intx(line, interrupt, ctx).map_err(|_| "no interrupt")?;
-            c.regs.write32(INTMC, u32::MAX);
-            Ok("INTx")
-        }
-    }
-}
-
 /// Resets the controller, sets up its queues and registers its namespaces.
 fn start(d: &'static PciDevice, index: usize) -> Result<(), &'static str> {
     d.enable().map_err(|_| "cannot be enabled")?;
@@ -371,7 +353,13 @@ fn start(d: &'static PciDevice, index: usize) -> Result<(), &'static str> {
     regs.write32(AQA, sizes << 16 | sizes);
     regs.write64(ASQ, c.admin.sq.pa(0).as_u64());
     regs.write64(ACQ, c.admin.cq.pa(0).as_u64());
-    let interrupt = interrupts(c)?;
+    let interrupt = d
+        .hook_interrupt(interrupt, c as *const Controller as usize)
+        .map_err(|_| "no interrupt it can use")?;
+    if interrupt != "MSI-X" {
+        // (With MSI-X the mask registers are not to be touched.)
+        regs.write32(INTMC, u32::MAX);
+    }
     regs.write32(CC, CC_CONFIG | CC_EN);
     wait_ready(regs, true, timeout)?;
 
@@ -393,7 +381,7 @@ fn start(d: &'static PciDevice, index: usize) -> Result<(), &'static str> {
             .collect();
         String::from(s.trim())
     };
-    let model = text(24, 40);
+    let (serial, model) = (text(4, 20), text(24, 40));
     // Largest transfer: 2^MDTS pages, 0 for no limit.
     let mdts = page.read::<u8>(77);
     let max_transfer = match mdts {
@@ -448,6 +436,7 @@ fn start(d: &'static PciDevice, index: usize) -> Result<(), &'static str> {
             ctrl: c,
             nsid,
             name,
+            serial: serial.clone(),
             block_size: 1 << shift,
             blocks,
             read_only: page.read::<u8>(99) & 1 != 0,
@@ -472,6 +461,7 @@ struct Namespace {
     ctrl: &'static Controller,
     nsid: u32,
     name: String,
+    serial: String,
     block_size: usize,
     blocks: u64,
     read_only: bool,
@@ -496,27 +486,14 @@ impl Namespace {
 
     /// Splits a transfer into commands.
     fn transfer(&self, opcode: u8, lba: u64, va: usize, len: usize) -> Result<(), BlockError> {
-        for off in (0..len).step_by(self.max_transfer) {
-            let n = self.max_transfer.min(len - off);
-            let at = lba + (off / self.block_size) as u64;
-            if (va + off).is_multiple_of(4) {
-                self.request(opcode, at, va + off, n)?;
-                continue;
-            }
-            let bounce = DmaBuf::new(n).ok_or(BlockError::NoMemory)?;
-            if opcode == IO_WRITE {
-                // SAFETY: `transfer` is called with a live buffer of `len` bytes at `va`.
-                let src = unsafe { core::slice::from_raw_parts((va + off) as *const u8, n) };
-                bounce.write_bytes(0, src);
-                self.request(opcode, at, bounce.va(0), n)?;
-            } else {
-                self.request(opcode, at, bounce.va(0), n)?;
-                // SAFETY: as above, and a read's buffer is borrowed mutably.
-                let dst = unsafe { core::slice::from_raw_parts_mut((va + off) as *mut u8, n) };
-                bounce.read_bytes(0, dst);
-            }
-        }
-        Ok(())
+        block::split_transfer(
+            opcode == IO_WRITE,
+            va,
+            len,
+            self.max_transfer,
+            4,
+            |off, va, n| self.request(opcode, lba + (off / self.block_size) as u64, va, n),
+        )
     }
 }
 
@@ -539,6 +516,10 @@ impl BlockDevice for Namespace {
 
     fn may_format(&self) -> bool {
         false
+    }
+
+    fn serial(&self) -> &str {
+        &self.serial
     }
 
     fn read_blocks(&self, lba: u64, buf: &mut [u8]) -> Result<(), BlockError> {
@@ -577,130 +558,4 @@ pub fn init() {
             }
         }
     }
-}
-
-#[cfg(feature = "selftest")]
-mod tests {
-    use alloc::vec;
-    use alloc::vec::Vec;
-
-    use super::*;
-    use crate::kprint;
-
-    /// The disks the gates give QEMU (512-byte and 4 KiB blocks).
-    const DISKS: [&str; 2] = ["nvme0n1", "nvme1n1"];
-
-    fn byte(at: usize, salt: u8) -> u8 {
-        (at as u8).wrapping_mul(31) ^ (at >> 8) as u8 ^ (at >> 16) as u8 ^ salt
-    }
-
-    fn fill(buf: &mut [u8], at: usize, salt: u8) {
-        for (i, x) in buf.iter_mut().enumerate() {
-            *x = byte(at + i, salt);
-        }
-    }
-
-    fn check(buf: &[u8], at: usize, salt: u8) {
-        for (i, x) in buf.iter().enumerate() {
-            assert_eq!(*x, byte(at + i, salt), "byte {} of the disk", at + i);
-        }
-    }
-
-    /// Several threads, each on its own 1 MiB, in requests of many sizes, some above the
-    /// largest transfer; then buffers that start anywhere. At the end, a mark in the last
-    /// 4 KiB, which `xtask` looks for in the image file.
-    fn write_read_verify(dev: Arc<dyn BlockDevice>) {
-        let bs = dev.block_size();
-        // A machine's own disk: never formatted behind the user's back.
-        assert!(!dev.may_format());
-        assert!(
-            dev.num_blocks() as usize * bs >= 8 << 20,
-            "test disk too small"
-        );
-        const REGION: usize = 1 << 20;
-        let handles: Vec<_> = (0..4usize)
-            .map(|t| {
-                let dev = dev.clone();
-                sched::spawn("nvme-test", move || {
-                    let (base, salt) = (t * REGION, t as u8 * 41);
-                    let sizes = [1, 3, 8, 9, 16, 63, 256, 300, 2];
-                    let mut at = 0;
-                    for n in sizes.iter().cycle() {
-                        if at == REGION {
-                            break;
-                        }
-                        let len = (n * bs).min(REGION - at);
-                        let mut buf = vec![0u8; len];
-                        fill(&mut buf, base + at, salt);
-                        let lba = ((base + at) / bs) as u64;
-                        dev.write_blocks(lba, &buf).expect("write");
-                        at += len;
-                    }
-                    let mut all = vec![0u8; REGION];
-                    dev.read_blocks((base / bs) as u64, &mut all).expect("read");
-                    check(&all, base, salt);
-                })
-                .expect("spawn")
-            })
-            .collect();
-        for h in handles {
-            assert_eq!(h.join(), 0);
-        }
-        // Buffers at an odd address (bounced) and at a dword within a page (a PRP list that
-        // starts mid-page), of one page, two and many.
-        let mut heap = vec![0u8; 256 * 1024 + PAGE_SIZE];
-        for off in [1, 3, 4, 512, 4092] {
-            for len in [bs, 2 * PAGE_SIZE, 200 * 1024] {
-                let at = 5 * REGION + off / 4 * bs;
-                let buf = &mut heap[off..off + len];
-                fill(buf, at, off as u8);
-                dev.write_blocks((at / bs) as u64, buf).expect("write");
-                buf.fill(0);
-                dev.read_blocks((at / bs) as u64, buf).expect("read");
-                check(buf, at, off as u8);
-            }
-        }
-        let mut mark = vec![0u8; 4096];
-        for (i, x) in mark.iter_mut().enumerate() {
-            *x = MARK[i % MARK.len()];
-        }
-        let last = dev.num_blocks() - (4096 / bs) as u64;
-        dev.write_blocks(last, &mark).expect("write the mark");
-        dev.flush().expect("flush");
-        let n = dev.num_blocks();
-        assert_eq!(
-            dev.read_blocks(n, &mut mark[..bs]),
-            Err(BlockError::OutOfRange)
-        );
-        assert_eq!(
-            dev.write_blocks(last + 1, &mark),
-            Err(BlockError::OutOfRange)
-        );
-        assert_eq!(
-            dev.read_blocks(0, &mut mark[..bs - 1]),
-            Err(BlockError::Unaligned)
-        );
-    }
-
-    /// Also in `xtask` (`disk::NVME_MARK`).
-    const MARK: &[u8] = b"sora-nvme-mark\n\0";
-
-    crate::ktest!(
-        fn nvme_write_read_verify() {
-            for name in DISKS {
-                let Some(dev) = block::find(name) else {
-                    kprint!("  no {}, skipped\n", name);
-                    continue;
-                };
-                let t = Instant::now();
-                write_read_verify(dev.clone());
-                kprint!(
-                    "  {} ({} B blocks): ok in {} ms\n",
-                    name,
-                    dev.block_size(),
-                    t.elapsed().as_millis()
-                );
-            }
-        }
-    );
 }

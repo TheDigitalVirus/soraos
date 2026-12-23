@@ -125,21 +125,15 @@ pub struct Drive {
     pub read_only: bool,
 }
 
-/// A raw disk image attached as the namespace of an NVMe controller of its own.
-#[derive(Clone, Debug)]
-pub struct NvmeDisk {
-    pub path: PathBuf,
-    /// Logical block size: 512 or 4096.
-    pub block: u32,
-}
-
 /// Where `--disk` (and `run`'s default disk) is attached (`--disk-bus`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiskBus {
-    /// virtio-blk (the default): `vda`.
+    /// virtio-blk (the default).
     Virtio,
-    /// An NVMe controller: `nvme0n1`.
+    /// An NVMe controller of its own.
     Nvme,
+    /// A port of an AHCI controller.
+    Sata,
 }
 
 impl DiskBus {
@@ -147,23 +141,78 @@ impl DiskBus {
         match v {
             "virtio" => Some(DiskBus::Virtio),
             "nvme" => Some(DiskBus::Nvme),
+            "sata" => Some(DiskBus::Sata),
             _ => None,
+        }
+    }
+
+    /// The guest's name for the first disk there.
+    pub fn first(self) -> &'static str {
+        match self {
+            DiskBus::Virtio => "vda",
+            DiskBus::Nvme => "nvme0n1",
+            DiskBus::Sata => "sda",
         }
     }
 }
 
-/// The QEMU arguments of `disks`: one controller each, in order (`nvme0n1`, `nvme1n1`, ...).
-pub fn nvme_args(disks: &[NvmeDisk]) -> Vec<String> {
-    let mut a = Vec::new();
+/// A raw disk image attached the way a PC has its disks: NVMe or SATA.
+#[derive(Clone, Debug)]
+pub struct PcDisk {
+    pub path: PathBuf,
+    pub bus: DiskBus,
+    /// Logical block size: 512, or 4096 (NVMe only).
+    pub block: u32,
+    pub serial: String,
+    /// QEMU `blkdebug` rules: errors to inject.
+    pub faults: Option<PathBuf>,
+}
+
+impl PcDisk {
+    /// `drive` on `bus`, for the guest's data.
+    pub fn data(drive: Drive, bus: DiskBus) -> PcDisk {
+        PcDisk {
+            path: drive.path,
+            bus,
+            block: 512,
+            serial: "sora-data".into(),
+            faults: None,
+        }
+    }
+}
+
+/// The QEMU arguments of `disks`: `nvme0n1`, `nvme1n1`, ... and `sda`, `sdb`, ... in order.
+/// (The SATA ones are on a controller of their own: q35's holds the x86_64 boot disk.)
+pub fn pc_disk_args(disks: &[PcDisk]) -> Vec<String> {
+    let mut a: Vec<String> = Vec::new();
+    let mut ports = 0;
     for (i, d) in disks.iter().enumerate() {
-        a.extend([
-            "-drive".into(),
-            format!("if=none,id=nvm{i},format=raw,file={}", d.path.display()),
-            "-device".into(),
-            format!(
-                "nvme,serial=sora{i},drive=nvm{i},logical_block_size={0},physical_block_size={0}",
+        let serial = &d.serial;
+        let device = match d.bus {
+            DiskBus::Sata => {
+                if ports == 0 {
+                    a.extend(["-device".into(), "ahci,id=sata".into()]);
+                }
+                ports += 1;
+                format!("ide-hd,bus=sata.{},drive=pc{i},serial={serial}", ports - 1)
+            }
+            _ => format!(
+                "nvme,serial={serial},drive=pc{i},logical_block_size={0},physical_block_size={0}",
                 d.block
             ),
+        };
+        let faults = match &d.faults {
+            Some(rules) => format!("blkdebug:{}:", rules.display()),
+            None => String::new(),
+        };
+        a.extend([
+            "-drive".into(),
+            format!(
+                "if=none,id=pc{i},format=raw,rerror=report,werror=report,file={faults}{}",
+                d.path.display()
+            ),
+            "-device".into(),
+            device,
         ]);
     }
     a
@@ -188,8 +237,8 @@ pub struct QemuConfig {
     pub extra: Vec<String>,
     /// virtio-blk disks, in order (`vda`, `vdb`, ...).
     pub drives: Vec<Drive>,
-    /// NVMe disks, in order, beside them.
-    pub nvme: Vec<NvmeDisk>,
+    /// NVMe and SATA disks, beside them.
+    pub pc_disks: Vec<PcDisk>,
     /// virtio-gpu scanout size the device boots in.
     pub screen: (u32, u32),
     pub gpu: Gpu,
@@ -275,7 +324,7 @@ impl QemuConfig {
                 format!("{},drive=hd{i}", self.virtio("blk", false)),
             ]);
         }
-        d.extend(nvme_args(&self.nvme));
+        d.extend(pc_disk_args(&self.pc_disks));
         if let Some(u) = &self.uefi {
             d.extend([
                 "-drive".into(),

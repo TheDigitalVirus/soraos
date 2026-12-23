@@ -9,7 +9,7 @@ use alloc::sync::Arc;
 
 use crate::drivers::block::{self, BlockDevice, BlockError};
 use crate::info;
-use crate::mm::{PAGE_SIZE, VirtAddr, vm};
+use crate::mm::PAGE_SIZE;
 use crate::sync::{Semaphore, SpinLock};
 
 use super::dma::DmaBuf;
@@ -125,30 +125,6 @@ fn blk_irq(_intid: u32, ctx: usize) {
     d.vq.complete_irq();
 }
 
-/// Physical segments of a kernel buffer, merged when contiguous.
-fn segments(va: usize, len: usize, out: &mut [(u64, u32)]) -> Result<usize, BlockError> {
-    let mut n = 0;
-    let mut off = 0;
-    while off < len {
-        let a = va + off;
-        let chunk = (PAGE_SIZE - a % PAGE_SIZE).min(len - off);
-        let pa = vm::virt_to_phys(VirtAddr::new(a))
-            .ok_or(BlockError::Unsupported)?
-            .as_u64();
-        if n > 0 && out[n - 1].0 + out[n - 1].1 as u64 == pa {
-            out[n - 1].1 += chunk as u32;
-        } else {
-            if n == out.len() {
-                return Err(BlockError::Unsupported);
-            }
-            out[n] = (pa, chunk as u32);
-            n += 1;
-        }
-        off += chunk;
-    }
-    Ok(n)
-}
-
 impl VirtioBlk {
     /// One request: `data` is `(va, len, device_writes)`.
     fn request(
@@ -159,7 +135,7 @@ impl VirtioBlk {
     ) -> Result<(), BlockError> {
         let mut segs = [(0u64, 0u32); MAX_SEGS];
         let nseg = match data {
-            Some((va, len, _)) => segments(va, len, &mut segs[..self.max_segs])?,
+            Some((va, len, _)) => block::segments(va, len, &mut segs[..self.max_segs])?,
             None => 0,
         };
         self.slots.acquire();

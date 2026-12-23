@@ -5,7 +5,7 @@
 //! `data=<dev>` on the command line picks the device (`data=none`: no data disk); otherwise
 //! every block device is considered in discovery order. A device holding a sora-fs volume is
 //! mounted (read-only if the device is); a **blank** writable device (both superblock slots
-//! all zeros) is formatted first, unless it is a machine's own disk (NVMe), which is only
+//! all zeros) is formatted first, unless it is a machine's own disk (NVMe, SATA), which is only
 //! formatted when `data=` names it; anything else (foreign or damaged data) is logged and left
 //! untouched. The first success is mounted at `/data`. No disk: no `/data`, boot goes on.
 //!

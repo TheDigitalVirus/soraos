@@ -33,6 +33,10 @@ pub static LATE_INIT: &[InitStage] = &[
         run: crate::drivers::nvme::init,
     },
     InitStage {
+        name: "ahci",
+        run: crate::drivers::ahci::init,
+    },
+    InitStage {
         name: "input",
         run: crate::arch::input::init,
     },

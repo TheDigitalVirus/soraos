@@ -6,7 +6,7 @@
 //!
 //! - the firmware's BAR assignment is kept, never redone; a BAR is accepted when it lies
 //!   outside RAM (below or above 4 GiB);
-//! - devices interrupt through MSI-X only. A function without it gets no interrupt.
+//! - devices interrupt through MSI-X or MSI. A function with neither gets no interrupt.
 
 use alloc::vec::Vec;
 

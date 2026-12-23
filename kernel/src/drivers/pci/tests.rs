@@ -427,6 +427,30 @@ ktest!(
 );
 
 ktest!(
+    fn pci_msi_programming() {
+        let f = Fake::new();
+        let i = f.add(None, 0, 0, 0x1000_1af4, 0, 0);
+        let a = Address {
+            bus: 0,
+            dev: 0,
+            func: 0,
+        };
+        // 32-bit addresses, no masking; 8 messages offered (bits 1..3), 2 allocated before.
+        f.set(i, 0x40, 0x0016_0005, 0xffff);
+        c::program_msi(&f, a, 0x40, 0xfee0_1000, 0xb7);
+        assert_eq!(f.get(i, 0x40), 0x0007_0005, "one message, on");
+        assert_eq!((f.get(i, 0x44), f.get(i, 0x48)), (0xfee0_1000, 0xb7));
+        // 64-bit addresses and masking.
+        f.set(i, 0x60, 0x0180_0005, 0xffff);
+        f.set(i, 0x70, 1, 0);
+        c::program_msi(&f, a, 0x60, 0x12_fee0_1000, 0xb8);
+        assert_eq!(f.get(i, 0x60), 0x0181_0005);
+        assert_eq!((f.get(i, 0x64), f.get(i, 0x68)), (0xfee0_1000, 0x12));
+        assert_eq!((f.get(i, 0x6c), f.get(i, 0x70)), (0xb8, 0), "unmasked");
+    }
+);
+
+ktest!(
     fn pci_bump_allocator() {
         let mut b = Bump::new(Window {
             cpu: 0x1000_0000,

@@ -672,7 +672,7 @@ fn suite_devices(cfg: &QemuConfig) -> Vec<String> {
             d.path.display()
         ));
     }
-    args.extend(crate::qemu::nvme_args(&cfg.nvme));
+    args.extend(crate::qemu::pc_disk_args(&cfg.pc_disks));
     if let Some(forward) = &cfg.net {
         let mut net = String::from("user,id=n0");
         for f in forward {
@@ -806,7 +806,9 @@ fn check_generic_boot(
     work: &Path,
     cpus: u32,
 ) -> Result<bool, String> {
-    let devices = test_devices(work)?;
+    let mut devices = test_devices(work)?;
+    let disks = crate::disk::test_pc_disks(work)?;
+    devices.extend(crate::qemu::pc_disk_args(&disks));
     let files = Esp {
         efi,
         kernel,
@@ -819,7 +821,7 @@ fn check_generic_boot(
     }];
     let (log, done, kvm) = boot(o, &files, work, cpus, &devices, &last)?;
     match check_generic_log(&log, cpus).and_then(|lines| {
-        crate::disk::check_nvme(work)?;
+        crate::disk::check_pc_disks(&disks)?;
         Ok(lines)
     }) {
         Ok(lines) => {
@@ -848,8 +850,8 @@ const GENERIC_LAST: &str = "kernel: sora-kernel: ok";
 /// The virtio functions of [`test_devices`]; the kernel must drive every one.
 const VIRTIO_FUNCTIONS: u32 = 7;
 
-/// QEMU arguments for the devices the generic kernel is tested with, virtio-pci but for the two
-/// NVMe disks (`disk::test_nvme`): two disks made anew under `work` (`vdb` read-only, with the
+/// QEMU arguments for the devices the generic kernel is tested with, all virtio-pci (the
+/// NVMe and SATA disks are `disk::test_pc_disks`): two disks made anew under `work` (`vdb` read-only, with the
 /// pattern the test expects), entropy, network (an isolated user network: DHCP answers, nothing
 /// leaves the host), display, keyboard and tablet.
 fn test_devices(work: &Path) -> Result<Vec<String>, String> {
@@ -888,7 +890,6 @@ fn test_devices(work: &Path) -> Result<Vec<String>, String> {
     }
     args.push("-netdev".into());
     args.push("user,id=n0,restrict=on".into());
-    args.extend(crate::qemu::nvme_args(&crate::disk::test_nvme(work)?));
     Ok(args)
 }
 
