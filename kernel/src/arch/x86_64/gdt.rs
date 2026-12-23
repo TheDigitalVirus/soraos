@@ -1,5 +1,5 @@
-//! Per-CPU GDT and TSS: flat 64-bit segments, and a TSS whose first IST stack the double-fault
-//! handler runs on. The order is fixed by `syscall`/`sysret`: kernel code and data, then user
+//! Per-CPU GDT and TSS: flat 64-bit segments, and a TSS with the stack for entries from ring 3
+//! (`rsp0`) and two IST stacks, for the double fault and the NMI. The order is fixed by `syscall`/`sysret`: kernel code and data, then user
 //! data *before* user code (`sysret` derives SS and CS from one STAR field).
 
 use core::arch::asm;
@@ -10,10 +10,17 @@ use crate::percpu::MAX_CPUS;
 
 pub const KERNEL_CS: u16 = 0x08;
 const KERNEL_DS: u16 = 0x10;
+/// Ring 3 selectors (RPL 3).
+pub const USER_DS: u16 = 0x18 | 3;
+pub const USER_CS: u16 = 0x20 | 3;
 const TSS_SEL: u16 = 0x28;
 /// IST slot (1-based, as the IDT names it) of the double-fault stack.
 pub const IST_DOUBLE_FAULT: u8 = 1;
+/// IST slot of the NMI stack. An NMI may arrive where RSP is not the kernel's (`syscall` entry
+/// and exit), so it needs a stack of its own.
+pub const IST_NMI: u8 = 2;
 const IST_STACK_SIZE: usize = 16 * 1024;
+const NMI_STACK_SIZE: usize = 8 * 1024;
 
 #[repr(C, packed)]
 struct Tss {
@@ -31,6 +38,7 @@ struct Tables {
     gdt: [u64; 7],
     tss: Tss,
     ist: [u8; IST_STACK_SIZE],
+    nmi: [u8; NMI_STACK_SIZE],
 }
 
 struct PerCpuTables(UnsafeCell<[Tables; MAX_CPUS]>);
@@ -52,6 +60,7 @@ static TABLES: PerCpuTables = PerCpuTables(UnsafeCell::new(
                 iomap_base: size_of::<Tss>() as u16,
             },
             ist: [0; IST_STACK_SIZE],
+            nmi: [0; NMI_STACK_SIZE],
         }
     }; MAX_CPUS],
 ));
@@ -70,6 +79,24 @@ pub fn ist_stack(index: usize) -> (usize, usize) {
     (start, start + IST_STACK_SIZE)
 }
 
+/// The CPU whose NMI stack holds `addr`: the NMI handler learns where it is without the GS base.
+pub fn cpu_of_nmi_stack(addr: usize) -> usize {
+    (addr - TABLES.0.get() as usize) / size_of::<Tables>()
+}
+
+/// The stack CPU `index` takes entries from ring 3 on.
+///
+/// # Safety
+/// The caller runs on CPU `index` with interrupts off, and `top` is the top of the running
+/// thread's kernel stack.
+pub unsafe fn set_rsp0(index: usize, top: u64) {
+    // SAFETY: only this CPU writes its TSS; the field is packed, so it is not referenced.
+    unsafe {
+        let t = &raw mut (*TABLES.0.get())[index].tss.rsp;
+        t.write_unaligned([top, 0, 0]);
+    }
+}
+
 /// Builds and loads CPU `index`'s GDT and TSS and reloads the segment registers. Once per CPU,
 /// interrupts off. It clears the GS base: set the per-CPU pointer afterwards.
 pub fn init_cpu(index: usize) {
@@ -78,9 +105,9 @@ pub fn init_cpu(index: usize) {
     // segment registers changes nothing the running code depends on.
     unsafe {
         let t = &mut (*TABLES.0.get())[index];
-        // `rsp[0]` (the stack for entries from ring 3) comes with user mode.
         t.tss.ist[usize::from(IST_DOUBLE_FAULT) - 1] =
             t.ist.as_ptr() as u64 + IST_STACK_SIZE as u64;
+        t.tss.ist[usize::from(IST_NMI) - 1] = t.nmi.as_ptr() as u64 + NMI_STACK_SIZE as u64;
         let tss = (&raw const t.tss) as u64;
         let limit = (size_of::<Tss>() - 1) as u64;
         t.gdt = [

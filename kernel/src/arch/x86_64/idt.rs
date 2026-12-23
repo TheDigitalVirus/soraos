@@ -1,15 +1,18 @@
 //! The IDT and the entry of exceptions and interrupts: one stub per vector into a common path
-//! that saves a [`TrapFrame`] and calls `handle`. Entries from ring 3 (`swapgs`) come with user
-//! mode. Until then every exception is a kernel bug.
+//! that saves a [`TrapFrame`] and calls `handle`, with `swapgs` around it for entries from ring
+//! 3. A fault there is the process's business; one in the kernel is a bug, unless it is a
+//! user-access routine's. The NMI has a path of its own, on its own stack, that never looks at
+//! GS: it may arrive where `swapgs` has not happened yet.
 
 use core::arch::{asm, global_asm};
 use core::cell::UnsafeCell;
 
 use super::exceptions::{FaultInfo, TrapFrame};
-use super::gdt;
+use super::{gdt, user, usercopy};
 
 const NMI: u64 = 2;
 const DOUBLE_FAULT: u64 = 8;
+const MACHINE_CHECK: u64 = 18;
 const PAGE_FAULT: u64 = 14;
 
 // The stubs push the vector (and 0 where the CPU pushes no error code); the common path then
@@ -29,7 +32,7 @@ isr_\n:
 .endm
 
 .section .text.isr, "ax"
-.irp n, 0,1,2,3,4,5,6,7,9,15,16,18,19,20,22,23,24,25,26,27,28,31
+.irp n, 0,1,3,4,5,6,7,9,15,16,18,19,20,22,23,24,25,26,27,28,31
     isr_no \n
 .endr
 .irp n, 8,10,11,12,13,14,17,21,29,30
@@ -37,6 +40,10 @@ isr_\n:
 .endr
 
 isr_common:
+    test byte ptr [rsp + 24], 3     /* CS of what was interrupted */
+    jz isr_from_kernel
+    swapgs
+isr_from_kernel:
     push 0
     push rax
     push rbx
@@ -58,6 +65,9 @@ isr_common:
     cld
     call {handle}
     add rsp, 8
+/* Restores the `TrapFrame` at RSP; also how a new thread first reaches ring 3. */
+.global isr_return
+isr_return:
     pop r15
     pop r14
     pop r13
@@ -74,6 +84,35 @@ isr_common:
     pop rbx
     pop rax
     add rsp, 24         /* CR2 slot, vector, error code */
+    test byte ptr [rsp + 8], 3
+    jz isr_to_kernel
+    swapgs
+isr_to_kernel:
+    iretq
+
+/* The NMI: the caller-saved registers are enough around a call. */
+isr_2:
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+    mov rdi, rsp        /* on this CPU's NMI stack; 16-byte aligned */
+    cld
+    call {nmi}
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
     iretq
 
 /* Interrupts, 16 bytes apart: `push 0; push vector` (as bytes: imm8, imm32) and the jump. */
@@ -99,6 +138,7 @@ __isr_table:
 .endr
 "#,
     handle = sym handle,
+    nmi = sym nmi,
 );
 
 unsafe extern "C" {
@@ -154,7 +194,11 @@ pub fn init() {
             idt[vector] = Gate {
                 lo: entry as u16,
                 selector: gdt::KERNEL_CS,
-                ist: if double { gdt::IST_DOUBLE_FAULT } else { 0 },
+                ist: match vector as u64 {
+                    _ if double => gdt::IST_DOUBLE_FAULT,
+                    NMI => gdt::IST_NMI,
+                    _ => 0,
+                },
                 attributes: 0x8e, // present, DPL 0, interrupt gate
                 mid: (entry >> 16) as u16,
                 hi: (entry >> 32) as u32,
@@ -175,27 +219,42 @@ pub fn load() {
     unsafe { asm!("lidt [{p}]", p = in(reg) &p, options(readonly, nostack)) };
 }
 
+/// The kernel's own NMI is the TLB shootdown: it may interrupt anything, so it takes no lock,
+/// does not use GS and returns at once.
+extern "C" fn nmi(rsp: usize) {
+    super::mmu::shootdown_nmi(gdt::cpu_of_nmi_stack(rsp));
+}
+
 extern "C" fn handle(tf: &mut TrapFrame) {
-    // The kernel's own NMI is the TLB shootdown: it may interrupt anything, so it touches no
-    // lock and returns at once. (With ring 3 and `syscall` it will need an IST stack.)
-    if tf.vector == NMI {
-        super::mmu::shootdown_nmi();
-        return;
-    }
+    usercopy::close();
+    let from_user = tf.is_from_user();
     if tf.vector >= 32 {
         super::irqchip::interrupt(tf.vector as u32);
         crate::sched::preempt_from_irq();
+        if from_user {
+            user::leave(tf);
+        }
         return;
     }
     if tf.vector == PAGE_FAULT {
         // SAFETY: reading CR2 has no side effects; interrupts are off, so it is this fault's.
         unsafe { asm!("mov {}, cr2", out(reg) tf.cr2, options(nomem, nostack)) };
     }
+    let info = FaultInfo::from_frame(tf);
+    if from_user && tf.vector != DOUBLE_FAULT && tf.vector != MACHINE_CHECK {
+        // A lazy page, committed now; anything else kills the process.
+        crate::proc::user_fault(tf, &info);
+        crate::sched::preempt_from_irq();
+        user::leave(tf);
+        return;
+    }
     #[cfg(feature = "selftest")]
     if super::selftest::expected(tf) {
         return;
     }
-    let info = FaultInfo::from_frame(tf);
+    if tf.vector == PAGE_FAULT && crate::proc::kernel_fault_fixup(tf, &info) {
+        return;
+    }
     panic!(
         "unexpected exception in the kernel: {} at {:#x}\n{}",
         info.describe(),

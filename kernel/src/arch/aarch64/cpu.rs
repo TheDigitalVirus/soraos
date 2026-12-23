@@ -3,6 +3,16 @@
 use core::arch::asm;
 use core::sync::atomic::{AtomicBool, Ordering};
 
+/// The architecture's own words in each CPU's `percpu::PerCpu`: none (the kernel stack of an
+/// exception from EL0 is `SP_EL1`, switched with the thread).
+pub struct PerCpuArch;
+
+impl PerCpuArch {
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
 /// DAIF.I — IRQ mask bit.
 const DAIF_I: u64 = 1 << 7;
 

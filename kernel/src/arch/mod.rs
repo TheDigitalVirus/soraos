@@ -39,6 +39,8 @@ pub mod context {
 /// The current CPU.
 pub mod cpu {
     // Contract.
+    // The architecture's own words in each CPU's `percpu::PerCpu`.
+    pub use super::imp::cpu::PerCpuArch;
     pub use super::imp::cpu::{dcache_clean_pou, icache_invalidate_all};
     pub use super::imp::cpu::io_barrier;
     // The saved interrupt state is opaque: only `irq_save` makes one.
@@ -59,6 +61,9 @@ pub mod cpu {
     #[cfg(feature = "selftest")]
     pub use super::imp::cpu::is_tcg_gate_model;
 }
+
+/// The `e_machine` of the executables user space runs.
+pub use imp::ELF_MACHINE;
 
 /// Exceptions, faults and the return to user space.
 pub mod exceptions {

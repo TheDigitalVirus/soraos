@@ -687,7 +687,7 @@ pub fn user_fault(tf: &mut TrapFrame, info: &FaultInfo) {
         );
     } else {
         warn!(
-            "proc: pid {} '{}' killed: {} (ESR {:#x}) at pc {:#x}",
+            "proc: pid {} '{}' killed: {} (syndrome {:#x}) at pc {:#x}",
             p.pid,
             p.name(),
             info.describe(),

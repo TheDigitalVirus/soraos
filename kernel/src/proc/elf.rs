@@ -1,4 +1,4 @@
-//! Static ELF64 (AArch64, `ET_EXEC`) loader.
+//! Static ELF64 (`ET_EXEC`, for the machine the kernel runs on) loader.
 //!
 //! Every `PT_LOAD` segment is validated (inside the file, inside the user image window, page
 //! congruent, no overlap, never writable *and* executable) before anything is mapped.
@@ -13,6 +13,7 @@ use alloc::vec::Vec;
 use sora_abi::{limits, vm as prot};
 
 use super::vm::{MMAP_BASE, Vm};
+use crate::arch::ELF_MACHINE;
 use crate::arch::mmu::PAGE_SIZE;
 use crate::object::vmo::Vmo;
 use crate::object::{Error, KResult};
@@ -21,7 +22,6 @@ const PT_LOAD: u32 = 1;
 const PF_X: u32 = 1;
 const PF_W: u32 = 2;
 const PF_R: u32 = 4;
-const EM_AARCH64: u16 = 183;
 const ET_EXEC: u16 = 2;
 const MAX_PHDRS: usize = 32;
 
@@ -68,7 +68,7 @@ pub fn parse(read: &dyn Fn(usize, &mut [u8]) -> KResult<()>, size: usize) -> KRe
     if &eh[0..4] != b"\x7fELF" || eh[4] != 2 || eh[5] != 1 || eh[6] != 1 {
         return Err(bad);
     }
-    if u16_at(&eh, 0x10) != ET_EXEC || u16_at(&eh, 0x12) != EM_AARCH64 {
+    if u16_at(&eh, 0x10) != ET_EXEC || u16_at(&eh, 0x12) != ELF_MACHINE {
         return Err(bad);
     }
     let entry = u64_at(&eh, 0x18);

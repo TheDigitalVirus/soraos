@@ -92,11 +92,21 @@ extern "C" fn kmain(info_pa: usize) -> ! {
     console::install(Uart::com1());
     idt::init();
     super::fpu::init_cpu();
+    super::user::init_cpu();
+    crate::proc::usercopy::init();
     // The clock: the log's time stamps start at kernel entry.
     timer::calibrate();
     time::early_init(entry);
     let here = kmain as *const () as usize;
     info!("kernel: SORAOS (sora-kernel) x86_64, running at {here:#x}");
+    info!(
+        "kernel: user mode: syscall on; smap {}",
+        if crate::proc::usercopy::pan_enabled() {
+            "on"
+        } else {
+            "unsupported"
+        }
+    );
     // SAFETY: the loader's block, reserved (`Kind::BootInfo`), below 4 GiB, read through the
     // direct map of the boot tables; `from_ptr` checks its magic and version.
     let info = unsafe { BootInfo::from_ptr((DIRECT_MAP_BASE + info_pa) as *const BootInfo) };
@@ -142,7 +152,7 @@ extern "C" fn kmain(info_pa: usize) -> ! {
     time::timer::init(firmware);
     #[cfg(feature = "selftest")]
     super::selftest::interrupts();
-    // Drivers and processes (the rest of `init`) are the next steps of the port.
+    // Drivers (and with them `init`'s stages and `/bin/init`) are the next step of the port.
     crate::run_scheduler(first_thread)
 }
 

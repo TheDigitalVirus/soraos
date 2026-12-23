@@ -1,7 +1,7 @@
 //! Boot self-test of the exception path, of `mm` and of the interrupts, until the port runs the kernel's test
 //! suite: each fault is provoked on purpose, taken, checked and returned from.
 
-use core::arch::asm;
+use core::arch::{asm, global_asm};
 use core::sync::atomic::{AtomicU64, Ordering};
 use core::time::Duration;
 
@@ -16,6 +16,9 @@ use crate::dtb::Trigger;
 use crate::mm::addr::{PhysAddr, VirtAddr};
 use crate::mm::kstack::KernelStack;
 use crate::mm::{self, AddressSpace, MapFlags, PAGE_SIZE, frame, vm};
+use crate::object::Error;
+use crate::object::vmo::Vmo;
+use crate::proc::{Process, usercopy};
 use crate::time::timer::TimerAction;
 use crate::time::{self, Instant};
 use crate::{info, irq, percpu, sched};
@@ -225,9 +228,12 @@ pub fn memory() {
         let (_, flags) = space.translate(user).expect("user translate");
         assert!(flags.contains(MapFlags::USER), "user flag");
         space.activate();
-        // SAFETY: mapped read-write just above; SMAP is not on yet.
-        unsafe { user.as_mut_ptr::<u64>().write_volatile(0xbeef) };
+        usercopy::copy_to_user(user.as_usize(), &0xbeef_u64.to_le_bytes()).expect("copy to user");
         assert_eq!(read_frame(pa), 0xbeef, "user mapping");
+        // Any other access of the kernel to it faults (present, write).
+        if usercopy::pan_enabled() {
+            write_faults("user page under SMAP", user.as_usize(), 0x3);
+        }
         vm::activate_kernel_only();
         read_faults("user page outside its space", user.as_usize());
         space.unmap(user, PAGE_SIZE, |_, _| {}).expect("user unmap");
@@ -325,13 +331,21 @@ pub fn interrupts() {
 }
 
 /// The tests that run in a thread: on one CPU the kernel's test suite, as on aarch64 (its
-/// timing bounds are calibrated there); on more, what only SMP can break.
+/// timing bounds are calibrated there); on more, what only SMP can break. Then ring 3.
 pub fn threads() {
+    let before = mm::free_pages();
     if percpu::online_count() == 1 {
         scheduler();
+        ring3();
     } else {
         smp();
+        ring3();
+        ring3_smp();
     }
+    // The heap may keep what it took; the user processes gave everything back.
+    let after = mm::free_pages();
+    assert!(after + 1024 >= before, "pages lost: {before} -> {after}");
+    info!("kernel: ring3 test: ok ({} cpus)", percpu::online_count());
 }
 
 /// Runs `f` on CPU `cpu` and returns what it returns.
@@ -399,6 +413,8 @@ fn smp() {
 /// The kernel's own tests of the parts that are ported, run by the scheduler.
 fn scheduler() {
     const GROUPS: &[&str] = &[
+        "object::",
+        "proc::",
         "sched::",
         "test::sched::",
         "test::sync::",
@@ -409,12 +425,448 @@ fn scheduler() {
         "test::heap::",
     ];
     const SKIP: &[&str] = &[
-        // Reaches user memory: `arch::usercopy` comes with user mode.
-        "test::mm::page_table_user_map_unmap",
         // Reads the device tree to know what is reserved.
         "test::mm::reserved_memory_never_free",
     ];
     let ran = crate::test::run_groups(GROUPS, SKIP);
     assert!(ran > 0, "no kernel tests selected");
     info!("kernel: scheduler test: ok ({ran} kernel tests)");
+}
+
+// ---- ring 3 ---------------------------------------------------------------------------------
+
+// The user programs: position-independent, copied into each test process. `r9` numbers the step,
+// and is the exit code if it fails; a fault program that does not fault exits with 99.
+global_asm!(
+    r#"
+.section .rodata
+.balign 16
+.global ring3_start
+ring3_start:
+
+// System calls: results, bad pointers, a lazy page written by the kernel, preserved registers.
+.global ring3_syscalls
+ring3_syscalls:
+    mov rbx, 0x1111
+    mov rbp, 0x2222
+    mov r12, 0x3333
+    mov r13, 0x4444
+    mov r14, 0x5555
+    mov r15, 0x6666
+    mov r9d, 1                  /* nop */
+    xor eax, eax
+    syscall
+    test rax, rax
+    jnz 8f
+    mov r9d, 2                  /* clock_get */
+    mov eax, 2
+    syscall
+    test rax, rax
+    jle 8f
+    mov r9d, 3                  /* unknown number */
+    mov eax, 9999
+    syscall
+    cmp rax, -{nosys}
+    jne 8f
+    mov r9d, 4                  /* debug_write */
+    lea rdi, [rip + 90f]
+    mov esi, 18
+    mov eax, 1
+    syscall
+    cmp rax, 18
+    jne 8f
+    mov r9d, 5                  /* a kernel pointer */
+    mov rdi, 0xffffffff80000000
+    mov esi, 8
+    mov eax, 1
+    syscall
+    cmp rax, -{fault}
+    jne 8f
+    mov r9d, 6                  /* an unmapped pointer */
+    mov edi, 0x30000000
+    mov esi, 8
+    mov eax, 1
+    syscall
+    cmp rax, -{fault}
+    jne 8f
+    mov r9d, 7                  /* channel_create writes to a page not committed yet */
+    mov edi, {data}
+    mov eax, 30
+    syscall
+    test rax, rax
+    jnz 8f
+    mov r9d, 8
+    mov edi, dword ptr [{data}]
+    mov eax, 3
+    syscall
+    test rax, rax
+    jnz 8f
+    mov r9d, 9
+    mov edi, dword ptr [{data} + 4]
+    mov eax, 3
+    syscall
+    test rax, rax
+    jnz 8f
+    mov r9d, 10                 /* and cannot write into read-only text */
+    lea rdi, [rip + ring3_start]
+    mov eax, 30
+    syscall
+    cmp rax, -{fault}
+    jne 8f
+    mov r9d, 11                 /* futex_wait on another value: a user load */
+    mov edi, {data} + 8
+    mov esi, 1
+    xor edx, edx
+    mov eax, 40
+    syscall
+    cmp rax, -{should_wait}
+    jne 8f
+    mov r9d, 12                 /* every register but rax, rcx, r11 came back */
+    cmp rdi, {data} + 8
+    jne 8f
+    cmp rsi, 1
+    jne 8f
+    mov eax, 15                 /* yield */
+    syscall
+    cmp rbx, 0x1111
+    jne 8f
+    cmp rbp, 0x2222
+    jne 8f
+    cmp r12, 0x3333
+    jne 8f
+    cmp r13, 0x4444
+    jne 8f
+    cmp r14, 0x5555
+    jne 8f
+    cmp r15, 0x6666
+    jne 8f
+    mov r9d, 42                 /* success */
+8:  mov rdi, r9
+    mov eax, 11                 /* process_exit */
+    syscall
+    ud2
+90: .ascii "ring3: hello      " /* 18 bytes, the last a space */
+
+// The FPU state is the thread's: rdi stays in xmm0 and xmm15 across yields to another thread.
+.global ring3_fpu
+ring3_fpu:
+    movq xmm0, rdi
+    movq xmm15, rdi
+    mov r8d, 200
+1:  mov r9d, 1
+    mov eax, 15
+    syscall
+    movq rax, xmm0
+    cmp rax, rdi
+    jne 8b
+    mov r9d, 2
+    movq rax, xmm15
+    cmp rax, rdi
+    jne 8b
+    dec r8d
+    jnz 1b
+    mov r9d, 0
+    jmp 8b
+
+// Never enters the kernel on its own: interrupts and the kill do it.
+.global ring3_spin
+ring3_spin:
+    inc qword ptr [{data}]
+    jmp ring3_spin
+
+// System calls back to back, for NMIs to land in the entry and the exit.
+.global ring3_storm
+ring3_storm:
+    xor eax, eax
+    syscall
+    inc qword ptr [{data}]
+    jmp ring3_storm
+
+// Reads a page until the kernel unmaps it under its feet.
+.global ring3_read
+ring3_read:
+    mov rax, qword ptr [{data}]
+    inc qword ptr [{data} + 8]
+    jmp ring3_read
+
+.global ring3_kread
+ring3_kread:
+    mov rax, 0xffffffff80000000
+    mov al, [rax]
+    jmp 9f
+.global ring3_wtext
+ring3_wtext:
+    lea rax, [rip + ring3_start]
+    mov byte ptr [rax], 0
+    jmp 9f
+.global ring3_xstack
+ring3_xstack:
+    mov word ptr [rsp - 16], 0x0b0f     /* ud2, were it executable */
+    lea rax, [rsp - 16]
+    jmp rax
+.global ring3_cli
+ring3_cli:
+    cli
+    jmp 9f
+.global ring3_hlt
+ring3_hlt:
+    hlt
+    jmp 9f
+.global ring3_int3
+ring3_int3:
+    int3
+    jmp 9f
+.global ring3_rdtsc
+ring3_rdtsc:
+    rdtsc
+    jmp 9f
+.global ring3_swapgs
+ring3_swapgs:
+    swapgs
+    jmp 9f
+.global ring3_wrgsbase
+ring3_wrgsbase:
+    xor eax, eax
+    .byte 0xf3, 0x48, 0x0f, 0xae, 0xd8  /* wrgsbase rax */
+    jmp 9f
+.global ring3_ud2
+ring3_ud2:
+    ud2
+9:  mov r9d, 99
+    jmp 8b
+.global ring3_end
+ring3_end:
+.text
+"#,
+    data = const DATA,
+    nosys = const sora_abi::err::NOSYS,
+    fault = const sora_abi::err::FAULT,
+    should_wait = const sora_abi::err::SHOULD_WAIT,
+);
+
+unsafe extern "C" {
+    static ring3_start: u8;
+    static ring3_end: u8;
+    static ring3_syscalls: u8;
+    static ring3_fpu: u8;
+    static ring3_spin: u8;
+    static ring3_storm: u8;
+    static ring3_read: u8;
+    static ring3_kread: u8;
+    static ring3_wtext: u8;
+    static ring3_xstack: u8;
+    static ring3_cli: u8;
+    static ring3_hlt: u8;
+    static ring3_int3: u8;
+    static ring3_rdtsc: u8;
+    static ring3_swapgs: u8;
+    static ring3_wrgsbase: u8;
+    static ring3_ud2: u8;
+}
+
+const CODE: usize = 0x40_0000;
+const DATA: usize = 0x50_0000;
+const STACK: usize = 0x60_0000;
+const STACK_LEN: usize = 4 * PAGE_SIZE;
+/// The last page a process can map: the lower half's last one is left out.
+const LAST_PAGE: usize = (1 << 47) - 2 * PAGE_SIZE;
+
+/// Where the program at `label` is in a test process.
+fn user_address(label: *const u8) -> u64 {
+    (CODE + (label as usize - &raw const ring3_start as usize)) as u64
+}
+
+fn map(p: &Process, at: usize, len: usize, prot: u32, contents: &[u8]) -> Arc<Vmo> {
+    let vmo = Vmo::new_anon(len).expect("vmo");
+    if !contents.is_empty() {
+        vmo.write(0, contents).expect("vmo write");
+    }
+    p.vm.map(vmo.clone(), 0, len, prot, prot, Some(at), false)
+        .expect("user map");
+    vmo
+}
+
+/// A test process and the memory behind its data page.
+struct UserProcess {
+    process: Arc<Process>,
+    data: Arc<Vmo>,
+}
+
+impl core::ops::Deref for UserProcess {
+    type Target = Arc<Process>;
+
+    fn deref(&self) -> &Arc<Process> {
+        &self.process
+    }
+}
+
+/// A process with the programs, a data page and a stack, all committed on first touch.
+fn process(name: &str) -> UserProcess {
+    use sora_abi::vm::{EXEC, READ, WRITE};
+    let p = Process::new(name.as_bytes(), 0).expect("process");
+    let len = &raw const ring3_end as usize - &raw const ring3_start as usize;
+    assert!(len <= PAGE_SIZE, "the programs do not fit in a page");
+    // SAFETY: the assembly above, in `.rodata`.
+    let code = unsafe { core::slice::from_raw_parts(&raw const ring3_start, len) };
+    map(&p, CODE, PAGE_SIZE, READ | EXEC, code);
+    let data = map(&p, DATA, PAGE_SIZE, READ | WRITE, &[]);
+    map(&p, STACK, STACK_LEN, READ | WRITE, &[]);
+    UserProcess { process: p, data }
+}
+
+/// Starts a thread of a new process at `entry`.
+fn start(name: &str, entry: u64, arg: u64, cpu: Option<usize>) -> UserProcess {
+    let p = process(name);
+    p.create_thread(entry, (STACK + STACK_LEN) as u64, arg, cpu)
+        .expect("user thread");
+    p
+}
+
+/// Waits for the process to end and returns its exit code.
+fn exit_of(p: &Process) -> i64 {
+    let end = Instant::now() + Duration::from_secs(10);
+    while !p.is_terminated() {
+        assert!(Instant::now() < end, "{}: still running", p.name());
+        sched::sleep(Duration::from_millis(1));
+    }
+    p.exit_code().expect("exit code")
+}
+
+/// The word at `DATA + offset` of a test process.
+fn data_of(p: &UserProcess, offset: usize) -> u64 {
+    let mut word = [0; 8];
+    p.data.read(offset, &mut word).expect("vmo read");
+    u64::from_le_bytes(word)
+}
+
+/// Waits until the program counts at `DATA + offset`: it is running in ring 3.
+fn counting(p: &UserProcess, offset: usize, past: u64) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while data_of(p, offset) <= past {
+        assert!(Instant::now() < end, "{}: not counting", p.name());
+        assert!(!p.is_terminated(), "{}: died", p.name());
+        sched::sleep(Duration::from_millis(1));
+    }
+}
+
+/// User threads on the generic process layer, pinned to no CPU.
+fn ring3() {
+    let program = |label: *const u8| user_address(label);
+
+    let p = start("syscalls", program(&raw const ring3_syscalls), 0, None);
+    assert_eq!(exit_of(&p), 42, "syscalls: failed step");
+
+    // Two threads of the same CPU taking turns: their FPU registers must not mix.
+    let a = start(
+        "fpu-a",
+        program(&raw const ring3_fpu),
+        0x1111_2222_3333_4444,
+        Some(0),
+    );
+    let b = start(
+        "fpu-b",
+        program(&raw const ring3_fpu),
+        0x5555_6666_7777_8888,
+        Some(0),
+    );
+    assert_eq!((exit_of(&a), exit_of(&b)), (0, 0), "fpu");
+
+    // The timer preempts ring 3, and a kill reaches a thread that makes no system calls.
+    let p = start("spin", program(&raw const ring3_spin), 0, Some(0));
+    counting(&p, 0, 0);
+    let seen = data_of(&p, 0);
+    counting(&p, 0, seen);
+    p.kill(sora_abi::EXIT_KILLED);
+    assert_eq!(exit_of(&p), sora_abi::EXIT_KILLED, "kill");
+
+    for (name, prog) in [
+        ("kernel-read", &raw const ring3_kread),
+        ("text-write", &raw const ring3_wtext),
+        ("stack-exec", &raw const ring3_xstack),
+        ("cli", &raw const ring3_cli),
+        ("hlt", &raw const ring3_hlt),
+        ("int3", &raw const ring3_int3),
+        ("rdtsc", &raw const ring3_rdtsc),
+        ("swapgs", &raw const ring3_swapgs),
+        ("wrgsbase", &raw const ring3_wrgsbase),
+        ("ud2", &raw const ring3_ud2),
+    ] {
+        let p = start(name, program(prog), 0, None);
+        assert_eq!(exit_of(&p), sora_abi::EXIT_FAULT, "{name}: did not fault");
+    }
+
+    // An entry point that is not canonical faults in ring 3, not on the kernel's way out. And a
+    // `syscall` cannot make a return address like that: the last page cannot be mapped, so the
+    // one at the end of the page before returns to a canonical address (and faults there).
+    let p = start("non-canonical", 1 << 47, 0, None);
+    assert_eq!(exit_of(&p), sora_abi::EXIT_FAULT, "non-canonical entry");
+    let p = process("last-syscall");
+    let beyond = p.vm.map(
+        Vmo::new_anon(PAGE_SIZE).expect("vmo"),
+        0,
+        PAGE_SIZE,
+        sora_abi::vm::READ,
+        sora_abi::vm::READ,
+        Some(LAST_PAGE + PAGE_SIZE),
+        false,
+    );
+    assert_eq!(beyond, Err(Error::INVALID), "the last page was mapped");
+    let mut page = alloc::vec![0_u8; PAGE_SIZE];
+    page[PAGE_SIZE - 2..].copy_from_slice(&[0x0f, 0x05]);
+    map(
+        &p,
+        LAST_PAGE,
+        PAGE_SIZE,
+        sora_abi::vm::READ | sora_abi::vm::EXEC,
+        &page,
+    );
+    p.create_thread(
+        (LAST_PAGE + PAGE_SIZE - 2) as u64,
+        (STACK + STACK_LEN) as u64,
+        0,
+        None,
+    )
+    .expect("user thread");
+    assert_eq!(exit_of(&p), sora_abi::EXIT_FAULT, "syscall at the end");
+    info!("kernel: ring3: syscalls, FPU state, preemption, kill and faults ok");
+}
+
+/// Ring 3 on every CPU, with TLB shootdowns arriving.
+fn ring3_smp() {
+    for cpu in 0..percpu::online_count() {
+        let p = start(
+            "syscalls",
+            user_address(&raw const ring3_syscalls),
+            0,
+            Some(cpu),
+        );
+        assert_eq!(exit_of(&p), 42, "syscalls on cpu{cpu}: failed step");
+    }
+
+    // Kernel unmaps on this CPU, so NMIs on the other wherever it is: ring 3, the `syscall`
+    // entry and exit (RSP and GS are the user's there).
+    let p = start("storm", user_address(&raw const ring3_storm), 0, Some(1));
+    counting(&p, 0, 0);
+    let pa = frame::alloc_zeroed_frame().expect("frame");
+    let va = vm::vmap_reserve(PAGE_SIZE).expect("vmap");
+    for _ in 0..2000 {
+        vm::kernel_space()
+            .map(va, pa, PAGE_SIZE, MapFlags::RW)
+            .expect("map");
+        vm::kernel_space()
+            .unmap(va, PAGE_SIZE, |_, _| {})
+            .expect("unmap");
+    }
+    frame::free_pages(pa, 1);
+    let seen = data_of(&p, 0);
+    counting(&p, 0, seen);
+    p.kill(sora_abi::EXIT_KILLED);
+    assert_eq!(exit_of(&p), sora_abi::EXIT_KILLED, "storm");
+
+    // A user page unmapped while a thread on the other CPU reads it: it must notice.
+    let p = start("unmapped", user_address(&raw const ring3_read), 0, Some(1));
+    counting(&p, 8, 0);
+    p.vm.unmap(DATA, PAGE_SIZE).expect("unmap");
+    assert_eq!(exit_of(&p), sora_abi::EXIT_FAULT, "stale user TLB entry");
+    info!("kernel: ring3: every cpu, NMIs during system calls, user TLB shootdown ok");
 }

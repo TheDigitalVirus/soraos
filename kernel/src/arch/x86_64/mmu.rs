@@ -541,10 +541,10 @@ fn shootdown() {
 
 /// The NMI of [`shootdown`]. Requests that arrive while it runs are served by another NMI, and
 /// one merged into a pending NMI is covered because the count is read here.
-pub(super) fn shootdown_nmi() {
+pub(super) fn shootdown_nmi(cpu: usize) {
     let request = REQUESTED.load(Ordering::SeqCst);
     flush_tlb_all();
-    SEEN[percpu::id()].fetch_max(request, Ordering::Release);
+    SEEN[cpu].fetch_max(request, Ordering::Release);
 }
 
 /// Drops the translation of `va` on this CPU, global or not.

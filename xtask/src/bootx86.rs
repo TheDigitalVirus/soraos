@@ -496,6 +496,7 @@ fn check_generic_log(log: &str, cpus: u32) -> Result<Vec<String>, String> {
         } else {
             "kernel: smp test: ok"
         },
+        "kernel: ring3 test: ok",
         GENERIC_LAST,
     ] {
         let l = after
@@ -827,12 +828,13 @@ kernel: ok\r\n";
 [    0.000000 I0] kernel: timer test: ok\r\n\
 [    0.000000 I0] kernel: irq test: ok\r\n\
 [    0.000000 I0] kernel: scheduler test: ok\r\n\
+[    0.000000 I0] kernel: ring3 test: ok\r\n\
 [    0.000000 I0] kernel: sora-kernel: ok\r\n";
-        assert_eq!(check_generic_log(good, 1).unwrap().len(), 13);
+        assert_eq!(check_generic_log(good, 1).unwrap().len(), 14);
         let two = good
             .replace("scheduler test", "smp test")
             .replace("I0] kernel: sora", "I1] kernel: sora");
-        assert_eq!(check_generic_log(&two, 2).unwrap().len(), 13);
+        assert_eq!(check_generic_log(&two, 2).unwrap().len(), 14);
         assert!(check_generic_log(good, 2).unwrap_err().contains("smp test"));
         for gone in [
             "boot: ok",
@@ -842,6 +844,7 @@ kernel: ok\r\n";
             "memory test: ok",
             "irq test: ok",
             "scheduler test: ok",
+            "ring3 test: ok",
             "sora-kernel: ok",
         ] {
             let e = check_generic_log(&good.replace(gone, "x"), 1);

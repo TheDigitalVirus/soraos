@@ -2,9 +2,28 @@
 
 use core::arch::asm;
 use core::arch::x86_64::__cpuid;
+use core::sync::atomic::AtomicU64;
 
 /// RFLAGS.IF.
 const IF: u64 = 1 << 9;
+
+/// What `syscall` keeps per CPU (part of `percpu::PerCpu`, reached through the GS base).
+#[repr(C)]
+pub struct PerCpuArch {
+    /// Top of the running user thread's kernel stack.
+    pub kernel_rsp: AtomicU64,
+    /// The user's RSP while the entry switches stacks.
+    pub user_rsp: AtomicU64,
+}
+
+impl PerCpuArch {
+    pub const fn new() -> Self {
+        Self {
+            kernel_rsp: AtomicU64::new(0),
+            user_rsp: AtomicU64::new(0),
+        }
+    }
+}
 
 /// What the generic layer calls the data-independent timing control in its log.
 pub const DIT_NAME: &str = "DOITM";

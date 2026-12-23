@@ -3,9 +3,9 @@
 //! **Bring-up in progress.** `start::kmain` runs boot page tables, the console on COM1,
 //! exceptions (GDT, TSS, IDT), the `Platform`, `mm` (final page tables, frames, heap),
 //! interrupts (local and I/O APIC), the timer, and then the generic scheduler (context switch,
-//! FPU/SSE state) on every CPU, the others started by INIT-SIPI. What is a single instruction or
-//! a plain data layout is written; the rest (user access, user mode) stops with `missing!` until
-//! it is ported from `kernel-x64`.
+//! FPU/SSE state) on every CPU, the others started by INIT-SIPI; user threads run in ring 3 and
+//! call the kernel with `syscall`. Drivers (console input among them), and so file systems and
+//! `/bin/init`, are next.
 
 /// A part of the port that does not exist yet.
 macro_rules! missing {
@@ -34,9 +34,13 @@ mod selftest;
 mod start;
 pub mod timer;
 pub mod uart;
+mod user;
 pub mod usercopy;
 
 pub use exceptions::TrapFrame;
+
+/// `EM_X86_64`.
+pub const ELF_MACHINE: u16 = 62;
 
 /// How this architecture learns about the machine at boot: the ACPI tables.
 #[derive(Clone, Copy, Debug)]

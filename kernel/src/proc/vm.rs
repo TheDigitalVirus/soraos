@@ -17,6 +17,7 @@ use alloc::sync::Arc;
 use sora_abi::{limits, vm as prot};
 
 use crate::arch::mmu::{MapError, MapFlags, PAGE_SIZE};
+use crate::mm::layout::USER_END;
 use crate::mm::{AddressSpace, VirtAddr};
 use crate::object::vmo::Vmo;
 use crate::object::{Error, KResult};
@@ -24,7 +25,13 @@ use crate::sync::SpinLock;
 
 /// Where kernel-chosen mappings start (ELF images live below).
 pub const MMAP_BASE: usize = 0x10_0000_0000;
-pub const MMAP_END: usize = limits::USER_END;
+/// What the ABI allows, short of where the architecture's user half ends (x86_64 leaves out
+/// its last page: a `syscall` there would return to a non-canonical address).
+pub const MMAP_END: usize = if limits::USER_END < USER_END {
+    limits::USER_END
+} else {
+    USER_END
+};
 /// Unmapped gap kept around kernel-placed mappings.
 pub const GUARD: usize = 16 * PAGE_SIZE;
 
@@ -444,7 +451,8 @@ impl Vm {
             // A hole strictly inside one region is the only unmap that adds a region; split
             // pieces count against the mapping limit (each region is kernel heap).
             if g.regions.len() >= limits::MAPPINGS_PER_PROCESS
-                && g.find(addr).is_some_and(|(s, r)| s < addr && end < s + r.len)
+                && g.find(addr)
+                    .is_some_and(|(s, r)| s < addr && end < s + r.len)
             {
                 return Err(Error::LIMIT);
             }

@@ -3,7 +3,11 @@
 
 use core::fmt;
 
+use super::gdt;
+pub use super::user::return_to_user;
+
 /// General registers, then the frame the CPU pushes; the handler fills `cr2` in for page faults.
+/// A system call builds the same frame, with vector 0x80.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct TrapFrame {
@@ -39,15 +43,15 @@ const USER_RFLAGS: u64 = (1 << 9) | (1 << 1);
 const PAGE_FAULT: u64 = 14;
 
 impl TrapFrame {
-    /// A frame that enters `entry` in ring 3 with stack `sp` and `rdi = arg`. The segment
-    /// selectors are filled in by the return path, which owns the GDT.
+    /// A frame that enters `entry` in ring 3 with stack `sp` and `rdi = arg`.
     pub fn new_user(entry: u64, sp: u64, arg: u64) -> Self {
         Self {
             rip: entry,
             rsp: sp,
             rdi: arg,
             rflags: USER_RFLAGS,
-            cs: 3,
+            cs: u64::from(gdt::USER_CS),
+            ss: u64::from(gdt::USER_DS),
             ..Default::default()
         }
     }
@@ -117,10 +121,19 @@ impl FaultInfo {
     pub fn describe(&self) -> &'static str {
         match self.vector {
             0 => "divide error",
+            1 => "debug trap",
             3 => "breakpoint",
+            4 => "overflow",
+            5 => "bound range exceeded",
             6 => "invalid opcode",
+            7 => "device not available",
             8 => "double fault",
+            11 => "segment not present",
+            12 => "stack segment fault",
             13 => "general protection fault",
+            16 => "x87 floating-point error",
+            17 => "alignment check",
+            19 => "SIMD floating-point error",
             PAGE_FAULT => "page fault",
             _ => "exception",
         }
@@ -156,10 +169,4 @@ impl fmt::Display for TrapFrame {
             self.r13, self.r14, self.r15, self.rflags
         )
     }
-}
-
-/// # Safety
-/// As on aarch64: `tf` at the top of the current kernel stack, describing a valid user context.
-pub unsafe fn return_to_user(_tf: *const TrapFrame) -> ! {
-    missing!("return to user mode")
 }

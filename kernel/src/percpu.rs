@@ -36,6 +36,8 @@ pub struct PerCpu {
     pub timers: CpuTimers,
     /// This CPU's kernel heap caches (touched only by this CPU, with IRQs masked).
     pub heap: HeapCache,
+    /// The architecture's own words (x86_64: the stacks `syscall` switches between).
+    pub arch: cpu::PerCpuArch,
 }
 
 #[repr(C, align(16))]
@@ -64,6 +66,7 @@ impl PerCpu {
             sched: CpuSched::new(),
             timers: CpuTimers::new(),
             heap: HeapCache::new(),
+            arch: cpu::PerCpuArch::new(),
         }
     }
 
@@ -112,7 +115,8 @@ pub fn online_cpus() -> impl Iterator<Item = &'static PerCpu> {
 pub fn init_slot(index: usize, mpidr: u64) -> &'static PerCpu {
     let c = &CPUS[index];
     c.id.store(index, Ordering::Relaxed);
-    c.hw_id.store(cpu::normalize_hw_id(mpidr), Ordering::Relaxed);
+    c.hw_id
+        .store(cpu::normalize_hw_id(mpidr), Ordering::Relaxed);
     let top = OVERFLOW_STACKS[index].0.get() as usize + OVERFLOW_STACK_SIZE;
     c.overflow_stack_top.store(top, Ordering::Relaxed);
     c

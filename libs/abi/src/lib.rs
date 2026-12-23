@@ -2,9 +2,11 @@
 //! signal bits, rights, shared `#[repr(C)]` structs, limits and the system-image format.
 //!
 //! # Calling convention
-//! `svc #0`; syscall number in `x8`; arguments in `x0..x5`; result in `x0`. A negative result is
-//! `-(error code)` (see [`err`]); everything else is success. Registers other than `x0` are
-//! preserved. Pointers are user virtual addresses; every pointer/length pair is validated by the
+//! aarch64: `svc #0`; syscall number in `x8`; arguments in `x0..x5`; result in `x0`; registers
+//! other than `x0` are preserved. x86_64: `syscall`; number in `rax`; arguments in `rdi`, `rsi`,
+//! `rdx`, `r10`, `r8`, `r9`; result in `rax`; `rcx` and `r11` are clobbered by the instruction,
+//! every other register is preserved. A negative result is `-(error code)` (see [`err`]);
+//! everything else is success. Pointers are user virtual addresses; every pointer/length pair is validated by the
 //! kernel (bad pointers give [`err::FAULT`], never a crash).
 //!
 //! # Objects, handles, rights, signals
@@ -27,7 +29,7 @@ pub const INVALID_HANDLE: u32 = 0;
 /// Deadline that never expires.
 pub const DEADLINE_INFINITE: u64 = u64::MAX;
 
-/// Syscall numbers (`x8`). Each entry documents arguments (`x0..`), result and errors.
+/// Syscall numbers. Each entry documents arguments (in order), result and errors.
 /// Errors common to all calls taking handles: `BAD_HANDLE`, `WRONG_TYPE`, `ACCESS`; to all
 /// calls taking pointers: `FAULT`. Unless stated otherwise a call never blocks.
 pub mod sys {

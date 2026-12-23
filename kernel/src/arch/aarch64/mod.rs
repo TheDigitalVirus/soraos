@@ -19,5 +19,8 @@ pub mod usercopy;
 
 pub use exceptions::TrapFrame;
 
+/// `EM_AARCH64`.
+pub const ELF_MACHINE: u16 = 183;
+
 /// How this architecture learns about the machine at boot: the device tree.
 pub type Firmware = crate::dtb::Fdt;

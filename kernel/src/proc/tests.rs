@@ -22,7 +22,8 @@ fn put64(b: &mut [u8], o: usize, v: u64) {
     b[o..o + 8].copy_from_slice(&v.to_le_bytes());
 }
 
-/// A minimal valid static AArch64 executable: RX text page + RW data with .bss.
+/// A minimal valid static executable: RX text page + RW data with .bss. The entry's word is an
+/// aarch64 `b .`, never run.
 fn tiny_elf() -> Vec<u8> {
     let mut f = vec![0u8; 0x2008];
     f[0..4].copy_from_slice(b"\x7fELF");
@@ -30,7 +31,7 @@ fn tiny_elf() -> Vec<u8> {
     f[5] = 1;
     f[6] = 1;
     put16(&mut f, 0x10, 2);
-    put16(&mut f, 0x12, 183);
+    put16(&mut f, 0x12, crate::arch::ELF_MACHINE);
     put32(&mut f, 0x14, 1);
     put64(&mut f, 0x18, 0x20_1000);
     put64(&mut f, 0x20, 64);
@@ -88,7 +89,7 @@ ktest!(
         bad(&|e| e[4] = 1); // 32-bit
         bad(&|e| e[5] = 2); // big endian
         bad(&|e| put16(e, 0x10, 3)); // ET_DYN
-        bad(&|e| put16(e, 0x12, 62)); // x86-64
+        bad(&|e| put16(e, 0x12, 243)); // another machine (RISC-V)
         bad(&|e| put16(e, 0x36, 32)); // phentsize
         bad(&|e| put16(e, 0x38, 0)); // no headers
         bad(&|e| put16(e, 0x38, 1000)); // too many headers

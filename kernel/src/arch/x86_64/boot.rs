@@ -1,7 +1,7 @@
 use core::arch::global_asm;
 use core::mem::offset_of;
 
-use super::{cpu, fpu, gdt, idt, mmu};
+use super::{cpu, fpu, gdt, idt, mmu, user};
 
 /// What a secondary CPU needs to start (the trampoline of `power::cpu_on` hands it over).
 #[repr(C)]
@@ -46,5 +46,6 @@ extern "C" fn secondary_start(boot: &SecondaryBoot) -> ! {
     // SAFETY: the kernel's live table, which maps the running code and stack.
     unsafe { mmu::set_kernel_root(root) };
     fpu::init_cpu();
+    user::init_cpu();
     crate::smp::secondary_main(index)
 }
