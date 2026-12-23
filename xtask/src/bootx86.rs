@@ -1,14 +1,15 @@
 //! `cargo xtask boot-x86`: builds the x86_64 UEFI loader (`BOOTX64.EFI`, crate `sora-efi-x64`),
 //! boots it under QEMU + OVMF and checks what it prints on COM1. This is the gate `BOOT x86_64`.
-//! `cargo xtask test` also boots the generic kernel (`sora-kernel`) the same way.
+//! `cargo xtask test` also boots the generic kernel (`sora-kernel`) the same way: its
+//! self-tests, then as a system, with the system image, up to the shell on the serial line.
 //!
-//! The ESP is a QEMU `fat:` directory (no image to write yet); the kernel hand-off comes with
-//! P1.5b and then moves this onto the normal image path.
+//! The ESP is a QEMU `fat:` directory (no image to write yet): `EFI/BOOT/BOOTX64.EFI`, and
+//! under `sora` the `kernel`, the `sysimg` and, if any, the `cmdline`.
 //!
 //! OVMF: `SORA_OVMF_CODE` + `SORA_OVMF_VARS`, else the usual distribution paths, else (with the
 //! `ovmf` cargo feature, ADR-049) the `ovmf-prebuilt` crate downloads and caches a pinned build.
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::mpsc;
@@ -24,6 +25,9 @@ usage: cargo xtask boot-x86 [options]
 Builds BOOTX64.EFI and the x86_64 kernel (ELF in \\sora\\kernel), boots it in QEMU (q35 + OVMF) and checks the serial log.
 
 options:
+  --run           instead of checking: build the system (kernel and system image) and run it,
+                  with a window and the serial shell on this terminal (the disks are new
+                  each time)
   --debug         debug profile of the loader (default: release)
   --tcg           force TCG emulation (default: KVM when /dev/kvm is usable)
   --timeout S     seconds to wait for `boot: ok` (default 90)
@@ -34,6 +38,7 @@ struct Opts {
     release: bool,
     tcg: bool,
     timeout: u64,
+    run: bool,
 }
 
 fn parse(args: &[String]) -> Result<Opts, String> {
@@ -41,6 +46,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         release: true,
         tcg: false,
         timeout: 90,
+        run: false,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -48,6 +54,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--debug" => o.release = false,
             "--tcg" => o.tcg = true,
             "--keep" => {}
+            "--run" => o.run = true,
             "--timeout" => {
                 o.timeout = it
                     .next()
@@ -410,9 +417,37 @@ pub fn check_log(log: &str) -> Result<Vec<String>, String> {
 /// CPUs QEMU gives the guest; the kernel must find all of them in the MADT.
 const SMP: u32 = 2;
 
-/// The `BOOT x86_64 (sora-kernel)` gate: the generic kernel, self-tests included, boots through
-/// our loader as far as the port goes (boot tables, upper half, console on COM1, `Platform`,
-/// exceptions).
+/// The x86_64 userspace programs, the probe of the self-test kernel and the system image.
+struct System {
+    image: PathBuf,
+    probe: PathBuf,
+}
+
+fn build_system(release: bool) -> Result<System, String> {
+    let root = crate::root();
+    let programs = crate::userland::programs(&root)?;
+    let mut packages: Vec<&str> = programs.iter().map(String::as_str).collect();
+    packages.push("fpcheck");
+    let mut built = crate::userx86::build(&root, &packages, release)?;
+    println!("xtask: {} x86_64 user programs built", programs.len());
+    let probe = built.pop().ok_or("no userspace program was built")?;
+    let image = crate::userland::build_x86(&root, release, &programs, &built)?;
+    Ok(System { image, probe })
+}
+
+/// The kernel as a system runs it, copied to `work`: the next build of the package (with the
+/// self-tests) writes the same file.
+fn build_kernel(release: bool, work: &Path) -> Result<PathBuf, String> {
+    let kernel = build("sora-kernel", KERNEL_TARGET, release, &[], "", None)?;
+    std::fs::create_dir_all(work).map_err(|e| format!("{}: {e}", work.display()))?;
+    let copy = work.join("sora-kernel");
+    std::fs::copy(&kernel, &copy).map_err(|e| format!("{}: {e}", copy.display()))?;
+    Ok(copy)
+}
+
+/// The `BOOT x86_64 (sora-kernel)` gate: the generic kernel boots through our loader, first
+/// with its self-tests (one CPU, then more), then as a system, up to the shell on the serial
+/// line, which is typed a command.
 pub fn run_generic(args: &[String]) -> Result<bool, String> {
     let o = match parse(args) {
         Ok(o) => o,
@@ -423,14 +458,9 @@ pub fn run_generic(args: &[String]) -> Result<bool, String> {
     };
     let root = crate::root();
     let efi = build("sora-efi-x64", LOADER_TARGET, o.release, &[], ".efi", None)?;
-    // Every program of the system must build for this architecture too. Until there is a
-    // system image, the kernel's self-test runs only `fpcheck`, built alongside them.
-    let programs = crate::userland::programs(&root)?;
-    let mut packages: Vec<&str> = programs.iter().map(String::as_str).collect();
-    packages.push("fpcheck");
-    let mut built = crate::userx86::build(&root, &packages, o.release)?;
-    println!("xtask: {} x86_64 user programs built", programs.len());
-    let probe = built.pop().ok_or("no userspace program was built")?;
+    let system = build_system(o.release)?;
+    let user_work = root.join("target/boot-x86-user");
+    let user_kernel = build_kernel(o.release, &user_work)?;
     let features = ["--features", "user-probe"];
     let kernel = build(
         "sora-kernel",
@@ -438,7 +468,7 @@ pub fn run_generic(args: &[String]) -> Result<bool, String> {
         o.release,
         &features,
         "",
-        Some(("SORA_USER_PROBE", &probe)),
+        Some(("SORA_USER_PROBE", &system.probe)),
     )?;
     // One CPU runs the kernel's tests; a second boot, with more, checks SMP.
     for cpus in [1, SMP] {
@@ -447,7 +477,129 @@ pub fn run_generic(args: &[String]) -> Result<bool, String> {
             return Ok(false);
         }
     }
-    Ok(true)
+    check_user_boot(&o, &efi, &user_kernel, &system.image, &user_work)
+}
+
+/// What is typed at the shell, and what each line must be answered with. The answers differ
+/// from what is typed, so the echo of a command cannot pass for its output.
+const SHELL_STEPS: [Step; 3] = [
+    // The desktop first: `exit` powers the system off. The shell is up by then, or takes what
+    // is typed when it is.
+    Step {
+        expect: DESKTOP_UP,
+        send: "uname -a; echo sora-$((6*7))\r",
+    },
+    Step {
+        expect: "sora-42",
+        send: "exit\r",
+    },
+    Step {
+        expect: "init: shell exited with 0, powering off",
+        send: "",
+    },
+];
+
+/// The command line of a system boot: the desktop's mode, whatever the size QEMU's window
+/// reports to the display device.
+const SYSTEM_CMDLINE: &str = "res=1280x800";
+
+const DESKTOP_UP: &str = "compositor: ready, first frame on screen";
+
+fn check_user_boot(
+    o: &Opts,
+    efi: &Path,
+    kernel: &Path,
+    image: &Path,
+    work: &Path,
+) -> Result<bool, String> {
+    let devices = test_devices(work)?;
+    let files = Esp {
+        efi,
+        kernel,
+        sysimg: Some(image),
+        cmdline: Some(SYSTEM_CMDLINE),
+    };
+    let (log, done, kvm) = boot(o, &files, work, SMP, &devices, &SHELL_STEPS)?;
+    match check_user_log(&log) {
+        Ok(lines) => {
+            for l in lines {
+                println!("  {l}");
+            }
+            println!(
+                "BOOT x86_64 (sora-kernel, system, {SMP} cpu): ok ({})",
+                if kvm { "kvm" } else { "tcg" }
+            );
+            Ok(true)
+        }
+        Err(e) => {
+            eprintln!(
+                "BOOT x86_64 (sora-kernel, system): FAILED: {e}{}\nserial log: {}",
+                if done { "" } else { " (timeout)" },
+                work.join("serial.log").display()
+            );
+            Ok(false)
+        }
+    }
+}
+
+/// Checks the serial log of the boot as a system; returns the lines worth showing.
+fn check_user_log(log: &str) -> Result<Vec<String>, String> {
+    let log = clean(log);
+    let after = log
+        .split_once("boot: ok")
+        .map(|(_, rest)| rest)
+        .ok_or("the loader did not reach `boot: ok`")?;
+    let mut lines = after.lines();
+    let mut shown = Vec::new();
+    // Beside the shell, which it starts in parallel with.
+    let desktop = after
+        .lines()
+        .find(|l| l.contains(DESKTOP_UP))
+        .ok_or_else(|| format!("no `{DESKTOP_UP}` line"))?;
+    // In this order: each is looked for after the one before.
+    for want in [
+        "fs: system image at",
+        "proc: started /bin/init",
+        "init: pid ",
+        "vibeOS shell. Type 'help'.",
+        "x86_64 QEMU q35",
+        "sora-42",
+        "init: shell exited with 0, powering off",
+    ] {
+        let l = lines
+            .find(|l| l.contains(want))
+            .ok_or_else(|| format!("no `{want}` line"))?;
+        shown.push(l.trim().to_string());
+    }
+    // The command line made it from the ESP to user space.
+    for want in [", 2 args,", "compositor: 1280x800,"] {
+        if !after.contains(want) {
+            return Err(format!("no `{want}`: was `{SYSTEM_CMDLINE}` passed on?"));
+        }
+    }
+    // (The shell's prompt may share its line.)
+    let at = desktop.find(DESKTOP_UP).unwrap_or(0);
+    shown.push(desktop[at..].trim().to_string());
+    Ok(shown)
+}
+
+/// `cargo xtask boot-x86 --run`: the system, for a person to use.
+fn run_system(o: &Opts) -> Result<bool, String> {
+    let root = crate::root();
+    let efi = build("sora-efi-x64", LOADER_TARGET, o.release, &[], ".efi", None)?;
+    let system = build_system(o.release)?;
+    let work = root.join("target/boot-x86-run");
+    let kernel = build_kernel(o.release, &work)?;
+    let devices = test_devices(&work)?;
+    let files = Esp {
+        efi: &efi,
+        kernel: &kernel,
+        sysimg: Some(&system.image),
+        cmdline: Some(SYSTEM_CMDLINE),
+    };
+    let (mut q, _) = qemu(o, &files, &work, SMP, &devices)?;
+    let st = q.status().map_err(|e| qemu_error(&e))?;
+    Ok(st.success())
 }
 
 fn check_generic_boot(
@@ -458,7 +610,17 @@ fn check_generic_boot(
     cpus: u32,
 ) -> Result<bool, String> {
     let devices = test_devices(work)?;
-    let (log, done, kvm) = boot(o, efi, kernel, work, cpus, &devices, GENERIC_LAST)?;
+    let files = Esp {
+        efi,
+        kernel,
+        sysimg: None,
+        cmdline: None,
+    };
+    let last = [Step {
+        expect: GENERIC_LAST,
+        send: "",
+    }];
+    let (log, done, kvm) = boot(o, &files, work, cpus, &devices, &last)?;
     match check_generic_log(&log, cpus) {
         Ok(lines) => {
             for l in lines {
@@ -505,6 +667,8 @@ fn test_devices(work: &Path) -> Result<Vec<String>, String> {
     device("virtio-gpu-pci");
     device("virtio-keyboard-pci");
     device("virtio-tablet-pci");
+    // No VGA beside it: the virtio display is the screen, the firmware's included.
+    args.extend(["-vga".into(), "none".into()]);
     let rw = work.join("vda.img");
     std::fs::File::create(&rw)
         .and_then(|f| f.set_len(crate::disk::TEST_DISK_MIB << 20))
@@ -573,27 +737,57 @@ fn check_generic_log(log: &str, cpus: u32) -> Result<Vec<String>, String> {
     Ok(shown)
 }
 
-/// Boots `kernel` with the loader `efi` from a scratch ESP under `work`, until the log has the
-/// line `last` or a failure, or the timeout. Returns the log, whether it ended by itself and
-/// whether KVM was used.
-fn boot(
+/// The files of the ESP a boot starts from.
+struct Esp<'a> {
+    efi: &'a Path,
+    kernel: &'a Path,
+    sysimg: Option<&'a Path>,
+    cmdline: Option<&'a str>,
+}
+
+/// One thing a boot is watched for on the serial line, and what is then typed.
+struct Step {
+    expect: &'static str,
+    send: &'static str,
+}
+
+/// The QEMU that boots `files` from a scratch ESP under `work`, the serial line on its standard
+/// streams; and whether it uses KVM.
+fn qemu(
     o: &Opts,
-    efi: &Path,
-    kernel: &Path,
+    files: &Esp,
     work: &Path,
     cpus: u32,
     devices: &[String],
-    last: &str,
-) -> Result<(String, bool, bool), String> {
+) -> Result<(Command, bool), String> {
     let root = crate::root();
     let (code, vars_tpl) = firmware(&root)?;
 
     let esp = work.join("esp/EFI/BOOT");
     std::fs::create_dir_all(&esp).map_err(|e| format!("{}: {e}", esp.display()))?;
-    std::fs::copy(&efi, esp.join("BOOTX64.EFI")).map_err(|e| e.to_string())?;
+    std::fs::copy(files.efi, esp.join("BOOTX64.EFI")).map_err(|e| e.to_string())?;
     let kdir = work.join("esp/sora");
     std::fs::create_dir_all(&kdir).map_err(|e| format!("{}: {e}", kdir.display()))?;
-    std::fs::copy(&kernel, kdir.join("kernel")).map_err(|e| e.to_string())?;
+    std::fs::copy(files.kernel, kdir.join("kernel")).map_err(|e| e.to_string())?;
+    let sysimg = kdir.join("sysimg");
+    match files.sysimg {
+        Some(image) => {
+            std::fs::copy(image, &sysimg).map_err(|e| format!("{}: {e}", image.display()))?;
+        }
+        // Not one left by an earlier boot.
+        None => {
+            let _ = std::fs::remove_file(&sysimg);
+        }
+    }
+    let cmdline = kdir.join("cmdline");
+    match files.cmdline {
+        Some(text) => {
+            std::fs::write(&cmdline, text).map_err(|e| format!("{}: {e}", cmdline.display()))?;
+        }
+        None => {
+            let _ = std::fs::remove_file(&cmdline);
+        }
+    }
     let vars = work.join("vars.fd");
     std::fs::copy(&vars_tpl, &vars).map_err(|e| format!("{}: {e}", vars_tpl.display()))?;
 
@@ -620,8 +814,6 @@ fn boot(
         "512",
         "-smp",
         &cpus.to_string(),
-        "-display",
-        "none",
         "-serial",
         "stdio",
     ])
@@ -641,13 +833,33 @@ fn boot(
         "format=raw,file=fat:rw:{}",
         work.join("esp").display()
     ))
-    .args(devices)
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::inherit());
-    let mut child = q.spawn().map_err(|e| {
-        format!("qemu-system-x86_64: {e} (Ubuntu: `sudo apt install qemu-system-x86`)")
-    })?;
+    .args(devices);
+    if !o.run {
+        q.args(["-display", "none"]);
+    }
+    Ok((q, kvm))
+}
+
+fn qemu_error(e: &std::io::Error) -> String {
+    format!("qemu-system-x86_64: {e} (Ubuntu: `sudo apt install qemu-system-x86`)")
+}
+
+/// Boots `files` until every step has been seen (typing what each one asks for), a failure
+/// shows, or the timeout. Returns the log, whether it ended by itself and whether KVM was used.
+fn boot(
+    o: &Opts,
+    files: &Esp,
+    work: &Path,
+    cpus: u32,
+    devices: &[String],
+    steps: &[Step],
+) -> Result<(String, bool, bool), String> {
+    let (mut q, kvm) = qemu(o, files, work, cpus, devices)?;
+    q.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit());
+    let mut child = q.spawn().map_err(|e| qemu_error(&e))?;
+    let mut input = child.stdin.take().ok_or("no QEMU stdin")?;
     let out = child.stdout.take().ok_or("no QEMU stdout")?;
     let (tx, rx) = mpsc::channel::<String>();
     std::thread::spawn(move || {
@@ -661,13 +873,23 @@ fn boot(
     let deadline = Instant::now() + Duration::from_secs(o.timeout);
     let mut log = String::new();
     let mut done = false;
+    let mut steps = steps.iter();
+    let mut step = steps.next();
     while let Some(left) = deadline.checked_duration_since(Instant::now()) {
         match rx.recv_timeout(left) {
             Ok(l) => {
                 log.push_str(&l);
                 log.push('\n');
                 let c = clean(&l);
-                if c.contains(last)
+                if let Some(s) = step
+                    && c.contains(s.expect)
+                {
+                    // A QEMU that is gone shows in the log, not here.
+                    let _ = input.write_all(s.send.as_bytes());
+                    let _ = input.flush();
+                    step = steps.next();
+                }
+                if step.is_none()
                     || c.contains("boot: FAILED")
                     || c.contains("kernel: bad")
                     || c.contains("kernel: memory map")
@@ -712,11 +934,24 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                 .into(),
         );
     }
+    if o.run {
+        return run_system(&o);
+    }
     let root = crate::root();
     let efi = build("sora-efi-x64", LOADER_TARGET, o.release, &[], ".efi", None)?;
     let kernel = build("sora-kernel-x64", KERNEL_TARGET, o.release, &[], "", None)?;
     let work = root.join("target/boot-x86");
-    let (log, done, kvm) = boot(&o, &efi, &kernel, &work, SMP, &[], "kernel: ok")?;
+    let files = Esp {
+        efi: &efi,
+        kernel: &kernel,
+        sysimg: None,
+        cmdline: None,
+    };
+    let last = [Step {
+        expect: "kernel: ok",
+        send: "",
+    }];
+    let (log, done, kvm) = boot(&o, &files, &work, SMP, &[], &last)?;
 
     match check_log(&log) {
         Ok(lines) => {
@@ -792,6 +1027,43 @@ kernel: exception test #PF: ok (error 0x0)\r\n\
 kernel: exception test #DF: ok (on its own IST stack)\r\n\
 kernel: exceptions ok: #BP #UD #DE #GP #PF #DF\r\n\
 kernel: ok\r\n";
+
+    const SYSTEM: &str = "boot: ok\r\n\
+[   0.19 I0] fs: system image at 0x1af04000, 16804 KiB, 56 entries\r\n\
+[   0.21 I0] proc: started /bin/init (pid 7)\r\n\
+init: pid 7, 2 args, console yes, display yes, input yes\r\n\
+\x1b[1mvibeOS shell. Type 'help'.\r\n\
+vibe:/data$ compositor: 1280x800, 9 apps\r\n\
+compositor: ready, first frame on screen at 572 ms uptime (300 ms after start)\r\n\
+vibe:/data$ uname -a; echo sora-$((6*7))\r\n\
+vibeOS 0.1.0 x86_64 QEMU q35 (2 CPUs)\r\n\
+sora-42\r\n\
+vibe:/data$ exit\r\n\
+init: shell exited with 0, powering off\r\n";
+
+    #[test]
+    fn a_system_log_passes_only_with_every_line_in_its_place() {
+        let shown = check_user_log(SYSTEM).unwrap();
+        assert_eq!(shown.len(), 8);
+        assert!(shown[7].starts_with("compositor: ready"));
+        for missing in [
+            "fs: system image at",
+            "init: pid ",
+            "compositor: ready",
+            "compositor: 1280x800,",
+            ", 2 args,",
+            "vibeOS shell",
+            "x86_64 QEMU q35",
+            "init: shell exited",
+        ] {
+            assert!(
+                check_user_log(&SYSTEM.replace(missing, "-")).is_err(),
+                "{missing}"
+            );
+        }
+        // The echo of what is typed is not the shell's answer.
+        assert!(check_user_log(&SYSTEM.replace("\nsora-42", "\n-")).is_err());
+    }
 
     #[test]
     fn good_log_passes() {

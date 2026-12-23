@@ -104,6 +104,19 @@ pub mod tls;
 pub mod tty;
 pub mod vmo;
 
+/// The architecture this program was built for, as shown to people.
+pub const ARCH: &str = if cfg!(target_arch = "x86_64") {
+    "x86_64"
+} else {
+    "arm64"
+};
+/// The QEMU machine of that architecture, as shown to people.
+pub const MACHINE: &str = if cfg!(target_arch = "x86_64") {
+    "QEMU q35"
+} else {
+    "QEMU virt"
+};
+
 pub use error::{Error, Result};
 pub use handle::{AsHandle, Handle};
 pub use sora_abi as abi;

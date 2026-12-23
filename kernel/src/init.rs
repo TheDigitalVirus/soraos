@@ -65,7 +65,13 @@ pub fn run_stages(skip: &[&str]) {
 
 /// Body of the `init` kernel thread.
 pub fn init_thread_main() {
-    run_stages(&[]);
+    finish_boot(&[]);
+}
+
+/// The rest of the boot, from the first thread: the stages but those already `done`, then the
+/// kernel tests if asked for, then user space.
+pub fn finish_boot(done: &[&str]) {
+    run_stages(done);
     info!(
         "init: boot complete at {} ms",
         Instant::now().as_nanos() / 1_000_000

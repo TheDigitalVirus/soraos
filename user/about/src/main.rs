@@ -79,8 +79,10 @@ impl About {
                         b.column().spacing(2).fill().children(|b| {
                             b.title("vibeOS");
                             b.caption(&format!(
-                                "Version {} \u{b7} arm64 \u{b7} QEMU virt",
-                                env!("CARGO_PKG_VERSION")
+                                "Version {} \u{b7} {} \u{b7} {}",
+                                env!("CARGO_PKG_VERSION"),
+                                sora_rt::ARCH,
+                                sora_rt::MACHINE
                             ));
                         });
                     });
@@ -89,8 +91,9 @@ impl About {
                             b,
                             "Processor",
                             &format!(
-                                "{} \u{d7} arm64 CPU{}",
+                                "{} \u{d7} {} CPU{}",
                                 cpus,
+                                sora_rt::ARCH,
                                 if cpus == 1 { "" } else { "s" }
                             ),
                         );
@@ -150,8 +153,10 @@ impl About {
     fn summary(&self) -> String {
         let s = sysinfo::system().ok();
         format!(
-            "vibeOS {} (arm64, QEMU virt)\nCPUs: {}\nMemory: {} MiB\nUptime: {}\nCommand line: {}\n",
+            "vibeOS {} ({}, {})\nCPUs: {}\nMemory: {} MiB\nUptime: {}\nCommand line: {}\n",
             env!("CARGO_PKG_VERSION"),
+            sora_rt::ARCH,
+            sora_rt::MACHINE,
             self.cpus,
             s.map_or(0, |s| mib(s.total_ram)),
             s.map_or(String::new(), |s| uptime_text(s.uptime_ns)),

@@ -14,7 +14,7 @@ use super::{Firmware, gdt, idt, timer};
 use crate::arch::cpu;
 use crate::arch::uart::Uart;
 use crate::sync::Once;
-use crate::{console, info, irq, mm, percpu, platform, time};
+use crate::{bootargs, console, info, irq, mm, percpu, platform, time};
 
 global_asm!(
     r#"
@@ -154,6 +154,10 @@ extern "C" fn kmain(info_pa: usize) -> ! {
         platform.reserved.len(),
         platform.cpus.len()
     );
+    bootargs::init(platform.cmdline());
+    if bootargs::has("debug") {
+        console::set_max_level(console::Level::Debug);
+    }
     #[cfg(feature = "selftest")]
     super::selftest::exceptions();
     let firmware = FIRMWARE.call_once(|| Firmware { rsdp: info.rsdp });
@@ -168,14 +172,19 @@ extern "C" fn kmain(info_pa: usize) -> ! {
     crate::run_scheduler(first_thread)
 }
 
-/// The first thread: `init`'s stages, without the ones that need user space.
+/// The first thread: the other CPUs, then the rest of the boot up to `/bin/init`.
+///
+/// The self-test kernel stops short of user space instead: its driver tests write raw blocks
+/// to the disks a system would mount.
 fn first_thread() {
     crate::smp::init();
     #[cfg(feature = "selftest")]
-    super::selftest::threads();
-    // No x86_64 user programs yet (ADR-047): `proc` (system image, `/bin/init`) is left out.
-    crate::init::run_stages(&["smp", "proc"]);
-    #[cfg(feature = "selftest")]
-    super::selftest::drivers();
-    info!("kernel: sora-kernel: ok");
+    {
+        super::selftest::threads();
+        crate::init::run_stages(&["smp", "proc"]);
+        super::selftest::drivers();
+        info!("kernel: sora-kernel: ok");
+    }
+    #[cfg(not(feature = "selftest"))]
+    crate::init::finish_boot(&["smp"]);
 }

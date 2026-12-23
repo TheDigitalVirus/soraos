@@ -309,3 +309,34 @@ fn elf_real_kernel_when_given() {
     assert_eq!(e.entry, 0x20_0000);
     assert_eq!(e.span().0, 0x20_0000);
 }
+
+#[test]
+fn a_system_image_allocation_has_its_own_kind() {
+    let mut bi = BootInfo::empty();
+    bi.fill_regions([
+        d(info::SYSIMG_MEM_TYPE, 0x20_0000, 4),
+        d(info::SYSIMG_MEM_TYPE, 0x20_4000, 4),
+    ])
+    .unwrap();
+    assert_eq!(bi.regions().len(), 1);
+    assert_eq!(bi.regions()[0].kind(), Some(Kind::SysImg));
+    assert_eq!(bi.usable_bytes(), 0);
+}
+
+#[test]
+fn the_command_line_is_one_trimmed_line_cut_at_a_character() {
+    let mut bi = BootInfo::empty();
+    assert_eq!(bi.cmdline(), "");
+    bi.set_cmdline("\u{feff} nogui\tkbd=fr\r\ntest \r\n".as_bytes());
+    assert_eq!(bi.cmdline(), "nogui kbd=fr  test");
+    // Cut before the character that does not fit whole.
+    let mut long = [b'a'; info::CMDLINE_MAX + 1];
+    long[info::CMDLINE_MAX - 1..].copy_from_slice("é".as_bytes());
+    bi.set_cmdline(&long);
+    assert_eq!(bi.cmdline().len(), info::CMDLINE_MAX - 1);
+    bi.set_cmdline(b"ok\xffrest");
+    assert_eq!(bi.cmdline(), "ok");
+    // A length the loader could not have written reads as far as the block goes.
+    bi.cmdline_len = u32::MAX;
+    assert!(bi.cmdline().len() <= info::CMDLINE_MAX);
+}

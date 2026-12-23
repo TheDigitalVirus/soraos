@@ -6,13 +6,16 @@
 use crate::{MemDesc, PAGE, mem};
 
 pub const MAGIC: u64 = u64::from_le_bytes(*b"SORABOOT");
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const MAX_REGIONS: usize = 256;
+/// Bytes of kernel command line the block carries (a longer one is cut by the loader).
+pub const CMDLINE_MAX: usize = 1024;
 
 /// `EFI_MEMORY_TYPE` values (OS-defined range) the loader gives its own allocations, so the
 /// final memory map tells the kernel what is the kernel image and what is this block.
 pub const KERNEL_MEM_TYPE: u32 = 0x8000_0001;
 pub const BOOTINFO_MEM_TYPE: u32 = 0x8000_0002;
+pub const SYSIMG_MEM_TYPE: u32 = 0x8000_0003;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -27,6 +30,8 @@ pub enum Kind {
     Kernel = 3,
     /// This `BootInfo` block: free once the kernel has copied it.
     BootInfo = 4,
+    /// The system image ([`BootInfo::sysimg`]): in use for as long as the system runs.
+    SysImg = 5,
 }
 
 impl Kind {
@@ -37,6 +42,7 @@ impl Kind {
             2 => Kind::AcpiReclaim,
             3 => Kind::Kernel,
             4 => Kind::BootInfo,
+            5 => Kind::SysImg,
             _ => return None,
         })
     }
@@ -47,6 +53,7 @@ pub fn classify(d: &MemDesc) -> Option<Kind> {
     match d.ty {
         KERNEL_MEM_TYPE => Some(Kind::Kernel),
         BOOTINFO_MEM_TYPE => Some(Kind::BootInfo),
+        SYSIMG_MEM_TYPE => Some(Kind::SysImg),
         mem::ACPI_RECLAIM => Some(Kind::AcpiReclaim),
         mem::MMIO | mem::MMIO_PORT_SPACE => None,
         _ if d.is_free_after_exit() => Some(Kind::Usable),
@@ -90,6 +97,16 @@ pub struct Framebuffer {
     pub format: u32,
 }
 
+/// A file the loader read into memory (`base == 0`: none).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+pub struct Blob {
+    /// Physical address, page aligned.
+    pub base: u64,
+    /// Length in bytes.
+    pub size: u64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InfoError {
     Null,
@@ -110,8 +127,12 @@ pub struct BootInfo {
     /// Physical address of the ACPI RSDP (0: none).
     pub rsdp: u64,
     pub framebuffer: Framebuffer,
+    /// The system image (`\sora\sysimg`).
+    pub sysimg: Blob,
+    /// The kernel command line (`\sora\cmdline`); see [`BootInfo::set_cmdline`].
+    pub cmdline: [u8; CMDLINE_MAX],
+    pub cmdline_len: u32,
     pub region_count: u32,
-    pub _pad: u32,
     pub regions: [Region; MAX_REGIONS],
 }
 
@@ -130,8 +151,10 @@ impl BootInfo {
                 stride: 0,
                 format: 0,
             },
+            sysimg: Blob { base: 0, size: 0 },
+            cmdline: [0; CMDLINE_MAX],
+            cmdline_len: 0,
             region_count: 0,
-            _pad: 0,
             regions: [Region {
                 start: 0,
                 pages: 0,
@@ -139,6 +162,35 @@ impl BootInfo {
                 _pad: 0,
             }; MAX_REGIONS],
         }
+    }
+
+    /// Stores `text` (the contents of a command line file) as one line: line breaks become
+    /// spaces, the ends are trimmed, and what does not fit is cut at a character boundary.
+    /// Bytes that are not UTF-8 end the line.
+    pub fn set_cmdline(&mut self, text: &[u8]) {
+        let text = match core::str::from_utf8(text) {
+            Ok(t) => t,
+            Err(e) => core::str::from_utf8(&text[..e.valid_up_to()]).unwrap_or(""),
+        };
+        let text = text.trim_start_matches('\u{feff}').trim();
+        let mut n = text.len().min(CMDLINE_MAX);
+        while !text.is_char_boundary(n) {
+            n -= 1;
+        }
+        for (d, s) in self.cmdline.iter_mut().zip(&text.as_bytes()[..n]) {
+            *d = if matches!(s, b'\r' | b'\n' | b'\t') {
+                b' '
+            } else {
+                *s
+            };
+        }
+        self.cmdline_len = n as u32;
+    }
+
+    /// The kernel command line (empty when the block holds none, or not UTF-8).
+    pub fn cmdline(&self) -> &str {
+        let n = (self.cmdline_len as usize).min(CMDLINE_MAX);
+        core::str::from_utf8(&self.cmdline[..n]).unwrap_or("")
     }
 
     pub fn regions(&self) -> &[Region] {

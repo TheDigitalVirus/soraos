@@ -87,7 +87,9 @@ commands:
                         from the guest, HTTPS upstream through the host's curl; keys from
                         ANTHROPIC_API_KEY / DEEPSEEK_API_KEY; `--port N`, `--upstream URL`)
   boot-x86              build the x86_64 UEFI loader (BOOTX64.EFI), boot it in QEMU + OVMF and
-                        check the serial log (gate `BOOT x86_64`; `--help` for options)
+                        check the serial log (gate `BOOT x86_64`); `--run` runs the x86_64
+                        system instead, with a window and the serial shell (`--help` for
+                        options)
   disk <cmd> [args]     inspect/modify the persistent disk image from the host (`vibefs`
                         tool: ls, cat, put, get, fsck, mkfs, ...; `cargo xtask disk help`)
 

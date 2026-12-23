@@ -210,10 +210,37 @@ fn bootinfo_to_platform() {
 }
 
 #[test]
+fn bootinfo_system_image_and_command_line() {
+    use sora_boot::info::{BootInfo, SYSIMG_MEM_TYPE};
+    use sora_boot::{MemDesc, mem};
+    let d = |ty, start, pages| MemDesc { ty, start, pages };
+    let mut bi = BootInfo::empty();
+    bi.fill_regions([
+        d(mem::CONVENTIONAL, 0x10_0000, 0x10),
+        d(SYSIMG_MEM_TYPE, 0x11_0000, 4),
+    ])
+    .unwrap();
+    bi.sysimg = sora_boot::info::Blob {
+        base: 0x11_0000,
+        size: 3 * 4096 + 1,
+    };
+    bi.set_cmdline(b"nogui kbd=fr\n");
+    let p = from_bootinfo(&bi).unwrap();
+    // RAM, one range with its neighbour; kept through `initrd`, not `reserved`.
+    assert_eq!(p.ram_bytes(), 0x14 * 4096);
+    assert_eq!(p.ram.len(), 1);
+    assert!(p.reserved.is_empty());
+    let r = p.initrd.unwrap();
+    assert_eq!((r.base, r.size), (0x11_0000, 3 * 4096 + 1));
+    assert_eq!(p.cmdline(), "nogui kbd=fr");
+}
+
+#[test]
 fn bootinfo_without_rsdp_or_framebuffer() {
     use sora_boot::info::BootInfo;
     let p = from_bootinfo(&BootInfo::empty()).unwrap();
     assert_eq!((p.rsdp, p.framebuffer, p.ram.len()), (None, None, 0));
+    assert!(p.initrd.is_none() && p.cmdline().is_empty());
 }
 
 #[test]

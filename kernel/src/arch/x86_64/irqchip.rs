@@ -269,7 +269,6 @@ pub fn num_irqs() -> u32 {
 }
 
 /// The interrupt id of ISA line `irq` (0..16), after the MADT's overrides.
-#[cfg(feature = "selftest")]
 pub(super) fn isa_intid(irq: usize) -> u32 {
     GSI_INTID + apic().isa[irq]
 }

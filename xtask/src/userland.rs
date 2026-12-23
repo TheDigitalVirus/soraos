@@ -190,8 +190,44 @@ pub fn build(root: &Path, release: bool) -> Result<PathBuf, String> {
         }
         eprintln!("xtask: user programs: {}", sizes.join(", "));
     }
+    assemble(root, files, image_path(root, release))
+}
+
+/// Packs the x86_64 image from the programs `crate::userx86::build` produced, `built[i]`
+/// being the executable of `names[i]`. It has a name of its own beside the aarch64 one.
+pub fn build_x86(
+    root: &Path,
+    release: bool,
+    names: &[String],
+    built: &[PathBuf],
+) -> Result<PathBuf, String> {
+    if names.len() != built.len() {
+        return Err("x86_64 image: one executable per program".into());
+    }
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    for (name, path) in names.iter().zip(built) {
+        if name != TEST_PROGRAM || crate::selftest() {
+            let elf = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            files.push((format!("bin/{name}"), elf));
+        }
+    }
+    let out = image_path(root, release).with_file_name(if crate::selftest() {
+        "system-x86_64-selftest.img"
+    } else {
+        "system-x86_64.img"
+    });
+    assemble(root, files, out)
+}
+
+/// Adds what every image has besides its programs (the assets, the trusted roots, in the test
+/// configuration the TLS test servers' names), packs `files` and writes the image to `out`.
+fn assemble(
+    root: &Path,
+    mut files: Vec<(String, Vec<u8>)>,
+    out: PathBuf,
+) -> Result<PathBuf, String> {
     collect_assets(&root.join("assets"), "", &mut files)?;
-    let list = image_path(root, release).with_file_name(if crate::selftest() {
+    let list = out.with_file_name(if crate::selftest() {
         "roots-selftest.txt"
     } else {
         "roots.txt"
@@ -206,7 +242,6 @@ pub fn build(root: &Path, release: bool) -> Result<PathBuf, String> {
         }
     }
     let img = pack(&files);
-    let out = image_path(root, release);
     std::fs::create_dir_all(out.parent().expect("dir")).map_err(|e| e.to_string())?;
     std::fs::write(&out, &img).map_err(|e| e.to_string())?;
     eprintln!(

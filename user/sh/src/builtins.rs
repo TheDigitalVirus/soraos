@@ -194,8 +194,10 @@ impl Shell {
                     let cpus = sysinfo::system().map_or(1, |s| s.cpu_count);
                     out!(
                         self,
-                        "vibeOS {} arm64 QEMU virt ({} CPU{})\n",
+                        "vibeOS {} {} {} ({} CPU{})\n",
                         env!("CARGO_PKG_VERSION"),
+                        sora_rt::ARCH,
+                        sora_rt::MACHINE,
                         cpus,
                         if cpus == 1 { "" } else { "s" }
                     );

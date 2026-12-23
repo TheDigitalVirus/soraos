@@ -4,15 +4,8 @@
 //! exceptions (GDT, TSS, IDT), the `Platform`, `mm` (final page tables, frames, heap),
 //! interrupts (local and I/O APIC), the timer, and then the generic scheduler (context switch,
 //! FPU/SSE state) on every CPU, the others started by INIT-SIPI; user threads run in ring 3 and
-//! call the kernel with `syscall`. Drivers (console input among them), and so file systems and
-//! `/bin/init`, are next.
-
-/// A part of the port that does not exist yet.
-macro_rules! missing {
-    ($what:literal) => {
-        unimplemented!(concat!("x86_64: ", $what, " is not ported yet"))
-    };
-}
+//! call the kernel with `syscall`. The PCI drivers, the console's input and the system image
+//! the loader reads lead to `/bin/init`.
 
 mod acpi;
 pub mod boot;

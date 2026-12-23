@@ -1,9 +1,11 @@
-//! `Platform` from the x86_64 loader's `BootInfo` (UEFI memory map, RSDP, framebuffer).
+//! `Platform` from the x86_64 loader's `BootInfo` (UEFI memory map, RSDP, framebuffer, system
+//! image, command line).
 //!
 //! RAM is every region that is memory the kernel may ever use (usable, ACPI tables, the kernel
-//! image, the `BootInfo` block); `reserved` is what it must not touch yet (the kernel image,
-//! the `BootInfo` block, ACPI tables until copied, firmware-reserved memory). Neighbouring
-//! ranges are merged. CPUs and interrupt controllers are not in `BootInfo`: ACPI (MADT) fills
+//! image, the `BootInfo` block, the system image); `reserved` is what it must not touch yet
+//! (the kernel image, the `BootInfo` block, ACPI tables until copied, firmware-reserved
+//! memory). The system image is kept by the memory manager through `initrd`, as on aarch64.
+//! Neighbouring ranges are merged. CPUs and interrupt controllers are not in `BootInfo`: ACPI (MADT) fills
 //! them in P2.
 
 use sora_boot::info::{BootInfo, Kind};
@@ -37,7 +39,7 @@ pub fn from_bootinfo(b: &BootInfo) -> Result<Platform, BootInfoError> {
         let size = r.bytes();
         if matches!(
             kind,
-            Kind::Usable | Kind::AcpiReclaim | Kind::Kernel | Kind::BootInfo
+            Kind::Usable | Kind::AcpiReclaim | Kind::Kernel | Kind::BootInfo | Kind::SysImg
         ) {
             add(&mut p.ram, r.start, size).map_err(|_| BootInfoError::TooManyRam)?;
         }
@@ -48,6 +50,14 @@ pub fn from_bootinfo(b: &BootInfo) -> Result<Platform, BootInfoError> {
             add(&mut p.reserved, r.start, size).map_err(|_| BootInfoError::TooManyReserved)?;
         }
     }
+    // Reserved by the memory manager through `initrd`, as on the other architecture.
+    if b.sysimg.base != 0 && b.sysimg.size != 0 {
+        p.initrd = Some(Range {
+            base: b.sysimg.base,
+            size: b.sysimg.size,
+        });
+    }
+    p.set_cmdline(b.cmdline());
     if b.rsdp != 0 {
         p.rsdp = Some(b.rsdp);
     }

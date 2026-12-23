@@ -305,6 +305,15 @@ fn report_gop() -> info::Framebuffer {
 // ---- files and the kernel -------------------------------------------------------------------
 
 const KERNEL_PATH: &str = "\\sora\\kernel";
+/// The system image and the kernel command line; a boot works without them.
+const SYSIMG_PATH: &str = "\\sora\\sysimg";
+const CMDLINE_PATH: &str = "\\sora\\cmdline";
+/// Largest files read.
+const KERNEL_MAX: usize = 64 << 20;
+const SYSIMG_MAX: usize = 256 << 20;
+const CMDLINE_FILE_MAX: usize = 4096;
+/// `EfiLoaderData`: free for the kernel once it has finished with the loader's data.
+const LOADER_DATA: u32 = 2;
 
 fn protocol<T>(h: Handle, guid: &efi::Guid) -> Result<*mut T, Status> {
     let mut p: *mut c_void = ptr::null_mut();
@@ -324,9 +333,15 @@ fn alloc_pages(ty: u32, mem_type: u32, pages: usize, at: u64) -> Result<u64, Sta
     if s == efi::SUCCESS { Ok(addr) } else { Err(s) }
 }
 
-/// Reads `\sora\kernel` from the volume the loader came from into freshly allocated pages.
-/// Returns (address, length).
-fn read_kernel(image: Handle) -> Result<(u64, usize), Status> {
+/// Reads `path` from the volume the loader came from into freshly allocated pages of
+/// `mem_type`. Returns (address, length), or `None` for an empty file; a missing file is
+/// `NOT_FOUND`, one over `max` bytes `LOAD_ERROR`.
+fn read_file(
+    image: Handle,
+    path: &str,
+    mem_type: u32,
+    max: usize,
+) -> Result<Option<(u64, usize)>, Status> {
     let li: *mut efi::LoadedImage = protocol(image, &efi::LOADED_IMAGE_GUID)?;
     // SAFETY: the firmware's loaded-image protocol for our image.
     let dev = unsafe { (*li).device_handle };
@@ -338,7 +353,8 @@ fn read_kernel(image: Handle) -> Result<(u64, usize), Status> {
         return Err(s);
     }
     let mut name = [0u16; 32];
-    for (i, c) in KERNEL_PATH.encode_utf16().enumerate() {
+    // The paths are the constants above: each fits with its terminating NUL.
+    for (i, c) in path.encode_utf16().enumerate() {
         name[i] = c;
     }
     let mut f: *mut efi::File = ptr::null_mut();
@@ -359,10 +375,13 @@ fn read_kernel(image: Handle) -> Result<(u64, usize), Status> {
             return Err(s);
         }
         let len = buf[1] as usize;
-        if len == 0 || len > (64 << 20) {
+        if len > max {
             return Err(efi::LOAD_ERROR);
         }
-        let addr = alloc_pages(efi::ALLOCATE_ANY_PAGES, 2, len.div_ceil(PAGE), 0)?;
+        if len == 0 {
+            return Ok(None);
+        }
+        let addr = alloc_pages(efi::ALLOCATE_ANY_PAGES, mem_type, len.div_ceil(PAGE), 0)?;
         let mut done = 0usize;
         while done < len {
             let mut n = len - done;
@@ -376,7 +395,7 @@ fn read_kernel(image: Handle) -> Result<(u64, usize), Status> {
             }
             done += n;
         }
-        Ok((addr, len))
+        Ok(Some((addr, len)))
     })();
     // SAFETY: an open file handle (and the volume root).
     unsafe {
@@ -384,6 +403,24 @@ fn read_kernel(image: Handle) -> Result<(u64, usize), Status> {
         ((*root).close)(root);
     }
     result
+}
+
+/// [`read_file`] for a file that need not exist. Any other failure stops
+/// the boot: a system without the image it was given is not what was asked for.
+fn read_optional(
+    image: Handle,
+    path: &str,
+    mem_type: u32,
+    max: usize,
+) -> Result<Option<(u64, usize)>, Status> {
+    match read_file(image, path, mem_type, max) {
+        Ok(f) => Ok(f),
+        Err(efi::NOT_FOUND) => Ok(None),
+        Err(s) => {
+            say!("boot: cannot read {}: {}", path, efi::status_name(s));
+            Err(s)
+        }
+    }
 }
 
 /// Diagnostic: the firmware's memory map, one line per descriptor.
@@ -466,21 +503,25 @@ fn boot(image: Handle) -> Result<(), Status> {
     let rsdp = report_acpi();
 
     // The kernel image, then the block it will be handed (both before the final memory map).
-    let (kbuf, klen) = read_kernel(image).map_err(|s| {
+    let kernel = read_file(image, KERNEL_PATH, LOADER_DATA, KERNEL_MAX)
+        .and_then(|f| f.ok_or(efi::LOAD_ERROR));
+    let (kbuf, klen) = kernel.inspect_err(|&s| {
         say!(
             "kernel: cannot read {}: {}",
             KERNEL_PATH,
             efi::status_name(s)
         );
-        s
     })?;
-    // SAFETY: the pages were allocated and filled by `read_kernel`.
+    // SAFETY: the pages were allocated and filled by `read_file`.
     let kdata = unsafe { core::slice::from_raw_parts(kbuf as *const u8, klen) };
     let kelf = elf::parse(kdata).map_err(|e| {
         say!("kernel: not a usable x86_64 ELF ({:?})", e);
         efi::LOAD_ERROR
     })?;
     place_kernel(kdata, &kelf)?;
+    // After the kernel: its fixed addresses must not be taken by these.
+    let sysimg = read_optional(image, SYSIMG_PATH, info::SYSIMG_MEM_TYPE, SYSIMG_MAX)?;
+    let cmdline = read_optional(image, CMDLINE_PATH, LOADER_DATA, CMDLINE_FILE_MAX)?;
 
     let info_pages = core::mem::size_of::<BootInfo>().div_ceil(PAGE);
     let info_addr = alloc_pages(
@@ -495,6 +536,17 @@ fn boot(image: Handle) -> Result<(), Status> {
         bootinfo.write(BootInfo::empty());
         (*bootinfo).rsdp = rsdp;
         (*bootinfo).framebuffer = framebuffer;
+        if let Some((base, len)) = sysimg {
+            say!("sysimg: {} KiB at {:#x}", len / 1024, base);
+            (*bootinfo).sysimg = info::Blob {
+                base,
+                size: len as u64,
+            };
+        }
+        if let Some((addr, len)) = cmdline {
+            (*bootinfo).set_cmdline(core::slice::from_raw_parts(addr as *const u8, len));
+            say!("cmdline: {}", (*bootinfo).cmdline());
+        }
     }
 
     let mut buf = MapBuf::new(MAP_PAGES_START)?;

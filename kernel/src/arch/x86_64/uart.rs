@@ -1,7 +1,9 @@
-//! The console UART: a 16550 at COM1, port I/O. Output only so far; input and the interrupts
-//! come with the interrupt controller.
+//! The console UART: a 16550 at COM1, port I/O, interrupting on ISA line 4.
 
 use core::arch::asm;
+
+use super::irqchip;
+use crate::dtb::{IrqSpec, Trigger};
 
 const COM1: u16 = 0x3f8;
 const DATA: u16 = 0;
@@ -11,12 +13,26 @@ const FCR: u16 = 2;
 const LCR: u16 = 3;
 const MCR: u16 = 4;
 const LSR: u16 = 5;
+/// Line status: a received byte waits.
+const LSR_DR: u8 = 1 << 0;
 /// Line status: the transmit FIFO is empty.
 const LSR_THRE: u8 = 1 << 5;
+/// Received-data interrupt (and, with the FIFOs, its time-out), in the enable register.
+const INT_RX: u32 = 1 << 0;
+/// The ISA line COM1 interrupts on.
+const COM1_IRQ: usize = 4;
 
 /// Transmit interrupt (FIFO empty), its bit in the interrupt enable register.
 pub const INT_TX: u32 = 1 << 1;
 pub const FIFO_DEPTH: usize = 16;
+
+/// The interrupt of the console UART (`None` before the interrupt controller is up).
+pub fn interrupt() -> Option<IrqSpec> {
+    irqchip::is_ready().then(|| IrqSpec {
+        intid: irqchip::isa_intid(COM1_IRQ),
+        trigger: Trigger::Edge,
+    })
+}
 
 #[derive(Clone, Copy)]
 pub struct Uart {
@@ -63,41 +79,59 @@ impl Uart {
         self.write(MCR, 0x0b);
     }
 
+    /// The interrupt enable register (the console keeps a copy, so changing it costs one
+    /// write).
     pub fn imsc(&self) -> u32 {
         u32::from(self.read(IER))
     }
 
+    /// The I/O APIC takes this line on its rising edge, and the line stays high while any
+    /// cause is pending: a byte that arrives while the transmit cause holds it high would
+    /// raise no edge of its own. So the line is dropped (everything masked) before the new mask
+    /// is written, which raises it again for whatever is still pending.
     pub fn set_imsc(&self, imsc: u32) {
+        self.write(IER, 0);
         self.write(IER, imsc as u8);
     }
 
-    pub fn enable_rx(&self, _imsc: u32) -> u32 {
-        missing!("UART input")
+    /// Enables the receiver's interrupt; returns the new interrupt mask. (The interrupt line
+    /// reaches the I/O APIC through `MCR.OUT2`, set by [`Uart::init`].)
+    pub fn enable_rx(&self, imsc: u32) -> u32 {
+        let imsc = imsc | INT_RX;
+        self.set_imsc(imsc);
+        imsc
     }
 
+    /// Next received byte, if any.
     pub fn read_byte(&self) -> Option<u8> {
-        missing!("UART input")
+        let lsr = self.read(LSR);
+        // All ones: no UART at this port (a machine without COM1 must not look like endless
+        // input).
+        (lsr != 0xff && lsr & LSR_DR != 0).then(|| self.read(DATA))
     }
 
-    pub fn ack_rx(&self) {
-        missing!("UART input")
-    }
+    /// Nothing to do: the receive interrupt falls when the FIFO is read.
+    pub fn ack_rx(&self) {}
 
     pub fn tx_empty(&self) -> bool {
         self.read(LSR) & LSR_THRE != 0
     }
 
+    /// Should the transmit side of the interrupt be served: it is enabled and the FIFO is
+    /// empty. (The 16550 has no masked status register, and reading IIR would consume the
+    /// cause; the line's state is what matters.)
     pub fn tx_irq_pending(&self) -> bool {
-        missing!("UART interrupts")
+        self.imsc() & INT_TX != 0 && self.tx_empty()
     }
 
+    /// Unmasking the transmit interrupt with the FIFO empty raises it at once, and with bytes
+    /// in the FIFO it comes when they are gone: either way it comes.
     pub fn tx_irq_latched(&self) -> bool {
-        missing!("UART interrupts")
+        true
     }
 
-    pub fn clear_tx_irq(&self) {
-        missing!("UART interrupts")
-    }
+    /// Nothing latched to clear: the cause is the empty FIFO itself.
+    pub fn clear_tx_irq(&self) {}
 
     /// Writes `b` (at most [`FIFO_DEPTH`] bytes) into an empty FIFO.
     pub fn write_fifo(&self, b: &[u8]) {

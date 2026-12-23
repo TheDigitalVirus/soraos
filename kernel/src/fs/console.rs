@@ -1,7 +1,7 @@
 //! The serial console as a kernel object: a byte stream userspace reads with `FILE_READ`
 //! (non-blocking; wait for `READABLE`) and writes with `FILE_WRITE`.
 //!
-//! Input is interrupt driven: the PL011 RX interrupt drains the UART FIFO into a ring buffer
+//! Input is interrupt driven: the UART's receive interrupt drains the UART FIFO into a ring buffer
 //! and asserts `READABLE`. Output goes through the console's transmit ring (`console`),
 //! blocking while it is full. Nothing polls.
 
@@ -10,9 +10,10 @@ use alloc::sync::Arc;
 
 use sora_abi::{obj, rights, signals};
 
+use crate::arch::uart;
+use crate::irq;
 use crate::object::{Error, KResult, KernelObject, ObjRef, SignalState, new_koid};
 use crate::sync::{Once, SpinLock};
-use crate::{dtb, irq};
 
 pub const RIGHTS: u32 = rights::BASIC | rights::READ | rights::WRITE;
 /// Bytes buffered before input is dropped (nobody reading).
@@ -86,25 +87,9 @@ fn uart_irq(_intid: u32, _ctx: usize) {
     crate::console::tx_irq();
 }
 
-/// Finds the console UART's interrupt, creates the console object and enables input.
+/// Asks for the console UART's interrupt, creates the console object and enables input.
 pub fn init() {
-    let fdt = dtb::get();
-    let Some(node) = fdt
-        .chosen()
-        .and_then(|c| c.prop_str("stdout-path"))
-        .and_then(|p| p.split(':').next())
-        .and_then(|p| {
-            if p.starts_with('/') {
-                fdt.find_path(p)
-            } else {
-                fdt.alias(p).and_then(|a| fdt.find_path(a))
-            }
-        })
-        .filter(|n| n.is_compatible("arm,pl011"))
-    else {
-        return;
-    };
-    let Some(spec) = node.interrupts().next() else {
+    let Some(spec) = uart::interrupt() else {
         return;
     };
     let mut ring = VecDeque::new();
