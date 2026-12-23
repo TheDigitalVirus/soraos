@@ -16,7 +16,7 @@ use std::process::{Command, ExitCode, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use crate::qemu::{Display, Gpu, QemuConfig};
+use crate::qemu::{Display, Gpu, InputDevices, QemuConfig};
 
 const LOADER_TARGET: &str = "x86_64-unknown-uefi";
 const KERNEL_TARGET: &str = "x86_64-unknown-none";
@@ -489,8 +489,9 @@ pub fn run_generic(args: &[String]) -> Result<bool, String> {
     check_firmware_display_boot(&o, &efi, &user_kernel, &system.image)
 }
 
-/// The system on a machine with no virtio display: a standard VGA card, whose UEFI
-/// framebuffer (GOP) the loader hands to the kernel, must carry the desktop.
+/// The system on a machine with no virtio display or input, as a plain PC: a standard VGA card,
+/// whose UEFI framebuffer (GOP) the loader hands to the kernel, must carry the desktop, and the
+/// PS/2 keyboard and mouse must be found.
 fn check_firmware_display_boot(
     o: &Opts,
     efi: &Path,
@@ -499,10 +500,12 @@ fn check_firmware_display_boot(
 ) -> Result<bool, String> {
     let work = crate::root().join("target/boot-x86-gop");
     let mut devices = test_devices(&work)?;
-    let gpu = devices.iter().position(|a| a.starts_with("virtio-gpu-pci"));
-    // With its `-device`.
-    let gpu = gpu.ok_or("no virtio-gpu among the test devices")?;
-    devices.drain(gpu - 1..=gpu);
+    for virtio in ["virtio-gpu-pci", "virtio-keyboard-pci", "virtio-tablet-pci"] {
+        let at = devices.iter().position(|a| a.starts_with(virtio));
+        // With its `-device`.
+        let at = at.ok_or_else(|| format!("no {virtio} among the test devices"))?;
+        devices.drain(at - 1..=at);
+    }
     let vga = devices.iter().position(|a| a == "-vga");
     let vga = vga.ok_or("no -vga among the test devices")?;
     devices[vga + 1] = "std".into();
@@ -519,10 +522,13 @@ fn check_firmware_display_boot(
     let (log, done, kvm) = boot(o, &files, &work, SMP, &devices, &steps)?;
     let log = clean(&log);
     let line = |want: &str| log.lines().find(|l| l.contains(want));
+    let input = line("ps2: input0 keyboard").zip(line("ps2: input1 mouse"));
     let shown = line("simplefb: display ").zip(line(DESKTOP_UP));
-    match shown {
-        Some((display, desktop)) if done => {
+    match shown.zip(input) {
+        Some(((display, desktop), (keyboard, mouse))) if done => {
             println!("  {}", display.trim());
+            println!("  {}", keyboard.trim());
+            println!("  {}", mouse.trim());
             let at = desktop.find(DESKTOP_UP).unwrap_or(0);
             println!("  {}", desktop[at..].trim());
             println!(
@@ -534,7 +540,7 @@ fn check_firmware_display_boot(
         _ => {
             eprintln!(
                 "BOOT x86_64 (sora-kernel, firmware display): FAILED: no desktop on the UEFI \
-                 framebuffer{}\nserial log: {}",
+                 framebuffer, or no PS/2 keyboard and mouse{}\nserial log: {}",
                 if done { "" } else { " (timeout)" },
                 work.join("serial.log").display()
             );
@@ -642,8 +648,10 @@ fn suite_devices(cfg: &QemuConfig) -> Vec<String> {
         let (w, h) = cfg.screen;
         device(format!("virtio-gpu-pci,xres={w},yres={h}"));
     }
-    device("virtio-keyboard-pci".into());
-    device("virtio-tablet-pci".into());
+    if cfg.input == InputDevices::Virtio {
+        device("virtio-keyboard-pci".into());
+        device("virtio-tablet-pci".into());
+    }
     if cfg.rng {
         device("virtio-rng-pci".into());
     }

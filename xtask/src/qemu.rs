@@ -64,6 +64,25 @@ impl Gpu {
     }
 }
 
+/// Where keys and pointer motion go (`--input`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputDevices {
+    /// virtio keyboard and tablet (the default).
+    Virtio,
+    /// The machine's own PS/2 keyboard and mouse, with no virtio input device (x86_64).
+    Ps2,
+}
+
+impl InputDevices {
+    pub fn parse(v: &str) -> Option<InputDevices> {
+        match v {
+            "virtio" => Some(InputDevices::Virtio),
+            "ps2" => Some(InputDevices::Ps2),
+            _ => None,
+        }
+    }
+}
+
 /// Which bus the virtio devices sit on (`--bus`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bus {
@@ -128,6 +147,7 @@ pub struct QemuConfig {
     /// virtio-gpu scanout size the device boots in.
     pub screen: (u32, u32),
     pub gpu: Gpu,
+    pub input: InputDevices,
     pub uefi: Option<UefiBoot>,
     /// A virtio-net NIC on QEMU user networking (SLIRP: guest 10.0.2.15/24, gateway and
     /// host loopback 10.0.2.2, DNS proxy 10.0.2.3), with `hostfwd` rules such as

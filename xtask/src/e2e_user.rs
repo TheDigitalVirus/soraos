@@ -202,7 +202,7 @@ pub fn run(s: &mut Session, out: &Path) -> Result<Report, String> {
     let hov = cols + 2;
     let (hx, hy) = tile(hov).center();
     s.move_to(hx, hy)?;
-    let l = s.wait_serial("ugfx: pointer", Duration::from_secs(10))?;
+    let l = s.wait_pointer("ugfx: pointer", hx, hy)?;
     r.check(l.ends_with(&format!("ugfx: pointer {hx},{hy}")), || {
         format!("move to {hx},{hy}: gfxdemo saw \"{l}\"")
     });
@@ -231,7 +231,7 @@ pub fn run(s: &mut Session, out: &Path) -> Result<Report, String> {
     ];
     for &(x, y, btn, _, code) in &clicks {
         s.move_to(x, y)?;
-        let l = s.wait_serial("ugfx: pointer", Duration::from_secs(10))?;
+        let l = s.wait_pointer("ugfx: pointer", x, y)?;
         r.check(l.ends_with(&format!("ugfx: pointer {x},{y}")), || {
             format!("move to {x},{y}: gfxdemo saw \"{l}\"")
         });
@@ -275,7 +275,7 @@ pub fn run(s: &mut Session, out: &Path) -> Result<Report, String> {
         .iter()
         .filter(|l| l.contains("ugfx: pointer "))
         .count();
-    r.check(got == 100, || {
+    r.check(s.is_mouse() || got == 100, || {
         format!("burst of 100 pointer packets: gfxdemo saw {got}")
     });
 
@@ -379,6 +379,7 @@ pub fn run(s: &mut Session, out: &Path) -> Result<Report, String> {
         "restarted: no ball".into()
     });
     let (x, y) = (w / 2 + 7, 14);
+    s.forget_pointer();
     s.move_to(x, y)?;
     s.wait_serial(&format!("ugfx: pointer {x},{y}"), Duration::from_secs(10))?;
     s.button("left", true)?;

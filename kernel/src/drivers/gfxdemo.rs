@@ -11,7 +11,7 @@
 //! * `y >= 3h/4`: black with a 1-px `GRID` every 32 px (relative to the band origin).
 //! * 1-px `BORDER` on all four edges.
 //!
-//! Input: the hardware cursor follows the tablet; every key is logged as
+//! Input: the hardware cursor follows the tablet (or a mouse); every key is logged as
 //! `gfxdemo: key <code> down|up`, every pointer packet as `gfxdemo: pointer <x>,<y>`, every
 //! button press as `gfxdemo: click <code> at <x>,<y>`, and a `MARKER` cross is drawn at the
 //! click position.
@@ -180,7 +180,9 @@ fn start_now() {
     let _ = sched::spawn("gfxdemo-input", move || {
         info!("gfxdemo: ready");
         let mut evs = [InputEvent::default(); 64];
-        let (mut x, mut y, mut moved) = (0i32, 0i32, false);
+        // A mouse moves from where the cursor was put; a tablet says where it is.
+        let (maxx, maxy) = (m.width as i32 - 1, m.height as i32 - 1);
+        let (mut x, mut y, mut moved) = (m.width as i32 / 2, m.height as i32 / 2, false);
         let mut count = 0u32;
         let (kx, ky) = (16, m.height / 2 + TRACK_H + 12);
         // IRQ -> reader latency, per batch (first event's timestamp).
@@ -210,6 +212,14 @@ fn start_now() {
                     }
                     (ev::EV_ABS, ev::ABS_Y) => {
                         y = e.value;
+                        moved = true;
+                    }
+                    (ev::EV_REL, ev::REL_X) => {
+                        x = x.saturating_add(e.value).clamp(0, maxx);
+                        moved = true;
+                    }
+                    (ev::EV_REL, ev::REL_Y) => {
+                        y = y.saturating_add(e.value).clamp(0, maxy);
                         moved = true;
                     }
                     (ev::EV_SYN, ev::SYN_REPORT) if moved => {

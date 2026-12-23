@@ -16,6 +16,7 @@ pub mod firmware;
 pub mod fpu;
 mod gdt;
 mod idt;
+pub mod input;
 pub mod irqchip;
 pub mod layout;
 pub mod mmio;

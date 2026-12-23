@@ -82,6 +82,13 @@ pub mod fpu {
     pub use super::imp::fpu::{FpState, restore, save};
 }
 
+/// Input devices built into the machine, not found on a bus: the PS/2 keyboard and mouse on
+/// x86_64, none on aarch64.
+pub mod input {
+    // Contract.
+    pub use super::imp::input::init;
+}
+
 /// The interrupt controller (GIC on aarch64; local APIC and I/O APIC on x86_64). Ids are small
 /// integers below `irq::MAX_IRQS`; the generic layer keeps the handler table.
 pub mod irqchip {

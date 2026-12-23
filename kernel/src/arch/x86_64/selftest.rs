@@ -465,6 +465,16 @@ pub fn drivers() {
             "no {kind:?}"
         );
     }
+    // q35 has an i8042, with both devices.
+    for (kind, name) in [
+        (DeviceKind::Keyboard, "PS/2 keyboard"),
+        (DeviceKind::Mouse, "PS/2 wheel mouse"),
+    ] {
+        let found = input::devices()
+            .iter()
+            .any(|d| d.kind == kind && d.name == name);
+        assert!(found, "no {name}");
+    }
     // A DHCP lease takes the driver, both queues, their interrupts and the stack.
     let net = crate::net::get().expect("network initialised");
     assert!(net.device().is_some(), "no network device");
@@ -473,7 +483,8 @@ pub fn drivers() {
         assert!(Instant::now() < deadline, "no DHCP lease");
         sched::sleep(Duration::from_millis(10));
     }
-    let ran = crate::test::run_groups(&["drivers::", "net::", "random::"], &[]);
+    let groups = ["drivers::", "net::", "random::", "arch::x86_64::input::"];
+    let ran = crate::test::run_groups(&groups, &[]);
     assert!(ran > 0, "no driver tests selected");
     info!("kernel: driver test: ok ({functions} virtio functions on msi-x, {ran} kernel tests)");
 }

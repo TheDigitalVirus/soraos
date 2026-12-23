@@ -367,9 +367,16 @@ pub fn run(s: &mut Session, out: &Path) -> Result<Report, String> {
     };
     let before = status(&shot(s, "editor-09-files-before", out)?);
     s.chord(&["ret"])?;
-    s.wait_serial("files: opened /data/home/handoff.txt with /bin/editor", t)?;
-    s.wait_serial("editor: opened /data/home/handoff.txt", t)?;
     s.wait_serial("editor: window shown", t)?;
+    // The editor may log before the file manager that started it.
+    for line in [
+        "files: opened /data/home/handoff.txt with /bin/editor",
+        "editor: opened /data/home/handoff.txt",
+    ] {
+        if s.find_serial(line).is_none() {
+            s.wait_serial(line, t)?;
+        }
+    }
     sleep(400);
     shot(s, "editor-10-handoff", out)?;
     s.chord(&["ctrl", "end"])?;

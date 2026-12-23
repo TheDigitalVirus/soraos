@@ -43,7 +43,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use qemu::{Accel, Bus, Display, Gpu, QemuConfig};
+use qemu::{Accel, Bus, Display, Gpu, InputDevices, QemuConfig};
 
 const KERNEL_TARGET: &str = "aarch64-unknown-none-softfloat";
 
@@ -120,6 +120,8 @@ options:
                         display device (default virtio): `ramfb` is a plain framebuffer
                         (no hardware cursor; the desktop draws the pointer), `none` boots
                         to the serial shell without a display
+  --input virtio|ps2    keyboard and pointer (default virtio); `ps2` (x86_64): the machine's
+                        own PS/2 keyboard and mouse, no virtio input device
   --bus mmio|pci|mixed  where the virtio devices sit (default mmio): `pci` uses the
                         virtio-*-pci devices on the PCIe host bridge (the rng behind a
                         root port), `mixed` puts some on each bus; combines with --uefi
@@ -176,6 +178,7 @@ struct Opts {
     /// virtio-gpu boot mode (`--res`).
     screen: (u32, u32),
     gpu: Gpu,
+    input: InputDevices,
     uefi: bool,
     /// No virtio-net NIC.
     no_net: bool,
@@ -217,6 +220,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         tz_given: false,
         screen: qemu::SCREEN,
         gpu: Gpu::Virtio,
+        input: InputDevices::Virtio,
         uefi: false,
         no_net: false,
         no_rng: false,
@@ -261,6 +265,11 @@ fn parse(args: &[String]) -> Result<Opts, String> {
                 let v = val("--gpu")?;
                 o.gpu = Gpu::parse(&v)
                     .ok_or_else(|| format!("bad --gpu {v} (virtio, ramfb, fb or none)"))?;
+            }
+            "--input" => {
+                let v = val("--input")?;
+                o.input = InputDevices::parse(&v)
+                    .ok_or_else(|| format!("bad --input {v} (virtio or ps2)"))?;
             }
             "--no-disk" => o.no_disk = true,
             "--uefi" => o.uefi = true,
@@ -550,6 +559,7 @@ fn qemu_config(o: &Opts, kernel: PathBuf, display: Display, append: &str) -> Qem
             .collect(),
         screen: o.screen,
         gpu: o.gpu,
+        input: o.input,
         uefi,
         net: (!o.no_net).then(|| o.hostfwd.clone()),
         bus: o.bus,
@@ -573,6 +583,9 @@ pub(crate) enum Target {
 impl Target {
     pub(crate) fn build(o: &Opts) -> Result<Target, String> {
         if !o.x86 {
+            if o.input == InputDevices::Ps2 {
+                return Err("--input ps2 is x86_64's: aarch64 `virt` has no i8042".into());
+            }
             return build(o).map(Target::Aarch64);
         }
         if o.uefi {

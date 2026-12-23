@@ -603,7 +603,7 @@ fn run(s: &mut Session, out: &Path) -> Result<Report, String> {
     ];
     for &(x, y, btn) in &clicks {
         s.move_to(x, y)?;
-        let l = s.wait_serial("gfxdemo: pointer", Duration::from_secs(10))?;
+        let l = s.wait_pointer("gfxdemo: pointer", x, y)?;
         r.check(l.ends_with(&format!("gfxdemo: pointer {x},{y}")), || {
             format!("move to {x},{y}: kernel saw \"{l}\"")
         });
@@ -630,7 +630,7 @@ fn run(s: &mut Session, out: &Path) -> Result<Report, String> {
         .iter()
         .filter(|l| l.contains("gfxdemo: pointer "))
         .count();
-    r.check(got == 100, || {
+    r.check(s.is_mouse() || got == 100, || {
         format!("burst of 100 pointer packets: kernel saw {got}")
     });
     // 4. Keys: evdev codes for press and release, chords in order.

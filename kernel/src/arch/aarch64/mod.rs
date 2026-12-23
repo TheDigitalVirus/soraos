@@ -7,6 +7,7 @@ pub mod exceptions;
 pub mod firmware;
 pub mod fpu;
 pub mod gic;
+pub mod input;
 pub mod irqchip;
 pub mod layout;
 pub mod mmio;

@@ -8,7 +8,7 @@ use std::process::{Child, ChildStdin, ExitCode, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::qemu::Display;
+use crate::qemu::{Display, InputDevices};
 use crate::qmp::{Qmp, quote};
 
 pub const HELP: &str = "\
@@ -66,6 +66,10 @@ pub struct Session {
     pub screen: (u32, u32),
     /// Last pointer position (pixels), for button events.
     pointer: (u32, u32),
+    /// The pointer is a mouse (`--input ps2`): positions are reached by relative motion, from
+    /// the screen size `homed` was taken at (`None`: not yet sent to the corner).
+    mouse: bool,
+    homed: Option<(u32, u32)>,
     deadline: Instant,
 }
 
@@ -114,6 +118,7 @@ fn crate_value_opt(a: &str) -> bool {
     matches!(
         a,
         "--arch"
+            | "--input"
             | "--smp"
             | "--mem"
             | "--gic"
@@ -211,6 +216,8 @@ impl Session {
             cursor: 0,
             screen: o.screen,
             pointer: (0, 0),
+            mouse: o.input == InputDevices::Ps2,
+            homed: None,
             deadline,
         };
         if let Err(e) = s.wait_serial(&so.ready, timeout) {
@@ -318,6 +325,9 @@ impl Session {
     /// way QEMU's own UIs do it (`x * 0x7fff / width`).
     pub fn move_to(&mut self, x: u32, y: u32) -> Result<(), String> {
         self.refresh_screen();
+        if self.mouse {
+            return self.mouse_to(x, y);
+        }
         let ax = x as u64 * 0x7fff / self.screen.0.max(1) as u64;
         let ay = y as u64 * 0x7fff / self.screen.1.max(1) as u64;
         self.pointer = (x, y);
@@ -325,6 +335,64 @@ impl Session {
             format!("{{\"type\":\"abs\",\"data\":{{\"axis\":\"x\",\"value\":{ax}}}}}"),
             format!("{{\"type\":\"abs\",\"data\":{{\"axis\":\"y\",\"value\":{ay}}}}}"),
         ])
+    }
+
+    /// The program under the pointer started again: it does not know where a mouse was, so
+    /// the next move goes through the corner.
+    pub fn forget_pointer(&mut self) {
+        self.homed = None;
+    }
+
+    /// Whether the pointer is a mouse: one [`Self::move_to`] is then several packets.
+    pub fn is_mouse(&self) -> bool {
+        self.mouse
+    }
+
+    /// The line a program logs (`prefix x,y`) for the [`Self::move_to`] just made: a tablet's
+    /// one packet is the next one, whatever it says; a mouse passes through other places, so
+    /// the one that says `x,y`.
+    pub fn wait_pointer(&mut self, prefix: &str, x: u32, y: u32) -> Result<String, String> {
+        let there = format!("{prefix} {x},{y}");
+        let next = if self.mouse { &there } else { prefix };
+        self.wait_serial(next, Duration::from_secs(10))
+    }
+
+    /// [`Self::move_to`] with a relative pointer: once into the top left corner (the guest
+    /// clamps), then by the difference from the last position.
+    fn mouse_to(&mut self, x: u32, y: u32) -> Result<(), String> {
+        if self.homed != Some(self.screen) {
+            let (w, h) = (self.screen.0 as i64, self.screen.1 as i64);
+            self.mouse_by(-w - 16, -h - 16)?;
+            self.pointer = (0, 0);
+            self.homed = Some(self.screen);
+        }
+        let dx = i64::from(x) - i64::from(self.pointer.0);
+        let dy = i64::from(y) - i64::from(self.pointer.1);
+        self.pointer = (x, y);
+        if (dx, dy) == (0, 0) {
+            // A tablet reports the same place again; a mouse says nothing unless it moves:
+            // one pixel away (towards the inside of the screen) and back.
+            let step = if x > 0 { -1 } else { 1 };
+            self.mouse_by(step, 0)?;
+            return self.mouse_by(-step, 0);
+        }
+        self.mouse_by(dx, dy)
+    }
+
+    /// Moves the mouse, in steps QEMU's PS/2 queue holds whole: what does not fit stays in
+    /// QEMU until the next event.
+    fn mouse_by(&mut self, mut dx: i64, mut dy: i64) -> Result<(), String> {
+        const STEP: i64 = 120;
+        while dx != 0 || dy != 0 {
+            let (sx, sy) = (dx.clamp(-STEP, STEP), dy.clamp(-STEP, STEP));
+            (dx, dy) = (dx - sx, dy - sy);
+            self.send_events(&[
+                format!("{{\"type\":\"rel\",\"data\":{{\"axis\":\"x\",\"value\":{sx}}}}}"),
+                format!("{{\"type\":\"rel\",\"data\":{{\"axis\":\"y\",\"value\":{sy}}}}}"),
+            ])?;
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        Ok(())
     }
 
     pub fn button(&mut self, btn: &str, down: bool) -> Result<(), String> {
