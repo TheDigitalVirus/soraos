@@ -6,7 +6,8 @@
 //! `-kernel` boot: everything is still at reset values) the whole tree is (re)numbered and
 //! every BAR assigned here from the bridge windows by bump allocation, in one depth-first pass
 //! so that each bridge's children get contiguous ranges for its forwarding windows. Decoding
-//! is off while BARs are sized; endpoints end with memory, I/O and bus mastering off until a
+//! is off while BARs are sized. [`enumerate_firmware`] only ever keeps: what does not fit a
+//! window stays unassigned; endpoints end with memory, I/O and bus mastering off until a
 //! driver claims them ([`super::PciDevice::enable`]).
 //!
 //! Everything read from config space is untrusted: bus numbers are visited once (no loops),
@@ -103,6 +104,8 @@ pub struct Scan<'a> {
     depth: u8,
     /// Keep mode: everything the firmware left is usable.
     pub valid: bool,
+    /// Keep mode: stop at the first thing that is not, for the assign pass to redo it all.
+    strict: bool,
 }
 
 /// Enumerates the hierarchy below a host bridge, keeping or (re)assigning resources (see the
@@ -121,6 +124,20 @@ pub fn enumerate(
     let mut s = Scan::new(cfg, win, first_bus, last_bus, true);
     s.bus(first_bus, None, true);
     (s.funcs, false)
+}
+
+/// Keep mode only: the firmware's assignment as far as it is usable. A BAR outside the
+/// windows stays unassigned, a bridge with bad bus numbers is not followed.
+pub fn enumerate_firmware(
+    cfg: &dyn ConfigAccess,
+    win: Windows,
+    first_bus: u8,
+    last_bus: u8,
+) -> Vec<Function> {
+    let mut s = Scan::new(cfg, win, first_bus, last_bus, false);
+    s.strict = false;
+    s.bus(first_bus, None, true);
+    s.funcs
 }
 
 /// Bridge nesting followed (the scan recurses per level; real hierarchies are a few deep).
@@ -154,6 +171,14 @@ impl<'a> Scan<'a> {
             next_bus: first_bus as u16 + 1,
             depth: 0,
             valid: true,
+            strict: true,
+        }
+    }
+
+    /// Something of the firmware's cannot be used.
+    fn reject(&mut self) {
+        if self.strict {
+            self.valid = false;
         }
     }
 
@@ -373,7 +398,7 @@ impl<'a> Scan<'a> {
                 if b.kind != BarKind::Io {
                     // An I/O BAR the firmware skipped is no reason to start over: nothing
                     // here uses port I/O.
-                    self.valid = false;
+                    self.reject();
                 }
                 b.assigned = false;
                 b.pci = 0;
@@ -399,7 +424,7 @@ impl<'a> Scan<'a> {
         if !self.assign {
             let (sec, sub) = ((nums >> 8) as u8, (nums >> 16) as u8);
             if sec <= a.bus || sub < sec || sec < self.first_bus || sub > self.last_bus {
-                self.valid = false;
+                self.reject();
                 return;
             }
             self.bus(sec, Some(i), mem64_ok);

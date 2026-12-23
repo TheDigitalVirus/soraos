@@ -11,6 +11,7 @@ pub mod irqchip;
 pub mod layout;
 pub mod mmio;
 pub mod mmu;
+pub mod pci;
 pub mod psci;
 mod start;
 pub mod timer;

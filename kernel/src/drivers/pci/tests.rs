@@ -303,6 +303,36 @@ ktest!(
 );
 
 ktest!(
+    fn pci_firmware_assignment_never_redone() {
+        let (f, [ep, _, br, child, _]) = sample();
+        let w = windows();
+        let (assigned, _) = scan::enumerate(&f, w, 0, 255);
+        let same = scan::enumerate_firmware(&f, w, 0, 255);
+        assert_eq!(same.len(), assigned.len());
+        assert!(same.iter().zip(&assigned).all(|(a, b)| a.bars == b.bars));
+        // A BAR the firmware left out stays out, and nothing else moves.
+        let ro = f.fns.lock()[child].ro[5];
+        f.set(child, 0x10 + 4, 0, ro);
+        let numbers = f.get(br, 0x18);
+        let ep_bar = f.get(ep, 0x10);
+        let funcs = scan::enumerate_firmware(&f, w, 0, 255);
+        assert_eq!(funcs.len(), assigned.len());
+        assert!(funcs[5].bars[1].is_some_and(|b| !b.assigned && b.cpu == 0));
+        assert_eq!(funcs[5].bars[4], assigned[5].bars[4]);
+        assert_eq!(funcs[1].bars, assigned[1].bars);
+        assert_eq!(
+            (f.get(br, 0x18), f.get(ep, 0x10), f.get(child, 0x14)),
+            (numbers, ep_bar, 0)
+        );
+        // A bridge with bad bus numbers is not followed, and not renumbered.
+        f.set(br, 0x18, 0, 0);
+        let funcs = scan::enumerate_firmware(&f, w, 0, 255);
+        assert_eq!(funcs.len(), assigned.len() - 1);
+        assert_eq!(f.get(br, 0x18), 0);
+    }
+);
+
+ktest!(
     fn pci_hostile_config_space() {
         let f = Fake::new();
         // Function 0 without the multi-function bit: its siblings do not exist.

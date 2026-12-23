@@ -36,7 +36,7 @@ impl DmaBuf {
         self.pages.len()
     }
 
-    /// Bus address of byte `off` (QEMU `virt` has no IOMMU: bus address = physical address).
+    /// Bus address of byte `off` (no IOMMU is on: bus address = physical address).
     pub fn pa(&self, off: usize) -> PhysAddr {
         assert!(off <= self.len(), "DMA offset out of bounds");
         self.pages.pa().add(off)

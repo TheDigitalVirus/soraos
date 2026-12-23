@@ -8,6 +8,7 @@
 //! | 0..16 | inter-processor interrupts | 0xe0.. |
 //! | 16 | the local APIC timer | 0x30 |
 //! | 32 + n | I/O APIC input, global system interrupt n | 0x40.. |
+//! | 256 + n | message-signalled interrupt n (PCI MSI-X) | 0xb0.. |
 //!
 //! The CPU hands the handler a vector, not a controller to ask: `interrupt` notes the id for
 //! this CPU and `ack` returns it. A level-triggered input is taken as active low (PCI) and an
@@ -30,10 +31,15 @@ const GSI_INTID: u32 = 32;
 
 const VEC_TIMER: u32 = 0x30;
 const VEC_GSI: u32 = 0x40;
+const VEC_MSI: u32 = 0xb0;
 const VEC_IPI: u32 = 0xe0;
 const VEC_SPURIOUS: u32 = 0xff;
-/// Inputs that fit between the device vectors and the IPI ones.
-const MAX_GSI: u32 = VEC_IPI - VEC_GSI;
+/// Inputs that fit between the device vectors and the MSI ones.
+const MAX_GSI: u32 = VEC_MSI - VEC_GSI;
+/// Message-signalled interrupts: past every I/O APIC input, one vector each. The message goes
+/// straight to a local APIC, so there is nothing to mask or route here.
+pub(super) const MSI_INTID: u32 = 256;
+pub(super) const MSI_COUNT: u32 = VEC_IPI - VEC_MSI;
 
 const MSR_APIC_BASE: u32 = 0x1b;
 const BASE_ENABLE: u64 = 1 << 11;
@@ -273,6 +279,7 @@ fn vector_of(intid: u32) -> u32 {
         0..IPIS => VEC_IPI + intid,
         TIMER_INTID => VEC_TIMER,
         _ if (GSI_INTID..num_irqs()).contains(&intid) => VEC_GSI + (intid - GSI_INTID),
+        _ if (MSI_INTID..MSI_INTID + MSI_COUNT).contains(&intid) => msi_vector(intid),
         _ => panic!("no vector for interrupt {intid}"),
     }
 }
@@ -282,8 +289,20 @@ fn intid_of(vector: u32) -> Option<u32> {
         VEC_TIMER => Some(TIMER_INTID),
         v if (VEC_IPI..VEC_IPI + IPIS).contains(&v) => Some(v - VEC_IPI),
         v if (VEC_GSI..VEC_GSI + apic().gsis).contains(&v) => Some(GSI_INTID + v - VEC_GSI),
+        v if (VEC_MSI..VEC_IPI).contains(&v) => Some(MSI_INTID + v - VEC_MSI),
         _ => None,
     }
+}
+
+/// The vector of message-signalled interrupt `intid`: the data of its message.
+pub(super) fn msi_vector(intid: u32) -> u32 {
+    VEC_MSI + (intid - MSI_INTID)
+}
+
+/// The address a device writes to interrupt the CPU with APIC id `dest` (physical, fixed
+/// delivery, edge).
+pub(super) fn msi_address(dest: u32) -> u64 {
+    0xfee0_0000 | u64::from(dest & 0xff) << 12
 }
 
 /// Called by the IDT for a vector above the exceptions, interrupts masked.
@@ -316,6 +335,9 @@ fn redirect(intid: u32, dest: Option<u32>, change: impl FnOnce(u32) -> u32) {
     let Some(gsi) = intid.checked_sub(GSI_INTID) else {
         return;
     };
+    if intid >= MSI_INTID {
+        return;
+    }
     let io = apic()
         .ioapics
         .iter()

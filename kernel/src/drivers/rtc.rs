@@ -28,7 +28,9 @@ static RTC: Once<Rtc> = Once::new();
 
 /// `LATE_INIT` stage: finds and maps the PL031.
 pub fn init() {
-    let fdt = dtb::get();
+    let Some(fdt) = dtb::try_get() else {
+        return; // no device tree, so no PL031 (the PC's CMOS clock has no driver yet)
+    };
     let Some(node) = fdt.find_compatible("arm,pl031").next() else {
         info!("rtc: no PL031, wall clock unavailable");
         return;

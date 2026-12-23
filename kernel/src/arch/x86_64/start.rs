@@ -132,7 +132,20 @@ extern "C" fn kmain(info_pa: usize) -> ! {
         .flat_map(|m| m.cpus.iter())
         .filter(|c| c.enabled && c.apic_id < 255)
         .map(|c| u64::from(c.apic_id));
-    let platform = platform::init_from_bootinfo(info, cpus)
+    // The MCFG gives where bus 0 of each window would be.
+    let mcfg = super::acpi::mcfg_at_boot(info.rsdp);
+    let ecam = mcfg
+        .iter()
+        .flat_map(|m| m.iter())
+        .map(|w| sora_platform::Ecam {
+            range: sora_platform::Range {
+                base: w.base + (u64::from(w.first_bus) << 20),
+                size: w.size(),
+            },
+            first_bus: w.first_bus,
+            last_bus: w.last_bus,
+        });
+    let platform = platform::init_from_bootinfo(info, cpus, ecam)
         .unwrap_or_else(|e| panic!("bad BootInfo for Platform: {e:?}"));
     info!(
         "kernel: platform: {} ram ranges, {} MiB ram, {} reserved ranges, {} cpus",
@@ -152,14 +165,17 @@ extern "C" fn kmain(info_pa: usize) -> ! {
     time::timer::init(firmware);
     #[cfg(feature = "selftest")]
     super::selftest::interrupts();
-    // Drivers (and with them `init`'s stages and `/bin/init`) are the next step of the port.
     crate::run_scheduler(first_thread)
 }
 
-/// The first thread, until `init`'s stages run here.
+/// The first thread: `init`'s stages, without the ones that need user space.
 fn first_thread() {
     crate::smp::init();
     #[cfg(feature = "selftest")]
     super::selftest::threads();
+    // No x86_64 user programs yet (ADR-047): `proc` (system image, `/bin/init`) is left out.
+    crate::init::run_stages(&["smp", "proc"]);
+    #[cfg(feature = "selftest")]
+    super::selftest::drivers();
     info!("kernel: sora-kernel: ok");
 }

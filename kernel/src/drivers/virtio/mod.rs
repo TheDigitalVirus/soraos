@@ -113,17 +113,17 @@ fn attach(t: Transport) {
     }
 }
 
-/// Late-init stage: probes every virtio-mmio slot in the device tree, then the virtio
+/// Late-init stage: probes every virtio-mmio slot in the device tree (if there is one), then the virtio
 /// functions on PCI (stage `pci` ran before). Within each bus, discovery order follows the
 /// QEMU command line (vda = first -drive, ...); MMIO devices come first.
 pub fn init() {
     let t0 = Instant::now();
-    let fdt = dtb::get();
     let mut found = 0;
     // QEMU fills slots from the highest address down, in command-line order: probing in
     // descending address order makes discovery order match the command line.
-    let mut slots: Vec<_> = fdt
-        .find_compatible("virtio,mmio")
+    let mut slots: Vec<_> = dtb::try_get()
+        .into_iter()
+        .flat_map(|fdt| fdt.find_compatible("virtio,mmio"))
         .filter_map(|n| Some((n.reg().next()?, n.interrupts().next()?)))
         .collect();
     slots.sort_unstable_by_key(|&((pa, _), _)| core::cmp::Reverse(pa));

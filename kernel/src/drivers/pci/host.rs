@@ -1,6 +1,6 @@
-//! Device-tree description of a generic ECAM host bridge: config window, address windows
-//! (`ranges`), legacy interrupt routing (`interrupt-map`) and the MSI controller (`msi-map` /
-//! `msi-parent`).
+//! A generic ECAM host bridge as `arch::pci` describes it (config window, address windows,
+//! legacy interrupt routing, MSI controller), and how to read one from its device tree node
+//! (`ranges`, `interrupt-map`, `msi-map` / `msi-parent`).
 
 use alloc::vec::Vec;
 
@@ -72,23 +72,36 @@ impl IntxMap {
     }
 }
 
-/// A GICv2m MSI frame: a device write of SPI number `n` to `doorbell` raises SPI `n`
-/// (edge-triggered), for `n` in `[base, base + count)`.
+/// An MSI controller: a device write of `data + i` to `doorbell` raises interrupt `base + i`
+/// (edge-triggered), for `i < count`. (GICv2m: `data` is the SPI number itself, `base`.)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MsiFrame {
     pub doorbell: u64,
     pub base: u32,
     pub count: u32,
+    pub data: u32,
 }
 
-/// A `pci-host-ecam-generic` bridge.
+/// Whose BAR assignment holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Resources {
+    /// The firmware's if it is complete, else everything is assigned from the windows.
+    FirmwareOrAssign,
+    /// The firmware's only: the windows are not known well enough to assign from.
+    Firmware,
+}
+
+/// One host bridge.
 pub struct Host {
+    /// For the boot log.
+    pub name: &'static str,
     pub ecam: Ecam,
     pub windows: Windows,
+    pub resources: Resources,
     pub intx: IntxMap,
-    /// The MSI controller, when it is one we can drive (GICv2m).
+    /// The MSI controller, when it is one we can drive.
     pub msi: Option<MsiFrame>,
-    /// What `msi-map`/`msi-parent` pointed at, for the boot log.
+    /// The MSI controller found, for the boot log.
     pub msi_kind: &'static str,
 }
 
@@ -187,7 +200,7 @@ pub fn parse_intx_map(
 }
 
 impl Host {
-    pub fn from_node(fdt: &Fdt, node: &Node) -> Option<Host> {
+    pub fn from_node(fdt: &Fdt, node: &Node<'static>) -> Option<Host> {
         let (pa, len) = node.reg().next()?;
         let (first, last) = match node.prop("bus-range") {
             Some(b) => {
@@ -213,8 +226,10 @@ impl Host {
         });
         let (msi, msi_kind) = msi_frame(fdt, node);
         Some(Host {
+            name: node.name(),
             ecam: Ecam::new(pa, len, first, last),
             windows,
+            resources: Resources::FirmwareOrAssign,
             intx,
             msi,
             msi_kind,
@@ -259,6 +274,7 @@ fn msi_frame(fdt: &Fdt, node: &Node) -> (Option<MsiFrame>, &'static str) {
             doorbell: pa + 0x040,
             base,
             count,
+            data: base,
         }),
         "GICv2m",
     )

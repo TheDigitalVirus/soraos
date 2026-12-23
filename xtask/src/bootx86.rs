@@ -438,7 +438,8 @@ fn check_generic_boot(
     work: &Path,
     cpus: u32,
 ) -> Result<bool, String> {
-    let (log, done, kvm) = boot(o, efi, kernel, work, cpus, GENERIC_LAST)?;
+    let devices = test_devices(work)?;
+    let (log, done, kvm) = boot(o, efi, kernel, work, cpus, &devices, GENERIC_LAST)?;
     match check_generic_log(&log, cpus) {
         Ok(lines) => {
             for l in lines {
@@ -462,6 +463,49 @@ fn check_generic_boot(
 }
 
 const GENERIC_LAST: &str = "kernel: sora-kernel: ok";
+
+/// The virtio functions of [`test_devices`]; the kernel must drive every one.
+const VIRTIO_FUNCTIONS: u32 = 7;
+
+/// QEMU arguments for the devices the generic kernel is tested with, all virtio-pci: two disks
+/// made anew under `work` (`vdb` read-only, with the pattern the test expects), entropy, network (an isolated user network: DHCP
+/// answers, nothing leaves the host), display, keyboard and tablet.
+fn test_devices(work: &Path) -> Result<Vec<String>, String> {
+    std::fs::create_dir_all(work).map_err(|e| format!("{}: {e}", work.display()))?;
+    let mut args: Vec<String> = Vec::new();
+    let mut device = |d: &str| {
+        args.push("-device".into());
+        // Modern interface only: the kernel does not speak the legacy one.
+        args.push(format!("{d},disable-legacy=on"));
+    };
+    device("virtio-blk-pci,drive=hd0");
+    device("virtio-blk-pci,drive=hd1");
+    device("virtio-rng-pci");
+    // No option ROM: the firmware has nothing to boot from the network.
+    device("virtio-net-pci,netdev=n0,romfile=");
+    device("virtio-gpu-pci");
+    device("virtio-keyboard-pci");
+    device("virtio-tablet-pci");
+    let rw = work.join("vda.img");
+    std::fs::File::create(&rw)
+        .and_then(|f| f.set_len(crate::disk::TEST_DISK_MIB << 20))
+        .map_err(|e| format!("{}: {e}", rw.display()))?;
+    let ro = work.join("vdb.img");
+    let data: Vec<u8> = (0..crate::disk::RO_DISK_KIB * 1024)
+        .map(crate::disk::ro_pattern)
+        .collect();
+    std::fs::write(&ro, data).map_err(|e| format!("{}: {e}", ro.display()))?;
+    for (id, path, extra) in [("hd0", rw, ""), ("hd1", ro, ",readonly=on")] {
+        args.push("-drive".into());
+        args.push(format!(
+            "if=none,id={id},format=raw,file={}{extra}",
+            path.display()
+        ));
+    }
+    args.push("-netdev".into());
+    args.push("user,id=n0,restrict=on".into());
+    Ok(args)
+}
 
 /// The text of a line of the generic kernel's console, after its `[time level cpu] ` header.
 fn console_text(line: &str) -> Option<&str> {
@@ -497,6 +541,7 @@ fn check_generic_log(log: &str, cpus: u32) -> Result<Vec<String>, String> {
             "kernel: smp test: ok"
         },
         "kernel: ring3 test: ok",
+        &format!("kernel: driver test: ok ({VIRTIO_FUNCTIONS} virtio functions on msi-x"),
         GENERIC_LAST,
     ] {
         let l = after
@@ -517,6 +562,7 @@ fn boot(
     kernel: &Path,
     work: &Path,
     cpus: u32,
+    devices: &[String],
     last: &str,
 ) -> Result<(String, bool, bool), String> {
     let root = crate::root();
@@ -575,6 +621,7 @@ fn boot(
         "format=raw,file=fat:rw:{}",
         work.join("esp").display()
     ))
+    .args(devices)
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
     .stderr(Stdio::inherit());
@@ -649,7 +696,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let efi = build("sora-efi-x64", LOADER_TARGET, o.release, &[], ".efi")?;
     let kernel = build("sora-kernel-x64", KERNEL_TARGET, o.release, &[], "")?;
     let work = root.join("target/boot-x86");
-    let (log, done, kvm) = boot(&o, &efi, &kernel, &work, SMP, "kernel: ok")?;
+    let (log, done, kvm) = boot(&o, &efi, &kernel, &work, SMP, &[], "kernel: ok")?;
 
     match check_log(&log) {
         Ok(lines) => {
@@ -829,12 +876,13 @@ kernel: ok\r\n";
 [    0.000000 I0] kernel: irq test: ok\r\n\
 [    0.000000 I0] kernel: scheduler test: ok\r\n\
 [    0.000000 I0] kernel: ring3 test: ok\r\n\
+[    0.000000 I0] kernel: driver test: ok (7 virtio functions on msi-x, 9 kernel tests)\r\n\
 [    0.000000 I0] kernel: sora-kernel: ok\r\n";
-        assert_eq!(check_generic_log(good, 1).unwrap().len(), 14);
+        assert_eq!(check_generic_log(good, 1).unwrap().len(), 15);
         let two = good
             .replace("scheduler test", "smp test")
             .replace("I0] kernel: sora", "I1] kernel: sora");
-        assert_eq!(check_generic_log(&two, 2).unwrap().len(), 14);
+        assert_eq!(check_generic_log(&two, 2).unwrap().len(), 15);
         assert!(check_generic_log(good, 2).unwrap_err().contains("smp test"));
         for gone in [
             "boot: ok",
@@ -845,6 +893,7 @@ kernel: ok\r\n";
             "irq test: ok",
             "scheduler test: ok",
             "ring3 test: ok",
+            "7 virtio functions",
             "sora-kernel: ok",
         ] {
             let e = check_generic_log(&good.replace(gone, "x"), 1);

@@ -123,7 +123,10 @@ fn in_ram(base: u64, len: u64) -> bool {
 
 /// Registers the first usable `simple-framebuffer` node as the display.
 pub fn probe_simplefb() {
-    for n in dtb::get().find_compatible("simple-framebuffer") {
+    for n in dtb::try_get()
+        .into_iter()
+        .flat_map(|fdt| fdt.find_compatible("simple-framebuffer"))
+    {
         let s = match parse_simplefb(&n) {
             Ok(s) => s,
             Err(SimpleFbError::Disabled) => continue,

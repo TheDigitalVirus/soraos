@@ -120,6 +120,12 @@ pub mod mmu {
     pub use super::imp::mmu::empty_user_root;
 }
 
+/// PCI host bridges: the device tree on aarch64, the ACPI MCFG on x86_64.
+pub mod pci {
+    // Contract.
+    pub use super::imp::pci::host_bridges;
+}
+
 /// Power control and secondary CPU start (PSCI on aarch64; ACPI and INIT-SIPI on x86_64).
 pub mod power {
     // Contract. `cpu_on` starts the CPU with hardware id `hw_id` at a physical entry address,

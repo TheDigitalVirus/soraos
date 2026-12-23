@@ -24,6 +24,11 @@ pub fn get() -> &'static Fdt {
     FDT.get().expect("device tree not initialised")
 }
 
+/// The boot device tree, where the machine has one (not x86_64).
+pub fn try_get() -> Option<&'static Fdt> {
+    FDT.get()
+}
+
 /// Parses the blob at `virt` and publishes it as the global device tree.
 ///
 /// # Safety

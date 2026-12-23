@@ -12,6 +12,8 @@ use super::exceptions::TrapFrame;
 use super::layout::{DIRECT_MAP_BASE, KERNEL_LOAD, KERNEL_VBASE};
 use super::port::outb;
 use super::{cpu, gdt, irqchip, timer};
+use crate::drivers::input::{self, DeviceKind};
+use crate::drivers::{block, display, entropy, pci, virtio};
 use crate::dtb::Trigger;
 use crate::mm::addr::{PhysAddr, VirtAddr};
 use crate::mm::kstack::KernelStack;
@@ -431,6 +433,47 @@ fn scheduler() {
     let ran = crate::test::run_groups(GROUPS, SKIP);
     assert!(ran > 0, "no kernel tests selected");
     info!("kernel: scheduler test: ok ({ran} kernel tests)");
+}
+
+// ---- drivers ---------------------------------------------------------------------------------
+
+/// The virtio devices the gate gives QEMU (all on PCI) are there, interrupt through MSI-X and
+/// answer; then the kernel's driver, network and random tests.
+pub fn drivers() {
+    let mut functions = 0;
+    for d in pci::devices() {
+        if virtio::pci::device_type(d).is_none() {
+            continue;
+        }
+        assert!(d.claimed_by().is_some(), "{}: no driver", d.address);
+        assert!(d.msix_enabled(), "{}: not on MSI-X", d.address);
+        functions += 1;
+    }
+    for disk in ["vda", "vdb"] {
+        assert!(block::find(disk).is_some(), "no {disk}");
+    }
+    assert!(entropy::available(), "no virtio-rng");
+    assert!(
+        display::get().is_some_and(|d| d.name() == "virtio-gpu"),
+        "no virtio-gpu display"
+    );
+    for kind in [DeviceKind::Keyboard, DeviceKind::Tablet] {
+        assert!(
+            input::devices().iter().any(|d| d.kind == kind),
+            "no {kind:?}"
+        );
+    }
+    // A DHCP lease takes the driver, both queues, their interrupts and the stack.
+    let net = crate::net::get().expect("network initialised");
+    assert!(net.device().is_some(), "no network device");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while net.configured_at() == 0 {
+        assert!(Instant::now() < deadline, "no DHCP lease");
+        sched::sleep(Duration::from_millis(10));
+    }
+    let ran = crate::test::run_groups(&["drivers::", "net::", "random::"], &[]);
+    assert!(ran > 0, "no driver tests selected");
+    info!("kernel: driver test: ok ({functions} virtio functions on msi-x, {ran} kernel tests)");
 }
 
 // ---- ring 3 ---------------------------------------------------------------------------------

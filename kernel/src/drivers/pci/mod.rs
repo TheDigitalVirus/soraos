@@ -1,5 +1,5 @@
-//! PCI: generic ECAM host bridges from the device tree (`pci-host-ecam-generic`), enumeration,
-//! resource assignment, legacy INTx and MSI-X.
+//! PCI: generic ECAM host bridges (`arch::pci`: the device tree on aarch64, ACPI on x86_64),
+//! enumeration, resource assignment, legacy INTx and MSI-X.
 //!
 //! The `pci` late-init stage ([`init`]) scans every host bridge once and publishes the
 //! functions it found as [`PciDevice`]s; bus drivers (virtio) then pick theirs:
@@ -17,7 +17,8 @@
 //! ```
 //!
 //! Resource policy (firmware assignment kept when complete, else everything assigned here):
-//! see [`scan`]. Interrupt support on QEMU `virt`: see [`irq`].
+//! see [`scan`]. Interrupt support on QEMU `virt`: see [`irq`]; on x86_64 the firmware's
+//! assignment is always kept and there is MSI-X only.
 
 pub mod config;
 pub mod host;
@@ -31,14 +32,14 @@ use core::fmt;
 
 use crate::bootargs;
 use crate::console::Level;
-use crate::dtb::{self, IrqSpec};
+use crate::dtb::IrqSpec;
 use crate::mm::{self, mmio::MmioRegion};
 use crate::sync::Once;
 use crate::time::Instant;
-use crate::{debug, log, warn};
+use crate::{debug, log};
 
 use config::{CapIter, ConfigAccess, cap};
-use host::Host;
+use host::{Host, Resources};
 pub use irq::{IrqError, register_intx, register_msi};
 pub use scan::{Bar, BarKind};
 
@@ -238,8 +239,8 @@ impl PciDevice {
         Some((self.read16(c + 2) & 0x7ff) + 1)
     }
 
-    /// Enables MSI-X with `n` vectors (entries `0..n`) on consecutive SPIs of the host's
-    /// GICv2m frame and disables INTx. Call after [`enable`](Self::enable); vectors raise
+    /// Enables MSI-X with `n` vectors (entries `0..n`) on consecutive interrupts of the host's
+    /// MSI controller and disables INTx. Call after [`enable`](Self::enable); vectors raise
     /// nothing until handlers are registered ([`register_msi`] with `first + i`). Returns the
     /// first vector's INTID.
     pub fn enable_msix(&self, n: u16) -> Result<u32, PciError> {
@@ -262,10 +263,11 @@ impl PciDevice {
         // Entries are programmed with the whole function masked, then unmasked at once.
         self.write16(c + 2, ctrl | ENABLE | FUNCTION_MASK);
         let db = alloc.frame.doorbell;
+        let data = alloc.frame.data + (first - alloc.frame.base);
         for i in 0..n as usize {
             table.write32(16 * i, db as u32);
             table.write32(16 * i + 4, (db >> 32) as u32);
-            table.write32(16 * i + 8, first + i as u32);
+            table.write32(16 * i + 8, data + i as u32);
             table.write32(16 * i + 12, 0);
         }
         let cmd = self.read16(config::COMMAND);
@@ -304,7 +306,7 @@ fn route_intx(devs: &[PciDevice], i: usize, pin: u8, map: &host::IntxMap) -> Opt
     map.lookup(d.address.bdf(), pin)
 }
 
-/// Late-init stage `pci`: scans every ECAM host bridge in the device tree (`pci=off` on the
+/// Late-init stage `pci`: scans every ECAM host bridge (`pci=off` on the
 /// command line skips it: the scan of an empty bus costs ~0.2 ms of config-space exits under
 /// HVF). `pci=nomsi` keeps every device on INTx.
 pub fn init() {
@@ -312,16 +314,17 @@ pub fn init() {
         return;
     }
     let t0 = Instant::now();
-    let fdt = dtb::get();
     let mut hosts = Vec::new();
     let mut devs: Vec<PciDevice> = Vec::new();
-    for node in fdt.find_compatible("pci-host-ecam-generic") {
-        let Some(h) = Host::from_node(fdt, &node) else {
-            warn!("pci: {}: unusable host bridge node", node.name());
-            continue;
-        };
+    for h in crate::arch::pci::host_bridges() {
         let (first, last) = h.ecam.bus_range();
-        let (funcs, firmware) = scan::enumerate(&h.ecam, h.windows, first, last);
+        let (funcs, firmware) = match h.resources {
+            Resources::FirmwareOrAssign => scan::enumerate(&h.ecam, h.windows, first, last),
+            Resources::Firmware => (
+                scan::enumerate_firmware(&h.ecam, h.windows, first, last),
+                true,
+            ),
+        };
         let base = devs.len();
         let pins: Vec<u8> = funcs.iter().map(|f| f.pin).collect();
         for f in funcs {
@@ -356,7 +359,7 @@ pub fn init() {
             devs.len() - base,
             first,
             last,
-            node.name(),
+            h.name,
             if firmware {
                 "from firmware"
             } else {

@@ -50,9 +50,9 @@ pub static LATE_INIT: &[InitStage] = &[
     },
 ];
 
-/// Body of the `init` kernel thread.
-pub fn init_thread_main() {
-    for stage in LATE_INIT {
+/// Runs the stages of [`LATE_INIT`] in order, but for those named in `skip`.
+pub fn run_stages(skip: &[&str]) {
+    for stage in LATE_INIT.iter().filter(|s| !skip.contains(&s.name)) {
         let t = Instant::now();
         (stage.run)();
         crate::debug!(
@@ -61,6 +61,11 @@ pub fn init_thread_main() {
             t.elapsed().as_micros()
         );
     }
+}
+
+/// Body of the `init` kernel thread.
+pub fn init_thread_main() {
+    run_stages(&[]);
     info!(
         "init: boot complete at {} ms",
         Instant::now().as_nanos() / 1_000_000

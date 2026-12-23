@@ -1,7 +1,10 @@
 //! Lets `sora-acpi` read the firmware's tables through the direct map. They usually sit in RAM
 //! the map already covers; a page it does not cover is mapped read-only on first use.
 
-use sora_acpi::{Error, Madt, Memory, find_table, parse_madt, parse_rsdp};
+use sora_acpi::{
+    EcamWindow, Error, Fixed, MAX_ECAM, Madt, Memory, find_table, parse_madt, parse_mcfg,
+    parse_rsdp,
+};
 
 use super::layout::{DIRECT_MAP_BASE, DIRECT_MAP_SIZE};
 use crate::mm::addr::{PhysAddr, VirtAddr};
@@ -65,4 +68,11 @@ pub fn madt(rsdp: u64) -> Result<Madt, Error> {
 /// [`madt`] while the boot tables are live.
 pub fn madt_at_boot(rsdp: u64) -> Result<Madt, Error> {
     madt_in(&BootTables, rsdp)
+}
+
+/// The PCI ECAM windows (MCFG), while the boot tables are live; none without the table.
+pub fn mcfg_at_boot(rsdp: u64) -> Result<Fixed<EcamWindow, MAX_ECAM>, Error> {
+    let rsdp = parse_rsdp(&BootTables, rsdp)?;
+    let table = find_table(&BootTables, &rsdp, *b"MCFG")?.ok_or(Error::Truncated)?;
+    parse_mcfg(table)
 }

@@ -20,12 +20,13 @@ pub fn init(fdt: &sora_fdt::Fdt<'_>) -> &'static Platform {
     p
 }
 
-/// Builds the global [`Platform`] from the loader's `BootInfo` (x86_64) and the APIC ids of
-/// the CPUs ACPI lists. Interrupt controllers come later.
+/// Builds the global [`Platform`] from the loader's `BootInfo` (x86_64), and the APIC ids of
+/// the CPUs and the PCI ECAM windows ACPI lists. Interrupt controllers come later.
 #[cfg(target_arch = "x86_64")]
 pub fn init_from_bootinfo(
     info: &sora_boot::info::BootInfo,
     cpus: impl Iterator<Item = u64>,
+    ecam: impl Iterator<Item = sora_platform::Ecam>,
 ) -> Result<&'static Platform, sora_platform::BootInfoError> {
     let mut p = sora_platform::from_bootinfo(info)?;
     for id in cpus {
@@ -34,6 +35,11 @@ pub fn init_from_bootinfo(
             enable: sora_platform::CpuEnable::Startup,
         };
         if p.cpus.push(cpu).is_err() {
+            break;
+        }
+    }
+    for window in ecam {
+        if p.ecam.push(window).is_err() {
             break;
         }
     }

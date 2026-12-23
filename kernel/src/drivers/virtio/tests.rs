@@ -936,10 +936,8 @@ ktest!(
             kprint!("  no virtio-gpu, skipped\n");
             return;
         }
-        let fw = crate::dtb::get()
-            .find_compatible("simple-framebuffer")
-            .next()
-            .is_some();
+        let fw = crate::dtb::try_get()
+            .is_some_and(|fdt| fdt.find_compatible("simple-framebuffer").next().is_some());
         assert_eq!(display::get().map(|d| d.name()), Some("virtio-gpu"));
         kprint!(
             "  firmware framebuffer {}\n",

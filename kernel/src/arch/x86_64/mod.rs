@@ -27,6 +27,7 @@ pub mod irqchip;
 pub mod layout;
 pub mod mmio;
 pub mod mmu;
+pub mod pci;
 mod port;
 pub mod psci;
 #[cfg(feature = "selftest")]
