@@ -122,6 +122,11 @@ only on context switch between user threads.
 - PS/2 (x86_64 only, `kernel/src/arch/x86_64/input.rs`): the i8042's keyboard (scan set 1) and mouse
   (IntelliMouse wheel when offered) register as input devices next to virtio-input, on ISA lines 1 and 12.
   The mouse is relative: programs that follow the pointer handle `REL_X`/`REL_Y` as well as `ABS_X`/`ABS_Y`.
+- USB (both architectures, `kernel/src/drivers/usb/`): xHCI controllers (`xhci.rs`), and HID boot
+  keyboards and mice on their root ports (`desc.rs`, `hid.rs`), found at boot by the `usb` stage, which
+  runs before `input` (taking the controller ends the firmware's PS/2 emulation). Commands and control
+  transfers only at boot; reports are handled in the interrupt; a thread per controller repeats a held
+  key. No hubs, mass storage or hot-plug yet.
 - NVMe and SATA (both architectures, `kernel/src/drivers/{nvme,ahci}.rs`): block devices `nvme0n1`, ... and
   `sda`, ... (partitions `nvme0n1p2`, `sda2`), on MSI-X, MSI or INTx (`PciDevice::hook_interrupt`). AHCI runs one
   command at a time per disk (no NCQ) and ignores optical drives. These are a machine's own disks: a sora-fs
@@ -519,8 +524,9 @@ cargo test -p sora-tls --release -- --ignored --test-threads 1   # + openssl s_s
 `test` and `e2e` run both architectures unless `--arch` names one. `cargo xtask <cmd> --tcg` forces software emulation; `--release` selects the release profile; `--uefi` boots
 through EDK2 from the disk image; `--no-rng` boots without virtio-rng (the CSPRNG must fail closed);
 `--gpu virtio|ramfb|fb|none` picks the display device (`fb` = `ramfb`; on x86_64 it is a standard VGA card
-whose UEFI framebuffer is the display); `--input virtio|ps2` picks the keyboard and pointer (x86_64 only:
-`ps2` leaves out virtio-keyboard and virtio-tablet; `e2e` then drives the pointer as a mouse);
+whose UEFI framebuffer is the display); `--input virtio|ps2|usb` picks the keyboard and pointer (`ps2` is x86_64 only;
+`ps2` and `usb` leave out virtio-keyboard and virtio-tablet (`usb` adds an xHCI controller with a
+keyboard and a mouse); `e2e` then drives the pointer as a mouse);
 `--disk-bus virtio|nvme|sata` says where `run` and `fstest` attach the data disk (`nvme`: as `nvme0n1`,
 `sata`: as `sda`, with the `data=` that names it); `--ca-bundle FILE` picks the CA bundle the image's trust
 store is built from; `--bus pci` puts the

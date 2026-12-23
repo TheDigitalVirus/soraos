@@ -66,9 +66,11 @@ pub struct Session {
     pub screen: (u32, u32),
     /// Last pointer position (pixels), for button events.
     pointer: (u32, u32),
-    /// The pointer is a mouse (`--input ps2`): positions are reached by relative motion, from
+    /// The pointer is a mouse (`--input ps2` or `usb`): positions are reached by relative motion, from
     /// the screen size `homed` was taken at (`None`: not yet sent to the corner).
     mouse: bool,
+    /// The keyboard is a USB one (`--input usb`): see [`Self::keyboard_pause`].
+    usb: bool,
     homed: Option<(u32, u32)>,
     deadline: Instant,
 }
@@ -216,7 +218,8 @@ impl Session {
             cursor: 0,
             screen: o.screen,
             pointer: (0, 0),
-            mouse: o.input == InputDevices::Ps2,
+            mouse: o.input != InputDevices::Virtio,
+            usb: o.input == InputDevices::Usb,
             homed: None,
             deadline,
         };
@@ -363,6 +366,9 @@ impl Session {
         if self.homed != Some(self.screen) {
             let (w, h) = (self.screen.0 as i64, self.screen.1 as i64);
             self.mouse_by(-w - 16, -h - 16)?;
+            // All of it reaches the guest before the way back: a USB mouse adds up what has
+            // not been read yet, and the two would cancel out.
+            std::thread::sleep(Duration::from_millis(300));
             self.pointer = (0, 0);
             self.homed = Some(self.screen);
         }
@@ -409,6 +415,14 @@ impl Session {
         )
     }
 
+    /// QEMU's USB keyboard holds 16 key events and hands the guest one each time it is polled
+    /// (every 8 ms); what does not fit is lost. So keys are typed no faster than that.
+    fn keyboard_pause(&self, keys: usize) {
+        if self.usb {
+            std::thread::sleep(Duration::from_millis(24 * keys as u64));
+        }
+    }
+
     /// Presses the keys of a chord in order, then releases them in reverse order.
     pub fn chord(&mut self, keys: &[&str]) -> Result<(), String> {
         let downs: Vec<String> = keys.iter().map(|k| Self::key_event(k, true)).collect();
@@ -419,7 +433,9 @@ impl Session {
             .rev()
             .map(|k| Self::key_event(k, false))
             .collect();
-        self.send_events(&ups)
+        self.send_events(&ups)?;
+        self.keyboard_pause(keys.len());
+        Ok(())
     }
 
     /// Presses (`down`) or releases keys without the matching other half.
@@ -432,7 +448,9 @@ impl Session {
                 .map(|k| Self::key_event(k, false))
                 .collect()
         };
-        self.send_events(&evs)
+        self.send_events(&evs)?;
+        self.keyboard_pause(keys.len());
+        Ok(())
     }
 
     /// Writes a line to the guest's serial console (QEMU stdin).

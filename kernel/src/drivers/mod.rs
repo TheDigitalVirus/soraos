@@ -4,7 +4,8 @@
 //!   `present(rects)`, hardware cursor). Backed by virtio-gpu, else a linear framebuffer
 //!   ([`lfb`]: firmware `simple-framebuffer`, QEMU `ramfb` through [`fw_cfg`]).
 //! * [`input`] — unified, timestamped evdev-style event stream ([`input::InputQueue`]).
-//!   Backed by virtio-input (keyboard, tablet, mouse).
+//!   Backed by virtio-input (keyboard, tablet, mouse), [`usb`] (keyboard, mouse) and, on a PC,
+//!   PS/2.
 //! * [`block`] — [`block::BlockDevice`] trait + registry. Backed by virtio-blk, by [`nvme`]
 //!   and [`ahci`] (SATA), and by [`partition`] for vibeOS GPT partitions (the data volume of a UEFI boot disk).
 //! * [`entropy`] — random bytes from the host (virtio-rng), when present.
@@ -15,8 +16,9 @@
 //!
 //! Everything here is brought up by the `pci` late-init stage ([`pci::init`]: scan and resource
 //! assignment, no drivers), then the `virtio` stage ([`virtio::init`]: devices on both buses),
-//! the `nvme` stage ([`nvme::init`]: NVMe disks) and the `ahci` stage ([`ahci::init`]: SATA disks), then the `display` stage ([`display::init`]) picks a framebuffer fallback if virtio-gpu is
-//! absent.
+//! the `nvme` stage ([`nvme::init`]: NVMe disks), the `ahci` stage ([`ahci::init`]: SATA disks)
+//! and the `usb` stage ([`usb::init`]: USB keyboards and mice), then the `display` stage
+//! ([`display::init`]) picks a framebuffer fallback if virtio-gpu is absent.
 
 pub mod ahci;
 pub mod block;
@@ -35,4 +37,5 @@ pub mod observer;
 pub mod partition;
 pub mod pci;
 pub mod rtc;
+pub mod usb;
 pub mod virtio;

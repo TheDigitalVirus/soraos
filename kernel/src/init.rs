@@ -36,6 +36,12 @@ pub static LATE_INIT: &[InitStage] = &[
         name: "ahci",
         run: crate::drivers::ahci::init,
     },
+    // Before `input`: taking a USB controller from the firmware ends its emulation of a PS/2
+    // keyboard.
+    InitStage {
+        name: "usb",
+        run: crate::drivers::usb::init,
+    },
     InitStage {
         name: "input",
         run: crate::arch::input::init,

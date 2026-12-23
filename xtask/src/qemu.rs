@@ -71,6 +71,8 @@ pub enum InputDevices {
     Virtio,
     /// The machine's own PS/2 keyboard and mouse, with no virtio input device (x86_64).
     Ps2,
+    /// A USB keyboard and mouse on an xHCI controller, with no virtio input device.
+    Usb,
 }
 
 impl InputDevices {
@@ -78,9 +80,22 @@ impl InputDevices {
         match v {
             "virtio" => Some(InputDevices::Virtio),
             "ps2" => Some(InputDevices::Ps2),
+            "usb" => Some(InputDevices::Usb),
             _ => None,
         }
     }
+}
+
+/// An xHCI controller with a keyboard and a mouse on two of its ports.
+pub fn usb_input_args() -> Vec<String> {
+    [
+        "qemu-xhci,id=usb",
+        "usb-kbd,bus=usb.0",
+        "usb-mouse,bus=usb.0",
+    ]
+    .iter()
+    .flat_map(|d| ["-device".to_string(), d.to_string()])
+    .collect()
 }
 
 /// Which bus the virtio devices sit on (`--bus`).
@@ -243,6 +258,8 @@ pub struct QemuConfig {
     pub screen: (u32, u32),
     pub gpu: Gpu,
     pub input: InputDevices,
+    /// USB keyboard and mouse as well as `input`'s devices: the test boots exercise both.
+    pub usb_extra: bool,
     pub uefi: Option<UefiBoot>,
     /// A virtio-net NIC on QEMU user networking (SLIRP: guest 10.0.2.15/24, gateway and
     /// host loopback 10.0.2.2, DNS proxy 10.0.2.3), with `hostfwd` rules such as
@@ -283,12 +300,17 @@ impl QemuConfig {
             Gpu::Ramfb => d.extend(["-device".into(), "ramfb".into()]),
             Gpu::None => {}
         }
-        d.extend([
-            "-device".into(),
-            self.virtio("keyboard", false),
-            "-device".into(),
-            self.virtio("tablet", true),
-        ]);
+        if self.input == InputDevices::Virtio {
+            d.extend([
+                "-device".into(),
+                self.virtio("keyboard", false),
+                "-device".into(),
+                self.virtio("tablet", true),
+            ]);
+        }
+        if self.input == InputDevices::Usb || self.usb_extra {
+            d.extend(usb_input_args());
+        }
         if self.rng && self.bus == Bus::Pci {
             d.extend([
                 "-device".into(),

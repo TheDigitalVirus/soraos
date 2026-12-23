@@ -491,7 +491,7 @@ pub fn run_generic(args: &[String]) -> Result<bool, String> {
 
 /// The system on a machine with no virtio display or input, as a plain PC: a standard VGA card,
 /// whose UEFI framebuffer (GOP) the loader hands to the kernel, must carry the desktop, and the
-/// PS/2 keyboard and mouse must be found.
+/// PS/2 keyboard and mouse must be found, and the USB ones.
 fn check_firmware_display_boot(
     o: &Opts,
     efi: &Path,
@@ -522,13 +522,20 @@ fn check_firmware_display_boot(
     let (log, done, kvm) = boot(o, &files, &work, SMP, &devices, &steps)?;
     let log = clean(&log);
     let line = |want: &str| log.lines().find(|l| l.contains(want));
-    let input = line("ps2: input0 keyboard").zip(line("ps2: input1 mouse"));
+    let found =
+        |driver: &str, what: &str| log.lines().find(|l| l.contains(driver) && l.contains(what));
+    let input = found("ps2: input", " keyboard")
+        .zip(found("ps2: input", " mouse"))
+        .zip(found("usb: input", " keyboard: "))
+        .zip(found("usb: input", " mouse: "));
     let shown = line("simplefb: display ").zip(line(DESKTOP_UP));
     match shown.zip(input) {
-        Some(((display, desktop), (keyboard, mouse))) if done => {
+        Some(((display, desktop), (((keyboard, mouse), usb_keyboard), usb_mouse))) if done => {
             println!("  {}", display.trim());
             println!("  {}", keyboard.trim());
             println!("  {}", mouse.trim());
+            println!("  {}", usb_keyboard.trim());
+            println!("  {}", usb_mouse.trim());
             let at = desktop.find(DESKTOP_UP).unwrap_or(0);
             println!("  {}", desktop[at..].trim());
             println!(
@@ -540,7 +547,7 @@ fn check_firmware_display_boot(
         _ => {
             eprintln!(
                 "BOOT x86_64 (sora-kernel, firmware display): FAILED: no desktop on the UEFI \
-                 framebuffer, or no PS/2 keyboard and mouse{}\nserial log: {}",
+                 framebuffer, or no PS/2 and USB keyboard and mouse{}\nserial log: {}",
                 if done { "" } else { " (timeout)" },
                 work.join("serial.log").display()
             );
@@ -660,6 +667,9 @@ fn suite_devices(cfg: &QemuConfig) -> Vec<String> {
     }
     for i in 0..cfg.drives.len() {
         device(format!("virtio-blk-pci,drive=hd{i}"));
+    }
+    if cfg.input == InputDevices::Usb || cfg.usb_extra {
+        args.extend(crate::qemu::usb_input_args());
     }
     // `--gpu fb`: a standard VGA card, whose UEFI framebuffer (GOP) is the display.
     let vga = if cfg.gpu == Gpu::Ramfb { "std" } else { "none" };
@@ -890,6 +900,7 @@ fn test_devices(work: &Path) -> Result<Vec<String>, String> {
     }
     args.push("-netdev".into());
     args.push("user,id=n0,restrict=on".into());
+    args.extend(crate::qemu::usb_input_args());
     Ok(args)
 }
 

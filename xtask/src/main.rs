@@ -120,8 +120,9 @@ options:
                         display device (default virtio): `ramfb` is a plain framebuffer
                         (no hardware cursor; the desktop draws the pointer), `none` boots
                         to the serial shell without a display
-  --input virtio|ps2    keyboard and pointer (default virtio); `ps2` (x86_64): the machine's
-                        own PS/2 keyboard and mouse, no virtio input device
+  --input virtio|ps2|usb
+                        keyboard and pointer (default virtio); with no virtio input device:
+                        `ps2` (x86_64) the machine's own, `usb` a keyboard and mouse on xHCI
   --bus mmio|pci|mixed  where the virtio devices sit (default mmio): `pci` uses the
                         virtio-*-pci devices on the PCIe host bridge (the rng behind a
                         root port), `mixed` puts some on each bus; combines with --uefi
@@ -280,7 +281,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--input" => {
                 let v = val("--input")?;
                 o.input = InputDevices::parse(&v)
-                    .ok_or_else(|| format!("bad --input {v} (virtio or ps2)"))?;
+                    .ok_or_else(|| format!("bad --input {v} (virtio, ps2 or usb)"))?;
             }
             "--no-disk" => o.no_disk = true,
             "--uefi" => o.uefi = true,
@@ -584,6 +585,7 @@ fn qemu_config(o: &Opts, kernel: PathBuf, display: Display, append: &str) -> Qem
         screen: o.screen,
         gpu: o.gpu,
         input: o.input,
+        usb_extra: false,
         uefi,
         net: (!o.no_net).then(|| o.hostfwd.clone()),
         bus: o.bus,
@@ -883,6 +885,7 @@ fn test(o: &Opts, arch: Arch) -> Result<bool, String> {
     }
     cfg.drives.splice(0..0, drives);
     cfg.pc_disks = disk::test_pc_disks(&root().join("target").join("vibeos"))?;
+    cfg.usb_extra = true;
     let (mut command, qemu_name, accel, machine) = match &x86 {
         Some(suite) => {
             let (command, kvm) = suite.qemu(&cfg, o.tcg)?;

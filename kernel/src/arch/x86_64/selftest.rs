@@ -13,7 +13,7 @@ use super::layout::{DIRECT_MAP_BASE, KERNEL_LOAD, KERNEL_VBASE};
 use super::port::outb;
 use super::{cpu, gdt, irqchip, timer};
 use crate::drivers::input::{self, DeviceKind};
-use crate::drivers::{ahci, block, display, entropy, nvme, pci, virtio};
+use crate::drivers::{ahci, block, display, entropy, nvme, pci, usb, virtio};
 use crate::dtb::Trigger;
 use crate::mm::addr::{PhysAddr, VirtAddr};
 use crate::mm::kstack::KernelStack;
@@ -455,6 +455,7 @@ pub fn drivers() {
         // QEMU's AHCI has MSI, and no MSI-X.
         let (on, kind) = match d.class.0 {
             nvme::CLASS => (d.msix_enabled(), "MSI-X"),
+            usb::xhci::CLASS => (d.msix_enabled(), "MSI-X"),
             ahci::CLASS => (d.msi_enabled(), "MSI"),
             _ => continue,
         };
@@ -483,6 +484,10 @@ pub fn drivers() {
         let found = input::devices()
             .iter()
             .any(|d| d.kind == kind && d.name == name);
+        assert!(found, "no {name}");
+    }
+    for name in ["QEMU USB Keyboard", "QEMU USB Mouse"] {
+        let found = input::devices().iter().any(|d| d.name == name);
         assert!(found, "no {name}");
     }
     // A DHCP lease takes the driver, both queues, their interrupts and the stack.
