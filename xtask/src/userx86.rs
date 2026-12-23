@@ -79,8 +79,8 @@ fn target_spec(base: &str) -> Result<String, String> {
     Ok(out)
 }
 
-/// Builds the program `package` for the x86_64 userspace; returns its stripped executable.
-pub fn build(root: &Path, package: &str, release: bool) -> Result<PathBuf, String> {
+/// Builds `packages` for the x86_64 userspace; returns their stripped executables, in order.
+pub fn build(root: &Path, packages: &[&str], release: bool) -> Result<Vec<PathBuf>, String> {
     let sysroot = rustc(&["--print", "sysroot"])?;
     let library = Path::new(sysroot.trim()).join("lib/rustlib/src/rust/library/Cargo.toml");
     if !library.exists() {
@@ -109,26 +109,34 @@ pub fn build(root: &Path, package: &str, release: bool) -> Result<PathBuf, Strin
         // No libc: `compiler_builtins` provides `memcpy` and the rest.
         .args(["build", "-Zbuild-std=core,alloc", "-Zjson-target-spec"])
         .arg("-Zbuild-std-features=compiler-builtins-mem")
-        .args(["-p", package])
         .arg("--target")
         .arg(&spec_path)
         .arg("--target-dir")
         .arg(&dir);
+    for package in packages {
+        c.args(["-p", package]);
+    }
     if release {
         c.arg("--release");
     }
     let st = c.status().map_err(|e| format!("cargo: {e}"))?;
     if !st.success() {
-        return Err(format!("build of {package} for {TARGET} failed"));
+        return Err(format!("userland build for {TARGET} failed"));
     }
     let bin = dir
         .join(TARGET)
         .join(if release { "release" } else { "debug" });
-    let elf = std::fs::read(bin.join(package)).map_err(|e| format!("{package}: {e}"))?;
-    let stripped = crate::userland::strip_elf(&elf).map_err(|e| format!("{package}: {e}"))?;
-    let out = bin.join(format!("{package}.stripped"));
-    std::fs::write(&out, &stripped).map_err(|e| format!("{}: {e}", out.display()))?;
-    Ok(out)
+    packages
+        .iter()
+        .map(|package| {
+            let elf = std::fs::read(bin.join(package)).map_err(|e| format!("{package}: {e}"))?;
+            let stripped =
+                crate::userland::strip_elf(&elf).map_err(|e| format!("{package}: {e}"))?;
+            let out = bin.join(format!("{package}.stripped"));
+            std::fs::write(&out, &stripped).map_err(|e| format!("{}: {e}", out.display()))?;
+            Ok(out)
+        })
+        .collect()
 }
 
 #[cfg(test)]

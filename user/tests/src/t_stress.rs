@@ -4,11 +4,13 @@
 use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
+#[cfg(target_arch = "aarch64")]
 use core::arch::asm;
 
 use sora_rt::channel::Channel;
 use sora_rt::process::Process;
 use sora_rt::thread;
+#[cfg(target_arch = "aarch64")]
 use sora_rt::time::{Duration, Instant};
 
 use crate::{Test, check, check_eq, child};
@@ -22,6 +24,7 @@ pub static TESTS: &[Test] = &[
         name: "stress::alloc_churn_threads",
         f: alloc_churn,
     },
+    #[cfg(target_arch = "aarch64")]
     Test {
         name: "stress::fp_simd_integrity",
         f: fp_integrity,
@@ -110,6 +113,7 @@ fn alloc_churn() {
     }
 }
 
+#[cfg(target_arch = "aarch64")]
 /// Loads a thread-specific pattern into all 32 SIMD registers and a rounding mode into FPCR,
 /// keeps them there across many yields (context switches to other FP threads on the same CPU)
 /// and timer preemptions, then checks nothing changed. Returns false on corruption.
@@ -181,6 +185,7 @@ pub fn fp_work(id: u64, dur: Duration) -> bool {
     (x * 2.0 - 1.0) as u64 == id * 2
 }
 
+#[cfg(target_arch = "aarch64")]
 fn fp_integrity() {
     let cpus = crate::cpus();
     let mut hs = Vec::new();

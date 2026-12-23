@@ -38,7 +38,7 @@ pub const DEAD_STACK_MAX: usize = 64 * 1024;
 ///
 /// # Panics
 /// If `out.len() > DEAD_STACK_MAX`.
-#[cfg(target_arch = "aarch64")]
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 #[inline(never)]
 pub unsafe fn copy_dead_stack(out: &mut [u8]) {
     let n = out.len();
@@ -51,6 +51,7 @@ pub unsafe fn copy_dead_stack(out: &mut [u8]) {
     // writes them to `out`,
     // which is valid for `n` bytes. It uses no stack itself (`nostack`), so it cannot clobber
     // what it reads.
+    #[cfg(target_arch = "aarch64")]
     unsafe {
         core::arch::asm!(
             "mov {src}, sp",
@@ -65,6 +66,19 @@ pub unsafe fn copy_dead_stack(out: &mut [u8]) {
             t = out(reg) _,
             dst = inout(reg) out.as_mut_ptr() => _,
             cnt = inout(reg) n => _,
+            options(nostack),
+        );
+    }
+    // SAFETY: as above, with `rsp`; `rep movsb` copies upwards (the ABI keeps DF clear).
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        core::arch::asm!(
+            "mov rsi, rsp",
+            "sub rsi, rcx",
+            "rep movsb",
+            inout("rcx") n => _,
+            inout("rdi") out.as_mut_ptr() => _,
+            out("rsi") _,
             options(nostack),
         );
     }

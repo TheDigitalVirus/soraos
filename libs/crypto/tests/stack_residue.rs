@@ -7,8 +7,9 @@
 //! read: no uninitialized memory goes through Rust) and look for every form of the secrets —
 //! raw bytes, the SHA-512 expansion, the clamped scalar, the scalar mod L, the 52-bit limbs of
 //! the scalar and of the nonce, the X25519 secret, its clamped form and the shared secret and
-//! its first 51-bit limb. aarch64 hosts only (the same check runs on the target in t_crypto).
-#![cfg(target_arch = "aarch64")]
+//! its first 51-bit limb. aarch64 and x86_64 hosts (the same check runs on the target in
+//! t_crypto).
+#![cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 
 use sora_crypto::curve25519::scalar::Scalar;
 use sora_crypto::ed25519::SigningKey;

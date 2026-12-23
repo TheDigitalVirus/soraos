@@ -5,8 +5,11 @@
 use alloc::string::ToString;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+#[cfg(target_arch = "aarch64")]
 use core::arch::asm;
-use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+#[cfg(target_arch = "aarch64")]
+use core::sync::atomic::AtomicBool;
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use sora_rt::abi::{CPU_ANY, state};
 use sora_rt::process::Process;
@@ -23,6 +26,7 @@ pub static TESTS: &[Test] = &[
         name: "sched::spread_processes",
         f: spread_processes,
     },
+    #[cfg(target_arch = "aarch64")]
     Test {
         name: "sched::fp_simd_across_migrations",
         f: fp_migration,
@@ -37,6 +41,7 @@ pub static TESTS: &[Test] = &[
     },
 ];
 
+#[cfg(target_arch = "aarch64")]
 fn migrations() -> u64 {
     sysinfo::system().unwrap().migrations
 }
@@ -75,6 +80,7 @@ fn spread_processes() {
     );
 }
 
+#[cfg(target_arch = "aarch64")]
 /// Like `t_stress::fp_work`, but every other 1024 iterations it sleeps 20 us instead of
 /// yielding: each sleep is a wake-up the scheduler may place on another CPU. All 32 SIMD
 /// registers and FPCR stay loaded throughout.
@@ -155,6 +161,7 @@ fn fp_sleepy(id: u64, dur: Duration) -> bool {
     true
 }
 
+#[cfg(target_arch = "aarch64")]
 /// Rotates a short-lived pinned spinner over every CPU until `stop`, so free threads keep
 /// being pushed, stolen and placed on other CPUs.
 fn bouncer(stop: Arc<AtomicBool>) -> thread::JoinHandle<()> {
@@ -178,6 +185,7 @@ fn bouncer(stop: Arc<AtomicBool>) -> thread::JoinHandle<()> {
     .unwrap()
 }
 
+#[cfg(target_arch = "aarch64")]
 fn fp_migration() {
     let cpus = crate::cpus() as u64;
     let m0 = migrations();
@@ -369,7 +377,11 @@ fn soak() {
                     }
                     2 => {
                         let cpu = if below(&mut rng, 2) == 0 { Some(below(&mut rng, cpus as u64) as u32) } else { None };
-                        let mode = if below(&mut rng, 2) == 0 { "spin" } else { "fpu" };
+                        let mode = if below(&mut rng, 2) == 0 || cfg!(not(target_arch = "aarch64")) {
+                            "spin"
+                        } else {
+                            "fpu"
+                        };
                         let n = (below(&mut rng, 1000) + 1).to_string();
                         kids.push(child(mode, &[n.as_str()], Vec::new(), cpu));
                         procs += 1;

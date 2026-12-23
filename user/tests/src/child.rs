@@ -1,6 +1,7 @@
 //! Helper child processes (`tests child:<mode> ...`).
 
 use alloc::vec::Vec;
+#[cfg(target_arch = "aarch64")]
 use core::arch::asm;
 
 use sora_rt::abi::signals;
@@ -75,6 +76,7 @@ pub fn run(mode: &str, args: &[&str]) -> i32 {
         "secretprobe" => crate::t_secrets::probe_child(),
         "termhandles" => crate::t_secrets::termhandles_child(),
         "osrng" => crate::t_crypto::osrng_child(),
+        #[cfg(target_arch = "aarch64")]
         "dit" => crate::t_crypto::dit_child(),
         "tty" => crate::t_term::tty_child(),
         "spin" => loop {
@@ -175,7 +177,9 @@ pub fn run(mode: &str, args: &[&str]) -> i32 {
             crate::t_display::fuzz_child(args.first().and_then(|a| a.parse().ok()).unwrap_or(1))
         }
         "ptbomb" => crate::t_review::pt_bomb_child(),
+        #[cfg(target_arch = "aarch64")]
         "timerpoke" => crate::t_review::timer_poke_child(args),
+        #[cfg(target_arch = "aarch64")]
         "devabuse" => crate::t_review::dev_abuse_child(args),
         "qfill" => crate::t_review::queue_fill_child(),
         "soakfuzz" => crate::t_soak::fuzz_child(args),
@@ -248,6 +252,7 @@ pub fn run(mode: &str, args: &[&str]) -> i32 {
                 1
             }
         }
+        #[cfg(target_arch = "aarch64")]
         "fpu" => {
             let id: u64 = args.first().and_then(|a| a.parse().ok()).unwrap_or(1);
             if crate::t_stress::fp_work(id, Duration::from_millis(40)) {
@@ -336,6 +341,7 @@ fn crash(kind: &str) -> i32 {
                 let f: extern "C" fn() = core::mem::transmute(0xffff_ffff_8000_0000usize);
                 f();
             }
+            #[cfg(target_arch = "aarch64")]
             "stack_overflow" => {
                 asm!(
                     "2: sub sp, sp, #4096",
@@ -344,12 +350,15 @@ fn crash(kind: &str) -> i32 {
                     options(noreturn)
                 );
             }
+            #[cfg(target_arch = "aarch64")]
             "undefined" => {
                 asm!("udf #0", options(noreturn));
             }
+            #[cfg(target_arch = "aarch64")]
             "brk" => {
                 asm!("brk #1", options(noreturn));
             }
+            #[cfg(target_arch = "aarch64")]
             "sysreg" => {
                 let v: u64;
                 asm!("mrs {}, sctlr_el1", out(reg) v);
@@ -361,6 +370,7 @@ fn crash(kind: &str) -> i32 {
             "write_rodata" => {
                 core::ptr::write_volatile(RODATA.as_ptr() as *mut u8, 0);
             }
+            #[cfg(target_arch = "aarch64")]
             "misaligned_sp" => {
                 asm!(
                     "mov x9, sp",
@@ -370,6 +380,7 @@ fn crash(kind: &str) -> i32 {
                     options(noreturn)
                 );
             }
+            #[cfg(target_arch = "aarch64")]
             "unaligned_atomic" => {
                 let b = alloc::boxed::Box::new([0u64; 4]);
                 let p = (b.as_ptr() as usize + 1) as *const u64;

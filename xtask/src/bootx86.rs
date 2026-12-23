@@ -423,8 +423,14 @@ pub fn run_generic(args: &[String]) -> Result<bool, String> {
     };
     let root = crate::root();
     let efi = build("sora-efi-x64", LOADER_TARGET, o.release, &[], ".efi", None)?;
-    // The userspace program the kernel's self-test runs, until there is a system image.
-    let probe = crate::userx86::build(&root, "fpcheck", o.release)?;
+    // Every program of the system must build for this architecture too. Until there is a
+    // system image, the kernel's self-test runs only `fpcheck`, built alongside them.
+    let programs = crate::userland::programs(&root)?;
+    let mut packages: Vec<&str> = programs.iter().map(String::as_str).collect();
+    packages.push("fpcheck");
+    let mut built = crate::userx86::build(&root, &packages, o.release)?;
+    println!("xtask: {} x86_64 user programs built", programs.len());
+    let probe = built.pop().ok_or("no userspace program was built")?;
     let features = ["--features", "user-probe"];
     let kernel = build(
         "sora-kernel",

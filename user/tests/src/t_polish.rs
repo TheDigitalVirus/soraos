@@ -65,6 +65,7 @@ pub static TESTS: &[Test] = &[
         name: "polish::bench_hot_paths",
         f: bench_hot_paths,
     },
+    #[cfg(target_arch = "aarch64")]
     Test {
         name: "polish::el0_cannot_read_the_counters",
         f: el0_counters,
@@ -80,6 +81,7 @@ pub fn child(mode: &str, args: &[&str]) -> i32 {
         "cyclehalf" => cycle_half_child(),
         "cyclestorm" => cycle_storm_child(args),
         "mapper" => mapper_child(),
+        #[cfg(target_arch = "aarch64")]
         "counterpoke" => counter_poke_child(args),
         "cursorexit" => cursor_exit_child(),
         _ => 2,
@@ -868,6 +870,7 @@ fn bench_hot_paths() {
 
 // ---- small hardening items ---------------------------------------------------------------------
 
+#[cfg(target_arch = "aarch64")]
 /// `child:polish.counterpoke <vct|pct|frq>`: reads a generic-timer register from EL0; must trap
 /// (`CNTKCTL_EL1 = 0`); exits 0 if it did not.
 fn counter_poke_child(args: &[&str]) -> i32 {
@@ -884,6 +887,7 @@ fn counter_poke_child(args: &[&str]) -> i32 {
     0
 }
 
+#[cfg(target_arch = "aarch64")]
 /// Userspace reads time through `CLOCK_GET`; the counters and timers are the kernel's.
 fn el0_counters() {
     for op in ["vct", "pct", "vtl"] {

@@ -66,6 +66,7 @@ pub static TESTS: &[Test] = &[
         name: "crypto::erasure_layers",
         f: erasure_layers,
     },
+    #[cfg(target_arch = "aarch64")]
     Test {
         name: "crypto::dit",
         f: dit,
@@ -723,6 +724,7 @@ fn erasure_layers() {
     check_eq!(ERASURES_MISSED.load(Relaxed) - missed, 0);
 }
 
+#[cfg(target_arch = "aarch64")]
 /// `tests child:dit`: 0 if PSTATE.DIT is set in this (user) thread, 1 if clear. Without
 /// FEAT_DIT the read is an undefined instruction and the kernel kills the child.
 pub fn dit_child() -> i32 {
@@ -734,6 +736,7 @@ pub fn dit_child() -> i32 {
     i32::from(v & (1 << 24) == 0)
 }
 
+#[cfg(target_arch = "aarch64")]
 /// User threads run with data-independent timing on every CPU when the CPU has FEAT_DIT
 /// (HVF on Apple Silicon; not TCG's cortex-a72), unless booted with `nodit`.
 fn dit() {

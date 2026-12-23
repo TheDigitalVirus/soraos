@@ -1248,7 +1248,7 @@ fn timings() {
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 #[test]
 fn stack_depth() {
     use sora_crypto::testing::{copy_dead_stack, paint_stack};

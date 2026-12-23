@@ -27,10 +27,12 @@ pub static TESTS: &[Test] = &[
         name: "review::page_tables_keep_the_reserve",
         f: page_tables_keep_reserve,
     },
+    #[cfg(target_arch = "aarch64")]
     Test {
         name: "review::el0_cannot_touch_the_kernel_timer",
         f: el0_timer_access,
     },
+    #[cfg(target_arch = "aarch64")]
     Test {
         name: "review::odd_accesses_to_device_mapped_memory",
         f: device_memory_abuse,
@@ -279,6 +281,7 @@ fn page_tables_keep_reserve() {
     );
 }
 
+#[cfg(target_arch = "aarch64")]
 /// `child:timerpoke <op>`: touches the EL1 virtual timer / counter registers from EL0. Each
 /// access must trap (the process is killed); if it does not, the child reports `0`.
 pub fn timer_poke_child(args: &[&str]) -> i32 {
@@ -302,6 +305,7 @@ pub fn timer_poke_child(args: &[&str]) -> i32 {
     0
 }
 
+#[cfg(target_arch = "aarch64")]
 /// EL0 must not be able to program the timer the scheduler runs on (CNTKCTL_EL1).
 fn el0_timer_access() {
     for op in ["ctl", "cval", "pctl"] {
@@ -311,6 +315,7 @@ fn el0_timer_access() {
     }
 }
 
+#[cfg(target_arch = "aarch64")]
 /// `child:devabuse <cache> <op>`: maps the framebuffer with memory type `cache` and does
 /// accesses Device / non-cacheable memory does not support (exclusives, atomics, DC ZVA,
 /// unaligned). Getting killed is fine; taking the kernel down is not.
@@ -345,6 +350,7 @@ pub fn dev_abuse_child(args: &[&str]) -> i32 {
     0
 }
 
+#[cfg(target_arch = "aarch64")]
 fn device_memory_abuse() {
     let Some(d) = crate::t_display::display() else { return };
     for cache in ["1", "2"] {
