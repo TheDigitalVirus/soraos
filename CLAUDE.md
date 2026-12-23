@@ -122,6 +122,11 @@ only on context switch between user threads.
 - PS/2 (x86_64 only, `kernel/src/arch/x86_64/input.rs`): the i8042's keyboard (scan set 1) and mouse
   (IntelliMouse wheel when offered) register as input devices next to virtio-input, on ISA lines 1 and 12.
   The mouse is relative: programs that follow the pointer handle `REL_X`/`REL_Y` as well as `ABS_X`/`ABS_Y`.
+- NVMe (both architectures, `kernel/src/drivers/nvme.rs`): every controller's namespaces are block devices
+  `nvme0n1`, ... (partitions `nvme0n1p2`), one I/O queue per controller, MSI-X or INTx. These are a machine's
+  own disks: a sora-fs volume on one is mounted, but a blank one is formatted only when `data=` names it
+  (`BlockDevice::may_format`); later disk drivers follow the same rule. `test` gives QEMU two of them (512 B
+  and 4 KiB blocks) and checks in the image files that the writes arrived.
 - Displays (`kernel/src/drivers/display.rs`): virtio-gpu, else a firmware `simple-framebuffer` node (arm64) or
   the UEFI framebuffer in `Platform` (x86_64: a RAM shadow copied to the write-combining aperture on present), else
   QEMU `ramfb` (through `fw_cfg`), else headless; `display=virtio|simplefb|ramfb|none` forces one. The
@@ -512,7 +517,9 @@ cargo test -p sora-tls --release -- --ignored --test-threads 1   # + openssl s_s
 through EDK2 from the disk image; `--no-rng` boots without virtio-rng (the CSPRNG must fail closed);
 `--gpu virtio|ramfb|fb|none` picks the display device (`fb` = `ramfb`; on x86_64 it is a standard VGA card
 whose UEFI framebuffer is the display); `--input virtio|ps2` picks the keyboard and pointer (x86_64 only:
-`ps2` leaves out virtio-keyboard and virtio-tablet; `e2e` then drives the pointer as a mouse); `--ca-bundle FILE` picks the CA bundle the image's trust
+`ps2` leaves out virtio-keyboard and virtio-tablet; `e2e` then drives the pointer as a mouse);
+`--disk-bus virtio|nvme` says where `run` and `fstest` attach the data disk (`nvme`: as `nvme0n1`, with
+`data=nvme0n1`); `--ca-bundle FILE` picks the CA bundle the image's trust
 store is built from; `--bus pci` puts the
 virtio devices on PCI (`--bus mixed`: some on each bus).
 `run`/`build`/`screenshot` ship the production kernel and an image without `/bin/tests`; `test`/`e2e`/`fstest`

@@ -30,6 +30,11 @@ pub trait BlockDevice: Send + Sync {
     fn block_size(&self) -> usize;
     fn num_blocks(&self) -> u64;
     fn read_only(&self) -> bool;
+    /// Whether the boot may format the device when it finds it blank. Not a physical disk,
+    /// which is formatted only when `data=` names it.
+    fn may_format(&self) -> bool {
+        true
+    }
     /// Reads `buf.len() / block_size()` blocks starting at `lba`.
     fn read_blocks(&self, lba: u64, buf: &mut [u8]) -> Result<(), BlockError>;
     /// Writes `buf.len() / block_size()` blocks starting at `lba`.

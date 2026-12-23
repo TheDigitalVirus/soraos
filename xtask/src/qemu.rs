@@ -125,6 +125,50 @@ pub struct Drive {
     pub read_only: bool,
 }
 
+/// A raw disk image attached as the namespace of an NVMe controller of its own.
+#[derive(Clone, Debug)]
+pub struct NvmeDisk {
+    pub path: PathBuf,
+    /// Logical block size: 512 or 4096.
+    pub block: u32,
+}
+
+/// Where `--disk` (and `run`'s default disk) is attached (`--disk-bus`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiskBus {
+    /// virtio-blk (the default): `vda`.
+    Virtio,
+    /// An NVMe controller: `nvme0n1`.
+    Nvme,
+}
+
+impl DiskBus {
+    pub fn parse(v: &str) -> Option<DiskBus> {
+        match v {
+            "virtio" => Some(DiskBus::Virtio),
+            "nvme" => Some(DiskBus::Nvme),
+            _ => None,
+        }
+    }
+}
+
+/// The QEMU arguments of `disks`: one controller each, in order (`nvme0n1`, `nvme1n1`, ...).
+pub fn nvme_args(disks: &[NvmeDisk]) -> Vec<String> {
+    let mut a = Vec::new();
+    for (i, d) in disks.iter().enumerate() {
+        a.extend([
+            "-drive".into(),
+            format!("if=none,id=nvm{i},format=raw,file={}", d.path.display()),
+            "-device".into(),
+            format!(
+                "nvme,serial=sora{i},drive=nvm{i},logical_block_size={0},physical_block_size={0}",
+                d.block
+            ),
+        ]);
+    }
+    a
+}
+
 /// Default virtio-gpu scanout size (the kernel uses whatever mode the device reports;
 /// `--res WxH` picks another one).
 pub const SCREEN: (u32, u32) = (1280, 800);
@@ -144,6 +188,8 @@ pub struct QemuConfig {
     pub extra: Vec<String>,
     /// virtio-blk disks, in order (`vda`, `vdb`, ...).
     pub drives: Vec<Drive>,
+    /// NVMe disks, in order, beside them.
+    pub nvme: Vec<NvmeDisk>,
     /// virtio-gpu scanout size the device boots in.
     pub screen: (u32, u32),
     pub gpu: Gpu,
@@ -229,6 +275,7 @@ impl QemuConfig {
                 format!("{},drive=hd{i}", self.virtio("blk", false)),
             ]);
         }
+        d.extend(nvme_args(&self.nvme));
         if let Some(u) = &self.uefi {
             d.extend([
                 "-drive".into(),

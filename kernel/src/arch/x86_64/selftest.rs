@@ -451,7 +451,11 @@ pub fn drivers() {
         assert!(d.msix_enabled(), "{}: not on MSI-X", d.address);
         functions += 1;
     }
-    for disk in ["vda", "vdb"] {
+    for d in pci::devices().iter().filter(|d| d.class.0 == 0x01_08_02) {
+        assert!(d.claimed_by().is_some(), "{}: no driver", d.address);
+        assert!(d.msix_enabled(), "{}: not on MSI-X", d.address);
+    }
+    for disk in ["vda", "vdb", "nvme0n1", "nvme1n1"] {
         assert!(block::find(disk).is_some(), "no {disk}");
     }
     assert!(entropy::available(), "no virtio-rng");

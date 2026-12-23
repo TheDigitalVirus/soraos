@@ -5,7 +5,8 @@
 //! `data=<dev>` on the command line picks the device (`data=none`: no data disk); otherwise
 //! every block device is considered in discovery order. A device holding a sora-fs volume is
 //! mounted (read-only if the device is); a **blank** writable device (both superblock slots
-//! all zeros) is formatted first; anything else (foreign or damaged data) is logged and left
+//! all zeros) is formatted first, unless it is a machine's own disk (NVMe), which is only
+//! formatted when `data=` names it; anything else (foreign or damaged data) is logged and left
 //! untouched. The first success is mounted at `/data`. No disk: no `/data`, boot goes on.
 //!
 //! # Locking
@@ -665,12 +666,19 @@ pub fn mount_data() {
         let probe = sora_fs::probe(&KDev(dev.clone()));
         let fresh = match probe {
             Ok(Probe::VibeFs) => false,
-            Ok(Probe::Blank) if !dev.read_only() => {
+            Ok(Probe::Blank) if !dev.read_only() && (dev.may_format() || want.is_some()) => {
                 if let Err(e) = DiskFs::format(&dev) {
                     warn!("fs: {}: format failed: {}", name, e);
                     continue;
                 }
                 true
+            }
+            Ok(Probe::Blank) if !dev.read_only() => {
+                info!(
+                    "fs: {}: blank, left untouched (data={} on the command line formats it)",
+                    name, name
+                );
+                continue;
             }
             Ok(Probe::Blank) => {
                 info!("fs: {}: blank and read-only, skipped", name);

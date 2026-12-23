@@ -3,8 +3,9 @@
 //! Only partitions of vibeOS's own types are exposed — today the sora-fs data volume
 //! ([`VIBE_DATA_TYPE`], what `cargo xtask image` creates next to the ESP) — so firmware and
 //! foreign partitions are never touched. Each one is registered as a block device named after
-//! its disk and index (`vdd2`); `fs::disk::mount_data` then finds it like any data disk (a
-//! blank one is formatted on first boot). The primary GPT is used, with both CRCs checked; a
+//! its disk and index (`vdd2`, `nvme0n1p2`); `fs::disk::mount_data` then finds it like any
+//! data disk (a blank one is formatted on first boot, unless it is on a physical disk). The
+//! primary GPT is used, with both CRCs checked; a
 //! damaged primary is ignored rather than repaired from the backup.
 
 use alloc::string::String;
@@ -43,6 +44,9 @@ impl BlockDevice for Partition {
     }
     fn read_only(&self) -> bool {
         self.disk.read_only()
+    }
+    fn may_format(&self) -> bool {
+        self.disk.may_format()
     }
     fn read_blocks(&self, lba: u64, buf: &mut [u8]) -> Result<(), BlockError> {
         block::check_range(self, lba, buf.len())?;
@@ -140,7 +144,13 @@ pub fn init() {
             continue;
         };
         for (idx, start, blocks) in parts {
-            let name = alloc::format!("{}{}", disk.name(), idx);
+            // `vdd2`, but `nvme0n1p2`: a number does not run into a number.
+            let p = if disk.name().ends_with(|c: char| c.is_ascii_digit()) {
+                "p"
+            } else {
+                ""
+            };
+            let name = alloc::format!("{}{}{}", disk.name(), p, idx);
             info!(
                 "partition: {} = vibeOS data, {} MiB at block {}",
                 name,

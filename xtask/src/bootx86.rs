@@ -672,6 +672,7 @@ fn suite_devices(cfg: &QemuConfig) -> Vec<String> {
             d.path.display()
         ));
     }
+    args.extend(crate::qemu::nvme_args(&cfg.nvme));
     if let Some(forward) = &cfg.net {
         let mut net = String::from("user,id=n0");
         for f in forward {
@@ -817,7 +818,10 @@ fn check_generic_boot(
         send: "",
     }];
     let (log, done, kvm) = boot(o, &files, work, cpus, &devices, &last)?;
-    match check_generic_log(&log, cpus) {
+    match check_generic_log(&log, cpus).and_then(|lines| {
+        crate::disk::check_nvme(work)?;
+        Ok(lines)
+    }) {
         Ok(lines) => {
             for l in lines {
                 println!("  {l}");
@@ -844,9 +848,10 @@ const GENERIC_LAST: &str = "kernel: sora-kernel: ok";
 /// The virtio functions of [`test_devices`]; the kernel must drive every one.
 const VIRTIO_FUNCTIONS: u32 = 7;
 
-/// QEMU arguments for the devices the generic kernel is tested with, all virtio-pci: two disks
-/// made anew under `work` (`vdb` read-only, with the pattern the test expects), entropy, network (an isolated user network: DHCP
-/// answers, nothing leaves the host), display, keyboard and tablet.
+/// QEMU arguments for the devices the generic kernel is tested with, virtio-pci but for the two
+/// NVMe disks (`disk::test_nvme`): two disks made anew under `work` (`vdb` read-only, with the
+/// pattern the test expects), entropy, network (an isolated user network: DHCP answers, nothing
+/// leaves the host), display, keyboard and tablet.
 fn test_devices(work: &Path) -> Result<Vec<String>, String> {
     std::fs::create_dir_all(work).map_err(|e| format!("{}: {e}", work.display()))?;
     let mut args: Vec<String> = Vec::new();
@@ -883,6 +888,7 @@ fn test_devices(work: &Path) -> Result<Vec<String>, String> {
     }
     args.push("-netdev".into());
     args.push("user,id=n0,restrict=on".into());
+    args.extend(crate::qemu::nvme_args(&crate::disk::test_nvme(work)?));
     Ok(args)
 }
 

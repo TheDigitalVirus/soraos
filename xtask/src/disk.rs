@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use crate::qemu::Drive;
+use crate::qemu::{Drive, NvmeDisk};
 
 /// Size of the writable test disk (`vda`).
 pub const TEST_DISK_MIB: u64 = 16;
@@ -48,6 +48,48 @@ pub fn test_drives() -> Result<Vec<Drive>, String> {
             read_only: false,
         },
     ])
+}
+
+/// Size of each NVMe test disk.
+const TEST_NVME_MIB: u64 = 16;
+/// What the kernel's test leaves in the last 4 KiB of them (`drivers/nvme.rs`).
+const NVME_MARK: &[u8] = b"sora-nvme-mark\n\0";
+
+/// Fresh blank NVMe disks under `dir`: `nvme0n1` with 512-byte blocks, `nvme1n1` with 4 KiB.
+pub fn test_nvme(dir: &std::path::Path) -> Result<Vec<NvmeDisk>, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    [512u32, 4096]
+        .into_iter()
+        .enumerate()
+        .map(|(i, block)| {
+            let path = dir.join(format!("test-nvme{i}.img"));
+            let f = std::fs::File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            f.set_len(TEST_NVME_MIB << 20).map_err(|e| e.to_string())?;
+            Ok(NvmeDisk { path, block })
+        })
+        .collect()
+}
+
+/// After the tests: what the kernel wrote to its NVMe disks is in the image files.
+pub fn check_nvme(dir: &std::path::Path) -> Result<(), String> {
+    use std::io::{Read, Seek, SeekFrom};
+    for i in 0..2 {
+        let path = dir.join(format!("test-nvme{i}.img"));
+        let mut end = [0u8; 4096];
+        std::fs::File::open(&path)
+            .and_then(|mut f| {
+                f.seek(SeekFrom::End(-4096))?;
+                f.read_exact(&mut end)
+            })
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        if !end.chunks_exact(NVME_MARK.len()).all(|c| c == NVME_MARK) {
+            return Err(format!(
+                "{}: the kernel's mark is not there: nvme{i}n1 was not written",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// `--disk FILE`: attach an existing image, or create an empty 64 MiB one if missing.
