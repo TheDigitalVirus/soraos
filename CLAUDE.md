@@ -119,7 +119,8 @@ only on context switch between user threads.
   firmware's assignment kept when complete, else assigned by the kernel), INTx through `interrupt-map`
   (shared, level) and MSI-X through a GICv2m frame (HVF; TCG with `--gic 2`; not the GICv3 ITS). Every
   virtio device works on either transport (`virtio/transport.rs`: virtio-mmio or modern virtio-pci).
-- Displays (`kernel/src/drivers/display.rs`): virtio-gpu, else a firmware `simple-framebuffer` node, else
+- Displays (`kernel/src/drivers/display.rs`): virtio-gpu, else a firmware `simple-framebuffer` node (arm64) or
+  the UEFI framebuffer in `Platform` (x86_64: a RAM shadow copied to the write-combining aperture on present), else
   QEMU `ramfb` (through `fw_cfg`), else headless; `display=virtio|simplefb|ramfb|none` forces one. The
   plain framebuffers have no hardware cursor (`DisplayInfo` flags say so; the compositor draws it) and a
   firmware one has a fixed mode.
@@ -506,7 +507,8 @@ cargo test -p sora-tls --release -- --ignored --test-threads 1   # + openssl s_s
 `--arch x86_64` runs `build`, `run`, `screenshot` and `fstest` on the x86_64 port (always UEFI, virtio-pci);
 `test` and `e2e` run both architectures unless `--arch` names one. `cargo xtask <cmd> --tcg` forces software emulation; `--release` selects the release profile; `--uefi` boots
 through EDK2 from the disk image; `--no-rng` boots without virtio-rng (the CSPRNG must fail closed);
-`--gpu virtio|ramfb|none` picks the display device; `--ca-bundle FILE` picks the CA bundle the image's trust
+`--gpu virtio|ramfb|fb|none` picks the display device (`fb` = `ramfb`; on x86_64 it is a standard VGA card
+whose UEFI framebuffer is the display); `--ca-bundle FILE` picks the CA bundle the image's trust
 store is built from; `--bus pci` puts the
 virtio devices on PCI (`--bus mixed`: some on each bus).
 `run`/`build`/`screenshot` ship the production kernel and an image without `/bin/tests`; `test`/`e2e`/`fstest`

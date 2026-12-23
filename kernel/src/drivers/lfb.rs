@@ -1,5 +1,4 @@
-//! Linear framebuffer displays: memory the screen shows directly, no acceleration, no hardware
-//! cursor. Two sources:
+//! Linear framebuffer displays: no acceleration, no hardware cursor. Three sources:
 //!
 //! * **simplefb** — a `simple-framebuffer` device-tree node (set up by firmware: the UEFI loader
 //!   builds one from GOP, the Raspberry Pi firmware writes one). Fixed mode. Formats
@@ -7,10 +6,15 @@
 //!   `x8b8g8r8`, ...) are refused with a log line rather than converted: conversion would need a
 //!   shadow buffer and a per-present pass over the damage, doubling memory traffic for the one
 //!   case where firmware can almost always be asked for 32-bit XRGB instead.
+//! * **firmware** — the framebuffer in `Platform` (x86_64: the mode the loader found in UEFI
+//!   GOP), usually a PCI aperture. Fixed mode. Reading device memory is very slow and the
+//!   compositor blends over what it drew, so the display's framebuffer is a shadow in RAM and
+//!   "present" copies the damaged rows to the aperture, mapped write-combining (swapping red and
+//!   blue for an RGBX panel).
 //! * **ramfb** — QEMU's guest-configured framebuffer: the kernel allocates the pages and writes
 //!   their address and the mode to the fw_cfg file `etc/ramfb`. Mode changes re-write it.
 //!
-//! "Present" has nothing to copy: it completes at once (the sequence number is presented when
+//! Elsewhere "present" has nothing to copy. It always completes at once (the sequence number is presented when
 //! `present` returns, so `PRESENT_DONE` never drops and pacing is the compositor's timer). For a
 //! simplefb in RAM without `dma-coherent`, the damaged lines are cleaned to the point of
 //! coherency so a non-coherent display engine (real hardware) sees them; ramfb is read by QEMU
@@ -25,7 +29,7 @@ use super::observer::Observer;
 use crate::arch::cpu;
 use crate::dtb::{self, Node};
 use crate::sync::{Mutex, SpinLock};
-use crate::{bootargs, info, warn};
+use crate::{bootargs, info, platform, warn};
 
 /// DRM fourcc `XR24`: ramfb's 32-bit `0xXXRRGGBB`.
 const FOURCC_XRGB8888: u32 = 0x3432_5258;
@@ -36,7 +40,15 @@ const MAX_SIDE: u32 = 8192;
 
 enum Source {
     Simplefb,
-    Ramfb { fw: &'static FwCfg, file: FwFile },
+    /// `aperture` is what the screen shows; the display's own framebuffer shadows it.
+    Firmware {
+        aperture: Framebuffer,
+        swap_rb: bool,
+    },
+    Ramfb {
+        fw: &'static FwCfg,
+        file: FwFile,
+    },
 }
 
 pub struct LinearFb {
@@ -172,6 +184,115 @@ pub fn probe_simplefb() {
     }
 }
 
+/// Validates the firmware framebuffer in `Platform`: its mode (`XRGB8888`, `stride` in bytes)
+/// and whether red and blue are the other way round in it.
+pub fn parse_firmware(f: &sora_platform::Framebuffer) -> Result<(ModeInfo, bool), SimpleFbError> {
+    // EFI_GRAPHICS_PIXEL_FORMAT: 0 is RGBX, 1 is BGRX (our `XRGB8888`). Bit masks and
+    // blit-only modes are not supported.
+    let swap_rb = match f.format {
+        0 => true,
+        1 => false,
+        _ => return Err(SimpleFbError::Format),
+    };
+    let (width, height) = (f.width, f.height);
+    if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE || f.stride < width {
+        return Err(SimpleFbError::BadGeometry);
+    }
+    let stride = f.stride.checked_mul(4).ok_or(SimpleFbError::BadGeometry)?;
+    if f.range.size < stride as u64 * height as u64 {
+        return Err(SimpleFbError::TooSmall);
+    }
+    if !f.range.base.is_multiple_of(crate::mm::PAGE_SIZE as u64) {
+        return Err(SimpleFbError::Unaligned);
+    }
+    let mode = ModeInfo {
+        width,
+        height,
+        stride,
+        format: PixelFormat::Xrgb8888,
+    };
+    Ok((mode, swap_rb))
+}
+
+/// Registers the firmware framebuffer in `Platform` as the display, if there is one and no
+/// display yet.
+pub fn probe_firmware() {
+    if display::get().is_some() {
+        return;
+    }
+    let Some(f) = platform::get().framebuffer else {
+        return;
+    };
+    let (mode, swap_rb) = match parse_firmware(&f) {
+        Ok(m) => m,
+        Err(e) => {
+            warn!(
+                "simplefb: firmware framebuffer {}x{} format {} unusable: {:?}",
+                f.width, f.height, f.format, e
+            );
+            return;
+        }
+    };
+    let aperture = match Framebuffer::firmware(f.range.base, mode, false) {
+        Ok(a) => a,
+        Err(e) => {
+            warn!("simplefb: cannot map {:#x}: {:?}", f.range.base, e);
+            return;
+        }
+    };
+    let Some(shadow) = Framebuffer::new(mode.width, mode.height, PixelFormat::Xrgb8888) else {
+        warn!(
+            "simplefb: no memory for a {}x{} shadow framebuffer",
+            mode.width, mode.height
+        );
+        return;
+    };
+    info!(
+        "simplefb: display {}x{} (stride {}) at {:#x}, firmware framebuffer, {}write-combining",
+        mode.width,
+        mode.height,
+        mode.stride,
+        f.range.base,
+        if swap_rb { "RGBX, " } else { "" }
+    );
+    let source = Source::Firmware { aperture, swap_rb };
+    display::register(crate::drivers::virtio::leak(LinearFb::new(
+        source, shadow, false,
+    )));
+}
+
+/// Copies the pixels of `r` (already clipped to both) from `shadow` to `aperture`.
+fn copy_rect(shadow: &Framebuffer, aperture: &Framebuffer, r: Rect, swap_rb: bool) {
+    let (from, to) = (
+        shadow.mode().stride as usize,
+        aperture.mode().stride as usize,
+    );
+    for y in r.y as usize..r.bottom() as usize {
+        // SAFETY: `r` lies within both framebuffers, which do not overlap; both are mapped for
+        // as long as they are borrowed.
+        unsafe {
+            let src = shadow
+                .as_ptr()
+                .cast::<u8>()
+                .add(y * from + r.x as usize * 4);
+            let dst = aperture
+                .as_ptr()
+                .cast::<u8>()
+                .add(y * to + r.x as usize * 4);
+            let (src, dst) = (src.cast::<u32>(), dst.cast::<u32>());
+            if swap_rb {
+                for x in 0..r.w as usize {
+                    let p = src.add(x).read();
+                    let swapped = (p & 0xff00_ff00) | ((p >> 16) & 0xff) | ((p & 0xff) << 16);
+                    dst.add(x).write(swapped);
+                }
+            } else {
+                core::ptr::copy_nonoverlapping(src, dst, r.w as usize);
+            }
+        }
+    }
+}
+
 /// `res=WxH` from the command line, if sane.
 fn boot_res() -> Option<(u32, u32)> {
     let (w, h) = bootargs::value("res")?.split_once(['x', 'X'])?;
@@ -239,12 +360,17 @@ impl LinearFb {
     pub fn fake(fb: Framebuffer, clean: bool) -> LinearFb {
         LinearFb::new(Source::Simplefb, fb, clean)
     }
+
+    /// A shadowed display copying to `aperture` (self-tests).
+    pub fn fake_shadowed(shadow: Framebuffer, aperture: Framebuffer, swap_rb: bool) -> LinearFb {
+        LinearFb::new(Source::Firmware { aperture, swap_rb }, shadow, false)
+    }
 }
 
 impl DisplayDevice for LinearFb {
     fn name(&self) -> &'static str {
         match self.source {
-            Source::Simplefb => "simplefb",
+            Source::Simplefb | Source::Firmware { .. } => "simplefb",
             Source::Ramfb { .. } => "ramfb",
         }
     }
@@ -254,11 +380,11 @@ impl DisplayDevice for LinearFb {
     }
 
     fn fixed_mode(&self) -> bool {
-        matches!(self.source, Source::Simplefb)
+        matches!(self.source, Source::Simplefb | Source::Firmware { .. })
     }
 
     fn direct_scanout(&self) -> bool {
-        true
+        !matches!(self.source, Source::Firmware { .. })
     }
 
     fn mode(&self) -> ModeInfo {
@@ -276,6 +402,10 @@ impl DisplayDevice for LinearFb {
         let mut any = false;
         for r in damage.iter().filter_map(|r| r.clip(m.width, m.height)) {
             any = true;
+            if let Source::Firmware { aperture, swap_rb } = &self.source {
+                copy_rect(&fb, aperture, r, *swap_rb);
+                continue;
+            }
             if !self.clean {
                 break;
             }
@@ -506,6 +636,99 @@ mod tests {
             let v = o.framebuffer_vmo(dabi::CACHE_DEFAULT).unwrap();
             assert!(v.size() >= 320 * 200 * 4);
             o.observe(false);
+        }
+    );
+
+    crate::ktest!(
+        fn firmware_framebuffer_checks() {
+            let ok = sora_platform::Framebuffer {
+                range: sora_platform::Range {
+                    base: 0xc000_0000,
+                    size: 1024 * 4 * 600,
+                },
+                width: 800,
+                height: 600,
+                stride: 1024,
+                format: 1,
+            };
+            let (m, swap) = parse_firmware(&ok).unwrap();
+            assert_eq!((m.width, m.height, m.stride, swap), (800, 600, 4096, false));
+            assert!(
+                parse_firmware(&sora_platform::Framebuffer { format: 0, ..ok })
+                    .unwrap()
+                    .1
+            );
+            let range = |base, size| sora_platform::Range { base, size };
+            let bad = [
+                (
+                    sora_platform::Framebuffer { format: 2, ..ok },
+                    SimpleFbError::Format,
+                ),
+                (
+                    sora_platform::Framebuffer { format: 3, ..ok },
+                    SimpleFbError::Format,
+                ),
+                (
+                    sora_platform::Framebuffer { width: 0, ..ok },
+                    SimpleFbError::BadGeometry,
+                ),
+                (
+                    sora_platform::Framebuffer { stride: 799, ..ok },
+                    SimpleFbError::BadGeometry,
+                ),
+                (
+                    sora_platform::Framebuffer {
+                        stride: u32::MAX,
+                        ..ok
+                    },
+                    SimpleFbError::BadGeometry,
+                ),
+                (
+                    sora_platform::Framebuffer {
+                        range: range(0xc000_0000, 4096),
+                        ..ok
+                    },
+                    SimpleFbError::TooSmall,
+                ),
+                (
+                    sora_platform::Framebuffer {
+                        range: range(0xc000_0800, 1 << 24),
+                        ..ok
+                    },
+                    SimpleFbError::Unaligned,
+                ),
+            ];
+            for (i, (f, want)) in bad.iter().enumerate() {
+                assert_eq!(parse_firmware(f).err(), Some(*want), "case {}", i);
+            }
+        }
+    );
+
+    crate::ktest!(
+        fn firmware_shadow_copies_damage_only() {
+            for swap_rb in [false, true] {
+                let shadow = Framebuffer::new(64, 32, PixelFormat::Xrgb8888).unwrap();
+                let aperture = Framebuffer::new(64, 32, PixelFormat::Xrgb8888).unwrap();
+                let (src, dst) = (shadow.as_ptr(), aperture.as_ptr());
+                let d: &'static LinearFb = crate::drivers::virtio::leak(LinearFb::fake_shadowed(
+                    shadow, aperture, swap_rb,
+                ));
+                assert!(d.fixed_mode() && !d.direct_scanout() && !d.has_hw_cursor());
+                // SAFETY: both framebuffers are 64x32 and only this test uses them.
+                unsafe {
+                    src.add(2 * 64 + 3).write_volatile(0x0011_2233);
+                    src.add(20 * 64 + 40).write_volatile(0x0044_5566);
+                    d.present(&[Rect::new(3, 2, 1, 1)]).unwrap();
+                    let want = if swap_rb { 0x0033_2211 } else { 0x0011_2233 };
+                    assert_eq!(dst.add(2 * 64 + 3).read_volatile(), want);
+                    assert_eq!(dst.add(2 * 64 + 4).read_volatile(), 0);
+                    // Outside the damage: not copied yet.
+                    assert_eq!(dst.add(20 * 64 + 40).read_volatile(), 0);
+                    d.present(&[Rect::new(0, 0, 1000, 1000)]).unwrap();
+                    let want = if swap_rb { 0x0066_5544 } else { 0x0044_5566 };
+                    assert_eq!(dst.add(20 * 64 + 40).read_volatile(), want);
+                }
+            }
         }
     );
 

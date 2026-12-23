@@ -57,7 +57,7 @@ impl Gpu {
     pub fn parse(v: &str) -> Option<Gpu> {
         match v {
             "virtio" => Some(Gpu::Virtio),
-            "ramfb" => Some(Gpu::Ramfb),
+            "ramfb" | "fb" => Some(Gpu::Ramfb),
             "none" => Some(Gpu::None),
             _ => None,
         }

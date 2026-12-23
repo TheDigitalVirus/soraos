@@ -116,7 +116,7 @@ options:
   --uefi                run/test/e2e/screenshot: boot EDK2 from the disk image (like `image`)
                         instead of -kernel/-initrd (combine with --gpu ramfb for the GOP
                         framebuffer path)
-  --gpu virtio|ramfb|none
+  --gpu virtio|ramfb|fb|none
                         display device (default virtio): `ramfb` is a plain framebuffer
                         (no hardware cursor; the desktop draws the pointer), `none` boots
                         to the serial shell without a display
@@ -260,7 +260,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--gpu" => {
                 let v = val("--gpu")?;
                 o.gpu = Gpu::parse(&v)
-                    .ok_or_else(|| format!("bad --gpu {v} (virtio, ramfb or none)"))?;
+                    .ok_or_else(|| format!("bad --gpu {v} (virtio, ramfb, fb or none)"))?;
             }
             "--no-disk" => o.no_disk = true,
             "--uefi" => o.uefi = true,
@@ -577,9 +577,6 @@ impl Target {
         }
         if o.uefi {
             return Err("--uefi is aarch64's: x86_64 always boots through UEFI".into());
-        }
-        if o.gpu == Gpu::Ramfb {
-            return Err("x86_64 has no ramfb yet (--gpu virtio or none)".into());
         }
         bootx86::Suite::build(o.release).map(Target::X86)
     }

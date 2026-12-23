@@ -483,7 +483,64 @@ pub fn run_generic(args: &[String]) -> Result<bool, String> {
             return Ok(false);
         }
     }
-    check_user_boot(&o, &efi, &user_kernel, &system.image, &user_work)
+    if !check_user_boot(&o, &efi, &user_kernel, &system.image, &user_work)? {
+        return Ok(false);
+    }
+    check_firmware_display_boot(&o, &efi, &user_kernel, &system.image)
+}
+
+/// The system on a machine with no virtio display: a standard VGA card, whose UEFI
+/// framebuffer (GOP) the loader hands to the kernel, must carry the desktop.
+fn check_firmware_display_boot(
+    o: &Opts,
+    efi: &Path,
+    kernel: &Path,
+    image: &Path,
+) -> Result<bool, String> {
+    let work = crate::root().join("target/boot-x86-gop");
+    let mut devices = test_devices(&work)?;
+    let gpu = devices.iter().position(|a| a.starts_with("virtio-gpu-pci"));
+    // With its `-device`.
+    let gpu = gpu.ok_or("no virtio-gpu among the test devices")?;
+    devices.drain(gpu - 1..=gpu);
+    let vga = devices.iter().position(|a| a == "-vga");
+    let vga = vga.ok_or("no -vga among the test devices")?;
+    devices[vga + 1] = "std".into();
+    let files = Esp {
+        efi,
+        kernel,
+        sysimg: Some(image),
+        cmdline: Some(SYSTEM_CMDLINE),
+    };
+    let steps = [Step {
+        expect: DESKTOP_UP,
+        send: "",
+    }];
+    let (log, done, kvm) = boot(o, &files, &work, SMP, &devices, &steps)?;
+    let log = clean(&log);
+    let line = |want: &str| log.lines().find(|l| l.contains(want));
+    let shown = line("simplefb: display ").zip(line(DESKTOP_UP));
+    match shown {
+        Some((display, desktop)) if done => {
+            println!("  {}", display.trim());
+            let at = desktop.find(DESKTOP_UP).unwrap_or(0);
+            println!("  {}", desktop[at..].trim());
+            println!(
+                "BOOT x86_64 (sora-kernel, firmware display, {SMP} cpu): ok ({})",
+                if kvm { "kvm" } else { "tcg" }
+            );
+            Ok(true)
+        }
+        _ => {
+            eprintln!(
+                "BOOT x86_64 (sora-kernel, firmware display): FAILED: no desktop on the UEFI \
+                 framebuffer{}\nserial log: {}",
+                if done { "" } else { " (timeout)" },
+                work.join("serial.log").display()
+            );
+            Ok(false)
+        }
+    }
 }
 
 /// What is typed at the shell, and what each line must be answered with. The answers differ
@@ -581,7 +638,7 @@ fn suite_devices(cfg: &QemuConfig) -> Vec<String> {
         args.push("-device".into());
         args.push(format!("{d},disable-legacy=on"));
     };
-    if cfg.gpu != Gpu::None {
+    if cfg.gpu == Gpu::Virtio {
         let (w, h) = cfg.screen;
         device(format!("virtio-gpu-pci,xres={w},yres={h}"));
     }
@@ -596,7 +653,9 @@ fn suite_devices(cfg: &QemuConfig) -> Vec<String> {
     for i in 0..cfg.drives.len() {
         device(format!("virtio-blk-pci,drive=hd{i}"));
     }
-    args.extend(["-vga".into(), "none".into()]);
+    // `--gpu fb`: a standard VGA card, whose UEFI framebuffer (GOP) is the display.
+    let vga = if cfg.gpu == Gpu::Ramfb { "std" } else { "none" };
+    args.extend(["-vga".into(), vga.into()]);
     for (i, d) in cfg.drives.iter().enumerate() {
         let ro = if d.read_only { ",readonly=on" } else { "" };
         args.push("-drive".into());

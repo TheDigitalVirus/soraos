@@ -46,6 +46,10 @@ const ADDR_MASK: u64 = 0x000f_ffff_ffff_f000;
 const COUNT_SHIFT: u64 = 52;
 const COUNT_MASK: u64 = 0x3ff << COUNT_SHIFT;
 
+/// The page attribute table: the reset value but for entry 2 (`PCD` alone, what
+/// `MapFlags::UNCACHED` sets), write-combining instead of `UC-`.
+const PAT: u64 = 0x0007_0406_0001_0406;
+const MSR_PAT: u32 = 0x277;
 const MSR_EFER: u32 = 0xc000_0080;
 const EFER_NXE: u64 = 1 << 11;
 const CR0_WP: u64 = 1 << 16;
@@ -610,7 +614,8 @@ pub fn user_root() -> u64 {
     cr3() & ADDR_MASK
 }
 
-/// Turns on NX, write protection in ring 0 and global pages, and loads the kernel table.
+/// Turns on NX, write protection in ring 0 and global pages, sets the PAT, and loads the kernel
+/// table.
 ///
 /// # Safety
 /// `root` must be a complete kernel address space that maps the running code and stack.
@@ -626,6 +631,10 @@ pub unsafe fn set_kernel_root(root: u64) {
             in("ecx") MSR_EFER, out("eax") _, out("edx") _, options(nostack));
         asm!("mov {t}, cr0", "or {t}, {wp}", "mov cr0, {t}",
             t = out(reg) _, wp = in(reg) CR0_WP, options(nostack));
+        // Before the reload and the flush below. No mapping uses the entry that changes yet:
+        // the loader's and the boot tables map everything through entry 0.
+        asm!("wrmsr", in("ecx") MSR_PAT, in("eax") PAT as u32, in("edx") (PAT >> 32) as u32,
+            options(nostack));
         asm!("mov cr3, {0}", in(reg) root, options(nostack));
         let v = cr4();
         set_cr4(v & !CR4_PGE);

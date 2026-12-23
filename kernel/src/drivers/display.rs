@@ -524,6 +524,7 @@ pub fn init() {
     }
     if get().is_none() && wanted("simplefb") {
         super::lfb::probe_simplefb();
+        super::lfb::probe_firmware();
     }
     if get().is_none() && wanted("ramfb") {
         super::lfb::probe_ramfb();
