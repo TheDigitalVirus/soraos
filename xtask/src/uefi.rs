@@ -51,7 +51,7 @@ pub fn write_image(out: &Path, c: &Contents<'_>, data_mib: u64) -> Result<u64, S
             guid: Guid::derived("vibeos data"),
             first_lba: data_first,
             last_lba: data_first + data_sectors - 1,
-            name: "vibeOS data".into(),
+            name: "SORAOS data".into(),
         },
     ];
     let mut b = fat::Builder::new(esp_sectors * gpt::SECTOR, esp_first as u32, "VIBEOS-ESP");
@@ -59,7 +59,7 @@ pub fn write_image(out: &Path, c: &Contents<'_>, data_mib: u64) -> Result<u64, S
     b.add("/vibeos/kernel", c.kernel.to_vec())?;
     b.add("/vibeos/system.img", c.system.to_vec())?;
     let mut cmd = String::from(
-        "# vibeOS kernel command line (read by the UEFI loader; '#' starts a comment)\n",
+        "# SORAOS kernel command line (read by the UEFI loader; '#' starts a comment)\n",
     );
     cmd.push_str(c.cmdline);
     cmd.push('\n');
@@ -96,7 +96,7 @@ pub fn verify_image(path: &Path, c: &Contents<'_>) -> Result<(), String> {
         .find(|p| p.type_guid == gpt::ESP_TYPE)
         .ok_or("no ESP in the partition table")?;
     if !parts.iter().any(|p| p.type_guid == gpt::VIBE_DATA_TYPE) {
-        return Err("no vibeOS data partition".into());
+        return Err("no SORAOS data partition".into());
     }
     let vol =
         &disk[(esp.first_lba * gpt::SECTOR) as usize..((esp.last_lba + 1) * gpt::SECTOR) as usize];

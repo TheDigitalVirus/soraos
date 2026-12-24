@@ -91,7 +91,7 @@ struct Msg(String);
 
 impl Msg {
     fn new(s: &str) -> Msg {
-        let mut m = Msg(String::from("vibeOS loader: "));
+        let mut m = Msg(String::from("SORAOS loader: "));
         m.0.push_str(s);
         m
     }
@@ -542,7 +542,7 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
         let acpi = config_table(&efi::ACPI_20_TABLE_GUID).is_some();
         Msg::new("error: the firmware provides no device tree")
             .s(if acpi { " (ACPI only)" } else { "" })
-            .s(".\n  vibeOS needs one. QEMU/EDK2: start QEMU with -machine virt,acpi=off (EDK2 then installs QEMU's device tree).")
+            .s(".\n  SORAOS needs one. QEMU/EDK2: start QEMU with -machine virt,acpi=off (EDK2 then installs QEMU's device tree).")
             .line();
         return Err(efi::UNSUPPORTED);
     };

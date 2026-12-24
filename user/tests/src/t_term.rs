@@ -271,12 +271,12 @@ impl Rig {
 }
 
 fn lineedit_keys() {
-    let mut r = Rig::new(40, 6, "\x1b[1;32mvibe\x1b[0m:/$ ");
-    check_eq!(r.row(0), "vibe:/$");
+    let mut r = Rig::new(40, 6, "\x1b[1;32msora\x1b[0m:/$ ");
+    check_eq!(r.row(0), "sora:/$");
     check_eq!(r.cursor(), (8, 0));
     r.keys(b"hello\x1b[D\x1b[DX\x01<\x05>");
     check_eq!(r.ed.line(), "<helXlo>");
-    check_eq!(r.row(0), "vibe:/$ <helXlo>");
+    check_eq!(r.row(0), "sora:/$ <helXlo>");
     check_eq!(r.cursor(), (16, 0));
     // Word moves (Ctrl+Left, Alt-f), SS3 Home, Delete, Ctrl-B/F, Backspace.
     r.keys(b"\x15one two three\x1b[1;5D\x1b[1;5D");
@@ -285,7 +285,7 @@ fn lineedit_keys() {
     check_eq!(r.ed.cursor(), 13);
     r.keys(b"\x1bOH\x1b[3~\x06\x06\x7f");
     check_eq!(r.ed.line(), "n two three");
-    check_eq!(r.row(0), "vibe:/$ n two three");
+    check_eq!(r.row(0), "sora:/$ n two three");
     check_eq!(r.cursor(), (9, 0));
     // Enter ends the line on its own row; the next output starts below.
     check_eq!(r.keys(b"\r"), Event::Line(String::from("n two three")));

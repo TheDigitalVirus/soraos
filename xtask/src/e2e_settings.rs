@@ -1,13 +1,13 @@
 //! `cargo xtask e2e`, settings phase: desktop preferences persist across reboots. Four boots
 //! on a scratch disk (`target/e2e/settings.img`, recreated every run):
 //!
-//! 1. Through the real Settings UI: open it from the launcher, click the Dark preview, pick
-//!    AZERTY, type into the test field (the US `q` key must give `a`), shut down from the
-//!    quick menu. The screen turned dark live; the host reads `/etc/desktop.conf` from the
-//!    image (`theme = dark`, `keyboard = fr`).
-//! 2. No command-line overrides: the desktop comes up dark with AZERTY (startup log line,
+//! 1. The desktop starts with the dark default. Through the real Settings UI: open it from
+//!    the launcher, click the Light preview, pick AZERTY, type into the test field (the US `q` key must give `a`), shut down from the
+//!    quick menu. The screen turned light live; the host reads `/etc/desktop.conf` from the
+//!    image (`theme = light`, `keyboard = fr`).
+//! 2. No command-line overrides: the desktop comes up light with AZERTY (startup log line,
 //!    wallpaper pixels, typing `q`/`w` gives `a`/`z`).
-//! 3. `theme=light kbd=us` on the command line win for that boot only: light pixels, US
+//! 3. `theme=dark kbd=us` on the command line win for that boot only: dark pixels, US
 //!    layout, and the file is not rewritten.
 //! 4. A corrupted `desktop.conf` (binary garbage + bad values): the desktop boots with the
 //!    defaults and exactly one warning line.
@@ -172,24 +172,24 @@ pub fn run(rest: &[String], quiet: bool, out: &Path) -> Result<(Report, usize), 
 
     // 1. Change theme and layout through the Settings UI, then shut down cleanly.
     let mut s = p.boot("")?;
-    let before = shot(&mut s, "settings-01-light", out)?;
-    r.check(luma_at(&before, 24, 24) > 150, || {
-        "boot 1: the desktop should start light".into()
+    let before = shot(&mut s, "settings-01-dark", out)?;
+    r.check(luma_at(&before, 24, 24) < 80, || {
+        "boot 1: the desktop should start dark".into()
     });
     let c = open_settings(&mut s)?;
-    click(&mut s, c.0 + 588, c.1 + 202)?; // the "Dark" preview
+    click(&mut s, c.0 + 350, c.1 + 202)?; // the "Light" preview
     let saved = s.wait_serial("compositor: settings saved", Duration::from_secs(5));
     r.check(saved.is_ok(), || "boot 1: theme change not saved".into());
     sleep(400);
-    let dark = shot(&mut s, "settings-02-dark-live", out)?;
-    r.check(luma_at(&dark, 24, 24) < 80, || {
+    let light = shot(&mut s, "settings-02-light-live", out)?;
+    r.check(luma_at(&light, 24, 24) > 150, || {
         format!(
-            "boot 1: wallpaper not dark (luma {})",
-            luma_at(&dark, 24, 24)
+            "boot 1: wallpaper not light (luma {})",
+            luma_at(&light, 24, 24)
         )
     });
     r.check(
-        luma_at(&dark, (c.0 + 300) as u32, (c.1 + 440) as u32) < 80,
+        luma_at(&light, (c.0 + 300) as u32, (c.1 + 440) as u32) > 150,
         || "boot 1: the Settings window did not follow the theme".into(),
     );
     section(&mut s, c, KEYBOARD)?;
@@ -215,16 +215,16 @@ pub fn run(rest: &[String], quiet: bool, out: &Path) -> Result<(Report, usize), 
     p.finish(s, "1");
     let conf = p.read_conf().unwrap_or_else(|e| e);
     r.check(
-        conf.contains("theme = dark") && conf.contains("keyboard = fr"),
+        conf.contains("theme = light") && conf.contains("keyboard = fr"),
         || format!("desktop.conf after boot 1: {conf:?}"),
     );
 
-    // 2. No overrides: dark + AZERTY from the file.
+    // 2. No overrides: light + AZERTY from the file.
     let mut s = p.boot("")?;
     sleep(300);
-    let img = shot(&mut s, "settings-04-reboot-dark", out)?;
-    r.check(luma_at(&img, 24, 24) < 80, || {
-        "boot 2: the desktop did not come up dark".into()
+    let img = shot(&mut s, "settings-04-reboot-light", out)?;
+    r.check(luma_at(&img, 24, 24) > 150, || {
+        "boot 2: the desktop did not come up light".into()
     });
     let c = open_settings(&mut s)?;
     let typed = type_test(&mut s, c, "qw", "az")?;
@@ -233,21 +233,21 @@ pub fn run(rest: &[String], quiet: bool, out: &Path) -> Result<(Report, usize), 
     });
     let log = p.finish(s, "2");
     let line = startup(&log);
-    r.check(line.contains("layout FR, dark theme"), || {
+    r.check(line.contains("layout FR, light theme"), || {
         format!("boot 2 startup: {line:?}")
     });
 
     // 3. Command-line overrides win for one boot and are not written back.
-    let mut s = p.boot("theme=light kbd=us")?;
+    let mut s = p.boot("theme=dark kbd=us")?;
     sleep(300);
-    let img = shot(&mut s, "settings-05-override-light", out)?;
-    r.check(luma_at(&img, 24, 24) > 150, || {
-        "boot 3: theme=light did not win".into()
+    let img = shot(&mut s, "settings-05-override-dark", out)?;
+    r.check(luma_at(&img, 24, 24) < 80, || {
+        "boot 3: theme=dark did not win".into()
     });
     sleep(1500);
     let log = p.finish(s, "3");
     let line = startup(&log);
-    r.check(line.contains("layout US, light theme"), || {
+    r.check(line.contains("layout US, dark theme"), || {
         format!("boot 3 startup: {line:?}")
     });
     r.check(!log.iter().any(|l| l.contains("settings saved")), || {
@@ -270,12 +270,12 @@ pub fn run(rest: &[String], quiet: bool, out: &Path) -> Result<(Report, usize), 
     let mut s = p.boot("")?;
     sleep(300);
     let img = shot(&mut s, "settings-06-corrupt-defaults", out)?;
-    r.check(luma_at(&img, 24, 24) > 150, || {
-        "boot 4: corrupt file did not give the light default".into()
+    r.check(luma_at(&img, 24, 24) < 80, || {
+        "boot 4: corrupt file did not give the dark default".into()
     });
     let log = p.finish(s, "4");
     let line = startup(&log);
-    r.check(line.contains("layout US, light theme"), || {
+    r.check(line.contains("layout US, dark theme"), || {
         format!("boot 4 startup: {line:?}")
     });
     let warnings = log

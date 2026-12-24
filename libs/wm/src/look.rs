@@ -1,7 +1,7 @@
 //! The desktop's look: colours and metrics of window frames, panel and overlays (derived
-//! from the sora-ui "Lagoon" theme), the procedural wallpaper, and small geometry helpers.
+//! from the sora-ui SORAOS theme), the procedural wallpaper, and small geometry helpers.
 
-use sora_gfx::{Canvas, Color, GradientStop, LinearGradient, Path, Point, Rect, Size, Surface};
+use sora_gfx::{Color, GradientStop, LinearGradient, Path, Point, PointF, Rasterizer, Rect, Size, Surface, Transform};
 use sora_ui::{Fonts, Scale, Theme};
 
 /// Colours and metrics of everything the compositor draws itself.
@@ -72,22 +72,22 @@ impl Look {
                 radius,
                 line,
                 reach,
-                border: Color::rgba(160, 200, 200, 40),
-                title_bg: Color::hex(0x222A2C),
-                title_bg_idle: Color::hex(0x1A2022),
+                border: Color::rgba(150, 175, 255, 40),
+                title_bg: Color::hex(0x1B2545),
+                title_bg_idle: Color::hex(0x141C36),
                 title_fg: c.text,
-                title_fg_idle: Color::hex(0x7C8A8B),
+                title_fg_idle: Color::hex(0x7884AD),
                 title_sep: Color::rgba(0, 0, 0, 90),
                 content_bg: c.bg,
                 shadow_focus: Color::rgba(0, 0, 0, 150),
                 shadow_idle: Color::rgba(0, 0, 0, 100),
-                btn_hover: Color::rgba(220, 240, 240, 22),
-                btn_press: Color::rgba(220, 240, 240, 40),
-                panel_bg: Color::rgba(22, 29, 31, 214),
-                panel_border: Color::rgba(170, 210, 210, 34),
+                btn_hover: Color::rgba(200, 215, 255, 22),
+                btn_press: Color::rgba(200, 215, 255, 40),
+                panel_bg: Color::rgba(13, 19, 41, 214),
+                panel_border: Color::rgba(150, 175, 255, 34),
                 panel_shadow: Color::rgba(0, 0, 0, 110),
-                popup_bg: Color::hex(0x1E2527),
-                popup_border: Color::rgba(170, 210, 210, 36),
+                popup_bg: Color::hex(0x1B2545),
+                popup_border: Color::rgba(150, 175, 255, 36),
                 popup_shadow: Color::rgba(0, 0, 0, 150),
             }
         } else {
@@ -99,23 +99,23 @@ impl Look {
                 radius,
                 line,
                 reach,
-                border: Color::rgba(20, 50, 52, 46),
-                title_bg: Color::hex(0xFCFDFD),
-                title_bg_idle: Color::hex(0xEEF1F1),
+                border: Color::rgba(20, 30, 80, 46),
+                title_bg: Color::hex(0xFCFDFF),
+                title_bg_idle: Color::hex(0xEDF1FB),
                 title_fg: c.text,
-                title_fg_idle: Color::hex(0x7D8A8B),
-                title_sep: Color::rgba(20, 50, 52, 26),
+                title_fg_idle: Color::hex(0x7A86AB),
+                title_sep: Color::rgba(20, 30, 80, 26),
                 content_bg: c.bg,
-                shadow_focus: Color::rgba(8, 36, 40, 112),
-                shadow_idle: Color::rgba(8, 36, 40, 64),
-                btn_hover: Color::rgba(20, 40, 40, 16),
-                btn_press: Color::rgba(20, 40, 40, 32),
-                panel_bg: Color::rgba(250, 252, 252, 206),
+                shadow_focus: Color::rgba(8, 18, 56, 112),
+                shadow_idle: Color::rgba(8, 18, 56, 64),
+                btn_hover: Color::rgba(20, 30, 80, 16),
+                btn_press: Color::rgba(20, 30, 80, 32),
+                panel_bg: Color::rgba(250, 251, 255, 206),
                 panel_border: Color::rgba(255, 255, 255, 150),
-                panel_shadow: Color::rgba(8, 36, 40, 60),
-                popup_bg: Color::hex(0xFDFEFE),
-                popup_border: Color::rgba(20, 50, 52, 30),
-                popup_shadow: Color::rgba(8, 36, 40, 90),
+                panel_shadow: Color::rgba(8, 18, 56, 60),
+                popup_bg: Color::hex(0xFDFEFF),
+                popup_border: Color::rgba(20, 30, 80, 30),
+                popup_shadow: Color::rgba(8, 18, 56, 90),
             }
         }
     }
@@ -240,38 +240,6 @@ fn glow(s: &mut Surface<'_>, cx: f32, cy: f32, rx: f32, ry: f32, color: Color) {
     }
 }
 
-/// A band between two gentle waves across the screen.
-fn wave(c: &mut Canvas<'_>, size: Size, y: f32, amp: f32, phase: f32, thickness: f32, color: Color) {
-    let w = size.w as f32;
-    let mut p = Path::new();
-    let k = w / 4.0;
-    let at = |i: f32, off: f32| y + off + amp * wobble(i + phase);
-    p.move_to(-10.0, at(0.0, 0.0));
-    for i in 0..4 {
-        let (a, b) = (i as f32, i as f32 + 1.0);
-        p.cubic_to(a * k + k * 0.5, at(a + 0.33, 0.0), a * k + k * 0.5, at(b - 0.33, 0.0), b * k + 10.0 * (i == 3) as i32 as f32, at(b, 0.0));
-    }
-    for i in (0..4).rev() {
-        let (a, b) = (i as f32, i as f32 + 1.0);
-        p.line_to(b * k, at(b, thickness));
-        p.cubic_to(a * k + k * 0.5, at(b - 0.4, thickness), a * k + k * 0.5, at(a + 0.4, thickness), a * k - 10.0 * (i == 0) as i32 as f32, at(a, thickness));
-    }
-    p.close();
-    c.fill_path(&p, color);
-}
-
-/// A smooth pseudo-random wobble in `[-1, 1]` (no trig available in `core`).
-fn wobble(t: f32) -> f32 {
-    // Piecewise cubic through fixed control values: looks like a slow swell.
-    const V: [f32; 8] = [0.0, 0.8, -0.3, 0.6, -0.9, 0.2, 0.9, -0.5];
-    let i = (t.max(0.0)) as usize;
-    let f = t.max(0.0) - i as f32;
-    let a = V[i % 8];
-    let b = V[(i + 1) % 8];
-    let s = f * f * (3.0 - 2.0 * f);
-    a + (b - a) * s
-}
-
 /// Opaque `p` with `inc` (0 or 1 per colour channel) added, saturating at 255. Branch-free:
 /// a channel at 255 (exact zero-byte test on `p ^ 0xFFFFFF`) drops its increment, the others
 /// cannot carry.
@@ -283,41 +251,25 @@ fn dither_px(p: u32, inc: u32) -> u32 {
     0xFF00_0000 | (t + (inc & !(full >> 7)))
 }
 
-/// Renders the "Lagoon" wallpaper: a calm vertical gradient, soft light glows and layered
-/// translucent swells, dithered against banding. Deterministic for a given size and theme.
+/// Renders the SORAOS wallpaper: a vertical gradient ("azul-noite" or "alvorada") with a soft
+/// glow at the top right, faint stars (dark), and a planet with its orbit rings and a
+/// satellite, dithered against banding. Deterministic for a given size and theme.
 pub(crate) fn wallpaper(size: Size, dark: bool) -> Surface<'static> {
     let mut s = Surface::new(size.w, size.h);
     let (w, h) = (size.w as f32, size.h as f32);
     let full = Rect::new(0, 0, size.w, size.h);
-    if dark {
-        let stops = [
-            GradientStop::new(0.0, Color::hex(0x0D2830)),
-            GradientStop::new(0.55, Color::hex(0x0A1D24)),
-            GradientStop::new(1.0, Color::hex(0x07141A)),
-        ];
-        s.canvas().fill_gradient(full, &LinearGradient::vertical(full, &stops));
-        glow(&mut s, w * 0.18, h * 0.86, w * 0.55, h * 0.55, Color::rgba(30, 150, 136, 120));
-        glow(&mut s, w * 0.86, h * 0.12, w * 0.5, h * 0.6, Color::rgba(40, 80, 150, 100));
-        glow(&mut s, w * 0.62, h * 0.62, w * 0.35, h * 0.3, Color::rgba(46, 187, 170, 40));
-        let mut c = s.canvas();
-        wave(&mut c, size, h * 0.64, h * 0.035, 0.0, h * 0.5, Color::rgba(46, 187, 170, 18));
-        wave(&mut c, size, h * 0.74, h * 0.03, 2.3, h * 0.4, Color::rgba(46, 187, 170, 22));
-        wave(&mut c, size, h * 0.85, h * 0.025, 4.1, h * 0.3, Color::rgba(4, 16, 22, 90));
+    let (top, bottom, lit) = if dark {
+        (0x070B1C, 0x101B44, Color::rgba(29, 78, 143, 190))
     } else {
-        let stops = [
-            GradientStop::new(0.0, Color::hex(0xD8EDF0)),
-            GradientStop::new(0.6, Color::hex(0xCDE6E3)),
-            GradientStop::new(1.0, Color::hex(0xB9DCD6)),
-        ];
-        s.canvas().fill_gradient(full, &LinearGradient::vertical(full, &stops));
-        glow(&mut s, w * 0.84, h * 0.08, w * 0.5, h * 0.55, Color::rgba(255, 255, 255, 190));
-        glow(&mut s, w * 0.12, h * 0.95, w * 0.55, h * 0.5, Color::rgba(40, 160, 146, 120));
-        glow(&mut s, w * 0.95, h * 0.95, w * 0.45, h * 0.45, Color::rgba(250, 236, 205, 150));
-        let mut c = s.canvas();
-        wave(&mut c, size, h * 0.62, h * 0.035, 0.0, h * 0.5, Color::rgba(255, 255, 255, 60));
-        wave(&mut c, size, h * 0.72, h * 0.03, 2.3, h * 0.4, Color::rgba(20, 140, 128, 34));
-        wave(&mut c, size, h * 0.84, h * 0.025, 4.1, h * 0.3, Color::rgba(10, 110, 100, 40));
+        (0xCFDCF7, 0xE6F0FF, Color::rgba(159, 196, 240, 190))
+    };
+    let stops = [GradientStop::new(0.0, Color::hex(top)), GradientStop::new(1.0, Color::hex(bottom))];
+    s.canvas().fill_gradient(full, &LinearGradient::vertical(full, &stops));
+    glow(&mut s, w * 0.95, h * 0.05, w * 0.6, h * 0.7, lit);
+    if dark {
+        stars(&mut s, size);
     }
+    planet(&mut s, size, dark);
     // Ordered dither (±1 level) hides 8-bit gradient banding on large calm areas.
     const BAYER: [i32; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
     let stride = s.stride();
@@ -336,6 +288,55 @@ pub(crate) fn wallpaper(size: Size, dark: bool) -> Surface<'static> {
         }
     }
     s
+}
+
+/// Fixed points of light over the upper three quarters of the dark wallpaper.
+fn stars(s: &mut Surface<'_>, size: Size) {
+    let (w, h) = (size.w.max(0) as u32, size.h.max(0) as u32 * 3 / 4);
+    if w == 0 || h == 0 {
+        return;
+    }
+    let mut seed = 0x9e37_79b9u32;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed
+    };
+    let mut c = s.canvas();
+    for _ in 0..(w as u64 * size.h as u64 / 9000).max(20) {
+        let (x, y) = ((next() % w) as i32, (next() % h) as i32);
+        let a = 40 + (next() % 90) as u8;
+        c.fill_rect(Rect::new(x, y, 1, 1), Color::rgba(230, 237, 255, a));
+    }
+}
+
+/// The planet of the wallpaper, with three tilted orbit rings and a satellite on the first.
+fn planet(s: &mut Surface<'_>, size: Size, dark: bool) {
+    let (w, h) = (size.w as f32, size.h as f32);
+    let (cx, cy) = (w * 0.76, h * 0.34);
+    let unit = w.min(h) * 0.16;
+    /// Height of a ring over its width.
+    const FLAT: f32 = 0.34;
+    let tilt = Transform::rotate(-0.28).then(&Transform::translate(cx, cy));
+    let (ring, body, moon) = if dark {
+        ((76, 201, 240), Color::hex(0x286C90), Color::hex(0xE6EDFF))
+    } else {
+        ((18, 115, 184), Color::hex(0x8DBEE3), Color::hex(0x121A33))
+    };
+    let (r, g, b) = ring;
+    let mut c = s.canvas();
+    let mut raster = Rasterizer::new();
+    for (scale, alpha) in [(1.0, 90), (1.7, 60), (2.5, 36)] {
+        let mut p = Path::new();
+        p.ellipse(0.0, 0.0, unit * scale, unit * scale * FLAT);
+        raster.stroke_path(&mut c, &p, &tilt, (h / 500.0).max(1.0), Color::rgba(r, g, b, alpha));
+    }
+    c.fill_circle(cx, cy, unit * 0.34, Color::rgba(r, g, b, 46));
+    c.fill_circle(cx, cy, unit * 0.26, body);
+    // At 0.9 rad along the first ring (no trigonometry in `core`: its cosine and sine).
+    let at = tilt.apply(PointF::new(0.6216 * unit, 0.7833 * unit * FLAT));
+    c.fill_circle(at.x, at.y, (unit * 0.07).max(3.0), moon);
 }
 
 #[cfg(test)]

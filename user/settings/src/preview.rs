@@ -1,7 +1,7 @@
 //! The miniature desktops of the Appearance page: wallpaper, two windows and the panel,
 //! drawn with the palette of the theme they preview.
 
-use sora_gfx::{Canvas, Color, GradientStop, LinearGradient, Rect};
+use sora_gfx::{Canvas, Color, GradientStop, LinearGradient, Path, Rect};
 use sora_ui::{Palette, Scale};
 
 /// How a tile is shown.
@@ -32,32 +32,40 @@ pub fn draw(
         return;
     }
     let radius = pxf(10.0);
-    // Wallpaper ("Lagoon" colours of the shell).
-    let stops = if dark {
-        [
-            GradientStop::new(0.0, Color::hex(0x0D2830)),
-            GradientStop::new(1.0, Color::hex(0x07141A)),
-        ]
+    // Wallpaper (the shell's colours, with its planet and one orbit).
+    let (top, bottom, lit, orbit) = if dark {
+        (
+            0x070B1C,
+            0x101B44,
+            Color::rgba(29, 78, 143, 190),
+            Color::hex(0x4CC9F0),
+        )
     } else {
-        [
-            GradientStop::new(0.0, Color::hex(0xD8EDF0)),
-            GradientStop::new(1.0, Color::hex(0xB9DCD6)),
-        ]
+        (
+            0xCFDCF7,
+            0xE6F0FF,
+            Color::rgba(159, 196, 240, 190),
+            Color::hex(0x1273B8),
+        )
     };
+    let stops = [
+        GradientStop::new(0.0, Color::hex(top)),
+        GradientStop::new(1.0, Color::hex(bottom)),
+    ];
     c.fill_gradient(r, &LinearGradient::vertical(r, &stops));
     c.intersect_clip(r);
-    let glow = if dark {
-        Color::rgba(46, 187, 170, 40)
-    } else {
-        Color::rgba(255, 255, 255, 120)
-    };
     c.fill_ellipse(
-        (r.x + r.w * 3 / 4) as f32,
-        (r.y + r.h / 5) as f32,
-        r.w as f32 * 0.45,
-        r.h as f32 * 0.4,
-        glow,
+        (r.x + r.w) as f32,
+        r.y as f32,
+        r.w as f32 * 0.55,
+        r.h as f32 * 0.6,
+        lit,
     );
+    let (ox, oy) = ((r.x + r.w * 3 / 4) as f32, (r.y + r.h / 3) as f32);
+    let mut ring = Path::new();
+    ring.ellipse(ox, oy, r.w as f32 * 0.2, r.h as f32 * 0.11);
+    c.stroke_path(&ring, pxf(1.0), orbit.fade(120));
+    c.fill_circle(ox, oy, r.h as f32 * 0.07, orbit.fade(200));
     let (w, h) = (r.w, r.h);
     // A window behind, then the front window.
     let back = Rect::new(

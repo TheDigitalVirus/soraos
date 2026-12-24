@@ -164,7 +164,7 @@ impl Phase<'_> {
         let mut common = crate::parse(self.rest)?;
         common.disk = Some(self.disk.display().to_string());
         common.no_net |= no_net;
-        let mut append = String::from("wmlog swcursor");
+        let mut append = String::from("wmlog swcursor theme=light");
         for a in [self.nettest.as_str(), common.append.as_str()] {
             if !a.is_empty() {
                 append.push(' ');

@@ -449,7 +449,7 @@ fn about(b: &mut Builder<'_, Msg>) -> WidgetId {
                     .children(|b| {
                         b.icon(Icon::Info, 44).tone(Tone::Accent);
                         b.column().spacing(2).fill().children(|b| {
-                            b.title("vibeOS");
+                            b.title("SORAOS");
                             b.caption(&format!(
                                 "Version {} \u{b7} {} \u{b7} {}",
                                 env!("CARGO_PKG_VERSION"),

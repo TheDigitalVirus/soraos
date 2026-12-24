@@ -58,17 +58,17 @@ fn get_subscribes_and_set_applies_validates_and_broadcasts() {
     r.req(
         other,
         Request::SetSetting {
-            setting: Setting::Dark(true),
+            setting: Setting::Dark(false),
         },
     );
-    assert!(r.eng.dark());
+    assert!(!r.eng.dark());
     let ev = r.take(other);
-    assert!(ev.contains(&Event::ThemeChanged { dark: true }));
+    assert!(ev.contains(&Event::ThemeChanged { dark: false }));
     assert!(settings_events(&ev).is_empty(), "not subscribed");
     let s = settings_events(&r.take(sub));
     assert_eq!(s.len(), 1);
-    assert!(s[0].dark);
-    assert_eq!(changed(&mut r), vec![Setting::Dark(true)]);
+    assert!(!s[0].dark);
+    assert_eq!(changed(&mut r), vec![Setting::Dark(false)]);
 
     // Layout by alias, normalized for persistence; subsequent keys use it.
     r.req(
@@ -130,7 +130,7 @@ fn get_subscribes_and_set_applies_validates_and_broadcasts() {
     assert_eq!(
         r.eng.settings(),
         Settings {
-            dark: true,
+            dark: false,
             layout: "fr".into(),
             tz_minutes: -330,
             reduce_motion: true,
@@ -146,7 +146,7 @@ fn get_subscribes_and_set_applies_validates_and_broadcasts() {
     r.req(
         sub,
         Request::SetSetting {
-            setting: Setting::Dark(true),
+            setting: Setting::Dark(false),
         },
     );
     assert!(changed(&mut r).is_empty());
@@ -170,7 +170,7 @@ fn get_subscribes_and_set_applies_validates_and_broadcasts() {
     assert!(changed(&mut r).is_empty());
 
     // The host's own set_* calls notify subscribers but are not persisted.
-    r.eng.set_dark(false);
+    r.eng.set_dark(true);
     r.eng.set_timezone(60);
     r.drain();
     assert_eq!(settings_events(&r.take(sub)).len(), 2);
@@ -210,7 +210,7 @@ fn shell_switches_are_user_changes() {
     assert_eq!(
         changed(&mut r),
         vec![
-            Setting::Dark(true),
+            Setting::Dark(false),
             Setting::Layout("fr".into()),
             Setting::ReduceMotion(true)
         ]

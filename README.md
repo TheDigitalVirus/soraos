@@ -88,9 +88,9 @@ Silicon, where QEMU uses HVF; elsewhere add `--tcg` for software emulation.
 
 ```sh
 cargo xtask run                   # boot to the desktop in a QEMU window
-cargo xtask run --theme dark      # ... with the dark theme
+cargo xtask run --theme light     # ... with the light theme (the default is dark)
 cargo xtask run --headless        # serial console only: a shell in your terminal
-cargo xtask run --ssh --ssh-key KEY.pub    # an ed25519 public key; then: ssh -p 2222 vibe@127.0.0.1
+cargo xtask run --ssh --ssh-key KEY.pub    # an ed25519 public key; then: ssh -p 2222 sora@127.0.0.1
 cargo xtask screenshot out.png    # boot headless and save the screen
 ```
 

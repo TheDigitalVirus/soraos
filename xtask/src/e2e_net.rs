@@ -183,7 +183,7 @@ pub fn run(s: &mut Session, out: &Path) -> Result<Report, String> {
     s.wait_serial("terminal: first output painted", Duration::from_secs(10))?;
     sleep(300);
     let prompt = dump(s)?.get(1).cloned().unwrap_or_default();
-    r.check(prompt.starts_with("vibe:/data"), || {
+    r.check(prompt.starts_with("sora:/data"), || {
         format!("prompt {prompt:?}: no /data")
     });
 
@@ -284,7 +284,7 @@ pub fn run(s: &mut Session, out: &Path) -> Result<Report, String> {
             .any(|l| l.contains("packets transmitted") && l.contains("0% packet loss")),
         || format!("ping Ctrl-C summary: {rows:?}"),
     );
-    r.check(last_line(&rows).starts_with("vibe:"), || {
+    r.check(last_line(&rows).starts_with("sora:"), || {
         format!("no prompt after Ctrl-C: {rows:?}")
     });
     shot(s, "net-04-ctrlc", out)?;
@@ -302,7 +302,7 @@ pub fn run(s: &mut Session, out: &Path) -> Result<Report, String> {
     let rows = dump(s)?;
     let echoed = rows.iter().filter(|l| *l == "echo me over tcp").count();
     r.check(echoed == 2, || format!("nc tcp (typed + echoed): {rows:?}"));
-    r.check(last_line(&rows).starts_with("vibe:"), || {
+    r.check(last_line(&rows).starts_with("sora:"), || {
         format!("nc did not exit after Ctrl-D: {rows:?}")
     });
     type_line(s, "clear")?;

@@ -152,7 +152,7 @@ pub fn init() {
             };
             let name = alloc::format!("{}{}{}", disk.name(), p, idx);
             info!(
-                "partition: {} = vibeOS data, {} MiB at block {}",
+                "partition: {} = SORAOS data, {} MiB at block {}",
                 name,
                 (blocks * disk.block_size() as u64) >> 20,
                 start

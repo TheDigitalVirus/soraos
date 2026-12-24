@@ -266,7 +266,7 @@ impl Agent {
                 rx.stream = Some(self.provider.decoder(&self.settings));
             } else if h.status == 200 {
                 let msg = format!(
-                    "the server at {} answered 200 without an event stream (content-type '{ctype}'): is it the vibeOS relay?",
+                    "the server at {} answered 200 without an event stream (content-type '{ctype}'): is it the SORAOS relay?",
                     self.endpoint
                 );
                 return self.fail_stream(&msg);
@@ -539,7 +539,7 @@ impl Agent {
             401 => "authentication failed (check the API key on the host)",
             402 => "billing problem (balance or payment)",
             403 => "permission denied",
-            404 => "not found (wrong model name, or not the vibeOS relay)",
+            404 => "not found (wrong model name, or not the SORAOS relay)",
             413 => "the request is too large",
             429 if spend_cap => "spend limit reached",
             429 => "rate limited",

@@ -768,7 +768,7 @@ fn check_user_log(log: &str) -> Result<Vec<String>, String> {
         "fs: system image at",
         "proc: started /bin/init",
         "init: pid ",
-        "vibeOS shell. Type 'help'.",
+        "SORAOS shell. Type 'help'.",
         "x86_64 QEMU q35",
         "sora-42",
         "init: shell exited with 0, powering off",
@@ -1261,13 +1261,13 @@ kernel: ok\r\n";
 [   0.19 I0] fs: system image at 0x1af04000, 16804 KiB, 56 entries\r\n\
 [   0.21 I0] proc: started /bin/init (pid 7)\r\n\
 init: pid 7, 2 args, console yes, display yes, input yes\r\n\
-\x1b[1mvibeOS shell. Type 'help'.\r\n\
-vibe:/data$ compositor: 1280x800, 9 apps\r\n\
+\x1b[1mSORAOS shell. Type 'help'.\r\n\
+sora:/data$ compositor: 1280x800, 9 apps\r\n\
 compositor: ready, first frame on screen at 572 ms uptime (300 ms after start)\r\n\
-vibe:/data$ uname -a; echo sora-$((6*7))\r\n\
-vibeOS 0.1.0 x86_64 QEMU q35 (2 CPUs)\r\n\
+sora:/data$ uname -a; echo sora-$((6*7))\r\n\
+SORAOS 0.1.0 x86_64 QEMU q35 (2 CPUs)\r\n\
 sora-42\r\n\
-vibe:/data$ exit\r\n\
+sora:/data$ exit\r\n\
 init: shell exited with 0, powering off\r\n";
 
     #[test]
@@ -1281,7 +1281,7 @@ init: shell exited with 0, powering off\r\n";
             "compositor: ready",
             "compositor: 1280x800,",
             ", 2 args,",
-            "vibeOS shell",
+            "SORAOS shell",
             "x86_64 QEMU q35",
             "init: shell exited",
         ] {

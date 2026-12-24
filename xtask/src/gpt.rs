@@ -277,7 +277,7 @@ mod tests {
                 guid: Guid::derived("data"),
                 first_lba: 4096,
                 last_lba: 8191,
-                name: "vibeOS data".into(),
+                name: "SORAOS data".into(),
             },
         ];
         let mut d = disk(8192 + 34, &parts);

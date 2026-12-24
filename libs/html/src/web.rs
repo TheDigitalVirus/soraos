@@ -37,7 +37,7 @@ use alloc::string::String;
 use crate::extract::Page;
 
 /// The `User-Agent` sent: generic, naming no user, machine or version.
-pub const USER_AGENT: &str = "Mozilla/5.0 (compatible; vibeOS)";
+pub const USER_AGENT: &str = "Mozilla/5.0 (compatible; SORAOS)";
 
 /// Why an IPv4 address is not connected to by default, or `None` for a public address.
 pub fn refused_address(a: [u8; 4]) -> Option<&'static str> {

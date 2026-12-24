@@ -196,7 +196,7 @@ pub fn looks(rest: &[String], quiet: bool, out: &Path) -> Result<(Report, usize)
     let mut r = Report::default();
     let mut bad = 0;
     for (tag, extra, pct, dark) in [
-        ("100-light", "", 100, false),
+        ("100-light", "theme=light", 100, false),
         ("150-dark", "scale=150 theme=dark", 150, true),
     ] {
         let disk = out.join(format!("remote-{tag}.img"));

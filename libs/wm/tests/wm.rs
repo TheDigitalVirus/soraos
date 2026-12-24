@@ -20,7 +20,7 @@ fn handshake_create_map_focus_frame_done() {
     r.req(c, Request::GetClipboard);
     assert!(matches!(r.take(c).as_slice(), [Event::Error { code: ErrorCode::Handshake, .. }]));
     r.req(c, Request::Hello { version: sora_proto::VERSION, app_name: "t".into(), icon: 3 });
-    assert!(matches!(r.take(c).as_slice(), [Event::Welcome { screen_width: 1280, screen_height: 800, dark: false, .. }]));
+    assert!(matches!(r.take(c).as_slice(), [Event::Welcome { screen_width: 1280, screen_height: 800, dark: true, .. }]));
     r.create(c, 7, 400, 300);
     let ev = r.take(c);
     assert!(matches!(ev.as_slice(), [Event::Configure { window: 7, width: 400, height: 300, .. }]), "{ev:?}");
@@ -427,8 +427,8 @@ fn quick_menu_power_and_theme() {
     // Keyboard: first item is the theme toggle.
     r.tap(KEY_DOWN);
     r.tap(KEY_ENTER);
-    assert!(r.eng.dark());
-    assert!(r.take(c).contains(&Event::ThemeChanged { dark: true }));
+    assert!(!r.eng.dark());
+    assert!(r.take(c).contains(&Event::ThemeChanged { dark: false }));
     // Last item: shut down.
     r.tap(KEY_UP);
     r.tap(KEY_ENTER);

@@ -293,7 +293,7 @@ pub fn parse(bytes: &[u8]) -> Result<NetConf, ParseError> {
 /// The file contents for `c`.
 pub fn to_text(c: &NetConf) -> String {
     let mut s = String::from(
-        "# vibeOS network configuration (written by Settings, applied at boot).\n\
+        "# SORAOS network configuration (written by Settings, applied at boot).\n\
          # The kernel command line (ip=..., net=off) takes precedence.\n",
     );
     match c {

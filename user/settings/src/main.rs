@@ -418,7 +418,7 @@ const PREFS: &str = "/data/etc/desktop.conf";
 
 fn theme_caption(dark: bool) -> &'static str {
     if dark {
-        "Dark: deep lagoon colours, easy on the eyes at night."
+        "Azul-noite: deep blue colours, easy on the eyes at night."
     } else {
         "Light: bright and airy, best in a lit room."
     }

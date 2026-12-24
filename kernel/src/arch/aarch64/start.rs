@@ -43,7 +43,7 @@ extern "C" fn kmain(dtb_pa: usize, kernel_pa: usize, entry_ticks: u64, entry_el:
         console::set_max_level(console::Level::Debug);
     }
     info!(
-        "vibeOS: entered at EL{}, kernel at {:#x}, DTB at {:#x}, bootargs \"{}\"",
+        "SORAOS: entered at EL{}, kernel at {:#x}, DTB at {:#x}, bootargs \"{}\"",
         entry_el,
         kernel_pa,
         dtb_pa,

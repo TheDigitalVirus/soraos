@@ -331,31 +331,53 @@ fn run_arch(args: &[String]) -> Result<ExitCode, String> {
         .find(|(k, _)| k == "--only")
         .map(|(_, v)| v.clone());
     let quiet = own.iter().any(|(k, _)| k == "--quiet");
+    // The desktop scenarios look at the light theme, so they ask for it; the dark default is
+    // the settings scenario's to check.
     let phases: [(&str, &str, &str, Phase); 9] = [
         ("kernel", "gfxdemo", "gfxdemo: ready", run),
         ("user", "ugfx", "ugfx: ready", crate::e2e_user::run),
         (
             "desktop",
-            "wmlog debugkeys",
+            "wmlog debugkeys theme=light",
             "compositor: ready",
             crate::e2e_desktop::run,
         ),
         (
             "terminal",
-            "wmlog",
+            "wmlog theme=light",
             "compositor: ready",
             crate::e2e_terminal::run,
         ),
-        ("apps", "wmlog", "compositor: ready", crate::e2e_apps::run),
-        ("files", "wmlog", "compositor: ready", crate::e2e_files::run),
+        (
+            "apps",
+            "wmlog theme=light",
+            "compositor: ready",
+            crate::e2e_apps::run,
+        ),
+        (
+            "files",
+            "wmlog theme=light",
+            "compositor: ready",
+            crate::e2e_files::run,
+        ),
         (
             "editor",
-            "wmlog",
+            "wmlog theme=light",
             "compositor: ready",
             crate::e2e_editor::run,
         ),
-        ("net", "wmlog", "compositor: ready", crate::e2e_net::run),
-        ("agent", "wmlog", "compositor: ready", crate::e2e_agent::run),
+        (
+            "net",
+            "wmlog theme=light",
+            "compositor: ready",
+            crate::e2e_net::run,
+        ),
+        (
+            "agent",
+            "wmlog theme=light",
+            "compositor: ready",
+            crate::e2e_agent::run,
+        ),
     ];
     if let Some(o) = &only
         && !phases.iter().any(|p| p.0 == o)

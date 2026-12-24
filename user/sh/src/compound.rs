@@ -635,7 +635,7 @@ impl Env for Shell {
             "PWD" => self.special.push_str(&sora_rt::env::current_dir()),
             "HOME" => self.special.push_str(crate::shell::home()),
             "SHELL" => self.special.push_str("/bin/sh"),
-            "USER" => self.special.push_str("vibe"),
+            "USER" => self.special.push_str("sora"),
             "TMPDIR" => {
                 self.special.push_str(crate::shell::TMPDIR);
                 if !self.tmp_made {

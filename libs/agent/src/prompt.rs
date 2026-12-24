@@ -10,7 +10,7 @@ pub const AGENTS_MD_MAX: usize = 16 * 1024;
 pub fn system(workspace: &str, programs: &str, agents_md: Option<&str>) -> String {
     let mut s = String::new();
     s.push_str(
-        "You are the agent built into vibeOS, a small operating system for arm64 written from \
+        "You are the agent built into SORAOS, a small operating system for arm64 and x86_64 written from \
          scratch in Rust (not Linux, not POSIX). It runs in a terminal; answer in plain text that \
          reads well in 80 columns (no tables, little Markdown).\n\n",
     );

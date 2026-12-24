@@ -669,11 +669,11 @@ pub struct Settings {
 }
 
 impl Default for Settings {
-    /// The built-in defaults: light, US layout, UTC, animations on, 24-hour clock, 100 %,
+    /// The built-in defaults: dark ("azul-noite"), US layout, UTC, animations on, 24-hour clock, 100 %,
     /// resolution unknown.
     fn default() -> Self {
         Settings {
-            dark: false,
+            dark: true,
             layout: String::from("us"),
             tz_minutes: 0,
             reduce_motion: false,

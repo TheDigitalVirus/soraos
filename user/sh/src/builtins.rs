@@ -194,7 +194,7 @@ impl Shell {
                     let cpus = sysinfo::system().map_or(1, |s| s.cpu_count);
                     out!(
                         self,
-                        "vibeOS {} {} {} ({} CPU{})\n",
+                        "SORAOS {} {} {} ({} CPU{})\n",
                         env!("CARGO_PKG_VERSION"),
                         sora_rt::ARCH,
                         sora_rt::MACHINE,
@@ -202,7 +202,7 @@ impl Shell {
                         if cpus == 1 { "" } else { "s" }
                     );
                 } else {
-                    out!(self, "vibeOS\n");
+                    out!(self, "SORAOS\n");
                 }
             }
             "date" => self.date(args),

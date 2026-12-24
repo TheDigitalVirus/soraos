@@ -5,7 +5,7 @@
 //!
 //! | key | values | default |
 //! |---|---|---|
-//! | `theme` | `light`, `dark` | `light` |
+//! | `theme` | `light`, `dark` | `dark` |
 //! | `keyboard` | `us`, `fr` (also `qwerty`, `azerty`) | `us` |
 //! | `timezone` | offset from UTC: `+01:00`, `-05:30` or minutes (`60`) | `+00:00` |
 //! | `reduce_motion` | `true`/`false` (`yes`/`no`, `on`/`off`, `1`/`0`) | `false` |
@@ -54,7 +54,7 @@ pub const KEY_SCALE: &str = "scale";
 pub const KEY_RESOLUTION: &str = "resolution";
 
 const HEADER: &str =
-    "# vibeOS desktop preferences (written by the Settings app; edits are kept).\n";
+    "# SORAOS desktop preferences (written by the Settings app; edits are kept).\n";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Line {

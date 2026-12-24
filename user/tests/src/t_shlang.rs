@@ -189,7 +189,7 @@ fn bounds() {
         ),
         (
             "x=$(unset USER; echo ${USER-u}); echo $x $USER; unset PWD; echo ${PWD-u}; cd /bin; echo $PWD",
-            "u vibe\nu\n/bin\n",
+            "u sora\nu\n/bin\n",
             0,
         ),
         // Unquoted `${@:2}` and `${@:-w}` drop empty arguments, as `$@` does.
@@ -1180,7 +1180,7 @@ fn review_fixes() {
         // Variables a script expects (here: defaults unless inherited), `~`, `cd -`.
         (
             "echo $HOME $SHELL $USER $TMPDIR; [ -d $TMPDIR ] && echo tmp",
-            "/data /bin/sh vibe /data/tmp\ntmp\n",
+            "/data /bin/sh sora /data/tmp\ntmp\n",
             0,
         ),
         (

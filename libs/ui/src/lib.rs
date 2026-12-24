@@ -287,8 +287,8 @@
 //!
 //! ## Theme and icons
 //!
-//! [`Theme::light`] and [`Theme::dark`] are the vibeOS looks: calm grey-green neutrals, one
-//! deep teal accent, 6 px corners, hairline borders and a gapped two-pixel focus ring. All
+//! [`Theme::light`] and [`Theme::dark`] are the SORAOS looks ("alvorada" and "azul-noite"):
+//! deep blue neutrals, one orbital cyan accent, 6 px corners, hairline borders and a gapped two-pixel focus ring. All
 //! fields are public; switch at runtime with [`Ui::set_theme`]. [`Icon`] holds the desktop's
 //! 50 line icons on a 24-unit grid; [`IconCache`] rasterizes each size once and draws by
 //! colour from the cached mask.

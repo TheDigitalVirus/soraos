@@ -171,7 +171,7 @@ impl Host {
             .arg(d.join(key))
             .args(["-p", &self.port.to_string()])
             .args(extra)
-            .arg("vibe@127.0.0.1");
+            .arg("sora@127.0.0.1");
         if let Some(cmd) = cmd {
             c.arg(cmd);
         }
@@ -246,7 +246,8 @@ fn boot(rest: &[String], quiet: bool, disk: &Path, port: u16) -> Result<Session,
     common.gpu = Gpu::None;
     common.hostfwd.push(format!("tcp:127.0.0.1:{port}-:22"));
     common.timeout.get_or_insert(300);
-    let mut append = String::from("sshd=22");
+    // The remote-login page is read as dark ink on the light theme.
+    let mut append = String::from("sshd=22 theme=light");
     if !common.append.is_empty() {
         append.push(' ');
         append.push_str(&std::mem::take(&mut common.append));
@@ -419,7 +420,7 @@ fn remote_login_ui(
         rest,
         quiet,
         &disk,
-        "",
+        "theme=light",
         &[
             format!("tcp:127.0.0.1:{port}-:22"),
             format!("tcp:127.0.0.1:{port2}-:2222"),
@@ -468,7 +469,7 @@ fn remote_login_ui(
             "settings: remote login on: listening on port 22",
             Duration::from_secs(30),
         )?;
-        r.check(line.contains("ssh vibe@10.0.2.15"), || {
+        r.check(line.contains("ssh sora@10.0.2.15"), || {
             format!("remote login: how-to-connect line {line:?}")
         });
         sleep(500);
@@ -600,7 +601,7 @@ fn remote_login_ui(
                 last_sessions_line(&s)
             )
         });
-        let logins = count(&s, "authenticated 'vibe'");
+        let logins = count(&s, "authenticated 'sora'");
         let (tx, rx) = std::sync::mpsc::channel();
         let held = std::thread::scope(|sc| -> Result<bool, String> {
             let t = sc.spawn(|| {
@@ -617,7 +618,7 @@ fn remote_login_ui(
             });
             // The page itself: "None" becomes "1 remote session" (the snapshot path), then
             // the log converges to the current count within the limiter's window.
-            wait_count(&s, "authenticated 'vibe'", logins + 1)?;
+            wait_count(&s, "authenticated 'sora'", logins + 1)?;
             let mut shown = false;
             for _ in 0..20 {
                 let img = crate::e2e::shot(&mut s, "ssh-ui-2a-session", out)?;
@@ -687,7 +688,7 @@ fn remote_login_ui(
         );
         r.check(
             line.as_ref()
-                .is_ok_and(|l| l.contains("ssh -p 2222 vibe@10.0.2.15")),
+                .is_ok_and(|l| l.contains("ssh -p 2222 sora@10.0.2.15")),
             || format!("remote login: after the port change: {line:?}"),
         );
         sleep(300);
@@ -896,8 +897,8 @@ fn first_boot(
 ) -> Result<(), String> {
     let t = Instant::now();
     // exec, output, exit status.
-    let o = h.ssh("id", &[], Some("echo hello from vibeOS"), None)?;
-    r.check(o.status == 0 && o.text() == "hello from vibeOS\n", || {
+    let o = h.ssh("id", &[], Some("echo hello from SORAOS"), None)?;
+    r.check(o.status == 0 && o.text() == "hello from SORAOS\n", || {
         format!(
             "echo: status {}, out {:?}, err {}",
             o.status,
@@ -1064,7 +1065,7 @@ fn first_boot(
     // the guest sees them.)
     let data: Vec<u8> = vec![b'x'; 200_000];
     let (go, gate) = std::sync::mpsc::channel();
-    let logins = count(s, "authenticated 'vibe'");
+    let logins = count(s, "authenticated 'sora'");
     let first = {
         let h = Host {
             dir: h.dir.clone(),
@@ -1081,7 +1082,7 @@ fn first_boot(
             )
         })
     };
-    wait_count(s, "authenticated 'vibe'", logins + 1)?;
+    wait_count(s, "authenticated 'sora'", logins + 1)?;
     let o = h.ssh(
         "id",
         &[],
@@ -1111,7 +1112,7 @@ fn first_boot(
     let auths: Vec<usize> = log
         .iter()
         .enumerate()
-        .filter(|(_, l)| l.contains("authenticated 'vibe'"))
+        .filter(|(_, l)| l.contains("authenticated 'sora'"))
         .map(|(i, _)| i)
         .collect();
     let ends: Vec<usize> = log

@@ -102,7 +102,7 @@ pub fn run(s: &mut Session, out: &Path) -> Result<Report, String> {
     let rows = wait_rows(s, "Ctrl-C cancels", 20)?;
     r.check(
         rows.iter().any(|l| {
-            *l == format!("vibeOS agent: deepseek / deepseek-flash via http://10.0.2.2:{port}")
+            *l == format!("SORAOS agent: deepseek / deepseek-flash via http://10.0.2.2:{port}")
         }) && has(&rows, "workspace /data. Ctrl-C cancels"),
         || format!("banner (provider from the relay's /status): {rows:?}"),
     );
@@ -260,7 +260,7 @@ fn direct(s: &mut Session, out: &Path, r: &mut Report, port: u16) -> Result<(), 
     let joined = rows.concat();
     r.check(
         joined.contains(&format!("via {origin} (stored key)"))
-            && has(&rows, "vibeOS agent: anthropic /"),
+            && has(&rows, "SORAOS agent: anthropic /"),
         || format!("direct banner: {rows:?}"),
     );
     type_line(s, "say Answered over TLS from the launcher.")?;

@@ -49,4 +49,4 @@ pub const CIPHER: &str = "chacha20-poly1305@openssh.com";
 pub const COMPRESSION_NONE: &str = "none";
 
 /// What this server says in its identification line (RFC 4253 section 4.2, no CR LF).
-pub const SERVER_VERSION: &[u8] = b"SSH-2.0-vibeOS_sshd_1";
+pub const SERVER_VERSION: &[u8] = b"SSH-2.0-SORAOS_sshd_1";

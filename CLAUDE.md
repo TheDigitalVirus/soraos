@@ -30,7 +30,7 @@ boot/efi/      sora-efi      UEFI loader BOOTAA64.EFI (target aarch64-unknown-ue
                              half (device-tree patching, memory map -> reservations, placement)
 libs/abi/      sora-abi      kernel<->user ABI: syscall numbers, error codes, shared structs (no_std)
 libs/gfx/      sora-gfx      2D graphics: surfaces, blitting, shapes, TrueType text (no_std + alloc, host-testable)
-libs/ui/       sora-ui       widget toolkit on top of sora-gfx (retained tree, typed messages, "Lagoon" theme)
+libs/ui/       sora-ui       widget toolkit on top of sora-gfx (retained tree, typed messages; themes "azul-noite" (dark, default) and "alvorada" (light))
 libs/proto/    sora-proto    client <-> compositor wire protocol (no deps)
 libs/wm/       sora-wm       compositor engine + desktop shell as a pure library (host-testable)
 libs/term/     sora-term     terminal emulator core: VT parser, screen model, renderer (host-testable)
@@ -455,7 +455,7 @@ userspace).
   a crashed or killed sshd (backoff 1..16 s, 5 times; to stop it, set `enabled = no` first), not one that
   refused to start (exit 2 settings, 3 no entropy/host key/port).
   **Settings -> Remote Login** manages it with the mouse, effective at once: on/off, port, "how to connect"
-  (`ssh -p PORT vibe@ADDR`, following the net watch), the host key's fingerprint (never the private key file),
+  (`ssh -p PORT sora@ADDR`, following the net watch), the host key's fingerprint (never the private key file),
   `authorized_keys` (list with fingerprints, refused lines shown, add by paste or `.pub` file, remove with a
   confirmation; private keys, also a bare OpenSSH key body, refused and never stored or logged; erased: the key
   field's buffer and undo history and the file read buffer; not reached: the compositor's clipboard, text shaped
@@ -486,14 +486,14 @@ userspace).
   PEER_CLOSED: not managed here. Not protected by the capability: any program can write `sshd.conf` and
   `authorized_keys` (no permission bits), which applies at the next boot (keys: next connection); the
   capability only gates applying settings now. Removing a key does not end sessions already open with it.
-  From the host: `cargo xtask run --ssh --ssh-key FILE.pub`, then `ssh -p 2222 vibe@127.0.0.1` (OpenSSH 10
+  From the host: `cargo xtask run --ssh --ssh-key FILE.pub`, then `ssh -p 2222 sora@127.0.0.1` (OpenSSH 10
   prints a post-quantum warning: `-o WarnWeakCrypto=no`).
 
 ## Build, run, test
 
 ```sh
 cargo xtask build            # build kernel (+ userland + image when they exist)
-cargo xtask run              # boot to the desktop in a QEMU window (--kbd fr, --theme dark, --tz MIN,
+cargo xtask run              # boot to the desktop in a QEMU window (--kbd fr, --theme light, --tz MIN,
                              # --res 1920x1200, --scale 150,
                              # --no-net, --hostfwd tcp::8080-:80)
 cargo xtask run --headless   # serial console only

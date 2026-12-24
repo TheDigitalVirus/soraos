@@ -257,7 +257,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             screen: Size::new(1280, 800),
-            dark: false,
+            dark: true,
             layout: Layout::Us,
             reduce_motion: false,
             software_cursor: false,

@@ -56,7 +56,7 @@ pub fn tls_message(f: TlsFailure, host: &str) -> String {
             format!("{host} does not speak TLS 1.3 (required): the key was not sent")
         }
         TlsFailure::Group => format!(
-            "{host} asks for a key exchange group other than x25519, which vibeOS does not offer: the key was not sent"
+            "{host} asks for a key exchange group other than x25519, which SORAOS does not offer: the key was not sent"
         ),
         TlsFailure::Protocol => format!("TLS with {host} failed (protocol error)"),
         TlsFailure::Truncated => format!(

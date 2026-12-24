@@ -903,7 +903,7 @@ mod tests {
 
     #[test]
     fn widths() {
-        assert_eq!(visible_width("\x1b[1;32mvibe\x1b[0m:/$ "), 8);
+        assert_eq!(visible_width("\x1b[1;32msora\x1b[0m:/$ "), 8);
         assert_eq!(visible_width("\x1b]0;title\x07ab"), 2);
         assert_eq!(char_width('漢'), 2);
         let mut out = Vec::new();

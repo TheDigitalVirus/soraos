@@ -168,7 +168,7 @@ impl Connection {
         let mut c = Connection {
             ch,
             screen: Size::new(0, 0),
-            dark: false,
+            dark: true,
             scale: Scale::ONE,
             settings: None,
             pending: VecDeque::new(),

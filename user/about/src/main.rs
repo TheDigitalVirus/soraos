@@ -77,7 +77,7 @@ impl About {
                     b.row().spacing(16).children(|b| {
                         b.icon(Icon::Info, 48).tone(Tone::Accent);
                         b.column().spacing(2).fill().children(|b| {
-                            b.title("vibeOS");
+                            b.title("SORAOS");
                             b.caption(&format!(
                                 "Version {} \u{b7} {} \u{b7} {}",
                                 env!("CARGO_PKG_VERSION"),
@@ -153,7 +153,7 @@ impl About {
     fn summary(&self) -> String {
         let s = sysinfo::system().ok();
         format!(
-            "vibeOS {} ({}, {})\nCPUs: {}\nMemory: {} MiB\nUptime: {}\nCommand line: {}\n",
+            "SORAOS {} ({}, {})\nCPUs: {}\nMemory: {} MiB\nUptime: {}\nCommand line: {}\n",
             env!("CARGO_PKG_VERSION"),
             sora_rt::ARCH,
             sora_rt::MACHINE,
@@ -183,7 +183,7 @@ impl App for About {
 
 fn main() -> i32 {
     sora_app::run(
-        WindowOptions::new("About vibeOS", 460, 440)
+        WindowOptions::new("About SORAOS", 460, 440)
             .app("About", Icon::Info)
             .min_size(380, 400)
             .centered(),

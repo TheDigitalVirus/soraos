@@ -107,9 +107,9 @@ enum Op {
     Stroke(Path, f32),
 }
 
-const BODY: Color = Color::hex(0x1B2426);
+const BODY: Color = Color::hex(0x121A33);
 const RIM: Color = Color::WHITE;
-const ACCENT: Color = Color::hex(0x2EBBAA);
+const ACCENT: Color = Color::hex(0x4CC9F0);
 
 fn rect(p: &mut Path, x: f32, y: f32, w: f32, h: f32) {
     p.rect(x, y, w, h);
@@ -296,7 +296,7 @@ fn render(kind: CursorKind, size: i32, raster: &mut Rasterizer) -> CursorImage {
         c.fill_mask(&body, Point::ZERO, BODY);
         match kind {
             CursorKind::Busy => {
-                // A teal arc on the ring: reads as "working" even as a still image.
+                // A cyan arc on the ring: reads as "working" even as a still image.
                 let mut p = Path::new();
                 p.arc(16.0, 16.0, 9.5, -PI / 2.0, PI / 6.0);
                 raster.stroke_path(&mut c, &p, &Transform::scale(k, k), 4.2 * k, ACCENT);

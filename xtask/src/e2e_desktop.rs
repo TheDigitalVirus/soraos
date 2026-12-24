@@ -345,9 +345,9 @@ pub fn run(s: &mut Session, out: &Path) -> Result<Report, String> {
     s.chord(&["ret"])?;
     s.wait_serial("about: window shown", Duration::from_secs(10))?;
     let d = wait_desk(s, "about maps", |d| {
-        d.find("About vibeOS").is_some_and(|w| w.focused)
+        d.find("About SORAOS").is_some_and(|w| w.focused)
     })?;
-    let about = d.find("About vibeOS").cloned().ok_or("no About window")?;
+    let about = d.find("About SORAOS").cloned().ok_or("no About window")?;
     sleep(300);
     shot(s, "desk-07-about", out)?;
     s.keys(&["alt"], true)?;
@@ -360,16 +360,16 @@ pub fn run(s: &mut Session, out: &Path) -> Result<Report, String> {
     let d = wait_desk(s, "alt-tab focus", |d| {
         !d.switcher && d.find("Widgets").is_some_and(|w| w.focused)
     })?;
-    r.check(d.find("About vibeOS").is_some_and(|w| !w.focused), || {
+    r.check(d.find("About SORAOS").is_some_and(|w| !w.focused), || {
         "About still focused after Alt-Tab".into()
     });
     // Back to About (Alt-Tab again), then its close button.
     s.chord(&["alt", "tab"])?;
     wait_desk(s, "alt-tab back", |d| {
-        d.find("About vibeOS").is_some_and(|w| w.focused)
+        d.find("About SORAOS").is_some_and(|w| w.focused)
     })?;
     click(s, about.frame.right() - 22, about.frame.y + 18)?;
-    let d = wait_desk(s, "about closes", |d| d.find("About vibeOS").is_none())?;
+    let d = wait_desk(s, "about closes", |d| d.find("About SORAOS").is_none())?;
     r.check(d.find("Widgets").is_some_and(|w| w.focused), || {
         "focus did not return to Widgets".into()
     });
@@ -388,12 +388,12 @@ pub fn run(s: &mut Session, out: &Path) -> Result<Report, String> {
         .ok_or_else(|| format!("no pid in {job:?}"))?;
     s.wait_serial("about: window shown", Duration::from_secs(10))?;
     wait_desk(s, "killable about maps", |d| {
-        d.find("About vibeOS").is_some()
+        d.find("About SORAOS").is_some()
     })?;
     s.serial_line(&format!("kill {pid}"))?;
     s.wait_serial(&format!("[{pid}] killed"), Duration::from_secs(5))?;
     let d = wait_desk(s, "killed app's window goes", |d| {
-        d.find("About vibeOS").is_none()
+        d.find("About SORAOS").is_none()
     })?;
     r.check(d.wins.len() == 1, || {
         format!("{} windows after the kill", d.wins.len())

@@ -10,17 +10,17 @@ use sora_ui::Theme;
 
 use crate::cpu::History;
 
-/// Accent of memory graphs: a lagoon blue beside the teal CPU accent.
+/// Accent of memory graphs: a rose beside the cyan CPU accent.
 pub fn memory_color(dark: bool) -> Color {
     if dark {
-        Color::hex(0x6FA6E6)
+        Color::hex(0xE88BC0)
     } else {
-        Color::hex(0x2F6DB5)
+        Color::hex(0xB83A86)
     }
 }
 
 /// Received and sent lines of the network graph (violet and amber, apart from the CPU
-/// teal and the memory blue).
+/// cyan and the memory rose).
 pub fn network_colors(dark: bool) -> (Color, Color) {
     if dark {
         (Color::hex(0xA996F2), Color::hex(0xE9A25E))

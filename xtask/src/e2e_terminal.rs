@@ -162,10 +162,10 @@ pub fn run(s: &mut Session, out: &Path) -> Result<Report, String> {
     // 2. The prompt is drawn where the model says it is.
     sleep(200);
     let rows0 = dump(s)?;
-    // `vibe:<cwd>$` (the cwd is /data when a disk is attached).
+    // `sora:<cwd>$` (the cwd is /data when a disk is attached).
     let prompt = rows0.get(1).cloned().unwrap_or_default();
     r.check(
-        prompt.starts_with("vibe:/") && prompt.ends_with('$'),
+        prompt.starts_with("sora:/") && prompt.ends_with('$'),
         || format!("prompt row: {prompt:?}"),
     );
     let pw = prompt.chars().count() as i32;

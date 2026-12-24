@@ -307,7 +307,7 @@ fn replies() {
     let r = String::from_utf8(t.take_replies()).unwrap();
     assert_eq!(
         r,
-        "\x1b[?2004;1$y\x1b[?1000;2$y\x1b[4;2$y\x1b]11;rgb:1717/2121/2020\x1b\\"
+        "\x1b[?2004;1$y\x1b[?1000;2$y\x1b[4;2$y\x1b]11;rgb:0c0c/1212/2626\x1b\\"
     );
     // Bounded if never collected.
     for _ in 0..100_000 {

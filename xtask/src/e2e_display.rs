@@ -157,7 +157,7 @@ impl Phase<'_> {
         args.extend(opts.iter().map(|s| s.to_string()));
         let mut common = crate::parse(&args)?;
         common.disk = disk.then(|| self.disk.display().to_string());
-        let mut append = String::from("wmlog swcursor");
+        let mut append = String::from("wmlog swcursor theme=light");
         if !common.append.is_empty() {
             append.push(' ');
             append.push_str(&std::mem::take(&mut common.append));
