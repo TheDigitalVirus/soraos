@@ -197,6 +197,13 @@ pub fn run(s: &mut Session, out: &Path) -> Result<Report, String> {
     let n = dark(&empty, clock, 110);
     r.check(n > 40, || format!("clock text: only {n} dark pixels"));
     let _ = panel;
+    // The kernel's boot animation played, and ended when the compositor took the screen.
+    let log = s.serial_lines();
+    let splash = log.iter().find(|l| l.contains("splash: "));
+    r.check(
+        splash.is_some_and(|l| l.contains("screen taken by user space")),
+        || format!("boot animation: {splash:?}"),
+    );
 
     // 2. Launcher from the panel button; filter; Enter launches widgets.
     click(s, 35, h - 33)?;

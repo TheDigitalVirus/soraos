@@ -34,6 +34,7 @@ libs/ui/       sora-ui       widget toolkit on top of sora-gfx (retained tree, t
 libs/proto/    sora-proto    client <-> compositor wire protocol (no deps)
 libs/wm/       sora-wm       compositor engine + desktop shell as a pure library (host-testable)
 libs/term/     sora-term     terminal emulator core: VT parser, screen model, renderer (host-testable)
+libs/splash/   sora-splash   the boot animation as pixels (pure, host-tested): the kernel plays it on the display
 libs/fs/       sora-fs       persistent copy-on-write filesystem (pure library, linked into the kernel and xtask)
 libs/fdt/      sora-fdt      device tree reader (the kernel's) + editable tree/writer (the loader's), host-tested
 libs/net/      sora-net      IPv4 network stack: Ethernet, ARP, IPv4, ICMP, UDP, TCP, DHCP, loopback (pure library,
@@ -85,7 +86,7 @@ xtask/                       host build tool: build, image packing, run/test/e2e
 ```
 
 Pure libraries (`gfx`, `ui`, `proto`, `wm`, `term`, `fs`, `net`, `http`, `json`, `html`, `agent`, `crypto`, `ssh`,
-`tls`, `flate`, `archive`, `text`) never make syscalls: OS glue feeds them events and time.
+`tls`, `flate`, `archive`, `text`, `splash`) never make syscalls: OS glue feeds them events and time.
 That keeps them testable on the host with pixel-exact damage harnesses — keep it that way.
 
 ```
@@ -257,6 +258,11 @@ userspace).
 
 - Pixel format everywhere: `u32` `0xAARRGGBB`, **premultiplied alpha** (matches virtio-gpu `B8G8R8A8`).
 - The kernel exposes the display as a `Display` object (mode info, framebuffer `Vmo`, `present(rects)`).
+- **Boot animation** (`kernel/src/splash.rs` over `sora-splash`, ADR-050): a kernel thread started right after
+  the `display` stage (which comes before the disk and USB stages for it); boot never waits for it. The first
+  framebuffer mapping, present or mode change by userspace ends it, so **map the screen last**, when you are
+  about to draw (the compositor maps after building its engine). `nosplash` turns it off; `test`, `utest`,
+  `gfxdemo` and `archtest` boots have none.
 - The **compositor is a userspace process**. Clients render into shared `Vmo` surfaces and talk to the
   compositor over a `Channel`. Damage-tracked: only changed rectangles are composited and flushed.
 - `sora-gfx` is pure computation (no syscalls, no globals) so it is unit-tested and benchmarked on the host.
@@ -512,7 +518,7 @@ cargo xtask run --ssh [PORT] --ssh-key FILE.pub   # + sshd, 127.0.0.1:PORT (2222
 cargo xtask e2e --only ssh   # the host's OpenSSH client against the guest's sshd (two boots; skipped without ssh)
 cargo test -p sora-gfx       # host unit tests for pure libraries (same for sora-ui, sora-wm, sora-term, sora-proto,
                              # sora-fs, sora-net, sora-http, sora-json, sora-html, sora-agent, sora-crypto, sora-ssh,
-                             # sora-tls, sora-flate, sora-archive, sora-text; `-p sh` the shell's parser and patterns,
+                             # sora-tls, sora-flate, sora-archive, sora-text, sora-splash; `-p sh` the shell's parser and patterns,
                              # `-p sora-rt` the runtime's pure parts: paths, environment encoding, line editor;
                              # `-p gzip`, `-p tar`, `-p unzip` the tools' options and names)
 cargo test -p sora-flate --release -- --ignored      # + 2M mutations, host gzip and python3 zlib both ways, ratio and speed

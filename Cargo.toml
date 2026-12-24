@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["kernel", "boot/efi", "xtask", "libs/abi", "libs/gfx", "libs/ui", "libs/proto", "libs/wm", "libs/term", "libs/fs", "libs/fdt", "libs/platform", "libs/boot", "libs/acpi", "libs/frames", "boot/x86_64", "kernel-x64", "libs/http", "libs/html", "libs/json", "libs/agent", "libs/net", "libs/crypto", "libs/ssh", "libs/tls", "libs/flate", "libs/archive", "libs/text", "libs/rt", "libs/app", "user/*", "probes/*"]
+members = ["kernel", "boot/efi", "xtask", "libs/abi", "libs/gfx", "libs/ui", "libs/proto", "libs/wm", "libs/term", "libs/fs", "libs/fdt", "libs/platform", "libs/boot", "libs/acpi", "libs/frames", "boot/x86_64", "kernel-x64", "libs/http", "libs/html", "libs/json", "libs/agent", "libs/net", "libs/crypto", "libs/ssh", "libs/tls", "libs/flate", "libs/archive", "libs/text", "libs/rt", "libs/app", "libs/splash", "user/*", "probes/*"]
 default-members = ["xtask"]
 
 [workspace.package]
@@ -33,6 +33,7 @@ sora-archive = { path = "libs/archive" }
 sora-text = { path = "libs/text" }
 sora-rt = { path = "libs/rt" }
 sora-app = { path = "libs/app" }
+sora-splash = { path = "libs/splash" }
 
 [profile.dev]
 opt-level = 1

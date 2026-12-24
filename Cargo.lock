@@ -726,6 +726,7 @@ dependencies = [
  "sora-fs",
  "sora-net",
  "sora-platform",
+ "sora-splash",
 ]
 
 [[package]]
@@ -766,6 +767,10 @@ dependencies = [
  "sora-http",
  "sora-tls",
 ]
+
+[[package]]
+name = "sora-splash"
+version = "0.1.0"
 
 [[package]]
 name = "sora-ssh"

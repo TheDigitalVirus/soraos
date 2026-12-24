@@ -28,6 +28,16 @@ pub static LATE_INIT: &[InitStage] = &[
         name: "virtio",
         run: crate::drivers::virtio::init,
     },
+    // Early, so that the boot animation covers the probing of the disks and of USB: the
+    // virtio-gpu is registered by now, and a firmware framebuffer needs no driver.
+    InitStage {
+        name: "display",
+        run: crate::drivers::display::init,
+    },
+    InitStage {
+        name: "splash",
+        run: crate::splash::start,
+    },
     InitStage {
         name: "nvme",
         run: crate::drivers::nvme::init,
@@ -49,10 +59,6 @@ pub static LATE_INIT: &[InitStage] = &[
     InitStage {
         name: "partitions",
         run: crate::drivers::partition::init,
-    },
-    InitStage {
-        name: "display",
-        run: crate::drivers::display::init,
     },
     InitStage {
         name: "rtc",

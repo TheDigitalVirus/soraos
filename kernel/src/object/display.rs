@@ -12,6 +12,7 @@
 //! * Cursor tracking: while enabled, the object owns an input subscription whose observer
 //!   (called in the input interrupt) folds pointer events into a position and moves the
 //!   hardware cursor on every `SYN_REPORT` — no thread, no userspace round trip.
+//! * The first mapping, present or mode change ends the boot animation (`crate::splash`).
 //! * Controller: the last process that presented or touched the cursor. When it exits
 //!   ([`process_exited`], called from process teardown) cursor tracking stops and the cursor is
 //!   hidden, so the next owner starts from a clean state. Cursor changes and that reset are
@@ -265,6 +266,8 @@ impl Display {
     /// A VMO over the current framebuffer pages (kept alive by the VMO). `cache`:
     /// `sora_abi::display::CACHE_*`.
     pub fn framebuffer_vmo(&self, cache: u32) -> KResult<Arc<Vmo>> {
+        // Whoever maps the screen draws on it next: the boot animation is over.
+        crate::splash::screen_taken();
         let fb = self.dev.framebuffer();
         let flags = match cache {
             // Framebuffer memory outside RAM (a firmware one) is never mapped cacheable.
@@ -280,6 +283,7 @@ impl Display {
 
     /// `DISPLAY_PRESENT` on behalf of `pid`.
     pub fn present(&self, rects: &[Rect], pid: u64) -> KResult<u64> {
+        crate::splash::screen_taken();
         let seq = self.dev.present(rects).map_err(dev_err);
         self.claim(pid);
         let seq = seq?;
@@ -446,6 +450,7 @@ impl Display {
         if self.dev.fixed_mode() {
             return Err(Error::UNSUPPORTED);
         }
+        crate::splash::screen_taken();
         let m = self.dev.set_mode(width, height).map_err(dev_err)?;
         self.mode_serial.fetch_add(1, Ordering::AcqRel);
         {

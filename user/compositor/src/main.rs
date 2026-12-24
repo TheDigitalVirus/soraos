@@ -226,13 +226,6 @@ fn main() -> i32 {
             );
         }
     }
-    let fb = match display.map_framebuffer() {
-        Ok(f) => f,
-        Err(e) => {
-            println!("compositor: cannot map the framebuffer: {:?}", e);
-            return 1;
-        }
-    };
     let listener = match service::register("compositor") {
         Ok(l) => l,
         Err(e) => {
@@ -284,6 +277,14 @@ fn main() -> i32 {
         (t_setup - start_ns) / 1000,
         (t_engine - t_setup) / 1000,
     );
+    // Mapped last: the kernel's boot animation plays until someone takes the screen.
+    let fb = match display.map_framebuffer() {
+        Ok(f) => f,
+        Err(e) => {
+            println!("compositor: cannot map the framebuffer: {:?}", e);
+            return 1;
+        }
+    };
     let mut c = Compositor {
         opts,
         eng,
