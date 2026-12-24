@@ -258,7 +258,10 @@ fn wait_many_test() {
 }
 
 fn wait_cancel_on_close() {
-    // A thread blocked on a handle that another thread closes returns CANCELED.
+    // A thread blocked on a handle that another thread closes returns CANCELED, and at once: a
+    // close that did not wake it would only be noticed at the wait's own deadline.
+    const DEADLINE: Duration = Duration::from_secs(10);
+    let start = Instant::now();
     let (a, b) = Channel::create().unwrap();
     let raw_b = b.into_handle().into_raw();
     let t = thread::spawn(move || {
@@ -267,13 +270,22 @@ fn wait_cancel_on_close() {
             signals: signals::READABLE,
             ..Default::default()
         }];
-        wait_many(&mut it, Some(Instant::after(Duration::from_secs(10))))
+        wait_many(&mut it, Some(Instant::after(DEADLINE)))
     })
     .unwrap();
-    sora_rt::time::sleep(Duration::from_millis(5));
+    // Close it only once the thread is blocked in the wait: a wait that starts after the close
+    // finds no handle (BAD_HANDLE), and there is nothing to cancel.
+    while t.info().unwrap().state != abi::state::BLOCKED {
+        check!(start.elapsed() < DEADLINE / 2, "the waiter never blocked");
+        sora_rt::time::sleep(Duration::from_millis(1));
+    }
     sys::handle_close(raw_b).unwrap();
     let r = t.join().unwrap();
     check_eq!(r, Err(Error::CANCELED));
+    check!(
+        start.elapsed() < DEADLINE,
+        "the close did not wake the waiter"
+    );
     drop(a);
 }
 

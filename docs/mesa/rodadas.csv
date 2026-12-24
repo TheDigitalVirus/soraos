@@ -1,0 +1,6 @@
+quando,onde,commit,arvore,portao,resultado,segundos,testes,falha,comando,log
+2026-12-24T11:56:31-03:00,nuvem,be0ab6a,4579da6a20a88b319d2f74a3167b6d1fdbecd970,completo,vermelho,57,,!!! KERNEL PANIC on cpu0 at kernel/src/test/irqoff.rs:83:17,cargo xtask test,target/mesa/20261224-115532-900416-completo.log
+2026-12-24T12:04:32-03:00,nuvem,be0ab6a,a6ba217f81e269a109fbf4c52be77f1709ebc5a8,completo,vermelho,458,459,!!! KERNEL PANIC on cpu0 at kernel/src/sync/irqwatch.rs:159:9,cargo xtask test,target/mesa/20261224-115651-176206-completo.log
+2026-12-24T18:56:49-03:00,nuvem,be0ab6a,e6deac7049f622bf9a4ed6dfda97547cab38472b,parcial,verde,521,2,,cargo xtask test --append 'test=nenhum utest=basic::wait_cancel',target/mesa/20261224-184808-707439-parcial.log
+2026-12-24T19:09:47-03:00,nuvem,be0ab6a,e6deac7049f622bf9a4ed6dfda97547cab38472b,x86_64,verde,233,459,,cargo xtask test --arch x86_64,target/mesa/20261224-190554-978861-x86_64.log
+2026-12-24T19:13:09-03:00,nuvem,be0ab6a,e6deac7049f622bf9a4ed6dfda97547cab38472b,aarch64,verde,202,458,,cargo xtask test --arch aarch64,target/mesa/20261224-190947-966194-aarch64.log
