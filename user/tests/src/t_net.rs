@@ -546,6 +546,7 @@ fn killed_process() {
 }
 
 fn hostile() {
+    let before = socket_ids();
     let bad: &[u64] = &[
         0,
         8,
@@ -562,10 +563,14 @@ fn hostile() {
     let chh = ch.raw() as u64;
     let good = SockAddr::v4([127, 0, 0, 1], 9);
     let ga = &good as *const SockAddr as u64;
-    // Larger than any reply: the random walk below lets the kernel write a `NetInfo` (280
-    // bytes) or a `SocketInfo` here.
-    let mut buf = [0u8; 2048];
+    // The random walk below lets the kernel write through the pointers it draws from its pool:
+    // a `NetInfo`, a `SocketInfo`, or as much of a datagram as it asks for (its lengths stay
+    // under 70000). So both pointers lead into heap buffers larger than that, never into a
+    // smaller variable of this frame.
+    let mut buf = vec![0u8; 128 * 1024];
     let bp = buf.as_mut_ptr() as u64;
+    let mut addrs = vec![good; 128 * 1024 / core::mem::size_of::<SockAddr>()];
+    let wa = addrs.as_mut_ptr() as u64;
     let me = u.local_addr().unwrap();
     for &p in bad {
         check_eq!(raw(nr::SOCKET_BIND, [h, p, 0, 0, 0, 0]), -err::FAULT);
@@ -706,7 +711,7 @@ fn hostile() {
         x ^= x << 17;
         x
     };
-    let pool = [h, th, chh, 0, u64::MAX, ga, bp, 4, 1, 2, 3];
+    let pool = [h, th, chh, 0, u64::MAX, wa, bp, 4, 1, 2, 3];
     for _ in 0..20_000 {
         let n = nr::NET_FIRST + next() % (nr::NET_LAST - nr::NET_FIRST + 1);
         // (Reconfiguring needs root; a socket listing into our own stack buffer would
@@ -738,6 +743,8 @@ fn hostile() {
     drop(u);
     drop(u2);
     drop(t);
+    // A walk that damaged this frame's handles leaves their sockets behind.
+    settle_new(&before, 3000, false, "hostile_arguments");
 }
 
 fn interface_dhcp() {
