@@ -1,0 +1,46 @@
+{
+  "env": {
+    "BASH_MAX_TIMEOUT_MS": "3600000"
+  },
+  "permissions": {
+    "deny": [
+      "Bash(git push:*)",
+      "Edit(/.claude/mesa/**)",
+      "Edit(/.claude/settings.json)",
+      "Edit(/docs/mesa/*.csv)",
+      "Edit(/docs/legacy/**)",
+      "Read(./.env)",
+      "Read(./secrets/**)"
+    ],
+    "ask": [
+      "Bash(git commit:*)"
+    ],
+    "allow": [
+      "Bash(python3 .claude/mesa/mesa.py estado)",
+      "Bash(python3 .claude/mesa/mesa.py portao:*)",
+      "Bash(python3 .claude/mesa/mesa.py rodar:*)",
+      "Bash(python3 .claude/mesa/mesa.py copia)",
+      "Bash(python3 .claude/mesa/mesa.py placar)",
+      "Bash(python3 .claude/mesa/mesa.py veredito:*)",
+      "Bash(git add:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/mesa/muro.py",
+            "timeout": 120
+          }
+        ]
+      }
+    ]
+  }
+}

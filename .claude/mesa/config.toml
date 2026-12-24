@@ -1,0 +1,43 @@
+# Regras da mesa do SORAOS. Só o dono do projeto edita este arquivo: o muro bloqueia os agents.
+
+# Pastas e arquivos da raiz que não entram na conta do "código testado": mudar só isto não exige portão.
+ignorar = ["docs", ".claude", "CLAUDE.md", "AGENTS.md", "README.md", "CHANGELOG.md"]
+
+# Depois de um vermelho no mesmo código, quantos verdes seguidos o portão exige.
+# Com 1, "rodar de novo até passar" vira aprovação.
+verdes_apos_vermelho = 2
+
+# Portões: cada um é uma lista de comandos; todos precisam sair com código 0.
+# São separados por arquitetura para que um vermelho em uma não descarte o verde da outra.
+# Os dois primeiros juntos são o `cargo xtask test`.
+[portoes]
+x86_64 = ["cargo xtask test --arch x86_64"]
+aarch64 = ["cargo xtask test --arch aarch64"]
+release-x86_64 = ["cargo xtask test --arch x86_64 --release"]
+release-aarch64 = ["cargo xtask test --arch aarch64 --release"]
+e2e-x86_64 = ["cargo xtask e2e --arch x86_64"]
+e2e-aarch64 = ["cargo xtask e2e --arch aarch64"]
+disco = ["cargo xtask fstest --arch aarch64", "cargo xtask fstest --arch x86_64"]
+
+# Quais caminhos alterados exigem cada portão, na ordem em que rodam. "" é qualquer mudança de código;
+# "!" dispensa. Vale a regra mais longa que casa com o caminho.
+[exigencias]
+x86_64 = ["", "!.gitignore"]
+aarch64 = ["", "!.gitignore"]
+# O CLAUDE.md pede a suíte também em release: o código otimizado muda pilha, inlining e tempo.
+release-x86_64 = ["kernel/", "!kernel/src/arch/aarch64/", "boot/x86_64/", "libs/boot/", "libs/rt/", "libs/abi/"]
+release-aarch64 = ["kernel/", "!kernel/src/arch/x86_64/", "boot/efi/", "libs/rt/", "libs/abi/"]
+# Os `t_*.rs` só rodam no `cargo xtask test`; o e2e usa outros arquivos de `user/tests/` (`child.rs`).
+e2e-x86_64 = ["user/", "!user/tests/src/t_", "libs/ui/", "libs/wm/", "libs/gfx/", "libs/app/", "libs/proto/", "libs/term/",
+              "libs/rt/", "kernel/src/drivers/usb/", "kernel/src/drivers/input.rs", "kernel/src/drivers/display.rs",
+              "kernel/src/drivers/lfb.rs", "kernel/src/drivers/virtio/gpu.rs", "kernel/src/drivers/virtio/input.rs",
+              "kernel/src/arch/x86_64/input.rs"]
+e2e-aarch64 = ["user/", "!user/tests/src/t_", "libs/ui/", "libs/wm/", "libs/gfx/", "libs/app/", "libs/proto/", "libs/term/",
+               "libs/rt/", "kernel/src/drivers/usb/", "kernel/src/drivers/input.rs", "kernel/src/drivers/display.rs",
+               "kernel/src/drivers/lfb.rs", "kernel/src/drivers/virtio/gpu.rs", "kernel/src/drivers/virtio/input.rs"]
+disco = ["libs/fs/", "kernel/src/fs/", "kernel/src/drivers/nvme.rs", "kernel/src/drivers/ahci.rs",
+         "kernel/src/drivers/block.rs", "kernel/src/drivers/partition.rs", "kernel/src/drivers/virtio/blk.rs"]
+
+# Onde cada agent pode escrever. Quem não está aqui (a sessão principal) não tem limite de pasta.
+[donos]
+cetico = []
