@@ -149,6 +149,8 @@ pub enum DiskBus {
     Nvme,
     /// A port of an AHCI controller.
     Sata,
+    /// A stick on an xHCI controller.
+    Usb,
 }
 
 impl DiskBus {
@@ -157,6 +159,7 @@ impl DiskBus {
             "virtio" => Some(DiskBus::Virtio),
             "nvme" => Some(DiskBus::Nvme),
             "sata" => Some(DiskBus::Sata),
+            "usb" => Some(DiskBus::Usb),
             _ => None,
         }
     }
@@ -167,17 +170,20 @@ impl DiskBus {
             DiskBus::Virtio => "vda",
             DiskBus::Nvme => "nvme0n1",
             DiskBus::Sata => "sda",
+            DiskBus::Usb => "usb0",
         }
     }
 }
 
-/// A raw disk image attached the way a PC has its disks: NVMe or SATA.
+/// A raw disk image attached the way a PC has its disks: NVMe, SATA or USB.
 #[derive(Clone, Debug)]
 pub struct PcDisk {
     pub path: PathBuf,
     pub bus: DiskBus,
-    /// Logical block size: 512, or 4096 (NVMe only).
+    /// Logical block size: 512, or 4096 (NVMe and USB).
     pub block: u32,
+    /// A USB stick plugged into a hub, which also gets a second hub with a keyboard.
+    pub behind_hub: bool,
     pub serial: String,
     /// QEMU `blkdebug` rules: errors to inject.
     pub faults: Option<PathBuf>,
@@ -190,17 +196,21 @@ impl PcDisk {
             path: drive.path,
             bus,
             block: 512,
+            behind_hub: false,
             serial: "sora-data".into(),
             faults: None,
         }
     }
 }
 
-/// The QEMU arguments of `disks`: `nvme0n1`, `nvme1n1`, ... and `sda`, `sdb`, ... in order.
-/// (The SATA ones are on a controller of their own: q35's holds the x86_64 boot disk.)
+/// The QEMU arguments of `disks`: `nvme0n1`, `nvme1n1`, ..., `sda`, `sdb`, ... and `usb0`,
+/// `usb1`, ... in order. (The SATA ones are on a controller of their own: q35's holds the
+/// x86_64 boot disk. So are the USB ones, whether or not the input devices are USB.)
 pub fn pc_disk_args(disks: &[PcDisk]) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();
     let mut ports = 0;
+    // Root ports of the USB controller taken by sticks, and ports of its hub.
+    let (mut usb, mut usb_ports, mut hub_ports) = (false, 0, 0);
     for (i, d) in disks.iter().enumerate() {
         let serial = &d.serial;
         let device = match d.bus {
@@ -210,6 +220,41 @@ pub fn pc_disk_args(disks: &[PcDisk]) -> Vec<String> {
                 }
                 ports += 1;
                 format!("ide-hd,bus=sata.{},drive=pc{i},serial={serial}", ports - 1)
+            }
+            DiskBus::Usb => {
+                if !usb {
+                    a.extend(["-device".into(), "qemu-xhci,id=usbdisk".into()]);
+                    usb = true;
+                }
+                // Sticks take root ports from the first; the hub the last one (the root
+                // disks are found first, so they get the first names).
+                let port = if d.behind_hub {
+                    if hub_ports == 0 {
+                        a.extend(["-device".into(), "usb-hub,bus=usbdisk.0,port=4".into()]);
+                        a.extend(["-device".into(), "usb-hub,bus=usbdisk.0,port=4.8".into()]);
+                        a.extend(["-device".into(), "usb-kbd,bus=usbdisk.0,port=4.8.1".into()]);
+                    }
+                    hub_ports += 1;
+                    format!("4.{hub_ports}")
+                } else {
+                    usb_ports += 1;
+                    usb_ports.to_string()
+                };
+                if d.block == 512 {
+                    format!("usb-storage,bus=usbdisk.0,port={port},drive=pc{i},serial={serial}")
+                } else {
+                    // `usb-storage` keeps 512-byte blocks whatever it is told: the bridge
+                    // and the SCSI disk of their own do not.
+                    a.extend([
+                        "-device".into(),
+                        format!("usb-bot,id=bot{i},bus=usbdisk.0,port={port},serial={serial}"),
+                    ]);
+                    format!(
+                        "scsi-hd,bus=bot{i}.0,drive=pc{i},logical_block_size={0},\
+                         physical_block_size={0}",
+                        d.block
+                    )
+                }
             }
             _ => format!(
                 "nvme,serial={serial},drive=pc{i},logical_block_size={0},physical_block_size={0}",

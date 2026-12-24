@@ -122,11 +122,15 @@ only on context switch between user threads.
 - PS/2 (x86_64 only, `kernel/src/arch/x86_64/input.rs`): the i8042's keyboard (scan set 1) and mouse
   (IntelliMouse wheel when offered) register as input devices next to virtio-input, on ISA lines 1 and 12.
   The mouse is relative: programs that follow the pointer handle `REL_X`/`REL_Y` as well as `ABS_X`/`ABS_Y`.
-- USB (both architectures, `kernel/src/drivers/usb/`): xHCI controllers (`xhci.rs`), and HID boot
-  keyboards and mice on their root ports (`desc.rs`, `hid.rs`), found at boot by the `usb` stage, which
-  runs before `input` (taking the controller ends the firmware's PS/2 emulation). Commands and control
-  transfers only at boot; reports are handled in the interrupt; a thread per controller repeats a held
-  key. No hubs, mass storage or hot-plug yet.
+- USB (both architectures, `kernel/src/drivers/usb/`): xHCI controllers (`xhci.rs`), hubs (`hub.rs`, up to
+  five deep), HID boot keyboards and mice (`desc.rs`, `hid.rs`) and mass storage (`msc.rs`: Bulk-Only with
+  SCSI, block devices `usb0`, ..., LUN 0 only), found at boot by the `usb` stage, which runs before `input`
+  (taking the controller ends the firmware's PS/2 emulation). Commands and control transfers are one at a
+  time per controller (`Controller::admin`); HID reports and bulk completions come through the interrupt; a
+  thread per controller repeats a held key. A transfer that times out abandons the device. A stick follows
+  the rule for a machine's own disks below (formatted only when `data=` names it). No SuperSpeed hubs (what
+  is behind one is not seen), hot-plug or UAS yet. `test` gives QEMU a stick on a root port and one with
+  4 KiB blocks behind a hub, plus a keyboard behind a second hub (`qemu::pc_disk_args`).
 - NVMe and SATA (both architectures, `kernel/src/drivers/{nvme,ahci}.rs`): block devices `nvme0n1`, ... and
   `sda`, ... (partitions `nvme0n1p2`, `sda2`), on MSI-X, MSI or INTx (`PciDevice::hook_interrupt`). AHCI runs one
   command at a time per disk (no NCQ) and ignores optical drives. These are a machine's own disks: a sora-fs
@@ -527,8 +531,8 @@ through EDK2 from the disk image; `--no-rng` boots without virtio-rng (the CSPRN
 whose UEFI framebuffer is the display); `--input virtio|ps2|usb` picks the keyboard and pointer (`ps2` is x86_64 only;
 `ps2` and `usb` leave out virtio-keyboard and virtio-tablet (`usb` adds an xHCI controller with a
 keyboard and a mouse); `e2e` then drives the pointer as a mouse);
-`--disk-bus virtio|nvme|sata` says where `run` and `fstest` attach the data disk (`nvme`: as `nvme0n1`,
-`sata`: as `sda`, with the `data=` that names it); `--ca-bundle FILE` picks the CA bundle the image's trust
+`--disk-bus virtio|nvme|sata|usb` says where `run` and `fstest` attach the data disk (`nvme`: as `nvme0n1`,
+`sata`: as `sda`, `usb`: as `usb0`, with the `data=` that names it); `--ca-bundle FILE` picks the CA bundle the image's trust
 store is built from; `--bus pci` puts the
 virtio devices on PCI (`--bus mixed`: some on each bus).
 `run`/`build`/`screenshot` ship the production kernel and an image without `/bin/tests`; `test`/`e2e`/`fstest`

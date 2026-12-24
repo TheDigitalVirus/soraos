@@ -133,10 +133,10 @@ options:
   --disk FILE           attach FILE as a virtio-blk disk (created, 64 MiB, if missing);
                         `run` attaches target/vibeos/disk.img (256 MiB, mounted at /data)
                         by default
-  --disk-bus virtio|nvme|sata
+  --disk-bus virtio|nvme|sata|usb
                         where that disk is attached (default virtio): `nvme` makes it the
-                        NVMe disk `nvme0n1`, `sata` the SATA disk `sda`, with a `data=`
-                        that names it (run and fstest)
+                        NVMe disk `nvme0n1`, `sata` the SATA disk `sda`, `usb` the stick
+                        `usb0`, with a `data=` that names it (run and fstest)
   --no-disk             run: boot without the default disk
   --no-net              no network card (default: virtio-net on QEMU user networking, so
                         the guest has 10.0.2.15 by DHCP, the host is 10.0.2.2)
@@ -271,7 +271,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--disk-bus" => {
                 let v = val("--disk-bus")?;
                 o.disk_bus = DiskBus::parse(&v)
-                    .ok_or_else(|| format!("bad --disk-bus {v} (virtio, nvme or sata)"))?;
+                    .ok_or_else(|| format!("bad --disk-bus {v} (virtio, nvme, sata or usb)"))?;
             }
             "--gpu" => {
                 let v = val("--gpu")?;

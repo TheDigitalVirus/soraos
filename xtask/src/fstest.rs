@@ -6,7 +6,7 @@
 //!   cleanly (the power-off sync must commit it); host `fsck` + a host-side read of the
 //!   image; boot 2 (default disk selection, no `data=`) verifies everything.
 //! * **foreign**: a disk with foreign bytes, a sora-fs volume with both superblocks damaged,
-//!   a blank NVMe or SATA disk (`--disk-bus`), and no disk at all: the system boots without
+//!   a blank NVMe, SATA or USB disk (`--disk-bus`), and no disk at all: the system boots without
 //!   `/data` and the images are untouched.
 //! * **powercut**: `--iterations` times: boot a write-heavy workload, `SIGKILL` QEMU after a
 //!   random delay, host `fsck` (must be clean), boot a verifier that checks the disk holds a
@@ -79,7 +79,7 @@ impl Ctx {
                     cfg.drives = drives;
                     return;
                 }
-                // `--disk-bus nvme` or `sata`: the same images, there.
+                // `--disk-bus nvme`, `sata` or `usb`: the same images, there.
                 let bus = self.o.disk_bus;
                 let named = format!("data={}", bus.first());
                 cfg.append = cfg.append.replace("data=vda", &named);

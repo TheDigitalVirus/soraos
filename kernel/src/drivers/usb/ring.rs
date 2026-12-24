@@ -18,6 +18,8 @@ const CYCLE: u32 = 1;
 const TOGGLE_CYCLE: u32 = 1 << 1;
 /// Interrupt on a short packet.
 pub const ISP: u32 = 1 << 2;
+/// The next TRB belongs to the same transfer.
+pub const CH: u32 = 1 << 4;
 /// Interrupt on completion.
 pub const IOC: u32 = 1 << 5;
 /// Immediate data: the parameter is the data.
@@ -123,7 +125,8 @@ impl Ring {
         let at = self.mem.pa(16 * self.next).as_u64();
         self.next += 1;
         if self.next == RING_TRBS - 1 {
-            let flags = TOGGLE_CYCLE | u32::from(self.cycle);
+            // A transfer that goes over the end goes through the link.
+            let flags = TOGGLE_CYCLE | (t.control & CH) | u32::from(self.cycle);
             Trb::new(LINK, self.base(), 0, flags).write(&self.mem, self.next);
             self.next = 0;
             self.cycle = !self.cycle;
@@ -156,6 +159,12 @@ mod tests {
                     assert_eq!(r.position(), base | u64::from(cycle));
                 }
             }
+            // A chain over the end: the link is part of it.
+            for _ in 0..RING_TRBS - 1 {
+                r.push(Trb::new(NORMAL, 0, 8, CH));
+            }
+            let link = Trb::read(&r.mem, RING_TRBS - 1, cycle).expect("a link");
+            assert_eq!(link.control & CH, CH);
         }
     );
 }

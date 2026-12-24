@@ -50,7 +50,7 @@ pub fn test_drives() -> Result<Vec<Drive>, String> {
     ])
 }
 
-/// Size of each NVMe and SATA test disk.
+/// Size of each NVMe, SATA and USB test disk.
 const TEST_PC_DISK_MIB: u64 = 16;
 /// The kernel's disk test only writes to disks whose serial number starts so
 /// (`drivers/disk_tests.rs`), and leaves the mark in their last 4 KiB.
@@ -59,8 +59,9 @@ const TEST_SERIAL: &str = "sora-test";
 const BAD_BYTE: u64 = 12 << 20;
 const TEST_MARK: &[u8] = b"sora-disk-mark\n\0";
 
-/// Fresh blank disks under `dir`: `nvme0n1` with 512-byte blocks, `nvme1n1` with 4 KiB, and
-/// the SATA disks `sda` and `sdb`.
+/// Fresh blank disks under `dir`: `nvme0n1` with 512-byte blocks, `nvme1n1` with 4 KiB, the
+/// SATA disks `sda` and `sdb`, and the USB sticks `usb0` (on a root port) and `usb1` (behind
+/// a hub, with 4 KiB blocks).
 pub fn test_pc_disks(dir: &Path) -> Result<Vec<PcDisk>, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let faults = dir.join("test-pc-faults.cfg");
@@ -73,14 +74,16 @@ pub fn test_pc_disks(dir: &Path) -> Result<Vec<PcDisk>, String> {
         .collect();
     std::fs::write(&faults, rules).map_err(|e| format!("{}: {e}", faults.display()))?;
     [
-        (DiskBus::Nvme, 512),
-        (DiskBus::Nvme, 4096),
-        (DiskBus::Sata, 512),
-        (DiskBus::Sata, 512),
+        (DiskBus::Nvme, 512, false),
+        (DiskBus::Nvme, 4096, false),
+        (DiskBus::Sata, 512, false),
+        (DiskBus::Sata, 512, false),
+        (DiskBus::Usb, 512, false),
+        (DiskBus::Usb, 4096, true),
     ]
     .into_iter()
     .enumerate()
-    .map(|(i, (bus, block))| {
+    .map(|(i, (bus, block, behind_hub))| {
         let path = dir.join(format!("test-pc{i}.img"));
         let f = std::fs::File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         f.set_len(TEST_PC_DISK_MIB << 20)
@@ -89,6 +92,7 @@ pub fn test_pc_disks(dir: &Path) -> Result<Vec<PcDisk>, String> {
             path,
             bus,
             block,
+            behind_hub,
             serial: format!("{TEST_SERIAL}{i}"),
             faults: Some(faults.clone()),
         })

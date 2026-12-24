@@ -462,7 +462,9 @@ pub fn drivers() {
         assert!(d.claimed_by().is_some(), "{}: no driver", d.address);
         assert!(on, "{}: not on {kind}", d.address);
     }
-    for disk in ["vda", "vdb", "nvme0n1", "nvme1n1", "sda", "sdb"] {
+    for disk in [
+        "vda", "vdb", "nvme0n1", "nvme1n1", "sda", "sdb", "usb0", "usb1",
+    ] {
         assert!(block::find(disk).is_some(), "no {disk}");
     }
     assert!(entropy::available(), "no virtio-rng");

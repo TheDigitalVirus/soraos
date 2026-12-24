@@ -861,7 +861,7 @@ const GENERIC_LAST: &str = "kernel: sora-kernel: ok";
 const VIRTIO_FUNCTIONS: u32 = 7;
 
 /// QEMU arguments for the devices the generic kernel is tested with, all virtio-pci (the
-/// NVMe and SATA disks are `disk::test_pc_disks`): two disks made anew under `work` (`vdb` read-only, with the
+/// NVMe, SATA and USB disks are `disk::test_pc_disks`): two disks made anew under `work` (`vdb` read-only, with the
 /// pattern the test expects), entropy, network (an isolated user network: DHCP answers, nothing
 /// leaves the host), display, keyboard and tablet.
 fn test_devices(work: &Path) -> Result<Vec<String>, String> {
