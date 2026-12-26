@@ -93,7 +93,7 @@ impl Phase<'_> {
     }
 }
 
-fn click(s: &mut Session, x: i32, y: i32) -> Result<(), String> {
+pub(crate) fn click(s: &mut Session, x: i32, y: i32) -> Result<(), String> {
     s.move_to(x.max(0) as u32, y.max(0) as u32)?;
     sleep(30);
     s.button("left", true)?;
@@ -102,15 +102,21 @@ fn click(s: &mut Session, x: i32, y: i32) -> Result<(), String> {
 }
 
 /// Opens Settings from the launcher; returns its content origin (from `wmlog`).
-fn open_settings(s: &mut Session) -> Result<(i32, i32), String> {
+pub(crate) fn open_settings(s: &mut Session) -> Result<(i32, i32), String> {
     s.chord(&["meta_l"])?;
     sleep(400);
     s.type_text("sett")?;
     sleep(200);
     s.chord(&["ret"])?;
-    s.wait_serial("settings: window shown", Duration::from_secs(10))?;
-    let line = s.wait_serial("\"Settings\" frame", Duration::from_secs(10))?;
-    // `... "Settings" frame X,Y WxH content X,Y WxH Normal focused`
+    // `... "Settings" frame X,Y WxH content X,Y WxH Normal focused`, before or after the program
+    // says that its window is shown.
+    let line = loop {
+        let l = s.wait_serial("\"Settings\" frame", Duration::from_secs(20))?;
+        if l.ends_with("focused") {
+            break l;
+        }
+    };
+    sleep(700);
     let f: Vec<&str> = line
         .split("\"Settings\" ")
         .nth(1)
@@ -130,7 +136,7 @@ fn open_settings(s: &mut Session) -> Result<(i32, i32), String> {
 }
 
 /// Sidebar entries of the Settings app.
-const KEYBOARD: i32 = 4;
+const KEYBOARD: i32 = 5;
 
 /// Sidebar entry `k` of the Settings window at content origin `c`.
 fn section(s: &mut Session, c: (i32, i32), k: i32) -> Result<(), String> {
@@ -178,9 +184,12 @@ pub fn run(rest: &[String], quiet: bool, out: &Path) -> Result<(Report, usize), 
     });
     let c = open_settings(&mut s)?;
     click(&mut s, c.0 + 350, c.1 + 202)?; // the "Light" preview
+    // The wallpaper has a version for each theme: it is made, and then fades in. The settings are
+    // saved a moment after the last change.
+    s.wait_serial("compositor: wallpaper orbit", Duration::from_secs(20))?;
     let saved = s.wait_serial("compositor: settings saved", Duration::from_secs(5));
     r.check(saved.is_ok(), || "boot 1: theme change not saved".into());
-    sleep(400);
+    sleep(900);
     let light = shot(&mut s, "settings-02-light-live", out)?;
     r.check(luma_at(&light, 24, 24) > 150, || {
         format!(

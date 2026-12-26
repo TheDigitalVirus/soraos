@@ -5,9 +5,10 @@
 //! * **persist**: boot 1 writes a known tree, syncs, writes one more file and powers off
 //!   cleanly (the power-off sync must commit it); host `fsck` + a host-side read of the
 //!   image; boot 2 (default disk selection, no `data=`) verifies everything.
-//! * **foreign**: a disk with foreign bytes, a sora-fs volume with both superblocks damaged,
-//!   a blank NVMe, SATA or USB disk (`--disk-bus`), and no disk at all: the system boots without
-//!   `/data` and the images are untouched.
+//! * **foreign**: a disk with foreign bytes, one with a volume that leaves its start blank
+//!   (btrfs), a sora-fs volume with both superblocks damaged, a blank NVMe, SATA or USB disk
+//!   (`--disk-bus`), and no disk at all: the system boots without `/data` and the images are
+//!   untouched.
 //! * **powercut**: `--iterations` times: boot a write-heavy workload, `SIGKILL` QEMU after a
 //!   random delay, host `fsck` (must be clean), boot a verifier that checks the disk holds a
 //!   consistent state at least as new as the last sync the guest reported before the kill.
@@ -293,6 +294,21 @@ fn foreign(c: &Ctx) -> Result<(), String> {
         return Err("foreign disk was modified".into());
     }
     eprintln!("  foreign disk: not mounted, untouched");
+    // Another system's volume on a disk that looks blank: the first 64 KiB are not used.
+    let img = c.img("fstest-btrfs.img");
+    let mut d = vec![0u8; 16 << 20];
+    d[0x10040..0x10048].copy_from_slice(b"_BHRfS_M");
+    std::fs::write(&img, &d).map_err(|e| e.to_string())?;
+    let r = c.boot_pass("btrfs disk", "utest=manual::nodata", vec![drive(&img)])?;
+    let held = format!("{}: holds btrfs, left untouched", c.o.disk_bus.first());
+    if !r.has("NODATA-OK") || !r.has(&held) {
+        r.dump();
+        return Err("btrfs disk: missing markers".into());
+    }
+    if std::fs::read(&img).map_err(|e| e.to_string())? != d {
+        return Err("btrfs disk was modified".into());
+    }
+    eprintln!("  btrfs disk: not formatted, untouched");
     // A sora-fs volume whose superblocks are both damaged (magic intact).
     let img = c.img("fstest-damaged.img");
     let fs = sora_fs::host::create_image(&img, 16 << 20)?;

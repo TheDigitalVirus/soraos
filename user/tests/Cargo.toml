@@ -20,3 +20,6 @@ sora-crypto = { workspace = true, features = ["testing"] }
 sora-ssh = { workspace = true, features = ["client", "testing"] }
 sora-tls = { workspace = true, features = ["testing"] }
 sora-flate = { workspace = true }
+sora-audio = { workspace = true }
+sora-media = { workspace = true }
+sora-film = { workspace = true }

@@ -486,7 +486,7 @@ fn fake(dir: &str) -> Option<Vec<(String, bool)>> {
 
 #[test]
 fn glob_expansion() {
-    let x = |p: &str| glob::expand(p, "/data", &mut fake);
+    let x = |p: &str| glob::expand(p, "/data", &mut fake).unwrap();
     assert_eq!(x("*.rs"), ["a.rs", "b.rs"]);
     assert_eq!(x("/data/*.rs"), ["/data/a.rs", "/data/b.rs"]);
     assert_eq!(x("*/*.rs"), ["src/e.rs", "sub/c.rs"]);
@@ -498,6 +498,18 @@ fn glob_expansion() {
     assert_eq!(x(".*"), [".h.rs"]);
     assert_eq!(x("nope/*"), Vec::<String>::new());
     assert_eq!(x("*.none"), Vec::<String>::new());
+}
+
+/// All the names of a large folder, or none and an error: `cp photos/* ..` must not lose some.
+#[test]
+fn glob_of_a_large_folder() {
+    let x = |n: usize| {
+        let mut list = |_: &str| Some((0..n).map(|i| (format!("{i}"), false)).collect());
+        glob::expand("*", "/data", &mut list).map(|v| v.len())
+    };
+    assert_eq!(x(10_000), Some(10_000));
+    assert_eq!(x(glob::MATCHES_MAX), Some(glob::MATCHES_MAX));
+    assert_eq!(x(glob::MATCHES_MAX + 1), None);
 }
 
 #[test]

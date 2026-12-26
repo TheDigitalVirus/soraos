@@ -16,7 +16,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use sh::expand::{ExpError, expand_word};
-use sh::glob;
+use sh::glob::{self, MATCHES_MAX};
 use sh::script::{self, Script};
 use sh::syntax::{self, AndOr, Command, Connector, Kind, ParseError, Pipeline, Redir, RedirKind};
 use sora_rt::abi::{EXIT_KILLED, rights};
@@ -758,7 +758,7 @@ impl Shell {
             }
             match &e.pattern {
                 Some(p) => {
-                    let m = self.glob(p);
+                    let m = self.glob(p)?;
                     if m.is_empty() {
                         argv.push(e.text);
                     } else {
@@ -771,12 +771,25 @@ impl Shell {
         Ok(argv)
     }
 
-    fn glob(&self, pattern: &str) -> Vec<String> {
+    fn glob(&mut self, pattern: &str) -> Result<Vec<String>, ExpError> {
         let cwd = env::current_dir();
-        glob::expand(pattern, &cwd, &mut |dir| {
-            let rd = fs::read_dir(dir).ok()?;
-            Some(rd.flatten().map(|e| (e.name.clone(), e.is_dir())).collect())
-        })
+        let mut broken = Vec::new();
+        let names = glob::expand(pattern, &cwd, &mut |dir| {
+            let mut v = Vec::new();
+            for e in fs::read_dir(dir).ok()? {
+                match e {
+                    Ok(e) => v.push((e.name.clone(), e.is_dir())),
+                    Err(e) => broken.push((String::from(dir), e)),
+                }
+            }
+            Some(v)
+        });
+        // Or a command would seem to have had all of a damaged folder.
+        for (dir, e) in broken {
+            self.err_prefix(true);
+            eout!(self, "{}: some of it is missing: {}\n", dir, msg(e));
+        }
+        names.ok_or_else(|| ExpError::Msg(format!("{pattern}: more than {MATCHES_MAX} names")))
     }
 
     /// Opens a command's redirections (files are created even when a later one wins). On
@@ -834,7 +847,7 @@ impl Shell {
             }
             let names = match &e.pattern {
                 Some(p) => {
-                    let m = self.glob(p);
+                    let m = self.glob(p).map_err(|e| self.exp_fail(e))?;
                     if m.is_empty() { alloc::vec![e.text] } else { m }
                 }
                 None if e.vanishes => Vec::new(),

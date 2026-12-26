@@ -17,6 +17,7 @@ use sora_ui::{Icon, IconCache, Scale};
 
 use crate::keymap::Layout;
 use crate::look::{Look, PANEL_H, PANEL_MARGIN};
+use crate::volume::{self, Volume};
 use crate::window::Window;
 use crate::{AppEntry, Status};
 
@@ -54,7 +55,7 @@ impl<const N: usize> Write for Buf<N> {
 }
 
 /// A UI-font style; `size` is logical (scaled here).
-fn style(look: &Look, size: f32, color: Color) -> TextStyle<'static> {
+pub(crate) fn style(look: &Look, size: f32, color: Color) -> TextStyle<'static> {
     TextStyle::new(look.ui.fonts.ui, look.pxf(size), color)
 }
 
@@ -64,7 +65,7 @@ fn baseline(st: &TextStyle<'_>, y: i32, h: i32) -> i32 {
     y + ((h as f32 + lm.ascent - lm.descent) / 2.0) as i32
 }
 
-fn text_centered(c: &mut Canvas<'_>, g: &mut GlyphCache, st: &TextStyle<'_>, r: Rect, s: &str) {
+pub(crate) fn text_centered(c: &mut Canvas<'_>, g: &mut GlyphCache, st: &TextStyle<'_>, r: Rect, s: &str) {
     let e = sora_gfx::elide(st, s, r.w as f32);
     let x = r.x + ((r.w as f32 - e.width) / 2.0) as i32;
     draw_text_elided(c, g, st, Point::new(x, baseline(st, r.y, r.h)), s, r.w as f32);
@@ -156,6 +157,7 @@ pub(crate) enum PanelHit {
     Bar,
     Launcher,
     Task(u32),
+    Volume,
     Layout,
     Status,
     Clock,
@@ -175,13 +177,15 @@ pub(crate) struct Panel {
     pub pressed: Option<PanelHit>,
     /// The UI scale its geometry is computed for.
     pub s: Scale,
+    /// There is a sound device: the volume has an item.
+    pub sound: bool,
 }
 
 const P_BTN: i32 = 38;
 
 impl Panel {
     pub fn new(screen: Size, s: Scale) -> Panel {
-        let mut p = Panel { rect: Rect::EMPTY, cache: Surface::new(0, 0), dirty: true, part: Rect::EMPTY, tasks: Vec::new(), hover: None, pressed: None, s };
+        let mut p = Panel { rect: Rect::EMPTY, cache: Surface::new(0, 0), dirty: true, part: Rect::EMPTY, tasks: Vec::new(), hover: None, pressed: None, s, sound: false };
         p.place(screen, s);
         p
     }
@@ -216,8 +220,17 @@ impl Panel {
         let c = self.clock_rect();
         Rect::new(c.x - self.px(4 + 40), self.y0(), self.px(40), self.px(P_BTN))
     }
-    pub fn status_rect(&self) -> Rect {
+    /// The volume (without a sound device nothing, at the place of the item beside it).
+    pub fn volume_rect(&self) -> Rect {
         let l = self.layout_rect();
+        if self.sound {
+            Rect::new(l.x - self.px(4 + 34), self.y0(), self.px(34), self.px(P_BTN))
+        } else {
+            Rect::new(l.x, self.y0(), 0, self.px(P_BTN))
+        }
+    }
+    pub fn status_rect(&self) -> Rect {
+        let l = self.volume_rect();
         Rect::new(l.x - self.px(4 + 64), self.y0(), self.px(64), self.px(P_BTN))
     }
 
@@ -227,6 +240,7 @@ impl Panel {
             PanelHit::Bar => None,
             PanelHit::Launcher => Some(self.launcher_btn()),
             PanelHit::Task(id) => self.tasks.iter().find(|(i, _)| *i == id).map(|(_, r)| *r),
+            PanelHit::Volume => Some(self.volume_rect()).filter(|r| r.w > 0),
             PanelHit::Layout => Some(self.layout_rect()),
             PanelHit::Status => Some(self.status_rect()),
             PanelHit::Clock => Some(self.clock_rect()),
@@ -296,6 +310,9 @@ impl Panel {
         if self.layout_rect().contains(l) {
             return Some(PanelHit::Layout);
         }
+        if self.volume_rect().contains(l) {
+            return Some(PanelHit::Volume);
+        }
         if self.status_rect().contains(l) {
             return Some(PanelHit::Status);
         }
@@ -312,6 +329,7 @@ pub(crate) struct PanelState<'a> {
     pub status: Status,
     pub clock: ClockFace,
     pub layout: Layout,
+    pub volume: Volume,
 }
 
 /// Re-renders the panel cache: all of it when `p.dirty` (or resized), else only `p.part`
@@ -330,7 +348,7 @@ pub(crate) fn render_panel(p: &mut Panel, st: &PanelState<'_>, look: &Look, g: &
     }
     let (hover, pressed) = (p.hover, p.pressed);
     let lb = p.launcher_btn();
-    let (pw, cr, lr, sr) = (p.power_btn(), p.clock_rect(), p.layout_rect(), p.status_rect());
+    let (pw, cr, lr, vr, sr) = (p.power_btn(), p.clock_rect(), p.layout_rect(), p.volume_rect(), p.status_rect());
     let tasks = p.tasks.clone();
     let colors = look.ui.colors;
     let mut c = p.cache.canvas();
@@ -393,6 +411,13 @@ pub(crate) fn render_panel(p: &mut Panel, st: &PanelState<'_>, look: &Look, g: &
         let h = (track.h * v / 100).clamp(if *v > 0 { px(2) } else { 0 }, track.h);
         let col = if *v >= 90 { colors.danger } else if *v >= 70 { colors.warning } else { colors.accent };
         c.fill_rounded_rect(Rect::new(track.x, track.bottom() - h, track.w, h), tw as f32 * 0.5, col);
+    }
+    // Volume.
+    if vr.w > 0 {
+        if let Some(bg) = bg_for(PanelHit::Volume, false) {
+            c.fill_rounded_rect(vr, pxf(10.0), bg);
+        }
+        icons.draw_centered(&mut c, st.volume.icon(), vr, px(18), colors.text_dim);
     }
     // Keyboard layout chip.
     if let Some(bg) = bg_for(PanelHit::Layout, false) {
@@ -649,6 +674,7 @@ pub(crate) fn render_launcher(l: &mut Launcher, apps: &[AppEntry], look: &Look, 
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MenuItem {
+    Volume,
     Dark,
     Layout,
     Motion,
@@ -657,7 +683,8 @@ pub(crate) enum MenuItem {
     Settings,
 }
 
-const MENU: [Option<MenuItem>; 7] = [
+const MENU: [Option<MenuItem>; 8] = [
+    Some(MenuItem::Volume),
     Some(MenuItem::Dark),
     Some(MenuItem::Layout),
     Some(MenuItem::Motion),
@@ -680,6 +707,8 @@ pub(crate) struct Menu {
     pub dirty: bool,
     /// The UI scale its geometry is computed for.
     pub s: Scale,
+    /// There is a sound device: the volume has a row.
+    pub sound: bool,
 }
 
 /// Values shown in the menu.
@@ -687,17 +716,19 @@ pub(crate) struct MenuState {
     pub dark: bool,
     pub layout: Layout,
     pub reduce_motion: bool,
+    pub volume: Volume,
 }
 
 impl Menu {
     pub fn new() -> Menu {
-        Menu { open: false, rect: Rect::EMPTY, hover: None, sel: None, cache: Surface::new(0, 0), dirty: true, s: Scale::ONE }
+        Menu { open: false, rect: Rect::EMPTY, hover: None, sel: None, cache: Surface::new(0, 0), dirty: true, s: Scale::ONE, sound: false }
     }
 
-    fn rows(s: Scale) -> impl Iterator<Item = (usize, Option<MenuItem>, Rect)> {
+    fn rows(s: Scale, sound: bool) -> impl Iterator<Item = (usize, Option<MenuItem>, Rect)> {
         let pad = s.px(M_PAD);
         let mut y = pad;
-        MENU.iter().enumerate().map(move |(i, m)| {
+        let there = move |(_, m): &(usize, &Option<MenuItem>)| sound || **m != Some(MenuItem::Volume);
+        MENU.iter().enumerate().filter(there).map(move |(i, m)| {
             let h = s.px(if m.is_some() { M_ROW } else { M_SEP });
             let r = Rect::new(pad, y, s.px(M_W) - 2 * pad, h);
             y += h;
@@ -705,8 +736,18 @@ impl Menu {
         })
     }
 
+    /// The volume's row (menu-local).
+    pub fn volume_row(s: Scale, sound: bool) -> Option<Rect> {
+        Menu::rows(s, sound).find(|(_, m, _)| *m == Some(MenuItem::Volume)).map(|(_, _, r)| r)
+    }
+
+    /// Its slider's track.
+    pub fn volume_track(s: Scale, sound: bool) -> Option<Rect> {
+        Menu::volume_row(s, sound).map(|r| volume::row_parts(r, s).1)
+    }
+
     pub fn size(&self) -> Size {
-        let h: i32 = Menu::rows(self.s).map(|(_, _, r)| r.h).sum();
+        let h: i32 = Menu::rows(self.s, self.sound).map(|(_, _, r)| r.h).sum();
         Size::new(self.s.px(M_W), h + 2 * self.s.px(M_PAD))
     }
 
@@ -724,7 +765,7 @@ impl Menu {
             return None;
         }
         let l = Point::new(p.x - self.rect.x, p.y - self.rect.y);
-        Some(Menu::rows(self.s).find(|(_, m, r)| m.is_some() && r.contains(l)).map(|(i, _, _)| i))
+        Some(Menu::rows(self.s, self.sound).find(|(_, m, r)| m.is_some() && r.contains(l)).map(|(i, _, _)| i))
     }
 
     pub fn item(i: usize) -> Option<MenuItem> {
@@ -737,7 +778,7 @@ impl Menu {
         let mut i = self.sel.map_or(if d > 0 { -1 } else { n }, |s| s as i32);
         for _ in 0..n {
             i = (i + d).rem_euclid(n);
-            if MENU[i as usize].is_some() {
+            if MENU[i as usize].is_some_and(|m| self.sound || m != MenuItem::Volume) {
                 break;
             }
         }
@@ -754,7 +795,7 @@ pub(crate) fn render_menu(m: &mut Menu, st: &MenuState, look: &Look, g: &mut Gly
     }
     let colors = look.ui.colors;
     let (hover, sel) = (m.hover, m.sel);
-    let scale = m.s;
+    let (scale, sound) = (m.s, m.sound);
     let mut c = m.cache.canvas();
     c.clear(Color::TRANSPARENT);
     let (px, pxf) = (|v: i32| look.px(v), |v: f32| look.pxf(v));
@@ -762,7 +803,7 @@ pub(crate) fn render_menu(m: &mut Menu, st: &MenuState, look: &Look, g: &mut Gly
     let full = Rect::new(0, 0, size.w, size.h);
     c.fill_rounded_rect(full, pxf(14.0), look.popup_bg);
     c.stroke_rounded_rect(full, pxf(14.0), lw as f32, look.popup_border);
-    for (i, item, r) in Menu::rows(scale) {
+    for (i, item, r) in Menu::rows(scale, sound) {
         let Some(item) = item else {
             c.fill_rect(Rect::new(r.x + px(8), r.y + (r.h - lw + 1) / 2, r.w - px(16), lw), look.border);
             continue;
@@ -771,7 +812,16 @@ pub(crate) fn render_menu(m: &mut Menu, st: &MenuState, look: &Look, g: &mut Gly
             c.fill_rounded_rect(r, pxf(9.0), look.btn_hover);
         }
         let danger = item == MenuItem::PowerOff;
+        if item == MenuItem::Volume {
+            let (icon, track, number) = volume::row_parts(r, scale);
+            icons.draw_centered(&mut c, st.volume.icon(), icon, px(18), colors.text_dim);
+            volume::draw_slider(&mut c, look, track, st.volume);
+            let mut text = volume::Percent::default();
+            text_centered(&mut c, g, &style(look, 13.0, colors.text_dim), number, text.of(st.volume.level));
+            continue;
+        }
         let (icon, label) = match item {
+            MenuItem::Volume => continue,
             MenuItem::Dark => (if st.dark { Icon::Moon } else { Icon::Sun }, "Dark appearance"),
             MenuItem::Layout => (Icon::More, "Keyboard layout"),
             MenuItem::Motion => (Icon::Eye, "Reduce motion"),

@@ -16,9 +16,12 @@ mod e2e_net;
 mod e2e_netui;
 mod e2e_remote;
 mod e2e_settings;
+mod e2e_sound;
 mod e2e_ssh;
 mod e2e_terminal;
 mod e2e_user;
+mod e2e_video;
+mod e2e_wallpaper;
 mod fakemodel;
 mod fat;
 mod fstest;
@@ -43,7 +46,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use qemu::{Accel, Bus, DiskBus, Display, Gpu, InputDevices, PcDisk, QemuConfig};
+use qemu::{
+    Accel, Bus, DiskBus, Display, Gpu, InputDevices, PcDisk, QemuConfig, SoundCard, SoundDevice,
+};
 
 const KERNEL_TARGET: &str = "aarch64-unknown-none-softfloat";
 
@@ -76,10 +81,10 @@ commands:
                         (`cargo xtask screenshot --help` for the script syntax)
   e2e                   end-to-end display/input checks: the kernel `gfxdemo` boot mode, the
                         userspace path (`ugfx`: init -> /bin/gfxdemo), then the desktop
-                        (compositor + apps), terminal, apps, files, editor, settings;
-                        display (resolution / UI scale); the SSH server against the host's
-                        ssh client;
-                        `--only kernel|user|desktop|terminal|apps|files|editor|settings|display|ssh`
+                        (compositor + apps), terminal, apps, files, editor, settings,
+                        wallpaper, sound; display (resolution / UI scale); the SSH server against
+                        the host's ssh client; `--only kernel|user|desktop|terminal|apps|files|
+                        editor|settings|wallpaper|sound|display|net|netui|agent|ssh`
   fstest                persistent filesystem: persistence across reboot, foreign/no disk,
                         power cuts at random moments + host fsck (`--iterations N`,
                         `--bench` for throughput numbers); scratch images only
@@ -138,12 +143,21 @@ options:
                         NVMe disk `nvme0n1`, `sata` the SATA disk `sda`, `usb` the stick
                         `usb0`, with a `data=` that names it (run and fstest)
   --no-disk             run: boot without the default disk
+  --other-disks         attach copies of the disks of other systems the tests use (FAT, ext2,
+                        ext4 and NTFS volumes): the guest shows them, read only, in /disks
   --no-net              no network card (default: virtio-net on QEMU user networking, so
                         the guest has 10.0.2.15 by DHCP, the host is 10.0.2.2)
   --no-rng              no virtio-rng entropy device: the kernel CSPRNG must fail closed
   --ca-bundle FILE      build: the PEM CA bundle the image's trust store (/etc/ssl/roots.bin)
                         is made from (default: the host's, e.g. /etc/ssl/cert.pem)
                         (`test` adds `norng` to the command line so the suite expects it)
+  --sound virtio|hda|none
+                        run, test, screenshot: the sound device (default for run and test:
+                        `hda`, an Intel HD Audio controller, on x86_64 and `virtio` on
+                        aarch64; else none)
+  --audio DRIVER        what plays it on this computer: a QEMU driver, such as `pa`,
+                        `pipewire`, `dsound` or `wav,path=out.wav` (default: the first that
+                        should work; test: `none`)
   --hostfwd RULE        run: forward a host port to the guest (QEMU syntax, repeatable),
                         e.g. --hostfwd tcp::8080-:80
   --relay               run: also start the agent's relay (`cargo xtask relay`) on 127.0.0.1:8787
@@ -178,6 +192,7 @@ struct Opts {
     disk: Option<String>,
     disk_bus: DiskBus,
     no_disk: bool,
+    other_disks: bool,
     /// Desktop boot options (`kbd=fr`, `theme=dark`, ...), appended to the command line.
     desktop: Vec<String>,
     tz_given: bool,
@@ -192,6 +207,9 @@ struct Opts {
     no_rng: bool,
     /// `--bus`: where the virtio devices sit.
     bus: Bus,
+    /// `--sound`: a device, or `Some(None)` for none; and `--audio`.
+    sound: Option<Option<SoundDevice>>,
+    audio: Option<String>,
     /// `run`: QEMU `hostfwd` rules (`tcp::8080-:80`).
     hostfwd: Vec<String>,
     /// `run`: start the agent's relay alongside QEMU.
@@ -223,6 +241,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         disk: None,
         disk_bus: DiskBus::Virtio,
         no_disk: false,
+        other_disks: false,
         desktop: Vec::new(),
         tz_given: false,
         screen: qemu::SCREEN,
@@ -232,6 +251,8 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         no_net: false,
         no_rng: false,
         bus: Bus::Mmio,
+        sound: None,
+        audio: None,
         hostfwd: Vec::new(),
         relay: false,
         ssh: None,
@@ -284,6 +305,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
                     .ok_or_else(|| format!("bad --input {v} (virtio, ps2 or usb)"))?;
             }
             "--no-disk" => o.no_disk = true,
+            "--other-disks" => o.other_disks = true,
             "--uefi" => o.uefi = true,
             "--no-net" => o.no_net = true,
             "--no-rng" => o.no_rng = true,
@@ -299,6 +321,15 @@ fn parse(args: &[String]) -> Result<Opts, String> {
                 o.bus =
                     Bus::parse(&v).ok_or_else(|| format!("bad --bus {v} (mmio, pci or mixed)"))?;
             }
+            "--sound" => {
+                let v = val("--sound")?;
+                let device = SoundDevice::parse(&v);
+                if device.is_none() && v != "none" {
+                    return Err(format!("bad --sound {v} (virtio, hda or none)"));
+                }
+                o.sound = Some(device);
+            }
+            "--audio" => o.audio = Some(val("--audio")?),
             "--hostfwd" => o.hostfwd.push(val("--hostfwd")?),
             "--relay" => o.relay = true,
             "--ssh" => {
@@ -540,7 +571,7 @@ fn qemu_config(o: &Opts, kernel: PathBuf, display: Display, append: &str) -> Qem
                 .ok()
         })
         .collect();
-    let (drives, pc_disks) = match o.disk_bus {
+    let (drives, mut pc_disks) = match o.disk_bus {
         DiskBus::Virtio => (user_disks, Vec::new()),
         bus => {
             // A blank disk of these is only formatted when the command line names it.
@@ -551,6 +582,12 @@ fn qemu_config(o: &Opts, kernel: PathBuf, display: Display, append: &str) -> Qem
             (Vec::new(), disks.collect())
         }
     };
+    if o.other_disks {
+        match disk::other_disks(&root().join("target").join("vibeos")) {
+            Ok(d) => pc_disks.extend(d),
+            Err(e) => eprintln!("xtask: --other-disks: {e}"),
+        }
+    }
     let uefi = o.uefi.then(|| {
         let dir = kernel.parent().unwrap_or(Path::new("."));
         let (disk, vars) = if selftest() {
@@ -590,6 +627,13 @@ fn qemu_config(o: &Opts, kernel: PathBuf, display: Display, append: &str) -> Qem
         net: (!o.no_net).then(|| o.hostfwd.clone()),
         bus: o.bus,
         rng: !o.no_rng,
+        sound: o.sound.flatten().map(|device| SoundCard {
+            device,
+            host: o.audio.clone().unwrap_or_else(|| {
+                let qemu = format!("qemu-system-{}", arch_name(o.x86));
+                qemu::host_sound(&qemu).into()
+            }),
+        }),
     }
 }
 
@@ -685,6 +729,13 @@ fn run(o: &Opts) -> Result<ExitCode, String> {
     }
     if o.disk.is_none() && !o.no_disk {
         o.disk = Some(disk::default_drive()?.path.display().to_string());
+    }
+    if o.sound.is_none() {
+        o.sound = Some(Some(if o.x86 {
+            SoundDevice::Hda
+        } else {
+            SoundDevice::Virtio
+        }));
     }
     if let Some(port) = o.ssh {
         let (arg, fwd) = ssh::boot_options(port);
@@ -830,9 +881,9 @@ fn test(o: &Opts, arch: Arch) -> Result<bool, String> {
     };
     // `--append utest=FILTER` runs only those tests (init takes the first `utest`).
     let mut append = String::from(if o.append.contains("utest=") {
-        "test data=vdc"
+        "test data=vdc otherdisks tz=-180"
     } else {
-        "test utest data=vdc"
+        "test utest data=vdc otherdisks tz=-180"
     });
     if o.no_rng {
         append.push_str(" norng");
@@ -857,6 +908,19 @@ fn test(o: &Opts, arch: Arch) -> Result<bool, String> {
         append.push(' ');
         append.push_str(&f.cmdline("agenttls2"));
     }
+    // A sound device that nobody hears, as the machines of each kind have one.
+    let sound = o.sound.unwrap_or(Some(match arch {
+        Arch::X86_64 => SoundDevice::Hda,
+        _ => SoundDevice::Virtio,
+    }));
+    if sound.is_some() {
+        append.push_str(" sound");
+    }
+    let o = &Opts {
+        sound: Some(sound),
+        audio: Some(o.audio.clone().unwrap_or("none".into())),
+        ..o.clone()
+    };
     let mut cfg = qemu_config(o, kernel, Display::Headless, &append);
     let drives = disk::test_drives()?;
     // Fake keys for this run in the test disk's secret store, bound to the front (or to a
@@ -884,7 +948,9 @@ fn test(o: &Opts, arch: Arch) -> Result<bool, String> {
         fs.sync().map_err(|e| e.to_string())?;
     }
     cfg.drives.splice(0..0, drives);
-    cfg.pc_disks = disk::test_pc_disks(&root().join("target").join("vibeos"))?;
+    let dir = root().join("target").join("vibeos");
+    cfg.pc_disks = disk::test_pc_disks(&dir)?;
+    cfg.pc_disks.extend(disk::other_disks(&dir)?);
     cfg.usb_extra = true;
     let (mut command, qemu_name, accel, machine) = match &x86 {
         Some(suite) => {
@@ -1060,6 +1126,11 @@ fn test(o: &Opts, arch: Arch) -> Result<bool, String> {
         && !o.append.contains("test=")
         && let Err(e) = disk::check_pc_disks(&cfg.pc_disks)
     {
+        eprintln!("xtask: DISK CHECK FAILED: {e}");
+        verdict = Some(false);
+    }
+    // Whatever the verdict and the filter.
+    if let Err(e) = disk::check_other_disks(&dir) {
         eprintln!("xtask: DISK CHECK FAILED: {e}");
         verdict = Some(false);
     }

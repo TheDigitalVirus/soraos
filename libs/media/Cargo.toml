@@ -1,0 +1,14 @@
+[package]
+name = "sora-media"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+bench = false
+doctest = false
+
+[dependencies]
+sora-rt = { workspace = true }
+sora-audio = { workspace = true }
+sora-film = { workspace = true }
+sora-mp4 = { workspace = true }

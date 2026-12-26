@@ -5,9 +5,10 @@
 //! `data=<dev>` on the command line picks the device (`data=none`: no data disk); otherwise
 //! every block device is considered in discovery order. A device holding a sora-fs volume is
 //! mounted (read-only if the device is); a **blank** writable device (both superblock slots
-//! all zeros) is formatted first, unless it is a machine's own disk (NVMe, SATA), which is only
-//! formatted when `data=` names it; anything else (foreign or damaged data) is logged and left
-//! untouched. The first success is mounted at `/data`. No disk: no `/data`, boot goes on.
+//! all zeros, and no volume of another system known to be there) is formatted first, unless it
+//! is a machine's own disk (NVMe, SATA), which is only formatted when `data=` names it;
+//! anything else (foreign or damaged data) is logged and left untouched. The first success is
+//! mounted at `/data`. No disk: no `/data`, boot goes on.
 //!
 //! # Locking
 //! One [`FairMutex`] per volume around the [`Fs`] (sora-fs has no internal locking and sleeps
@@ -52,8 +53,6 @@ use crate::{bootargs, info, time, warn};
 pub const SYNC_DELAY_NS: u64 = 3_000_000_000;
 /// Block cache per volume.
 const CACHE_BYTES: usize = 8 << 20;
-/// Bytes read per lock acquisition when snapshotting a file into a VMO.
-const VMO_CHUNK: usize = 256 * 1024;
 
 /// A kernel block device as seen by sora-fs.
 pub struct KDev(pub Arc<dyn block::BlockDevice>);
@@ -594,32 +593,8 @@ impl Node for DiskNode {
         })
     }
 
-    /// A private snapshot copy (see `FILE_GET_VMO`).
     fn vmo(&self) -> KResult<Arc<Vmo>> {
-        if !self.is_file() {
-            return Err(Error::IS_DIR);
-        }
-        let size = self.stat()?.size;
-        if size == 0 {
-            return Err(Error::INVALID);
-        }
-        if size > limits::VMO_MAX as u64 {
-            return Err(Error::NO_MEMORY);
-        }
-        let size = size as usize;
-        let v = Vmo::new_anon(size)?;
-        let mut buf = vec![0u8; size.min(VMO_CHUNK)];
-        let mut off = 0;
-        while off < size {
-            let want = (size - off).min(buf.len());
-            let n = self.read_at(off as u64, &mut buf[..want])?;
-            if n == 0 {
-                break; // truncated meanwhile: the rest stays zero
-            }
-            v.write(off, &buf[..n])?;
-            off += n;
-        }
-        Ok(v)
+        super::snapshot(self)
     }
 
     fn open(&self) -> KResult<()> {
@@ -637,6 +612,11 @@ impl Node for DiskNode {
         self.fs.closes.lock().push(self.ino);
         super::writeback::kick();
     }
+}
+
+/// Whether block device `name` holds a sora-fs volume.
+pub fn is_volume(name: &str) -> bool {
+    block::find(name).is_some_and(|d| matches!(sora_fs::probe(&KDev(d)), Ok(Probe::VibeFs)))
 }
 
 /// Boot: finds the data disk and mounts it at `/data` (see the module docs).
@@ -664,6 +644,12 @@ pub fn mount_data() {
         let t = Instant::now();
         let name = String::from(dev.name());
         let probe = sora_fs::probe(&KDev(dev.clone()));
+        if matches!(probe, Ok(Probe::Blank))
+            && let Some(what) = super::foreign::known(&dev)
+        {
+            info!("fs: {}: holds {}, left untouched", name, what);
+            continue;
+        }
         let fresh = match probe {
             Ok(Probe::VibeFs) => false,
             Ok(Probe::Blank) if !dev.read_only() && (dev.may_format() || want.is_some()) => {

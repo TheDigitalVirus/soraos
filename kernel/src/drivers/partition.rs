@@ -2,15 +2,18 @@
 //!
 //! Only partitions of vibeOS's own types are exposed — today the sora-fs data volume
 //! ([`VIBE_DATA_TYPE`], what `cargo xtask image` creates next to the ESP) — so firmware and
-//! foreign partitions are never touched. Each one is registered as a block device named after
-//! its disk and index (`vdd2`, `nvme0n1p2`); `fs::disk::mount_data` then finds it like any
-//! data disk (a blank one is formatted on first boot, unless it is on a physical disk). The
-//! primary GPT is used, with both CRCs checked; a
+//! foreign partitions are never touched (`fs::foreign` shows those, and can only read). Each
+//! one is registered as a block device named after its disk and index (`vdd2`, `nvme0n1p2`);
+//! `fs::disk::mount_data` then finds it like any data disk (a blank one is formatted on first
+//! boot, unless it is on a physical disk). The primary GPT is used, with both CRCs checked; a
 //! damaged primary is ignored rather than repaired from the backup.
 
+use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
-use alloc::vec;
+use alloc::vec::Vec;
+
+use sora_foreign::part::{self, Copy, Type};
 
 use super::block::{self, BlockDevice, BlockError};
 use crate::info;
@@ -19,9 +22,6 @@ use crate::info;
 pub const VIBE_DATA_TYPE: [u8; 16] = [
     0x52, 0x3a, 0x8c, 0x6f, 0x4e, 0x9d, 0x17, 0x4b, 0xa3, 0xf0, 0x76, 0x69, 0x62, 0x65, 0x66, 0x73,
 ];
-
-/// Largest entry array read (128 entries of 128 bytes is the norm).
-const MAX_ARRAY: usize = 64 * 1024;
 
 /// A slice of a disk.
 pub struct Partition {
@@ -61,80 +61,40 @@ impl BlockDevice for Partition {
     }
 }
 
-/// CRC-32 (IEEE, reflected) as GPT uses it.
-fn crc32(data: &[u8]) -> u32 {
-    let mut c = 0xffff_ffffu32;
-    for &b in data {
-        c ^= b as u32;
-        for _ in 0..8 {
-            c = if c & 1 != 0 {
-                (c >> 1) ^ 0xedb8_8320
-            } else {
-                c >> 1
-            };
-        }
+/// The bytes of a disk, read as they are asked for.
+struct Bytes<'a>(&'a dyn BlockDevice);
+
+impl sora_foreign::Source for Bytes<'_> {
+    fn size(&self) -> u64 {
+        self.0.num_blocks() * self.0.block_size() as u64
     }
-    !c
+    fn read_at(&self, at: u64, buf: &mut [u8]) -> sora_foreign::Result<()> {
+        block::read_bytes(self.0, at, buf).map_err(|_| sora_foreign::Error::Io)
+    }
 }
 
-fn le32(b: &[u8], o: usize) -> u32 {
-    u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
+/// `(index from 1, first block, block count)` of the partitions of type `ty` on `disk`, within
+/// the blocks for partitions. `None` if the disk has no valid GPT.
+pub fn find(disk: &dyn BlockDevice, ty: &[u8; 16]) -> Option<Vec<(usize, u64, u64)>> {
+    let bs = disk.block_size() as u64;
+    let table = part::gpt(&Bytes(disk), bs as u32, Copy::Primary).ok()??;
+    let ours = table.parts.iter();
+    let ours = ours.filter(|p| p.usual && p.ty == Type::Gpt(*ty));
+    Some(
+        ours.map(|p| (p.number as usize, p.start / bs, p.len / bs))
+            .collect(),
+    )
 }
 
-fn le64(b: &[u8], o: usize) -> u64 {
-    le32(b, o) as u64 | (le32(b, o + 4) as u64) << 32
-}
-
-/// `(index from 1, first block, block count)` of the partitions of type `ty` on `disk`.
-/// `None` if the disk has no valid GPT.
-pub fn find(disk: &dyn BlockDevice, ty: &[u8; 16]) -> Option<vec::Vec<(usize, u64, u64)>> {
-    let bs = disk.block_size();
-    if !(512..=4096).contains(&bs) || disk.num_blocks() < 3 {
-        return None;
-    }
-    let mut hdr = vec![0u8; bs];
-    disk.read_blocks(1, &mut hdr).ok()?;
-    if &hdr[0..8] != b"EFI PART" {
-        return None;
-    }
-    let hsize = le32(&hdr, 12) as usize;
-    if !(92..=bs).contains(&hsize) {
-        return None;
-    }
-    let want = le32(&hdr, 16);
-    hdr[16..20].fill(0);
-    if crc32(&hdr[..hsize]) != want || le64(&hdr, 24) != 1 {
-        return None;
-    }
-    let (first_usable, last_usable) = (le64(&hdr, 40), le64(&hdr, 48));
-    let entries = le64(&hdr, 72);
-    let (n, esz) = (le32(&hdr, 80) as usize, le32(&hdr, 84) as usize);
-    if esz < 128 || !esz.is_power_of_two() || n == 0 || n.checked_mul(esz)? > MAX_ARRAY {
-        return None;
-    }
-    let len = (n * esz).div_ceil(bs) * bs;
-    if last_usable >= disk.num_blocks()
-        || entries.checked_add((len / bs) as u64)? > disk.num_blocks()
-    {
-        return None;
-    }
-    let mut arr = vec![0u8; len];
-    disk.read_blocks(entries, &mut arr).ok()?;
-    if crc32(&arr[..n * esz]) != le32(&hdr, 88) {
-        return None;
-    }
-    let mut out = vec::Vec::new();
-    for (i, e) in arr[..n * esz].chunks(esz).enumerate() {
-        if e[0..16] != *ty {
-            continue;
-        }
-        let (first, last) = (le64(e, 32), le64(e, 40));
-        if first < first_usable || last > last_usable || first > last {
-            continue;
-        }
-        out.push((i + 1, first, last - first + 1));
-    }
-    Some(out)
+/// The name of partition `number` of a disk: `vdd2`, but `nvme0n1p2`, as a number does not run
+/// into a number.
+pub fn name(disk: &str, number: usize) -> String {
+    let p = if disk.ends_with(|c: char| c.is_ascii_digit()) {
+        "p"
+    } else {
+        ""
+    };
+    format!("{disk}{p}{number}")
 }
 
 /// Late-init stage: registers the vibeOS partitions of every disk.
@@ -144,13 +104,7 @@ pub fn init() {
             continue;
         };
         for (idx, start, blocks) in parts {
-            // `vdd2`, but `nvme0n1p2`: a number does not run into a number.
-            let p = if disk.name().ends_with(|c: char| c.is_ascii_digit()) {
-                "p"
-            } else {
-                ""
-            };
-            let name = alloc::format!("{}{}{}", disk.name(), p, idx);
+            let name = name(disk.name(), idx);
             info!(
                 "partition: {} = SORAOS data, {} MiB at block {}",
                 name,
@@ -169,11 +123,14 @@ pub fn init() {
 
 #[cfg(feature = "selftest")]
 mod tests {
-    use alloc::sync::Arc;
-    use alloc::vec::Vec;
+    use alloc::vec;
 
     use super::*;
     use crate::sync::SpinLock;
+
+    fn crc32(data: &[u8]) -> u32 {
+        part::crc32(data.iter().copied())
+    }
 
     struct Ram(SpinLock<Vec<u8>>);
 

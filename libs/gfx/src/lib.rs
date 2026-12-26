@@ -22,6 +22,7 @@
 //!   ([`Radii`]), `fill_circle`/`fill_ellipse`/strokes, `fill_gradient`
 //!   ([`LinearGradient`]), `draw_shadow` ([`ShadowMask`], [`ShadowCache`]), `fill_mask`
 //!   ([`Mask`]), `fill_path`/`stroke_path` ([`Path`], [`Rasterizer`], [`Transform`]).
+//! - Video: [`YuvPainter`] paints a [`YuvImage`] (planes of Y, Cb and Cr) at any size.
 //! - Text: [`Font`] (TrueType parser), [`GlyphCache`], [`TextStyle`], and the functions
 //!   [`draw_text`], [`measure`], [`elide`], [`draw_text_elided`], and [`draw_glyph`] for grid
 //!   renderers that place each glyph themselves.
@@ -81,11 +82,13 @@ mod mask;
 mod math;
 mod path;
 mod region;
+pub mod resample;
 mod shadow;
 mod shapes;
 mod span;
 mod surface;
 mod text;
+mod yuv;
 
 pub use blit::{BlitMode, Filter};
 pub use color::{blend_over, mul_alpha, Color};
@@ -102,3 +105,4 @@ pub use text::{
     draw_glyph, draw_text, draw_text_at, draw_text_elided, elide, measure, CacheStats, Elided, GlyphCache, TextStyle,
     DEFAULT_TEXT_CONTRAST, SUBPIXEL_STEPS,
 };
+pub use yuv::{YuvImage, YuvPainter};

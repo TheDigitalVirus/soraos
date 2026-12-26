@@ -89,8 +89,8 @@ pub fn luma(r: i32, g: i32, b: i32) -> i32 {
 
 /// Places on the page, logical, relative to the content origin (measured at 100 %).
 pub mod at {
-    /// Sidebar entry "Remote Login" (the fourth).
-    pub const SIDEBAR: (i32, i32) = (80, 71 + 38 * 3);
+    /// Sidebar entry "Remote Login" (the fifth).
+    pub const SIDEBAR: (i32, i32) = (80, 71 + 38 * 4);
     /// The on/off switch.
     pub const SWITCH: (i32, i32) = (738, 143);
     /// The "paste a key" field: off with no key; on with no key (the "to connect" rows and
@@ -125,6 +125,8 @@ pub fn open(s: &mut Session, pct: i32) -> Result<R, String> {
     let mark = s.position();
     s.chord(&["ret"])?;
     s.wait_serial("settings: window shown", Duration::from_secs(10))?;
+    // The window list may be logged before or after the app's line.
+    s.rewind(mark);
     let c = content(s, "Settings")?;
     sleep(300);
     let (x, y) = pos(c, at::SIDEBAR, pct);

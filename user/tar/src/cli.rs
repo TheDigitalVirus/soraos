@@ -564,6 +564,10 @@ impl Tar {
                     Ok(rd) => {
                         for c in rd {
                             match c {
+                                Ok(c) if c.is_dir_link(&p) => self.refuse(format_args!(
+                                    "{show}/{}: a link to a directory; not stored",
+                                    path::printable(c.name.as_bytes(), SHOW)
+                                )),
                                 Ok(c) => children.push(c.name),
                                 Err(e) => {
                                     self.refuse(format_args!("{show}: {}", describe(e)));
@@ -578,6 +582,14 @@ impl Tar {
                     }
                 }
                 children.sort_unstable();
+                // A damaged folder may have a name twice: only one of them can be opened by it.
+                for twice in children.windows(2).filter(|w| w[0] == w[1]) {
+                    self.refuse(format_args!(
+                        "{show}/{}: there twice, only one of them can be read",
+                        path::printable(twice[0].as_bytes(), SHOW)
+                    ));
+                }
+                children.dedup();
                 let base = p.trim_end_matches('/');
                 for c in children.into_iter().rev() {
                     let cp = format!("{base}/{c}");
@@ -612,23 +624,28 @@ impl Tar {
             sink.push(&h);
             let mut left = size;
             let mut buf = core::mem::take(&mut self.buf);
-            let mut changed = false;
+            let (mut short, mut failed) = (false, false);
             while left > 0 {
                 let want = (left.min(buf.len() as u64)) as usize;
-                let n = match file.read(&mut buf[..want]) {
-                    Ok(n) => n,
-                    Err(e) => {
-                        self.refuse(format_args!("{show}: {}", describe(e)));
-                        0
+                let mut n = 0;
+                if !short {
+                    match file.read(&mut buf[..want]) {
+                        Ok(read) => n = read,
+                        Err(e) => {
+                            failed = true;
+                            self.refuse(format_args!(
+                                "{show}: {}; from byte {} on it is zeros in the archive",
+                                describe(e),
+                                size - left
+                            ));
+                        }
                     }
-                };
+                }
                 if n == 0 {
                     // Shrank (or failed) while being read: the header's size still holds.
-                    changed = true;
+                    short = true;
                     buf[..want].fill(0);
-                    sink.push(&buf[..want]);
-                    left -= want as u64;
-                    continue;
+                    n = want;
                 }
                 sink.push(&buf[..n]);
                 left -= n as u64;
@@ -638,8 +655,16 @@ impl Tar {
                 }
             }
             self.buf = buf;
-            if changed || file.read(&mut [0u8; 1]).is_ok_and(|n| n > 0) {
-                self.refuse(format_args!("{show}: file changed as it was read"));
+            if !failed {
+                match file.read(&mut [0u8; 1]) {
+                    Ok(0) if !short => {}
+                    // The disk has more of it, or less, than its size says.
+                    Err(e) if !short => self.refuse(format_args!(
+                        "{show}: {}; all of it is in the archive, but it may be damaged",
+                        describe(e)
+                    )),
+                    _ => self.refuse(format_args!("{show}: file changed as it was read")),
+                }
             }
             sink.push(&[0u8; BLOCK][..tar::padding(size)]);
             if sink.pending.len() >= BUF {

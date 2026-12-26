@@ -190,7 +190,8 @@ pub mod sys {
     /// pages, shared by every mapper). On a disk filesystem it is a private **snapshot**: the
     /// contents at the time of the call, copied into anonymous memory (later writes to the
     /// file are not reflected; map it again to see them). Errors: `IS_DIR`, `INVALID` (empty
-    /// file), `NO_MEMORY`, `IO`.
+    /// file), `NO_MEMORY`, `IO` (also for a file that `FILE_READ` ends with an error: one of
+    /// `/disks` that may not be right).
     pub const FILE_GET_VMO: u64 = 55;
 
     // ---- filesystem operations (70..=89) -----------------------------------------------------
@@ -449,8 +450,133 @@ pub mod sys {
     /// therefore probes availability). Errors: `FAULT` (a prefix may have been written).
     pub const RANDOM: u64 = 160;
 
+    // ---- sound (161..=166), see [`super::audio`] ----------------------------------------------
+    /// `audio_open() -> h`. A stream of sound to play, heard with every other one
+    /// (`BASIC | READ | WRITE`). May wait up to 3 s, right after boot, for the sound device to be
+    /// found. Errors: `NOT_FOUND` (the machine has no sound device), `LIMIT` (`audio::STREAMS_*`).
+    pub const AUDIO_OPEN: u64 = 161;
+    /// `audio_write(h, buf, len) -> bytes taken`. Appends frames (`len` a multiple of
+    /// `audio::FRAME`) to the stream's queue, as many as there is room for, and has them heard
+    /// unless the stream is paused. Needs `WRITE`. Errors: `SHOULD_WAIT` (no room: wait for
+    /// `WRITABLE`), `INVALID`, `IO` (the device does not work; the frames stay queued).
+    pub const AUDIO_WRITE: u64 = 162;
+    /// `audio_control(h, op, value) -> 0`. `audio::op`. Needs `WRITE`. Errors: `INVALID`, `IO`.
+    pub const AUDIO_CONTROL: u64 = 163;
+    /// `audio_info(h, buf: *mut audio::Info, len) -> bytes written`. Needs `READ`.
+    pub const AUDIO_INFO: u64 = 164;
+    /// `audio_device(buf: *mut audio::Device, len) -> bytes written`. What sound comes out of.
+    /// Errors: `NOT_FOUND`.
+    pub const AUDIO_DEVICE: u64 = 165;
+    /// `audio_master(resource, volume) -> 0`. The machine's volume (up to `audio::UNITY`), for
+    /// every stream. Needs `MANAGE` on the resource.
+    pub const AUDIO_MASTER: u64 = 166;
+
     /// One past the highest syscall number.
-    pub const COUNT: u64 = 161;
+    pub const COUNT: u64 = 167;
+}
+
+/// Sound out.
+///
+/// Every stream has the same form: [`RATE`](audio::RATE) frames a second of two signed 16-bit
+/// little-endian samples, left and right. A program converts what it has (`sora_rt::audio` does).
+/// It writes ahead into a queue of [`QUEUE_FRAMES`](audio::QUEUE_FRAMES) and is told by
+/// `WRITABLE` when to write more; the kernel adds all streams up and plays them.
+///
+/// [`Info::heard`](audio::Info::heard) is the clock for pictures: the frame at the loudspeaker
+/// at [`Info::time_ns`](audio::Info::time_ns).
+pub mod audio {
+    /// Frames a second.
+    pub const RATE: u32 = 48_000;
+    /// Bytes of a frame.
+    pub const FRAME: usize = 4;
+    /// Frames the device takes at a time (10 ms).
+    pub const PERIOD: u32 = 480;
+    /// Frames a stream can hold (a third of a second).
+    pub const QUEUE_FRAMES: u32 = 16_384;
+    /// Volume 1: the samples as they are.
+    pub const UNITY: u32 = 1 << 15;
+    /// Streams open at once, in all and in one process.
+    pub const STREAMS_MAX: usize = 64;
+    pub const STREAMS_PER_PROCESS: usize = 16;
+
+    /// `AUDIO_CONTROL` operations.
+    pub mod op {
+        /// Goes on after a pause (a new stream is not paused).
+        pub const PLAY: u64 = 0;
+        /// Takes no more frames; those that wait stay.
+        pub const PAUSE: u64 = 1;
+        /// Forgets the frames that wait.
+        pub const CLEAR: u64 = 2;
+        /// The stream's own volume (`value` up to [`UNITY`](super::UNITY)).
+        pub const VOLUME: u64 = 3;
+        /// `WRITABLE` is asserted while at most `value` frames wait (at first half the queue).
+        /// 0: once everything was taken.
+        pub const WAKE: u64 = 4;
+    }
+
+    /// [`Info::flags`]: not paused.
+    pub const PLAYING: u32 = 1 << 0;
+    /// [`Info::flags`]: the device is running.
+    pub const RUNNING: u32 = 1 << 1;
+
+    /// `AUDIO_INFO`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Info {
+        /// `CLOCK_GET` time of this answer.
+        pub time_ns: u64,
+        /// Frames of the stream heard until then. Never goes back.
+        pub heard: u64,
+        /// Frames the device has taken (heard, or about to be).
+        pub taken: u64,
+        /// Frames that wait in the queue.
+        pub queued: u32,
+        /// Times the queue ran dry in the middle of a period.
+        pub dry: u32,
+        /// [`PLAYING`], [`RUNNING`].
+        pub flags: u32,
+        pub _reserved: u32,
+    }
+
+    /// Longest device name.
+    pub const NAME_MAX: usize = 48;
+    /// [`Device::kind`].
+    pub const VIRTIO: u32 = 1;
+    pub const HDA: u32 = 2;
+    /// [`Device::outputs`] and [`Device::jack`].
+    pub const LINE: u32 = 1 << 0;
+    pub const SPEAKER: u32 = 1 << 1;
+    pub const HEADPHONES: u32 = 1 << 2;
+
+    /// `AUDIO_DEVICE`.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Device {
+        pub kind: u32,
+        /// What it has.
+        pub outputs: u32,
+        /// 1 if something is plugged into a jack that silences the loudspeakers.
+        pub jack: u32,
+        pub name_len: u32,
+        pub name: [u8; NAME_MAX],
+    }
+
+    impl Device {
+        pub const fn empty() -> Device {
+            Device {
+                kind: 0,
+                outputs: 0,
+                jack: 0,
+                name_len: 0,
+                name: [0; NAME_MAX],
+            }
+        }
+
+        pub fn name(&self) -> &str {
+            let n = (self.name_len as usize).min(NAME_MAX);
+            core::str::from_utf8(&self.name[..n]).unwrap_or("")
+        }
+    }
 }
 
 /// Error codes. Syscalls return `-(code)`.
@@ -566,6 +692,8 @@ pub mod obj {
     pub const SOCKET: u32 = 11;
     /// Change notification for the network interface (`sys::NET_WATCH`).
     pub const NET_WATCH: u32 = 12;
+    /// A stream of sound to play (`sys::AUDIO_OPEN`).
+    pub const AUDIO: u32 = 13;
 }
 
 /// Handle rights.
@@ -598,7 +726,8 @@ pub mod signals {
     /// data, end of stream or an error can be read; listener: a connection can be accepted.
     pub const READABLE: u32 = 1 << 0;
     /// Channel: the peer's queue has room. Socket: connected and the send buffer has room
-    /// (also asserted when a connect failed: the next call reports the error).
+    /// (also asserted when a connect failed: the next call reports the error). Sound: it is
+    /// time to write more (`audio::op::WAKE`).
     pub const WRITABLE: u32 = 1 << 1;
     /// Channel: the other endpoint is closed. Socket: the peer will send nothing more
     /// (FIN received, reset, timed out, closed).
@@ -654,6 +783,16 @@ pub mod fs {
     pub const KIND_FILE: u32 = 1;
     pub const KIND_DIR: u32 = 2;
     pub const KIND_DEVICE: u32 = 3;
+    /// `DirEntry::kind` only, on the disks of other systems: a symbolic link. Opening it or
+    /// asking for its `Stat` gives what it leads to.
+    pub const KIND_LINK: u32 = 4;
+    /// The size of a directory whose entries nobody counted: those of [`DISKS`], as the disks of
+    /// other systems do not keep it, and mount points in the listing of the directory above.
+    pub const UNCOUNTED: u64 = u64::MAX;
+    /// Where the volumes of other systems found on the disks are, read only: a directory for
+    /// each (`/disks/sda3-Windows`: the device and the volume's label), and `volumes.txt`, which
+    /// lists them and those that cannot be read.
+    pub const DISKS: &str = "/disks";
     /// The protected secret store: a directory of this name at the root of the data volume
     /// (`/data/.secrets`), reached only through `sys::SECRET_*`.
     pub const SECRETS_DIR: &str = ".secrets";
@@ -1475,7 +1614,7 @@ pub struct FileInfo {
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct DirEntry {
-    /// File size in bytes; number of entries for a directory.
+    /// File size in bytes; number of entries for a directory, or [`fs::UNCOUNTED`].
     pub size: u64,
     /// Last modification time (ns since the Unix epoch; 0 = unknown).
     pub mtime: u64,
@@ -1507,7 +1646,7 @@ impl DirEntry {
 pub struct Stat {
     /// Inode number, unique within its filesystem (system image: entry index).
     pub ino: u64,
-    /// Bytes; number of entries for a directory.
+    /// Bytes; number of entries for a directory, or [`fs::UNCOUNTED`].
     pub size: u64,
     /// Bytes of disk space allocated (sparse and small inline files use less than `size`).
     pub alloc_bytes: u64,

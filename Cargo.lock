@@ -135,6 +135,7 @@ dependencies = [
  "sora-proto",
  "sora-rt",
  "sora-ui",
+ "sora-wallpaper",
  "sora-wm",
 ]
 
@@ -507,6 +508,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
+name = "play"
+version = "0.1.0"
+dependencies = [
+ "sora-media",
+ "sora-rt",
+]
+
+[[package]]
+name = "player"
+version = "0.1.0"
+dependencies = [
+ "sora-app",
+ "sora-gfx",
+ "sora-media",
+ "sora-rt",
+ "sora-ui",
+]
+
+[[package]]
 name = "r-efi"
 version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -590,10 +610,12 @@ dependencies = [
  "sora-app",
  "sora-crypto",
  "sora-gfx",
+ "sora-media",
  "sora-proto",
  "sora-rt",
  "sora-ssh",
  "sora-ui",
+ "sora-wallpaper",
 ]
 
 [[package]]
@@ -655,6 +677,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sora-audio"
+version = "0.1.0"
+dependencies = [
+ "sora-mp4",
+]
+
+[[package]]
 name = "sora-boot"
 version = "0.1.0"
 
@@ -684,8 +713,23 @@ name = "sora-fdt"
 version = "0.1.0"
 
 [[package]]
+name = "sora-film"
+version = "0.1.0"
+dependencies = [
+ "sora-h264",
+ "sora-mp4",
+]
+
+[[package]]
 name = "sora-flate"
 version = "0.1.0"
+
+[[package]]
+name = "sora-foreign"
+version = "0.1.0"
+dependencies = [
+ "sora-flate",
+]
 
 [[package]]
 name = "sora-frames"
@@ -700,6 +744,10 @@ name = "sora-gfx"
 version = "0.1.0"
 
 [[package]]
+name = "sora-h264"
+version = "0.1.0"
+
+[[package]]
 name = "sora-html"
 version = "0.1.0"
 dependencies = [
@@ -708,6 +756,10 @@ dependencies = [
 
 [[package]]
 name = "sora-http"
+version = "0.1.0"
+
+[[package]]
+name = "sora-jpeg"
 version = "0.1.0"
 
 [[package]]
@@ -723,9 +775,11 @@ dependencies = [
  "sora-boot",
  "sora-crypto",
  "sora-fdt",
+ "sora-foreign",
  "sora-fs",
  "sora-net",
  "sora-platform",
+ "sora-sound",
  "sora-splash",
 ]
 
@@ -738,6 +792,20 @@ dependencies = [
  "sora-frames",
  "sora-platform",
 ]
+
+[[package]]
+name = "sora-media"
+version = "0.1.0"
+dependencies = [
+ "sora-audio",
+ "sora-film",
+ "sora-mp4",
+ "sora-rt",
+]
+
+[[package]]
+name = "sora-mp4"
+version = "0.1.0"
 
 [[package]]
 name = "sora-net"
@@ -755,6 +823,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sora-png"
+version = "0.1.0"
+dependencies = [
+ "sora-flate",
+]
+
+[[package]]
 name = "sora-proto"
 version = "0.1.0"
 
@@ -767,6 +842,10 @@ dependencies = [
  "sora-http",
  "sora-tls",
 ]
+
+[[package]]
+name = "sora-sound"
+version = "0.1.0"
 
 [[package]]
 name = "sora-splash"
@@ -807,12 +886,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "sora-wallpaper"
+version = "0.1.0"
+dependencies = [
+ "sora-flate",
+ "sora-gfx",
+ "sora-jpeg",
+ "sora-png",
+ "sora-proto",
+]
+
+[[package]]
 name = "sora-wm"
 version = "0.1.0"
 dependencies = [
  "sora-gfx",
  "sora-proto",
  "sora-ui",
+ "sora-wallpaper",
 ]
 
 [[package]]
@@ -883,10 +974,13 @@ version = "0.1.0"
 dependencies = [
  "sora-agent",
  "sora-app",
+ "sora-audio",
  "sora-crypto",
+ "sora-film",
  "sora-flate",
  "sora-gfx",
  "sora-http",
+ "sora-media",
  "sora-proto",
  "sora-rt",
  "sora-ssh",
@@ -1128,12 +1222,15 @@ dependencies = [
  "sora-abi",
  "sora-agent",
  "sora-crypto",
+ "sora-film",
  "sora-flate",
  "sora-fs",
+ "sora-gfx",
  "sora-http",
  "sora-json",
  "sora-ssh",
  "sora-tls",
+ "sora-wallpaper",
 ]
 
 [[package]]

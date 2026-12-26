@@ -19,6 +19,7 @@ mod child;
 mod t_agent;
 mod t_agent_direct;
 mod t_archive;
+mod t_audio;
 mod t_basic;
 mod t_chan;
 mod t_console;
@@ -26,6 +27,7 @@ mod t_crypto;
 mod t_data;
 mod t_desktop;
 mod t_display;
+mod t_foreign;
 mod t_fs;
 mod t_hostile;
 mod t_initctl;
@@ -45,6 +47,7 @@ mod t_stress;
 mod t_term;
 mod t_text;
 mod t_tls;
+mod t_video;
 mod t_web;
 
 use alloc::vec::Vec;
@@ -220,6 +223,9 @@ static TESTS: &[&[Test]] = &[
     t_chan::TESTS,
     t_proc::TESTS,
     t_fs::TESTS,
+    t_audio::TESTS,
+    t_video::TESTS,
+    t_foreign::TESTS,
     t_data::TESTS,
     t_hostile::TESTS,
     t_display::TESTS,

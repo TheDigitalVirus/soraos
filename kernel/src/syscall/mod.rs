@@ -8,6 +8,7 @@
 //! Handlers never exit the calling thread themselves: exits are requested and carried out in
 //! `proc::return_to_user_hook`, so no handler frame holding references is abandoned.
 
+mod audio;
 mod fs;
 mod gfx;
 mod handlers;
@@ -113,6 +114,12 @@ pub fn name(nr: u64) -> &'static str {
         sys::NET_SOCKETS => "net_sockets",
         sys::NET_WATCH => "net_watch",
         sys::RANDOM => "random",
+        sys::AUDIO_OPEN => "audio_open",
+        sys::AUDIO_WRITE => "audio_write",
+        sys::AUDIO_CONTROL => "audio_control",
+        sys::AUDIO_INFO => "audio_info",
+        sys::AUDIO_DEVICE => "audio_device",
+        sys::AUDIO_MASTER => "audio_master",
         _ => "?",
     }
 }

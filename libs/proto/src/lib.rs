@@ -96,7 +96,9 @@
 //! screen resolution), and the [`Setting::Scale`] / [`Setting::Resolution`] values (tags 5 and
 //! 6 of `SetSetting`). A client subscribed with `GetFullSettings` gets `FullSettings` (never
 //! `Settings`) after every change; `Settings` keeps its version-1 encoding. `SetSize`
-//! (request 19) lets a client resize its own window.
+//! (request 19) lets a client resize its own window. Wallpaper: [`Setting::Wallpaper`] and
+//! [`Setting::WallpaperMinutes`] (tags 7 and 8), carried at the end of `FullSettings`; after
+//! them the sound's: [`Setting::Volume`] and [`Setting::Muted`] (tags 9 and 10).
 //!
 //! ## Display: resolution and UI scale
 //!
@@ -165,6 +167,38 @@ pub const MODES: [Resolution; 11] = [
 pub const MAX_MODE_PIXELS: u32 = 3840 * 2160;
 /// Largest mode side accepted.
 pub const MAX_MODE_SIDE: u16 = 4096;
+/// The built-in wallpapers by id (drawn by `sora_wallpaper::builtin`), the default first.
+pub const BUILTIN_WALLPAPERS: [&str; 6] = ["orbit", "horizon", "nebula", "atom", "aurora", "oxide"];
+/// Where the user's wallpaper pictures live; [`Setting::Wallpaper`] names one by its path.
+pub const WALLPAPER_DIR: &str = "/data/wallpapers";
+/// Longest wallpaper name (a picture's path), in bytes.
+pub const MAX_WALLPAPER_NAME: usize = 255;
+/// Longest slideshow interval accepted (a day).
+pub const MAX_WALLPAPER_MINUTES: u16 = 24 * 60;
+/// The volume of a machine whose user has not chosen one.
+pub const DEFAULT_VOLUME: u8 = 60;
+/// The slideshow intervals the Settings app offers (0: never).
+pub const WALLPAPER_MINUTES: [u16; 6] = [0, 1, 5, 15, 30, 60];
+
+/// A wallpaper picture's file name if `name` is the path of one: `NAME.png`, `NAME.jpg` or
+/// `NAME.jpeg` (in any case) directly in [`WALLPAPER_DIR`], not hidden, without control
+/// characters, at most [`MAX_WALLPAPER_NAME`] bytes in all.
+pub fn wallpaper_picture(name: &str) -> Option<&str> {
+    let file = name.strip_prefix(WALLPAPER_DIR)?.strip_prefix('/')?;
+    let (stem, ending) = file.rsplit_once('.')?;
+    let ok = name.len() <= MAX_WALLPAPER_NAME
+        && !stem.is_empty()
+        && !file.starts_with('.')
+        && !file.contains('/')
+        && ["png", "jpg", "jpeg"].iter().any(|e| ending.eq_ignore_ascii_case(e))
+        && !file.chars().any(char::is_control);
+    ok.then_some(file)
+}
+
+/// A valid [`Settings::wallpaper`]: a built-in id or a picture's path.
+pub fn wallpaper_ok(name: &str) -> bool {
+    BUILTIN_WALLPAPERS.contains(&name) || wallpaper_picture(name).is_some()
+}
 
 /// True if `scale` (percent) is one of [`SCALES`] and leaves a logical screen of at least
 /// [`MIN_LOGICAL_W`] × [`MIN_LOGICAL_H`] on a `res` screen. 100 % is always allowed.
@@ -666,6 +700,18 @@ pub struct Settings {
     /// The display cannot change mode (a firmware framebuffer): only the current resolution
     /// is offered, and [`Setting::Resolution`] accepts nothing else.
     pub fixed_resolution: bool,
+    /// The wallpaper on the screen: one of [`BUILTIN_WALLPAPERS`] or a picture in
+    /// [`WALLPAPER_DIR`] by its path (see [`wallpaper_ok`]).
+    pub wallpaper: String,
+    /// Go on to the next wallpaper every this many minutes (0: never), up to
+    /// [`MAX_WALLPAPER_MINUTES`].
+    pub wallpaper_minutes: u16,
+    /// The machine has a sound device (without one the next two do nothing).
+    pub sound: bool,
+    /// The machine's volume, 0 to 100: where its slider is, not how loud that is.
+    pub volume: u8,
+    /// Silent whatever the volume is, which stays for later.
+    pub muted: bool,
 }
 
 impl Default for Settings {
@@ -682,6 +728,11 @@ impl Default for Settings {
             resolution: Resolution::default(),
             boot_resolution: Resolution::default(),
             fixed_resolution: false,
+            wallpaper: String::from(BUILTIN_WALLPAPERS[0]),
+            wallpaper_minutes: 0,
+            sound: false,
+            volume: DEFAULT_VOLUME,
+            muted: false,
         }
     }
 }
@@ -697,6 +748,10 @@ impl Settings {
             Setting::Clock24h(v) => self.clock_24h = *v,
             Setting::Scale(v) => self.scale = *v,
             Setting::Resolution { w, h } => self.resolution = Resolution::new(*w, *h),
+            Setting::Wallpaper(v) => self.wallpaper = v.clone(),
+            Setting::WallpaperMinutes(v) => self.wallpaper_minutes = *v,
+            Setting::Volume(v) => self.volume = *v,
+            Setting::Muted(v) => self.muted = *v,
         }
     }
 
@@ -734,6 +789,18 @@ pub enum Setting {
         /// Height.
         h: u16,
     },
+    /// The wallpaper (names failing [`wallpaper_ok`] are rejected). A picture that cannot be
+    /// read gives way to the default, which the next settings event reports; the choice stays
+    /// saved.
+    Wallpaper(String),
+    /// The slideshow's interval in minutes, up to [`MAX_WALLPAPER_MINUTES`] (0: never; more is
+    /// rejected). The desktop then goes on to the next wallpaper by itself, without saving it:
+    /// the pictures in [`WALLPAPER_DIR`] by name or, without any, the built-in ones.
+    WallpaperMinutes(u16),
+    /// The machine's volume, 0 to 100 (more is rejected). A new one ends [`Setting::Muted`].
+    Volume(u8),
+    /// Silent, or as loud as the volume says.
+    Muted(bool),
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1295,6 +1362,22 @@ impl Setting {
                 w.u16(*width);
                 w.u16(*h);
             }
+            Setting::Wallpaper(v) => {
+                w.u8(7);
+                w.str(v, MAX_WALLPAPER_NAME)?;
+            }
+            Setting::WallpaperMinutes(v) => {
+                w.u8(8);
+                w.u16(*v);
+            }
+            Setting::Volume(v) => {
+                w.u8(9);
+                w.u8(*v);
+            }
+            Setting::Muted(v) => {
+                w.u8(10);
+                w.bool(*v);
+            }
         }
         Ok(())
     }
@@ -1308,6 +1391,10 @@ impl Setting {
             4 => Setting::Clock24h(r.bool()?),
             5 => Setting::Scale(r.u16()?),
             6 => Setting::Resolution { w: r.u16()?, h: r.u16()? },
+            7 => Setting::Wallpaper(r.str(MAX_WALLPAPER_NAME)?),
+            8 => Setting::WallpaperMinutes(r.u16()?),
+            9 => Setting::Volume(r.u8()?),
+            10 => Setting::Muted(r.bool()?),
             _ => return Err(DecodeError::BadValue),
         })
     }
@@ -1673,6 +1760,11 @@ impl Event {
                 w.u16(settings.boot_resolution.width);
                 w.u16(settings.boot_resolution.height);
                 w.bool(settings.fixed_resolution);
+                w.str(&settings.wallpaper, MAX_WALLPAPER_NAME)?;
+                w.u16(settings.wallpaper_minutes);
+                w.bool(settings.sound);
+                w.u8(settings.volume);
+                w.bool(settings.muted);
             }
         }
         Ok(())
@@ -1743,6 +1835,11 @@ impl Event {
                     resolution: Resolution::new(r.u16()?, r.u16()?),
                     boot_resolution: Resolution::new(r.u16()?, r.u16()?),
                     fixed_resolution: r.bool()?,
+                    wallpaper: r.str(MAX_WALLPAPER_NAME)?,
+                    wallpaper_minutes: r.u16()?,
+                    sound: r.bool()?,
+                    volume: r.u8()?,
+                    muted: r.bool()?,
                 },
             },
             op => return Err(DecodeError::UnknownOpcode(op)),

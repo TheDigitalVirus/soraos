@@ -1,0 +1,12 @@
+[package]
+name = "sora-film"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+bench = false
+doctest = false
+
+[dependencies]
+sora-h264 = { workspace = true }
+sora-mp4 = { workspace = true }

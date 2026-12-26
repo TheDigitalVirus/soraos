@@ -23,6 +23,7 @@ pub fn reason(e: Error) -> String {
         Error::BAD_ELF => "it is not a program SORAOS can run.",
         Error::CROSS_DEVICE => "it is on another disk.",
         Error::LIMIT => "a system limit was reached.",
+        Error::UNSUPPORTED => "SORAOS can\u{2019}t read this kind of item.",
         e => return format!("of an unexpected error ({}).", e.name()),
     };
     String::from(s)
@@ -36,4 +37,14 @@ pub fn failed(verb: &str, name: &str, e: Error) -> String {
     } else {
         format!("Couldn\u{2019}t {verb} \u{201c}{name}\u{201d}: {r}")
     }
+}
+
+/// `“a.txt” was copied, but the disk says that it may be damaged.`
+pub fn doubtful(name: &str) -> String {
+    format!("\u{201c}{name}\u{201d} was copied, but the disk says that it may be damaged.")
+}
+
+/// ` What it should replace was kept: the copy is “a (2).txt”.`
+pub fn beside(name: &str) -> String {
+    format!(" What it should replace was kept: the copy is \u{201c}{name}\u{201d}.")
 }

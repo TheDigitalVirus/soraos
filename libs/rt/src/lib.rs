@@ -17,6 +17,7 @@
 //! | [`vmo`] | `Vmo` (anonymous / file memory), `Mapping` (unmaps on drop) |
 //! | [`fs`] | std-like files: `File` (`open`/`create`/`options`, read/write/seek/`set_len`/`sync_all`/`metadata`), `read`, `read_to_string`, `write`, `append`, `copy`, `create_dir_all`, `remove_*`, `rename`, `metadata`, `read_dir`, `statfs`, `sync`, `BufReader`/`BufWriter`, `path` helpers; zero-copy `File::vmo` / `map_static` |
 //! | [`display`] | `Display` (info, `map_framebuffer`, `present`, pacing, cursor), `Framebuffer` |
+//! | [`audio`] | `Stream` (sound to play: 48 kHz stereo; `write`, `pause`, `info` as a clock), the output device, volumes |
 //! | [`input`] | `InputQueue` (`read`, `devices`), `InputEvent`, evdev codes, US keymap |
 //! | [`time`] | `Instant`, `Duration`, `sleep`, wall clock (`wall_clock_ns`, `DateTime`) |
 //! | [`sysinfo`] | `system()`, `processes()`, `threads()`, `Timer`, `poweroff` |
@@ -75,6 +76,7 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+pub mod audio;
 pub mod channel;
 pub mod cli;
 pub mod display;

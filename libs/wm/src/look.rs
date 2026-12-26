@@ -1,7 +1,7 @@
 //! The desktop's look: colours and metrics of window frames, panel and overlays (derived
-//! from the sora-ui SORAOS theme), the procedural wallpaper, and small geometry helpers.
+//! from the sora-ui SORAOS theme) and small geometry helpers.
 
-use sora_gfx::{Color, GradientStop, LinearGradient, Path, Point, PointF, Rasterizer, Rect, Size, Surface, Transform};
+use sora_gfx::{Color, Point, Rect, Size};
 use sora_ui::{Fonts, Scale, Theme};
 
 /// Colours and metrics of everything the compositor draws itself.
@@ -203,142 +203,6 @@ pub(crate) fn dist2(a: Point, b: Point) -> i64 {
     dx * dx + dy * dy
 }
 
-// ---------------------------------------------------------------------------------------------
-// Wallpaper
-
-/// Adds an elliptical soft glow (`color` at the centre fading to nothing at the rim).
-/// Works on whole rows of the wallpaper: the per-pixel float expressions are exactly those of
-/// a pixel-by-pixel loop, with `dx²` hoisted per column.
-fn glow(s: &mut Surface<'_>, cx: f32, cy: f32, rx: f32, ry: f32, color: Color) {
-    let (size, stride) = (s.size(), s.stride());
-    let x0 = ((cx - rx).max(0.0)) as i32;
-    let x1 = ((cx + rx) as i32 + 1).min(size.w);
-    let y0 = ((cy - ry).max(0.0)) as i32;
-    let y1 = ((cy + ry) as i32 + 1).min(size.h);
-    if x0 >= x1 || y0 >= y1 {
-        return;
-    }
-    let dx2: alloc::vec::Vec<f32> = (x0..x1)
-        .map(|x| {
-            let dx = (x as f32 + 0.5 - cx) / rx;
-            dx * dx
-        })
-        .collect();
-    for y in y0..y1 {
-        let dy = (y as f32 + 0.5 - cy) / ry;
-        let dy2 = dy * dy;
-        let o = y as usize * stride;
-        let row = &mut s.pixels_mut()[o + x0 as usize..o + x1 as usize];
-        for (d, &dx2) in row.iter_mut().zip(&dx2) {
-            // Outside the ellipse (v <= 0) the bell is 0 and blending 0 leaves the pixel as
-            // it is, so clamping instead of branching changes nothing (and vectorizes).
-            let v = (1.0 - (dx2 + dy2)).max(0.0);
-            // Smooth bell: v² · (3 − 2v) keeps the rim invisible.
-            let a = v * v * (3.0 - 2.0 * v);
-            *d = sora_gfx::blend_over(*d, color.fade((a * 255.0) as u8).0);
-        }
-    }
-}
-
-/// Opaque `p` with `inc` (0 or 1 per colour channel) added, saturating at 255. Branch-free:
-/// a channel at 255 (exact zero-byte test on `p ^ 0xFFFFFF`) drops its increment, the others
-/// cannot carry.
-#[inline(always)]
-fn dither_px(p: u32, inc: u32) -> u32 {
-    let t = p & 0x00FF_FFFF;
-    let x = t ^ 0x00FF_FFFF;
-    let full = !(((x & 0x007F_7F7F) + 0x007F_7F7F) | x | 0x007F_7F7F) & 0x0080_8080;
-    0xFF00_0000 | (t + (inc & !(full >> 7)))
-}
-
-/// Renders the SORAOS wallpaper: a vertical gradient ("azul-noite" or "alvorada") with a soft
-/// glow at the top right, faint stars (dark), and a planet with its orbit rings and a
-/// satellite, dithered against banding. Deterministic for a given size and theme.
-pub(crate) fn wallpaper(size: Size, dark: bool) -> Surface<'static> {
-    let mut s = Surface::new(size.w, size.h);
-    let (w, h) = (size.w as f32, size.h as f32);
-    let full = Rect::new(0, 0, size.w, size.h);
-    let (top, bottom, lit) = if dark {
-        (0x070B1C, 0x101B44, Color::rgba(29, 78, 143, 190))
-    } else {
-        (0xCFDCF7, 0xE6F0FF, Color::rgba(159, 196, 240, 190))
-    };
-    let stops = [GradientStop::new(0.0, Color::hex(top)), GradientStop::new(1.0, Color::hex(bottom))];
-    s.canvas().fill_gradient(full, &LinearGradient::vertical(full, &stops));
-    glow(&mut s, w * 0.95, h * 0.05, w * 0.6, h * 0.7, lit);
-    if dark {
-        stars(&mut s, size);
-    }
-    planet(&mut s, size, dark);
-    // Ordered dither (±1 level) hides 8-bit gradient banding on large calm areas.
-    const BAYER: [i32; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
-    let stride = s.stride();
-    for (y, row) in s.pixels_mut().chunks_mut(stride.max(1)).enumerate() {
-        // Per column of the 4×4 pattern: what each channel gains, (d + 4) / 8 for d = -8..7
-        // (0 or 1), saturating at 255.
-        let inc: [u32; 4] = core::array::from_fn(|i| ((BAYER[(y & 3) * 4 + i] - 8 + 4) / 8) as u32 * 0x01_0101);
-        let (chunks, rest) = row.as_chunks_mut::<4>();
-        for c in chunks {
-            for (p, &i) in c.iter_mut().zip(&inc) {
-                *p = dither_px(*p, i);
-            }
-        }
-        for (p, &i) in rest.iter_mut().zip(&inc) {
-            *p = dither_px(*p, i);
-        }
-    }
-    s
-}
-
-/// Fixed points of light over the upper three quarters of the dark wallpaper.
-fn stars(s: &mut Surface<'_>, size: Size) {
-    let (w, h) = (size.w.max(0) as u32, size.h.max(0) as u32 * 3 / 4);
-    if w == 0 || h == 0 {
-        return;
-    }
-    let mut seed = 0x9e37_79b9u32;
-    let mut next = || {
-        seed ^= seed << 13;
-        seed ^= seed >> 17;
-        seed ^= seed << 5;
-        seed
-    };
-    let mut c = s.canvas();
-    for _ in 0..(w as u64 * size.h as u64 / 9000).max(20) {
-        let (x, y) = ((next() % w) as i32, (next() % h) as i32);
-        let a = 40 + (next() % 90) as u8;
-        c.fill_rect(Rect::new(x, y, 1, 1), Color::rgba(230, 237, 255, a));
-    }
-}
-
-/// The planet of the wallpaper, with three tilted orbit rings and a satellite on the first.
-fn planet(s: &mut Surface<'_>, size: Size, dark: bool) {
-    let (w, h) = (size.w as f32, size.h as f32);
-    let (cx, cy) = (w * 0.76, h * 0.34);
-    let unit = w.min(h) * 0.16;
-    /// Height of a ring over its width.
-    const FLAT: f32 = 0.34;
-    let tilt = Transform::rotate(-0.28).then(&Transform::translate(cx, cy));
-    let (ring, body, moon) = if dark {
-        ((76, 201, 240), Color::hex(0x286C90), Color::hex(0xE6EDFF))
-    } else {
-        ((18, 115, 184), Color::hex(0x8DBEE3), Color::hex(0x121A33))
-    };
-    let (r, g, b) = ring;
-    let mut c = s.canvas();
-    let mut raster = Rasterizer::new();
-    for (scale, alpha) in [(1.0, 90), (1.7, 60), (2.5, 36)] {
-        let mut p = Path::new();
-        p.ellipse(0.0, 0.0, unit * scale, unit * scale * FLAT);
-        raster.stroke_path(&mut c, &p, &tilt, (h / 500.0).max(1.0), Color::rgba(r, g, b, alpha));
-    }
-    c.fill_circle(cx, cy, unit * 0.34, Color::rgba(r, g, b, 46));
-    c.fill_circle(cx, cy, unit * 0.26, body);
-    // At 0.9 rad along the first ring (no trigonometry in `core`: its cosine and sine).
-    let at = tilt.apply(PointF::new(0.6216 * unit, 0.7833 * unit * FLAT));
-    c.fill_circle(at.x, at.y, (unit * 0.07).max(3.0), moon);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,28 +220,5 @@ mod tests {
         }
         assert_eq!(subtract(a, Rect::new(500, 0, 1, 1), &mut out), 1);
         assert_eq!(subtract(a, a, &mut out), 0);
-    }
-
-    #[test]
-    fn dither_px_is_a_saturating_add() {
-        for v in [0u32, 1, 2, 127, 128, 254, 255] {
-            for a in [0u8, 1] {
-                for (r, g, b, al) in [(v, 255 - v, v / 2, 0), (255, v, 255, 255), (v, v, v, 7)] {
-                    let p = al << 24 | r << 16 | g << 8 | b;
-                    let want = u32::from_le_bytes([(b as u8).saturating_add(a), (g as u8).saturating_add(a), (r as u8).saturating_add(a), 0xFF]);
-                    assert_eq!(dither_px(p, a as u32 * 0x01_0101), want, "{p:08x} +{a}");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn wallpaper_is_opaque_and_deterministic() {
-        let a = wallpaper(Size::new(64, 40), false);
-        let b = wallpaper(Size::new(64, 40), false);
-        assert_eq!(a.pixels(), b.pixels());
-        assert!(a.pixels().iter().all(|p| p >> 24 == 255));
-        let d = wallpaper(Size::new(64, 40), true);
-        assert!(d.pixels().iter().all(|p| p >> 24 == 255));
     }
 }

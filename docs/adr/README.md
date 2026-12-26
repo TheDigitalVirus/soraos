@@ -9,3 +9,7 @@ A numeração continua a do repositório anterior (x86_64 + WASM, até ADR-045; 
 | [048](048-camada-arch-e-platform.md) | Camada `arch` e descrição de plataforma (`Platform`) | Proposto |
 | [049](049-ovmf-prebuilt-no-xtask.md) | `ovmf-prebuilt` no xtask (opcional) | Aceito |
 | [050](050-animacao-de-boot.md) | Animação de boot no kernel | Aceito |
+| [051](051-discos-de-outros-sistemas.md) | Discos de outros sistemas, só para leitura | Aceito |
+| [052](052-papeis-de-parede.md) | Papéis de parede: vários, da pessoa e em apresentação | Proposto |
+| [053](053-som.md) | Som: saída e mistura no kernel, leitores próprios | Proposto |
+| [054](054-video.md) | Vídeo: decodificador próprio de H.264 e um reprodutor | Proposto |

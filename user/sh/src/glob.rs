@@ -18,8 +18,8 @@ use alloc::vec::Vec;
 /// Lists an absolute directory: `(name, is_dir)` of each entry, `None` if unreadable.
 pub type ListDir<'a> = dyn FnMut(&str) -> Option<Vec<(String, bool)>> + 'a;
 
-/// Most names one pattern expands to (more would not fit a command line anyway).
-pub const MATCHES_MAX: usize = 4096;
+/// Most names one pattern expands to; more are an error, not left out.
+pub const MATCHES_MAX: usize = 1 << 20;
 
 #[derive(Clone, Debug)]
 enum Tok {
@@ -394,8 +394,9 @@ pub fn unescape(pat: &str) -> String {
 /// Expands `pat` (relative to the directory `cwd`, or absolute) into the matching paths,
 /// sorted, written as the pattern was (relative stays relative). `list(dir)` returns the
 /// entries of the absolute directory `dir` as `(name, is_dir)`, or `None` if it cannot be
-/// read. An empty result means nothing matched (the caller keeps the word).
-pub fn expand(pat: &str, cwd: &str, list: &mut ListDir) -> Vec<String> {
+/// read. An empty result means nothing matched (the caller keeps the word); `None`, that more
+/// than [`MATCHES_MAX`] did.
+pub fn expand(pat: &str, cwd: &str, list: &mut ListDir) -> Option<Vec<String>> {
     let absolute = pat.starts_with('/');
     let comps: Vec<&str> = pat.split('/').filter(|c| !c.is_empty()).collect();
     let trailing_slash = pat.ends_with('/') && !comps.is_empty();
@@ -441,7 +442,7 @@ pub fn expand(pat: &str, cwd: &str, list: &mut ListDir) -> Vec<String> {
                 };
                 if hit && (is_dir || !want_dir) {
                     if next.len() >= MATCHES_MAX {
-                        break;
+                        return None;
                     }
                     next.push((join(shown, &name), join(dir, &name)));
                 }
@@ -462,7 +463,7 @@ pub fn expand(pat: &str, cwd: &str, list: &mut ListDir) -> Vec<String> {
         })
         .collect();
     out.sort_unstable();
-    out
+    Some(out)
 }
 
 fn join(dir: &str, name: &str) -> String {

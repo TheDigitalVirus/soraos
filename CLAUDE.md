@@ -36,6 +36,8 @@ libs/wm/       sora-wm       compositor engine + desktop shell as a pure library
 libs/term/     sora-term     terminal emulator core: VT parser, screen model, renderer (host-testable)
 libs/splash/   sora-splash   the boot animation as pixels (pure, host-tested): the kernel plays it on the display
 libs/fs/       sora-fs       persistent copy-on-write filesystem (pure library, linked into the kernel and xtask)
+libs/foreign/  sora-foreign  reading the disks of other systems: GPT and MBR tables, FAT12/16/32, ext2/3/4, NTFS
+                             (pure library; no unsafe, and lints refuse unchecked indexing and arithmetic)
 libs/fdt/      sora-fdt      device tree reader (the kernel's) + editable tree/writer (the loader's), host-tested
 libs/net/      sora-net      IPv4 network stack: Ethernet, ARP, IPv4, ICMP, UDP, TCP, DHCP, loopback (pure library,
                              linked into the kernel; time, frames and randomness fed in)
@@ -62,6 +64,20 @@ libs/ssh/      sora-ssh      SSH-2 server protocol (pure library): version excha
                              rewrite, `conf::edit`); feature `client`: a client half for tests
 libs/flate/    sora-flate    DEFLATE (RFC 1951) inflate/deflate, gzip (RFC 1952), zlib (RFC 1950), CRC-32, Adler-32:
                              streaming with fixed memory, levels 0..9 (pure library; for HTTP Content-Encoding, PNG)
+libs/png/      sora-png      PNG pictures, read row by row (pure library, from RustPi)
+libs/jpeg/     sora-jpeg     JPEG pictures, baseline and progressive, read row by row (pure library; the same pixels as
+                             libjpeg's `djpeg`)
+libs/wallpaper/ sora-wallpaper  the built-in wallpapers, drawn by code for any size in a light and a dark version, and
+                             pictures scaled to cover the screen (pure library)
+libs/sound/    sora-sound    the parts of sound that need no hardware: mixing the programs' streams, the clock of what
+                             is heard, HD Audio codecs (pure library, whole numbers only, linked into the kernel)
+libs/audio/    sora-audio    sound files as frames, read as they are needed: WAV, FLAC, MP3, AAC-LC; and at another
+                             rate (pure library)
+libs/mp4/      sora-mp4      MP4 files: tracks, samples and their times, AAC's configuration (pure library)
+libs/h264/     sora-h264     H.264 decoder: Baseline, Main and High, 8 bits, 4:2:0, not interlaced (pure library; the
+                             same pictures as ffmpeg's, to the last bit)
+libs/film/     sora-film     the pictures of an MP4 file in the order and at the time they are shown, from any place on;
+                             leaves out what comes too late (pure library)
 libs/archive/  sora-archive  tar (ustar, pax, GNU long names) read/write, zip read (zip64), safe member paths
                              (pure library; the I/O and extraction rules are /bin/tar's and /bin/unzip's)
 libs/text/     sora-text     text processing (pure library): linear-time regular expressions (Pike VM; POSIX ERE/BRE
@@ -73,20 +89,24 @@ libs/rt/       sora-rt       userspace runtime: entry point, syscalls, RAII hand
                              working directory and variables (`env`), terminal sessions and `capture`
                              (`session`), the line editor (`lineedit`), service control with init
                              (`initctl`: client, sshd's reporter, and the manager init runs)
+libs/media/    sora-media    playing files: `Track` (a sound file on its way to a stream, pumped by its program's own
+                             loop, no thread), `Video` (pictures decoded a few ahead by a thread), `Player` (both, by
+                             the clock of what is heard), `chime`
 libs/app/      sora-app      GUI app glue: compositor connection, window buffers, event loop (`run`),
                              shared dialogs (file chooser, message box), desktop settings
 user/*/                      userspace programs: init, sh, compositor, the apps (about, widgets, terminal,
                              files, editor, calc, monitor, settings), network tools (ping, curl, wget, nc,
                              ifconfig, host, cksum, web: a page as text, whose lib half is the agent's fetch),
                              text tools (grep, head, tail, wc, find, env, true, false, sort, uniq, cut, tr, sed,
-                             diff, patch), archives (gzip, gunzip, zcat, tar, unzip), agent (the coding/operations
-                             agent), sshd (the SSH server), tests, gfxdemo; every crate here is built and installed
-                             as /bin/<name> in the system image
+                             diff, patch), archives (gzip, gunzip, zcat, tar, unzip), play (sound files), player (films, in a window), agent (the
+                             coding/operations agent), sshd (the SSH server), tests, gfxdemo; every crate here is
+                             built and installed as /bin/<name> in the system image
 xtask/                       host build tool: build, image packing, run/test/e2e QEMU, screenshots with input
 ```
 
-Pure libraries (`gfx`, `ui`, `proto`, `wm`, `term`, `fs`, `net`, `http`, `json`, `html`, `agent`, `crypto`, `ssh`,
-`tls`, `flate`, `archive`, `text`, `splash`) never make syscalls: OS glue feeds them events and time.
+Pure libraries (`gfx`, `ui`, `proto`, `wm`, `term`, `fs`, `foreign`, `net`, `http`, `json`, `html`, `agent`, `crypto`, `ssh`,
+`tls`, `flate`, `png`, `jpeg`, `wallpaper`, `sound`, `audio`, `mp4`, `h264`, `film`, `archive`, `text`, `splash`) never make syscalls:
+OS glue feeds them events and time.
 That keeps them testable on the host with pixel-exact damage harnesses — keep it that way.
 
 ```
@@ -115,7 +135,7 @@ only on context switch between user threads.
   the earliest boot console.
 - Devices: PL011 UART (serial console / log), GIC (v2 and/or v3, whatever HVF + TCG require), ARM generic
   timer, PSCI (power off, reset, secondary CPUs), virtio-mmio transport with virtio-gpu, virtio-input
-  (keyboard + tablet), virtio-blk, virtio-rng, virtio-net, PL031 RTC. Later: virtio-sound.
+  (keyboard + tablet), virtio-blk, virtio-rng, virtio-net, virtio-sound, PL031 RTC.
 - PCI (`kernel/src/drivers/pci/`): generic ECAM host bridges from the device tree, bus scan, BARs (the
   firmware's assignment kept when complete, else assigned by the kernel), INTx through `interrupt-map`
   (shared, level), MSI and MSI-X through a GICv2m frame (HVF; TCG with `--gic 2`; not the GICv3 ITS). Every
@@ -139,7 +159,9 @@ only on context switch between user threads.
   later disk drivers follow the same rule. `test` gives QEMU two of each (`disk::test_pc_disks`), each with a bad
   sector, and checks in the image files that the writes arrived; the kernel's test (`drivers/disk_tests.rs`)
   only writes to disks whose serial number starts with `sora-test`. On x86_64 the boot disk (ESP) is on q35's
-  AHCI, so it shows up as the last `sdX`: never pick a disk to write to by its name alone.
+  AHCI, so it shows up as the last `sdX`: never pick a disk to write to by its name alone. `test` also attaches
+  disks with volumes of other systems (`disk::other_disks`, serial `other-system`), one with a bad sector, and
+  fails if a byte of them changed.
 - Displays (`kernel/src/drivers/display.rs`): virtio-gpu, else a firmware `simple-framebuffer` node (arm64) or
   the UEFI framebuffer in `Platform` (x86_64: a RAM shadow copied to the write-combining aperture on present), else
   QEMU `ramfb` (through `fw_cfg`), else headless; `display=virtio|simplefb|ramfb|none` forces one. The
@@ -189,6 +211,22 @@ userspace).
   persistent `sora-fs` volume on virtio-blk at `/data` (`kernel/src/fs/disk.rs`; copy-on-write, committed in
   the background, on sync and at power off). A small VFS with a mount table in the kernel. Userspace uses
   the std-like API in `libs/rt/src/fs.rs`.
+- **Disks of other systems** (`kernel/src/fs/foreign.rs` over `sora-foreign`, ADR-051): every FAT, ext2/3/4 or
+  NTFS volume found is mounted **read only** at `/disks/<device>-<label>`; `/disks/volumes.txt` lists them and says
+  why the others cannot be read. The disks are looked at when `/disks` is first opened, not at boot. Nothing here
+  can write to a disk, and these partitions are never block devices: keep it so. They are the only place with
+  symbolic links (`KIND_LINK` in listings; opening or `metadata` follows them, never out of the volume): a program
+  that goes down a tree skips those to directories (`DirEntry::is_dir_link`). A folder's size there is
+  `fs::UNCOUNTED`. A damaged folder lists what can be read and then an error: a program that goes through one says
+  so (never `flatten()` a `read_dir`). A file that may not be right (its size does not fit its blocks, the two
+  tables of a FAT say different things of it, its NTFS record does not have the name it was found by) gives all its
+  bytes and then an error: a program that copies keeps them, says so, and does not let them replace anything (`cp`,
+  `mv` and Files copy beside what is there, and rename over it when the copy is whole). `FILE_GET_VMO` of one fails:
+  a map has no way to say it. Every byte read may be hostile: the reasons
+  for each check are in `libs/foreign/src/lib.rs`, and each refusal has a test that changes a volume
+  (`tests/changed.rs`). A new check also has to pass on volumes that others used for a while, and on some that
+  Windows itself made (`tests/compare.rs`; public images are named in ADR-051): the fixtures are too tidy to show a
+  false alarm.
 - **Secret store** (`kernel/src/fs/secrets.rs`, `sora_rt::secret`): records in `/data/.secrets`
   (`sora_abi::fs::SECRETS_DIR` at the root of the data volume). No path-taking call reaches it: every path from
   userspace becomes a `fs::UserPath` (normalised lexically: `.`, `..`, repeated slashes; then the mount that serves
@@ -224,6 +262,16 @@ userspace).
   (`sora_rt::random::fill`). It **fails closed**: no entropy source, `UNSUPPORTED`, never weak bytes. Kernel
   code takes randomness from `random::fill`, not from the entropy driver. The network stack gets two separate
   draws: its ISN/port SipHash key and the seed of the generator for values sent in the clear (`sora_net::rng`).
+- **Sound** (ADR-053; `kernel/src/drivers/audio.rs`, drivers `virtio/snd.rs` and `hda.rs`, syscalls 161..=166, documented
+  in `sora_abi::audio`): output only, one device, one form everywhere in the kernel (48 kHz, two channels, 16 bits). A
+  program's `AudioStream` is a queue of a third of a second; the device's interrupt adds the streams up, 10 ms at a time
+  (`sora_sound::mix`): no thread and no daemon takes part, and what runs there must stay short and must not allocate. The
+  device runs only while there is something to hear (a kernel thread stops it after half a second of silence).
+  `WRITABLE` is the only thing a player waits for; `Info::heard` is the clock that pictures follow. Programs use
+  `sora_rt::audio` (`Stream`) or, for files, `sora_media`; what is read or converted happens there, never in the kernel.
+  The machine's volume is the compositor's (`AUDIO_MASTER` needs `MANAGE`; `volume` and `muted` in `desktop.conf`).
+  HD Audio codecs are read by a thread after boot, so the first `AUDIO_OPEN` may wait for it. A machine without a device
+  answers `NOT_FOUND`: programs say so and go on. No recording, HDMI, USB or Bluetooth sound.
 - **Data-independent timing**: on CPUs with FEAT_DIT (Apple Silicon under HVF; not TCG's cortex-a72) every CPU
   sets PSTATE.DIT at bring-up and every user thread starts with it in its SPSR (`arch::cpu::enable_dit`,
   `TrapFrame::new_user`); the `nodit` boot argument turns it off for measurements.
@@ -265,6 +313,16 @@ userspace).
   `gfxdemo` and `archtest` boots have none.
 - The **compositor is a userspace process**. Clients render into shared `Vmo` surfaces and talk to the
   compositor over a `Channel`. Damage-tracked: only changed rectangles are composited and flushed.
+- **Wallpapers** (ADR-052): `sora-wm` asks for one (`HostAction::LoadWallpaper`) and the compositor's thread makes it
+  (`user/compositor/src/wallload.rs`): nothing that reads or scales a picture runs in the frame loop. Pictures live in
+  `/data/wallpapers`; one that cannot be read gives way to the default and stays the one chosen. The first frame waits
+  up to 250 ms for it; on a slow machine the desktop starts on a plain colour, so a test that looks at the screen waits
+  for the log line `compositor: wallpaper ...` first (`xtask`'s `Session` does).
+- **Video** (ADR-054): decoded by the processor (`sora-h264`) and painted into the window's own pixels at its size
+  (`sora_gfx::YuvPainter`, whole numbers only). `sora_media::Video` is `SIGNALED` when the next picture is due: a player
+  waits for that and for its sound's `WRITABLE`, never for time to pass, and paints from `Context::request_frame`. A
+  decoder gives exactly the pictures of the standard: any difference to ffmpeg is a defect. Nothing in a file may make
+  it panic, or take memory by a number that the file says.
 - `sora-gfx` is pure computation (no syscalls, no globals) so it is unit-tested and benchmarked on the host.
 - **UI scale** (100/125/150/175/200 %, a desktop setting like the resolution): sizes given to the toolkit
   (builder widths, paddings, icon sizes, `WindowOptions`) are *logical* units; `sora_ui::Scale::px` turns
@@ -503,11 +561,16 @@ cargo xtask run              # boot to the desktop in a QEMU window (--kbd fr, -
                              # --res 1920x1200, --scale 150,
                              # --no-net, --hostfwd tcp::8080-:80)
 cargo xtask run --headless   # serial console only
+cargo xtask run --other-disks   # + copies of the tests' disks of other systems (FAT, ext2, ext4, NTFS): see /disks
 cargo xtask test             # boot headless, run kernel self-tests then the userspace suite; exit code = pass/fail
 cargo xtask fstest           # persistence across reboot + power-cut tests on scratch disk images
 cargo xtask disk ls /        # inspect the persistent disk image (target/vibeos/disk.img) from the host
 cargo xtask image --check    # UEFI-bootable GPT disk image target/vibeos/<profile>/vibeos.img, re-read + host tools
 cargo xtask e2e              # boot headless, check screen pixels and injected input end to end
+cargo xtask e2e --only wallpaper   # the wallpapers on the screen against the same made on the host (three boots)
+cargo xtask e2e --only sound   # what the guest plays, recorded by QEMU and measured: tones, volume, gaps (two boots)
+cargo xtask e2e --only video   # a film from Files to its end: its pictures on the screen against the host's, its sound
+cargo xtask run --sound virtio|hda|none --audio pa   # the sound device, and what plays it on this computer
 cargo xtask relay            # the agent's relay on 127.0.0.1:8787 (guest: http://10.0.2.2:8787); keys from the
                              # host's ANTHROPIC_API_KEY / DEEPSEEK_API_KEY; `run --relay` starts it with QEMU
 cargo xtask run --agent-key anthropic   # store the key from the host's ANTHROPIC_API_KEY in the data disk's secret
@@ -517,11 +580,25 @@ cargo xtask run --ssh [PORT] --ssh-key FILE.pub   # + sshd, 127.0.0.1:PORT (2222
                              # in the data disk (target/vibeos/disk.img unless --disk)
 cargo xtask e2e --only ssh   # the host's OpenSSH client against the guest's sshd (two boots; skipped without ssh)
 cargo test -p sora-gfx       # host unit tests for pure libraries (same for sora-ui, sora-wm, sora-term, sora-proto,
-                             # sora-fs, sora-net, sora-http, sora-json, sora-html, sora-agent, sora-crypto, sora-ssh,
-                             # sora-tls, sora-flate, sora-archive, sora-text, sora-splash; `-p sh` the shell's parser and patterns,
+                             # sora-fs, sora-foreign, sora-net, sora-http, sora-json, sora-html, sora-agent, sora-crypto, sora-ssh,
+                             # sora-tls, sora-flate, sora-png, sora-jpeg, sora-wallpaper, sora-sound, sora-audio, sora-mp4,
+                             # sora-h264, sora-film, sora-archive,
+                             # sora-text, sora-splash; `-p sh` the shell's parser and patterns,
                              # `-p sora-rt` the runtime's pure parts: paths, environment encoding, line editor;
                              # `-p gzip`, `-p tar`, `-p unzip` the tools' options and names)
+SORA_ROUNDS=4000 cargo test -p sora-foreign --release --test corrupt   # more volumes damaged at random (SORA_SEED=n);
+                             # the volumes are made by other people's tools: libs/foreign/fixtures/make.sh
+SORA_VALUES=1 cargo test -p sora-foreign --release --test bits   # every value, not only every bit, of the sector that
+                             # says where all of a volume is (minutes)
+SORA_IMAGE=disk.img SORA_DIR=/mnt cargo test -p sora-foreign --release --test compare -- --ignored --nocapture
+                             # any volume, file by file, against the same one mounted by Linux at /mnt
 cargo test -p sora-flate --release -- --ignored      # + 2M mutations, host gzip and python3 zlib both ways, ratio and speed
+JPEGS=DIR cargo test -p sora-jpeg --release --test djpeg -- --ignored   # every JPEG of a folder against the host's djpeg,
+                             # pixel by pixel (libs/jpeg/tests/make.py makes 1452 kinds with cjpeg)
+SOUNDS=DIR cargo test -p sora-audio --release -- --ignored   # every sound of a folder against the host's ffmpeg, sample by
+                             # sample
+SORA_H264=FILE:OUT cargo test -p sora-h264 --release --test compare   # a stream (Annex B) as raw pictures, to compare with
+                             # `ffmpeg -i FILE -f rawvideo`; `SORA_H264_DAMAGE=DIR:ROUNDS --test damaged`: more damage
 cargo test -p sora-archive --release -- --ignored    # + 1M mutations, host bsdtar/GNU tar both ways, zip, python3 zip64
 cargo test -p sora-crypto --release -- --ignored     # + RFC 7748's 10^6 iterations, python3/ssh-keygen/sshd interop
 cargo test -p sora-ssh --release -- --ignored        # + the host's OpenSSH client against the library (MiBs, re-keys)

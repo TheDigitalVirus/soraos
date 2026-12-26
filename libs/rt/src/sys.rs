@@ -713,6 +713,66 @@ fn unreachable_exit() -> ! {
     }
 }
 
+pub fn audio_open() -> Result<u32> {
+    ret(raw(sys::AUDIO_OPEN, 0, 0, 0, 0, 0, 0)).map(|h| h as u32)
+}
+
+/// Frames taken.
+pub fn audio_write(h: u32, frames: &[[i16; 2]]) -> Result<usize> {
+    ret(raw(
+        sys::AUDIO_WRITE,
+        h as u64,
+        frames.as_ptr() as u64,
+        core::mem::size_of_val(frames) as u64,
+        0,
+        0,
+        0,
+    ))
+    .map(|n| n as usize / sora_abi::audio::FRAME)
+}
+
+pub fn audio_control(h: u32, op: u64, value: u64) -> Result<u64> {
+    ret(raw(sys::AUDIO_CONTROL, h as u64, op, value, 0, 0, 0))
+}
+
+pub fn audio_info(h: u32, out: &mut sora_abi::audio::Info) -> Result<u64> {
+    let len = core::mem::size_of::<sora_abi::audio::Info>() as u64;
+    ret(raw(
+        sys::AUDIO_INFO,
+        h as u64,
+        out as *mut _ as u64,
+        len,
+        0,
+        0,
+        0,
+    ))
+}
+
+pub fn audio_device(out: &mut sora_abi::audio::Device) -> Result<u64> {
+    let len = core::mem::size_of::<sora_abi::audio::Device>() as u64;
+    ret(raw(
+        sys::AUDIO_DEVICE,
+        out as *mut _ as u64,
+        len,
+        0,
+        0,
+        0,
+        0,
+    ))
+}
+
+pub fn audio_master(resource: u32, volume: u32) -> Result<u64> {
+    ret(raw(
+        sys::AUDIO_MASTER,
+        resource as u64,
+        volume as u64,
+        0,
+        0,
+        0,
+        0,
+    ))
+}
+
 pub fn random(buf: &mut [u8]) -> Result<u64> {
     ret(raw(
         sys::RANDOM,

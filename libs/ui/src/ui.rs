@@ -10,7 +10,7 @@ use sora_gfx::{Canvas, GlyphCache, Point, Rect, Region, Size, TextStyle};
 
 use crate::build::Builder;
 use crate::core::{Core, Stats};
-use crate::event::{Event, Key, Modifiers, Request};
+use crate::event::{CursorShape, Event, Key, Modifiers, Request};
 use crate::icons::IconCache;
 use crate::node::{flag, WidgetId, NIL};
 use crate::paint::TextRole;
@@ -883,6 +883,15 @@ impl<M: Clone + 'static> Ui<M> {
             l.selected = None;
             l.bar.offset = 0;
             self.core.rearrange(i);
+        }
+    }
+
+    /// Changes the shape of the pointer over a canvas ([`WidgetRef::cursor`](crate::WidgetRef)).
+    pub fn set_cursor(&mut self, id: WidgetId, shape: CursorShape) {
+        let Some(i) = self.core.index(id) else { return };
+        if let Kind::Canvas(c) = &mut self.core.nodes[i].kind {
+            c.cursor = shape;
+            self.core.update_cursor();
         }
     }
 

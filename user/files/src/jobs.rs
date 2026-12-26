@@ -19,7 +19,7 @@ use files_core::path::{file_name, join};
 use sora_rt::Result;
 use sora_rt::channel::Channel;
 use sora_rt::error::Error;
-use sora_rt::fs::{self, KIND_DIR, KIND_FILE};
+use sora_rt::fs::{self, KIND_DIR, KIND_FILE, KIND_LINK};
 use sora_rt::sync::Mutex;
 use sora_rt::time::Instant;
 
@@ -170,12 +170,20 @@ pub fn load_dir(path: String, waker: &Waker) -> Result<Arc<Job<LoadState>>> {
                 return;
             }
             match item {
-                Ok(d) => local.push(Entry::new(
-                    &d.name,
-                    d.size,
-                    d.mtime,
-                    type_of(d.kind, &d.name, in_bin),
-                )),
+                Ok(mut d) => {
+                    // A link shows as what it leads to, if it leads anywhere.
+                    if d.kind == KIND_LINK
+                        && let Ok(m) = fs::metadata(&join(&path, &d.name))
+                    {
+                        (d.kind, d.size) = (m.kind, m.size);
+                    }
+                    local.push(Entry::new(
+                        &d.name,
+                        d.size,
+                        d.mtime,
+                        type_of(d.kind, &d.name, in_bin),
+                    ));
+                }
                 Err(e) => {
                     error = Some(e);
                     break;
@@ -207,7 +215,7 @@ pub struct SizeState {
     pub bytes: u64,
     pub files: u64,
     pub dirs: u64,
-    /// Folders that could not be read.
+    /// Folders that could not be read, or not all of them.
     pub unreadable: u64,
     pub done: bool,
 }
@@ -231,7 +239,11 @@ pub fn folder_size(roots: Vec<(String, bool)>, waker: &Waker) -> Result<Arc<Job<
             }
             match fs::read_dir(&dir) {
                 Ok(rd) => {
-                    for e in rd.flatten() {
+                    for e in rd {
+                        let Ok(e) = e else {
+                            acc.unreadable += 1;
+                            continue;
+                        };
                         if e.is_dir() {
                             acc.dirs += 1;
                             stack.push(join(&dir, &e.name));

@@ -10,8 +10,9 @@ use sora_ui::{Fonts, IconCache, Scale};
 
 use crate::cursor::{CursorImage, CursorKind, CursorSet};
 use crate::keymap::{Keyboard, Layout};
-use crate::look::{wallpaper, Look};
+use crate::look::Look;
 use crate::shell::{ClockFace, Launcher, Menu, Panel, Switcher};
+use crate::volume::{Indicator, Volume};
 use crate::window::{Ctl, Window};
 use crate::{AppEntry, ClientId, ClientMemory, Config, HostAction, Status};
 
@@ -29,6 +30,8 @@ pub(crate) enum Grab {
     Ctl { win: u32, ctl: Ctl },
     /// A shell item is held (activated on release over the same item).
     Shell(crate::input::ShellTarget),
+    /// The quick menu's volume follows the pointer.
+    Volume,
 }
 
 /// Per-client state.
@@ -75,6 +78,11 @@ pub struct Engine {
     pub(crate) icons: IconCache,
     pub(crate) shadows: ShadowCache,
     pub(crate) wallpaper: Surface<'static>,
+    /// Which wallpaper it is, the one on its way, the fade, the slideshow.
+    pub(crate) wall: crate::wallpaper::Wall,
+    /// The machine's volume as chosen, and what the volume keys show.
+    pub(crate) volume: Volume,
+    pub(crate) indicator: Indicator,
     /// Coverage of a bottom-left content corner (`corner_r²`).
     pub(crate) corner: Vec<u8>,
     pub(crate) corner_r: i32,
@@ -191,7 +199,8 @@ fn corner_mask(r: i32) -> Vec<u8> {
 
 impl Engine {
     /// Creates the engine for a screen of `cfg.screen` pixels. `fonts` are the desktop fonts
-    /// (as for sora-ui). Renders the wallpaper and rasterizes the cursors (a few ms).
+    /// (as for sora-ui). Rasterizes the cursors and asks for the wallpaper
+    /// ([`HostAction::LoadWallpaper`]): made before the first frame, it is on it.
     pub fn new(cfg: Config, fonts: Fonts) -> Engine {
         let screen = Size::new(cfg.screen.w.clamp(64, sora_gfx::MAX_DIM), cfg.screen.h.clamp(64, sora_gfx::MAX_DIM));
         let scale = Scale::new(sora_proto::clamp_scale(res_of(screen), cfg.scale)).unwrap_or(Scale::ONE);
@@ -213,7 +222,10 @@ impl Engine {
             glyphs: GlyphCache::new(glyph_budget(scale)),
             icons: IconCache::new(),
             shadows: ShadowCache::new(6),
-            wallpaper: wallpaper(screen, cfg.dark),
+            wallpaper: Surface::new(0, 0),
+            wall: crate::wallpaper::Wall::new(&cfg.wallpaper, cfg.wallpaper_minutes),
+            volume: Volume { sound: false, level: cfg.volume.min(100), muted: cfg.muted },
+            indicator: Indicator::new(),
             corner: corner_mask(corner_r),
             corner_r,
             cursors: CursorSet::new(cursor_px(cfg.cursor_size, scale)),
@@ -259,6 +271,7 @@ impl Engine {
         let apps = core::mem::take(&mut e.apps);
         e.launcher.filter(&apps);
         e.apps = apps;
+        e.initial_wallpaper();
         e.damage_all();
         e
     }
@@ -303,6 +316,7 @@ impl Engine {
         self.launcher.place(self.panel.rect, scale);
         self.launcher.dirty = true;
         self.menu.open = false;
+        self.indicator.until = None;
         self.menu.dirty = true;
         self.switcher.open = false;
         self.snap = None;
@@ -375,7 +389,7 @@ impl Engine {
         self.broadcast_settings();
     }
 
-    /// Changes the screen size (mode change): re-renders the wallpaper, re-fits maximized,
+    /// Changes the screen size (mode change): asks for the wallpaper again, re-fits maximized,
     /// tiled and fullscreen windows, keeps the others reachable, repaints everything.
     pub fn resize_screen(&mut self, size: Size) {
         let size = Size::new(size.w.clamp(64, sora_gfx::MAX_DIM), size.h.clamp(64, sora_gfx::MAX_DIM));
@@ -383,7 +397,7 @@ impl Engine {
             return;
         }
         self.screen = size;
-        self.wallpaper = wallpaper(size, self.look.dark);
+        self.wallpaper_resized();
         let s = Scale::new(sora_proto::clamp_scale(res_of(size), self.look.s.percent())).unwrap_or(Scale::ONE);
         if s != self.look.s {
             // The new screen is too small for the scale: lower it first (it re-lays out).
@@ -393,6 +407,7 @@ impl Engine {
         self.launcher.place(self.panel.rect, self.look.s);
         self.launcher.dirty = true;
         self.menu.open = false;
+        self.indicator.until = None;
         self.switcher.open = false;
         for i in 0..self.wins.len() {
             let mode = self.wins[i].mode;
@@ -425,7 +440,7 @@ impl Engine {
             return;
         }
         self.look = Look::new(self.fonts, dark, self.look.s);
-        self.wallpaper = wallpaper(self.screen, dark);
+        self.wallpaper_theme_changed();
         for w in &mut self.wins {
             w.title_dirty = true;
             w.snap_dirty = true;
@@ -434,6 +449,7 @@ impl Engine {
         self.launcher.dirty = true;
         self.menu.dirty = true;
         self.switcher.dirty = true;
+        self.indicator.dirty = true;
         let ids: Vec<ClientId> = self.clients.iter().filter(|c| c.greeted).map(|c| c.id).collect();
         for c in ids {
             self.send(c, Event::ThemeChanged { dark });
@@ -527,6 +543,11 @@ impl Engine {
             resolution: res_of(self.screen),
             boot_resolution: res_of(self.boot_screen),
             fixed_resolution: self.fixed_resolution,
+            wallpaper: self.wall.name.clone(),
+            wallpaper_minutes: self.wall.minutes,
+            sound: self.volume.sound,
+            volume: self.volume.level,
+            muted: self.volume.muted,
         }
     }
 
@@ -585,6 +606,33 @@ impl Engine {
                 }
                 return true;
             }
+            Setting::Wallpaper(name) => {
+                if !sora_proto::wallpaper_ok(name) {
+                    return false;
+                }
+                self.set_wallpaper(name)
+            }
+            Setting::WallpaperMinutes(m) => {
+                if *m > sora_proto::MAX_WALLPAPER_MINUTES {
+                    return false;
+                }
+                self.set_wallpaper_minutes(*m)
+            }
+            Setting::Volume(v) => {
+                if *v > 100 {
+                    return false;
+                }
+                if self.volume.muted {
+                    // Whoever chooses a volume wants to hear it.
+                    self.set_volume(self.volume.level, false);
+                    self.actions.push_back(HostAction::SettingChanged { setting: Setting::Muted(false) });
+                    self.set_volume(*v, false);
+                    true
+                } else {
+                    self.set_volume(*v, false)
+                }
+            }
+            Setting::Muted(m) => self.set_volume(self.volume.level, *m),
         };
         if changed {
             // Normalized (e.g. "AZERTY" → "fr") so the host persists the canonical value.
@@ -617,7 +665,20 @@ impl Engine {
         } else {
             // Exactly what a version-1 client decodes: the newer fields at their defaults.
             let d = sora_proto::Settings::default();
-            Event::Settings { settings: sora_proto::Settings { scale: d.scale, resolution: d.resolution, boot_resolution: d.boot_resolution, ..settings } }
+            Event::Settings {
+                settings: sora_proto::Settings {
+                    scale: d.scale,
+                    resolution: d.resolution,
+                    boot_resolution: d.boot_resolution,
+                    fixed_resolution: d.fixed_resolution,
+                    wallpaper: d.wallpaper,
+                    wallpaper_minutes: d.wallpaper_minutes,
+                    sound: d.sound,
+                    volume: d.volume,
+                    muted: d.muted,
+                    ..settings
+                },
+            }
         };
         self.send(client, ev);
     }
@@ -664,6 +725,12 @@ impl Engine {
         if let Some(t) = self.kbd.next_repeat() {
             min(t);
         }
+        if let Some(t) = self.wall.next_change() {
+            min(t);
+        }
+        if let Some(t) = self.indicator.until {
+            min(t);
+        }
         if self.show_clock {
             let wall = self.now as i64 + self.wall_offset.unwrap_or(0);
             let next = 60_000 - wall.rem_euclid(60_000);
@@ -672,8 +739,8 @@ impl Engine {
         d
     }
 
-    /// Advances timers to `now` (key repeat, clock). Cheap; call it whenever a deadline passes
-    /// (calling it more often is harmless).
+    /// Advances timers to `now` (key repeat, clock, slideshow, the volume's indicator). Cheap;
+    /// call it whenever a deadline passes (calling it more often is harmless).
     pub fn tick(&mut self, now: u64) {
         self.now = self.now.max(now);
         while let Some(ev) = self.kbd.repeat(self.now) {
@@ -683,6 +750,8 @@ impl Engine {
             }
         }
         self.update_clock(self.now);
+        self.tick_wallpaper();
+        self.tick_volume();
     }
 
     fn update_clock(&mut self, now: u64) {
@@ -700,7 +769,7 @@ impl Engine {
     }
 
     pub(crate) fn anims_active(&self) -> bool {
-        self.launcher.anim.is_some() || self.wins.iter().any(|w| w.anim.is_some() || w.geo.is_some())
+        self.launcher.anim.is_some() || self.wall.fading() || self.wins.iter().any(|w| w.anim.is_some() || w.geo.is_some())
     }
 
     /// True if a frame should be rendered (damage, animation or owed frame callbacks).
@@ -720,6 +789,7 @@ impl Engine {
     pub fn render(&mut self, now: u64, target: &mut Canvas<'_>) -> Region {
         self.now = self.now.max(now);
         self.step_anims();
+        self.step_wallpaper(self.now);
         let hidden = self.panel_hidden();
         if hidden != self.panel_was_hidden {
             self.panel_was_hidden = hidden;

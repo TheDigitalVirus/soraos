@@ -68,6 +68,11 @@ pub static LATE_INIT: &[InitStage] = &[
         name: "net",
         run: crate::net::init,
     },
+    // Only starts a thread, and only on a machine with a PCI sound controller.
+    InitStage {
+        name: "audio",
+        run: crate::drivers::audio::init,
+    },
     InitStage {
         name: "proc",
         run: crate::proc::init,

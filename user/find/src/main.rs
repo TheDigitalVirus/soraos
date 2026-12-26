@@ -78,8 +78,16 @@ fn main() -> i32 {
         }
         match fs::read_dir(&p) {
             Ok(rd) => {
-                let mut ents: Vec<(String, bool)> =
-                    rd.flatten().map(|e| (e.name.clone(), e.is_dir())).collect();
+                let mut ents: Vec<(String, bool)> = Vec::new();
+                for e in rd {
+                    match e {
+                        Ok(e) => ents.push((e.name.clone(), e.is_dir())),
+                        Err(e) => {
+                            let _ = writeln!(io.err(), "find: {p}: {e}");
+                            status = 1;
+                        }
+                    }
+                }
                 ents.sort_unstable();
                 for (n, d) in ents.into_iter().rev() {
                     todo.push((path::join(&p, &n), Some(d)));

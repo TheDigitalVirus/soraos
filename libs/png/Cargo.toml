@@ -1,0 +1,14 @@
+[package]
+name = "sora-png"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+bench = false
+doctest = false
+
+[dependencies]
+sora-flate.workspace = true
+
+[dev-dependencies]
+sora-flate.workspace = true

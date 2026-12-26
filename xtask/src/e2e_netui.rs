@@ -120,7 +120,7 @@ fn launch(s: &mut Session, query: &str, shown: &str) -> Result<(), String> {
 }
 
 // Settings → Network at 100 %, relative to the content origin.
-const SIDEBAR_NETWORK: (i32, i32) = (80, 71 + 38 * 2);
+const SIDEBAR_NETWORK: (i32, i32) = (80, 71 + 38 * 3);
 const SEG_AUTO: (i32, i32) = (370, 367);
 const SEG_MANUAL: (i32, i32) = (626, 367);
 const ADDR_FIELD: (i32, i32) = (476, 411);
@@ -139,8 +139,10 @@ fn rel(c: R, p: (i32, i32)) -> (i32, i32) {
 /// Opens Settings on the Network page; returns its content rectangle.
 /// (The serial cursor is left before the app's first status line.)
 fn network_page(s: &mut Session) -> Result<R, String> {
-    launch(s, "sett", "settings: window shown")?;
     let mark = s.position();
+    launch(s, "sett", "settings: window shown")?;
+    // The window list may be logged before or after the app's line.
+    s.rewind(mark);
     let c = content(s, "Settings")?;
     sleep(300);
     let (x, y) = rel(c, SIDEBAR_NETWORK);
@@ -279,7 +281,8 @@ fn terminal_and_monitor(
     }
     let img = shot(s, "netui-05-monitor-traffic", out)?;
     let after = count(&img, graph, net_ink);
-    r.check(after > before + 150, || {
+    // All of it may fall into one sample, which is a narrow peak of some 85 pixels.
+    r.check(after > before + 50, || {
         format!("monitor network graph: {before} -> {after} graph pixels after an 8 MiB download")
     });
     let peak_in = s

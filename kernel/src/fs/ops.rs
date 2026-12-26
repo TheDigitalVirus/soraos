@@ -1,8 +1,9 @@
 //! Path operations of the VFS (what the filesystem syscalls call): open with flags, mkdir,
 //! unlink, rmdir, rename, stat, statfs. Paths are absolute; `.`/`..` are resolved lexically
-//! (there are no symlinks); the longest mount prefix picks the filesystem. Every operation
-//! parses its paths with [`UserPath::parse`] first: none of them reaches the secret store
-//! (`ACCESS`), which only `super::secrets` serves.
+//! (there are no symlinks, but in the volumes of other systems, which follow their own); the
+//! longest mount prefix picks the filesystem. Every operation parses its paths with
+//! [`UserPath::parse`] first: none of them reaches the secret store (`ACCESS`), which only
+//! `super::secrets` serves.
 
 use alloc::string::String;
 use alloc::sync::Arc;

@@ -12,6 +12,10 @@
 //! | `clock_24h` | the same booleans | `true` |
 //! | `scale` | UI scale in percent: `100`, `125`, `150`, `175`, `200` | `100` |
 //! | `resolution` | screen mode `WIDTHxHEIGHT` (`1920x1200`) | the mode the display booted in |
+//! | `wallpaper` | a built-in one (`orbit`, `horizon`, `nebula`, `atom`, `aurora`, `oxide`) or a picture (`/data/wallpapers/NAME.jpg`) | `orbit` |
+//! | `wallpaper_minutes` | minutes between wallpapers, `0` (never) to `1440` | `0` |
+//! | `volume` | `0` to `100` | `60` |
+//! | `muted` | the same booleans | `false` |
 //!
 //! Parsing is total and tolerant: garbage (binary bytes, lines without `=`, bad values, a file
 //! larger than [`MAX_FILE`]) is skipped with a warning and the setting keeps its default, so
@@ -20,14 +24,14 @@
 //!
 //! **Precedence** ([`resolve`]): built-in defaults < `hosttz=` on the command line (the host's
 //! zone, a default only) < the file < explicit command-line options (`theme=`, `kbd=`, `tz=`,
-//! `reducemotion`, `clock=`, `scale=`, `res=`). Command-line values apply to that boot only: the host persists
+//! `reducemotion`, `clock=`, `scale=`, `res=`, `wallpaper=`). Command-line values apply to that boot only: the host persists
 //! only settings the user changes ([`crate::HostAction::SettingChanged`] → [`store`]).
 
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use sora_proto::{Resolution, Setting, Settings, MAX_MODE_SIDE, SCALES, TZ_MAX_MINUTES, TZ_MIN_MINUTES};
+use sora_proto::{Resolution, Setting, Settings, MAX_MODE_SIDE, MAX_WALLPAPER_MINUTES, SCALES, TZ_MAX_MINUTES, TZ_MIN_MINUTES};
 
 use crate::keymap::Layout;
 
@@ -52,6 +56,14 @@ pub const KEY_CLOCK_24H: &str = "clock_24h";
 pub const KEY_SCALE: &str = "scale";
 /// Key of the screen resolution.
 pub const KEY_RESOLUTION: &str = "resolution";
+/// Key of the wallpaper.
+pub const KEY_WALLPAPER: &str = "wallpaper";
+/// Key of the slideshow's interval.
+pub const KEY_WALLPAPER_MINUTES: &str = "wallpaper_minutes";
+/// Key of the volume.
+pub const KEY_VOLUME: &str = "volume";
+/// Key of silence.
+pub const KEY_MUTED: &str = "muted";
 
 const HEADER: &str =
     "# SORAOS desktop preferences (written by the Settings app; edits are kept).\n";
@@ -282,6 +294,10 @@ pub fn entry(s: &Setting) -> (&'static str, String) {
         Setting::Clock24h(v) => (KEY_CLOCK_24H, b(*v)),
         Setting::Scale(v) => (KEY_SCALE, format!("{}", v)),
         Setting::Resolution { w, h } => (KEY_RESOLUTION, format!("{}x{}", w, h)),
+        Setting::Wallpaper(v) => (KEY_WALLPAPER, v.clone()),
+        Setting::WallpaperMinutes(v) => (KEY_WALLPAPER_MINUTES, format!("{}", v)),
+        Setting::Volume(v) => (KEY_VOLUME, format!("{}", v)),
+        Setting::Muted(v) => (KEY_MUTED, b(*v)),
     }
 }
 
@@ -338,6 +354,31 @@ pub fn apply_file(p: &Prefs, s: &mut Settings, warnings: &mut Vec<String>) {
             None => bad(KEY_RESOLUTION, v),
         }
     }
+    if let Some(v) = p.get(KEY_WALLPAPER) {
+        if sora_proto::wallpaper_ok(v) {
+            s.wallpaper = v.to_string();
+        } else {
+            bad(KEY_WALLPAPER, v);
+        }
+    }
+    if let Some(v) = p.get(KEY_WALLPAPER_MINUTES) {
+        match parse_int(v) {
+            Some(n) if (0..=MAX_WALLPAPER_MINUTES as i32).contains(&n) => s.wallpaper_minutes = n as u16,
+            _ => bad(KEY_WALLPAPER_MINUTES, v),
+        }
+    }
+    if let Some(v) = p.get(KEY_VOLUME) {
+        match parse_int(v) {
+            Some(n) if (0..=100).contains(&n) => s.volume = n as u8,
+            _ => bad(KEY_VOLUME, v),
+        }
+    }
+    if let Some(v) = p.get(KEY_MUTED) {
+        match parse_bool(v) {
+            Some(b) => s.muted = b,
+            None => bad(KEY_MUTED, v),
+        }
+    }
 }
 
 /// Parses a UI scale: one of [`sora_proto::SCALES`], with an optional `%`.
@@ -376,6 +417,8 @@ pub struct Overrides {
     pub scale: Option<u16>,
     /// `res=1920x1200`.
     pub resolution: Option<Resolution>,
+    /// `wallpaper=aurora`.
+    pub wallpaper: Option<String>,
 }
 
 impl Overrides {
@@ -422,6 +465,8 @@ impl Overrides {
                     Some(r) => o.resolution = Some(r),
                     None => warnings.push(format!("bad res={} (WIDTHxHEIGHT)", v)),
                 },
+                Some(("wallpaper", v)) if sora_proto::wallpaper_ok(v) => o.wallpaper = Some(v.to_string()),
+                Some(("wallpaper", v)) => warnings.push(format!("unknown wallpaper '{}'", v)),
                 _ if a == "reducemotion" || a == "reduce_motion" => o.reduce_motion = Some(true),
                 _ => {}
             }
@@ -473,6 +518,9 @@ pub fn resolve(file: Option<&[u8]>, o: &Overrides) -> Resolved {
     }
     if let Some(r) = o.resolution {
         s.resolution = r;
+    }
+    if let Some(w) = &o.wallpaper {
+        s.wallpaper = w.clone();
     }
     Resolved {
         settings: s,
@@ -617,6 +665,51 @@ mod tests {
         assert!(p.to_text().ends_with("scale = 175\nresolution = 1440x900\n"));
         let r = resolve(Some(p.to_text().as_bytes()), &Overrides::default());
         assert_eq!((r.settings.scale, r.settings.resolution), (175, Resolution::new(1440, 900)));
+    }
+
+    #[test]
+    fn wallpaper_keys() {
+        let r = resolve(Some(b"wallpaper = /data/wallpapers/Beach day.JPG\nwallpaper_minutes = 15\n"), &Overrides::default());
+        assert!(r.file_warnings.is_empty(), "{:?}", r.file_warnings);
+        assert_eq!((r.settings.wallpaper.as_str(), r.settings.wallpaper_minutes), ("/data/wallpapers/Beach day.JPG", 15));
+        for bad in ["wallpaper = /etc/passwd\nwallpaper_minutes = 1441\n", "wallpaper = lagoon\nwallpaper_minutes = -1\n", "wallpaper =\nwallpaper_minutes = often\n"] {
+            let r = resolve(Some(bad.as_bytes()), &Overrides::default());
+            assert_eq!(r.file_warnings.len(), 2, "{bad:?}: {:?}", r.file_warnings);
+            assert_eq!((r.settings.wallpaper.as_str(), r.settings.wallpaper_minutes), ("orbit", 0));
+        }
+        // The command line's wins for this boot.
+        let mut w = Vec::new();
+        let o = Overrides::parse(["wallpaper=aurora", "wallpaper=nope"].into_iter(), &mut w);
+        assert_eq!(w, ["unknown wallpaper 'nope'"]);
+        assert_eq!(resolve(Some(b"wallpaper = atom\n"), &o).settings.wallpaper, "aurora");
+        assert_eq!(resolve(Some(b"wallpaper = atom\n"), &Overrides::default()).settings.wallpaper, "atom");
+        // Written and read back, the longest name included.
+        let long = format!("/data/wallpapers/{}.png", "x".repeat(sora_proto::MAX_WALLPAPER_NAME - 21));
+        assert!(sora_proto::wallpaper_ok(&long) && long.len() == sora_proto::MAX_WALLPAPER_NAME);
+        for name in ["nebula", "/data/wallpapers/a b.png", long.as_str()] {
+            let mut p = Prefs::new();
+            store(&mut p, &Setting::Wallpaper(name.into()));
+            store(&mut p, &Setting::WallpaperMinutes(60));
+            let r = resolve(Some(p.to_text().as_bytes()), &Overrides::default());
+            assert_eq!((r.settings.wallpaper.as_str(), r.settings.wallpaper_minutes), (name, 60));
+        }
+    }
+
+    #[test]
+    fn sound_keys() {
+        let r = resolve(Some(b"volume = 35\nmuted = yes\n"), &Overrides::default());
+        assert!(r.file_warnings.is_empty(), "{:?}", r.file_warnings);
+        assert_eq!((r.settings.volume, r.settings.muted), (35, true));
+        for bad in ["volume = 101\nmuted = maybe\n", "volume = -1\nmuted =\n", "volume = loud\nmuted = 2\n"] {
+            let r = resolve(Some(bad.as_bytes()), &Overrides::default());
+            assert_eq!(r.file_warnings.len(), 2, "{bad:?}: {:?}", r.file_warnings);
+            assert_eq!((r.settings.volume, r.settings.muted), (sora_proto::DEFAULT_VOLUME, false));
+        }
+        let mut p = Prefs::new();
+        store(&mut p, &Setting::Volume(100));
+        store(&mut p, &Setting::Muted(true));
+        let r = resolve(Some(p.to_text().as_bytes()), &Overrides::default());
+        assert_eq!((r.settings.volume, r.settings.muted), (100, true));
     }
 
     #[test]

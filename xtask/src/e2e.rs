@@ -43,8 +43,8 @@
 //!     session with Ctrl-C, refused keys, the host key across a reboot (see `e2e_ssh.rs`).
 //!     Skipped with `--no-net` or without an `ssh` client.
 //!
-//! `--only kernel|user|desktop|terminal|apps|files|editor|settings|display|net|ssh` runs one phase. PNG
-//! copies of the screenshots go to `target/e2e/`, serial logs to
+//! `--only kernel|user|desktop|terminal|apps|files|editor|settings|wallpaper|sound|display|net|netui|`
+//! `agent|ssh` runs one phase. PNG copies of the screenshots go to `target/e2e/`, serial logs to
 //! `target/e2e/serial-<phase>.log` for aarch64, `target/e2e-x86_64/` for x86_64. Without
 //! `--arch aarch64|x86_64` both run, x86_64 first.
 
@@ -382,12 +382,15 @@ fn run_arch(args: &[String]) -> Result<ExitCode, String> {
     if let Some(o) = &only
         && !phases.iter().any(|p| p.0 == o)
         && o != "settings"
+        && o != "wallpaper"
+        && o != "sound"
+        && o != "video"
         && o != "display"
         && o != "netui"
         && o != "ssh"
     {
         return Err(format!(
-            "--only takes kernel, user, desktop, terminal, apps, files, editor, settings, display, net, netui, agent or ssh, not '{o}'"
+            "--only takes kernel, user, desktop, terminal, apps, files, editor, settings, wallpaper, sound, video, display, net, netui, agent or ssh, not '{o}'"
         ));
     }
     // One directory per architecture: the screenshots of one stay beside the other's.
@@ -408,7 +411,9 @@ fn run_arch(args: &[String]) -> Result<ExitCode, String> {
         }
         if name == "files" {
             // The file manager works on a scratch data disk, checked from the host after.
+            // It also copies from the disks of other systems.
             common.disk = Some(crate::e2e_files::prepare_disk(&out)?);
+            common.other_disks = true;
         }
         if name == "editor" {
             // The editor too, and it hands a file over from the file manager.
@@ -523,11 +528,47 @@ fn run_arch(args: &[String]) -> Result<ExitCode, String> {
         failures += r.failures.len();
         bad += b;
     }
+    // The wallpapers, compared with the same made on the host: several boots.
+    if only.as_deref().is_none_or(|o| o == "wallpaper") {
+        let (r, b) = crate::e2e_wallpaper::run(&rest, quiet, &out)?;
+        eprintln!(
+            "xtask: e2e wallpaper: {} checks, {} failed, {b} warning/error log lines",
+            r.checks,
+            r.failures.len()
+        );
+        checks += r.checks;
+        failures += r.failures.len();
+        bad += b;
+    }
+    // What the sound devices play, recorded by QEMU: two boots.
+    if only.as_deref().is_none_or(|o| o == "sound") {
+        let (r, b) = crate::e2e_sound::run(&rest, quiet, &out)?;
+        eprintln!(
+            "xtask: e2e sound: {} checks, {} failed, {b} warning/error log lines",
+            r.checks,
+            r.failures.len()
+        );
+        checks += r.checks;
+        failures += r.failures.len();
+        bad += b;
+    }
     // Resolution and UI scale: several boots (its own sessions).
     if only.as_deref().is_none_or(|o| o == "display") {
         let (r, b) = crate::e2e_display::run(&rest, quiet, &out)?;
         eprintln!(
             "xtask: e2e display: {} checks, {} failed, {b} warning/error log lines",
+            r.checks,
+            r.failures.len()
+        );
+        checks += r.checks;
+        failures += r.failures.len();
+        bad += b;
+    }
+    // A film on the screen and what is heard of it: one boot.
+    if only.as_deref().is_none_or(|o| o == "video") {
+        let (r, b) = crate::e2e_video::run(&rest, quiet, &out)?;
+        eprintln!(
+            "xtask: e2e video: {} checks, {} failed, {b} warning/error log lines",
             r.checks,
             r.failures.len()
         );
@@ -582,7 +623,8 @@ fn run_arch(args: &[String]) -> Result<ExitCode, String> {
     }
 }
 
-/// Kernel log lines at warning/error level, and panics.
+/// Kernel log lines at warning/error level, and panics. Not those about the disks of other
+/// systems, some of which are damaged on purpose: the files phase checks them.
 pub(crate) fn bad_log_lines(log: &[String]) -> usize {
     // Log lines look like "[   0.001234 W0] ...": the level letter precedes the CPU number.
     let level = |l: &str| {
@@ -593,6 +635,7 @@ pub(crate) fn bad_log_lines(log: &[String]) -> usize {
     };
     log.iter()
         .filter(|l| matches!(level(l), Some('W' | 'E')) || l.contains("PANIC"))
+        .filter(|l| !l.contains("] disks: "))
         .count()
 }
 

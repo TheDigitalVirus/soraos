@@ -3,7 +3,8 @@
 //!
 //! The system image (`-initrd`) is mounted read-only at `/` ([`initrd`]). The first suitable
 //! virtio-blk disk is mounted read-write at `/data` ([`disk`]: sora-fs, formatted on first
-//! use if blank). Path operations (open with flags, mkdir, unlink, rename, stat, ...) live in
+//! use if blank). The volumes of other systems are mounted read-only below `/disks`
+//! ([`foreign`]). Path operations (open with flags, mkdir, unlink, rename, stat, ...) live in
 //! [`ops`]; background write-back and `sync` in [`writeback`].
 //!
 //! Locking: [`File`] positions are sleeping mutexes and disk filesystems use one fair
@@ -14,6 +15,7 @@
 pub mod console;
 pub mod disk;
 pub mod fairlock;
+pub mod foreign;
 pub mod initrd;
 pub mod ops;
 pub mod secrets;
@@ -260,7 +262,8 @@ pub fn normalize(path: &str) -> KResult<Vec<&str>> {
 /// A path from userspace, normalised, that does not reach the secret store. Every
 /// path-taking operation ([`ops`], program loading) takes one, so the refusal cannot be
 /// skipped: the check runs on the final components (after `.`, `..` and repeated slashes are
-/// resolved lexically; there are no symlinks or hard links) and on the mount that will
+/// resolved lexically; there are no symlinks or hard links, but in the volumes of other
+/// systems, and those never lead out of their volume: [`foreign`]) and on the mount that will
 /// actually serve the path (longest prefix), before anything is looked up. The answer does not
 /// depend on what the store holds: record names and contents are protected. That a store
 /// exists (and that it changed) is visible: the root's entry count, its mtime and the
@@ -324,6 +327,9 @@ pub struct Resolved {
 
 /// The mount covering `comps` (longest prefix) and how many components it consumes.
 pub(crate) fn mount_for(comps: &[&str]) -> KResult<(Arc<dyn FileSystem>, u64, usize)> {
+    if comps.len() > 1 && vfs::DISKS.strip_prefix('/') == Some(comps[0]) {
+        foreign::look(); // the volumes there are mounted when somebody first asks for one
+    }
     let m = MOUNTS.lock();
     let b = &m[covering(&m, comps).ok_or(Error::NOT_FOUND)?];
     Ok((b.fs.clone(), b.id, b.comps.len()))
@@ -591,7 +597,7 @@ impl File {
             if self.node.lookup(name).is_ok() {
                 continue; // the directory has its own entry of that name
             }
-            out[n] = dirent(name, vfs::KIND_DIR, 0, 0);
+            out[n] = dirent(name, vfs::KIND_DIR, vfs::UNCOUNTED, 0);
             n += 1;
         }
         Ok(n)
@@ -650,7 +656,41 @@ pub fn dirent(name: &str, kind: u32, size: u64, mtime: u64) -> DirEntry {
     e
 }
 
-/// Mounts the system image at `/` and the data disk at `/data` (`LATE_INIT` stage `proc`).
+/// Bytes read at a time when a file is copied into a VMO.
+const SNAPSHOT_CHUNK: usize = 256 * 1024;
+
+/// A private copy of the file `node` (see `FILE_GET_VMO`).
+fn snapshot(node: &dyn Node) -> KResult<Arc<Vmo>> {
+    if node.kind() != vfs::KIND_FILE {
+        return Err(Error::IS_DIR);
+    }
+    let size = node.stat()?.size;
+    if size == 0 {
+        return Err(Error::INVALID);
+    }
+    if size > limits::VMO_MAX as u64 {
+        return Err(Error::NO_MEMORY);
+    }
+    let size = size as usize;
+    let v = Vmo::new_anon(size)?;
+    let mut buf = alloc::vec![0u8; size.min(SNAPSHOT_CHUNK)];
+    let mut off = 0;
+    while off < size {
+        let want = (size - off).min(buf.len());
+        let n = node.read_at(off as u64, &mut buf[..want])?;
+        if n == 0 {
+            break; // truncated meanwhile: the rest stays zero
+        }
+        v.write(off, &buf[..n])?;
+        off += n;
+    }
+    // Only after its last byte does a damaged file of another system say that it is one.
+    node.read_at(off as u64, &mut buf[..1])?;
+    Ok(v)
+}
+
+/// Mounts the system image at `/`, the data disk at `/data` and the other disks at `/disks`
+/// (`LATE_INIT` stage `proc`).
 pub fn init() {
     match initrd::InitrdFs::from_boot() {
         Ok(Some(fs)) => {
@@ -661,4 +701,5 @@ pub fn init() {
     }
     console::init();
     disk::mount_data();
+    foreign::init();
 }

@@ -1,12 +1,19 @@
 //! File operations on a worker thread: copy, move (rename on the same filesystem, copy then
 //! delete across filesystems) and recursive delete, with progress, cancel and the first
-//! error reported precisely. Trees are walked with explicit stacks (no recursion).
+//! error reported precisely. Trees are walked with explicit stacks (no recursion). A copy
+//! leaves out what cannot be read (on a damaged disk, or a kind of file only its own system
+//! reads) and goes on; any other error stops the operation. What a copy replaces stays until
+//! the copy is whole.
+//!
+//! A damaged folder may have a name twice, and only one of them can be opened by it: the second
+//! finds its place taken, and is left out too.
 
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use files_core::names::unique_name;
 use files_core::path::{file_name, join, parent};
 use files_core::plan::{Mode, Step};
 use sora_rt::Result;
@@ -56,6 +63,16 @@ pub struct OpState {
     pub current: String,
     /// The first error and the path it happened on (the operation stopped there).
     pub error: Option<(Error, String)>,
+    /// Copying: what could not be read and was left out, how many, and the first of them with
+    /// the reason. The others were copied.
+    pub left_out: u64,
+    pub left_out_first: Option<(Error, String)>,
+    /// Copying: files copied whole of which the disk says that they may be damaged; the first.
+    pub doubtful: u64,
+    pub doubtful_first: Option<String>,
+    /// The first copy that did not replace what it should have, as it is not whole, or may be
+    /// damaged: it is beside it.
+    pub beside: Option<String>,
     pub canceled: bool,
     pub done: bool,
     /// Top-level destinations completed (to select them afterwards).
@@ -77,6 +94,11 @@ impl OpState {
             items_done: 0,
             current: String::new(),
             error: None,
+            left_out: 0,
+            left_out_first: None,
+            doubtful: 0,
+            doubtful_first: None,
+            beside: None,
             canceled: false,
             done: false,
             finished: Vec::new(),
@@ -121,6 +143,19 @@ impl Ctx<'_> {
         }
     }
 
+    /// Notes something to copy that cannot be read; the operation goes on. Not for a move,
+    /// which would then remove it: that one stops.
+    fn leave_out(&self, e: Error, path: &str) -> Result<()> {
+        if e == Error::CANCELED || self.job.state.lock().kind != OpKind::Copy {
+            return Err(self.fail(e, path));
+        }
+        self.update(|st| {
+            st.left_out += 1;
+            st.left_out_first.get_or_insert((e, String::from(path)));
+        });
+        Ok(())
+    }
+
     fn fail(&self, e: Error, path: &str) -> Error {
         if e != Error::CANCELED {
             let mut st = self.job.state.lock();
@@ -134,16 +169,27 @@ impl Ctx<'_> {
 
 /// Counts bytes and items below `path` (itself included).
 fn measure(cx: &Ctx<'_>, path: &str, is_dir: bool) -> Result<(u64, u64)> {
+    // What a copy cannot read it says when it gets there.
+    let copying = cx.job.state.lock().kind == OpKind::Copy;
     if !is_dir {
-        let m = fs::metadata(path).map_err(|e| cx.fail(e, path))?;
-        return Ok((m.size, 1));
+        return match fs::metadata(path) {
+            Err(_) if copying => Ok((0, 1)),
+            r => r.map(|m| (m.size, 1)).map_err(|e| cx.fail(e, path)),
+        };
     }
     let (mut bytes, mut items) = (0, 1);
     let mut stack = vec![String::from(path)];
     while let Some(d) = stack.pop() {
         cx.check()?;
-        for e in fs::read_dir(&d).map_err(|e| cx.fail(e, &d))? {
-            let e = e.map_err(|e| cx.fail(e, &d))?;
+        let rd = match fs::read_dir(&d) {
+            Err(_) if copying => continue,
+            r => r.map_err(|e| cx.fail(e, &d))?,
+        };
+        for e in rd {
+            let e = match e {
+                Err(_) if copying => break,
+                r => r.map_err(|e| cx.fail(e, &d))?,
+            };
             items += 1;
             if e.is_dir() {
                 stack.push(join(&d, &e.name));
@@ -156,33 +202,64 @@ fn measure(cx: &Ctx<'_>, path: &str, is_dir: bool) -> Result<(u64, u64)> {
 }
 
 fn copy_file(cx: &mut Ctx<'_>, src: &str, dst: &str) -> Result<()> {
-    let s = File::open(src).map_err(|e| cx.fail(e, src))?;
-    let mtime = s.metadata().map(|m| m.mtime).unwrap_or(0);
-    // Never clobber: a replaced destination was removed beforehand.
-    let d = File::create_new(dst).map_err(|e| cx.fail(e, dst))?;
+    let s = match File::open(src) {
+        Ok(s) => s,
+        Err(e) => {
+            cx.update(|st| st.items_done += 1);
+            return cx.leave_out(e, src);
+        }
+    };
+    let (size, mtime) = s.metadata().map_or((u64::MAX, 0), |m| (m.size, m.mtime));
+    // Never clobber: what a copy replaces is removed after it.
+    let d = match File::create_new(dst) {
+        Err(e @ Error::ALREADY_EXISTS) => {
+            cx.update(|st| st.items_done += 1);
+            return cx.leave_out(e, src);
+        }
+        r => r.map_err(|e| cx.fail(e, dst))?,
+    };
     cx.update(|st| st.current = String::from(file_name(src)));
+    // Not by the sizes in the folders: those of a damaged one may all be 0.
+    if cx.buf.is_empty() {
+        cx.buf = vec![0; CHUNK];
+    }
+    let (mut unread, mut done) = (None, 0);
     let r = (|| -> Result<()> {
         loop {
             cx.check()?;
-            let n = s.read(&mut cx.buf).map_err(|e| cx.fail(e, src))?;
+            let n = s.read(&mut cx.buf).inspect_err(|&e| unread = Some(e))?;
             if n == 0 {
-                break;
+                return Ok(());
             }
             d.write_all(&cx.buf[..n]).map_err(|e| cx.fail(e, dst))?;
+            done += n as u64;
             cx.update(|st| st.bytes_done += n as u64);
         }
+    })();
+    cx.update(|st| st.items_done += 1);
+    // An error after the last byte: the disk has more of the file, or less, than its size says.
+    // All there is of it is worth keeping, but not worth losing the source for.
+    let copying = cx.job.state.lock().kind == OpKind::Copy;
+    let doubtful = copying && unread == Some(Error::IO) && done == size;
+    if r.is_ok() || doubtful {
         if mtime != 0 {
             let _ = d.set_modified(mtime);
         }
-        Ok(())
-    })();
-    if r.is_err() {
-        // No half-copied files left behind.
-        drop(d);
-        let _ = fs::remove_file(dst);
+        if doubtful {
+            cx.update(|st| {
+                st.doubtful += 1;
+                st.doubtful_first.get_or_insert_with(|| String::from(src));
+            });
+        }
+        return Ok(());
     }
-    cx.update(|st| st.items_done += 1);
-    r
+    // No half-copied files left behind.
+    drop(d);
+    let _ = fs::remove_file(dst);
+    match unread {
+        Some(e) => cx.leave_out(e, src),
+        None => r,
+    }
 }
 
 /// Copies a file or a whole tree to `dst` (which must not exist).
@@ -193,16 +270,33 @@ fn copy_tree(cx: &mut Ctx<'_>, src: &str, dst: &str, is_dir: bool) -> Result<()>
     let mut stack = vec![(String::from(src), String::from(dst))];
     while let Some((s, d)) = stack.pop() {
         cx.check()?;
-        fs::create_dir(&d).map_err(|e| cx.fail(e, &d))?;
+        let made = fs::create_dir(&d);
         cx.update(|st| st.items_done += 1);
-        let entries: Vec<fs::DirEntry> = fs::read_dir(&s)
-            .map_err(|e| cx.fail(e, &s))?
-            .collect::<Result<_>>()
-            .map_err(|e| cx.fail(e, &s))?;
+        match made {
+            Err(e @ Error::ALREADY_EXISTS) if d != dst => {
+                cx.leave_out(e, &s)?;
+                continue;
+            }
+            r => r.map_err(|e| cx.fail(e, &d))?,
+        }
+        let mut entries: Vec<fs::DirEntry> = Vec::new();
+        match fs::read_dir(&s) {
+            Ok(rd) => {
+                for e in rd {
+                    match e {
+                        Ok(e) => entries.push(e),
+                        Err(e) => cx.leave_out(e, &s)?,
+                    }
+                }
+            }
+            Err(e) => cx.leave_out(e, &s)?,
+        }
         for e in entries {
             let (sp, dp) = (join(&s, &e.name), join(&d, &e.name));
             if e.is_dir() {
                 stack.push((sp, dp));
+            } else if e.is_dir_link(&s) {
+                cx.leave_out(Error::UNSUPPORTED, &sp)?;
             } else {
                 copy_file(cx, &sp, &dp)?;
             }
@@ -247,6 +341,46 @@ fn remove_tree(cx: &Ctx<'_>, path: &str, is_dir: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Copies the source of `s` to its destination. What it replaces goes once the copy is whole;
+/// until then, and otherwise, the copy is beside it. Returns where the copy is, if there is one,
+/// and whether it is whole.
+fn copy_step(cx: &mut Ctx<'_>, s: &Step) -> Result<(Option<String>, bool)> {
+    let flaws = |cx: &Ctx<'_>| {
+        let st = cx.job.state.lock();
+        (st.left_out, st.doubtful)
+    };
+    let old = fs::metadata(&s.dst).ok().filter(|_| s.replace);
+    let mut to = s.dst.clone();
+    if old.is_some() {
+        let dir = parent(&s.dst).unwrap_or("/");
+        to = join(
+            dir,
+            &unique_name(file_name(&s.dst), s.is_dir, |n| fs::exists(&join(dir, n))),
+        );
+    }
+    let before = flaws(cx);
+    copy_tree(cx, &s.src, &to, s.is_dir)?;
+    let after = flaws(cx);
+    if !s.is_dir && after.0 > before.0 {
+        return Ok((None, false)); // a file that could not be read
+    }
+    let whole = after == before;
+    if let Some(old) = old {
+        if !whole {
+            cx.update(|st| {
+                st.beside.get_or_insert_with(|| to.clone());
+            });
+        } else {
+            let items = cx.job.state.lock().items_done;
+            remove_tree(cx, &s.dst, old.is_dir())?;
+            cx.job.state.lock().items_done = items;
+            fs::rename(&to, &s.dst).map_err(|e| cx.fail(e, &to))?;
+            to = s.dst.clone();
+        }
+    }
+    Ok((Some(to), whole))
 }
 
 fn same_fs(a: &str, b_dir: &str) -> bool {
@@ -298,32 +432,32 @@ pub fn paste(steps: Vec<Step>, mode: Mode, waker: &Waker) -> Result<Arc<Job<OpSt
                 st.bytes_total = bytes;
                 st.items_total = items;
             });
-            if bytes > 0 {
-                cx.buf = vec![0; CHUNK];
-            }
             for (s, &rn) in steps.iter().zip(&renames) {
                 cx.check()?;
                 cx.update(|st| st.current = String::from(file_name(&s.src)));
-                if s.replace
-                    && let Ok(m) = fs::metadata(&s.dst)
-                {
-                    remove_tree(&cx, &s.dst, m.is_dir())?;
-                }
+                let mut to = Some(s.dst.clone());
                 if rn {
+                    fs::metadata(&s.src).map_err(|e| cx.fail(e, &s.src))?;
+                    if s.replace
+                        && let Ok(m) = fs::metadata(&s.dst)
+                    {
+                        remove_tree(&cx, &s.dst, m.is_dir())?;
+                    }
                     match fs::rename(&s.src, &s.dst) {
                         Ok(()) => cx.update(|st| st.items_done += 1),
                         Err(e) => return Err(cx.fail(e, &s.src)),
                     }
                 } else {
-                    copy_tree(&mut cx, &s.src, &s.dst, s.is_dir)?;
-                    if mode == Mode::Move {
+                    let whole;
+                    (to, whole) = copy_step(&mut cx, s)?;
+                    if mode == Mode::Move && whole {
                         // The copy is complete: only now does the source go.
                         let before = cx.job.state.lock().items_done;
                         remove_tree(&cx, &s.src, s.is_dir)?;
                         cx.job.state.lock().items_done = before;
                     }
                 }
-                cx.update(|st| st.finished.push(s.dst.clone()));
+                cx.update(|st| st.finished.extend(to));
             }
             Ok(())
         })();

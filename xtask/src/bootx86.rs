@@ -683,6 +683,9 @@ fn suite_devices(cfg: &QemuConfig) -> Vec<String> {
         ));
     }
     args.extend(crate::qemu::pc_disk_args(&cfg.pc_disks));
+    if let Some(s) = &cfg.sound {
+        args.extend(s.args("virtio-sound-pci"));
+    }
     if let Some(forward) = &cfg.net {
         let mut net = String::from("user,id=n0");
         for f in forward {

@@ -33,6 +33,8 @@ mod clients;
 mod input;
 mod options;
 mod prefs;
+mod sound;
+mod wallload;
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -46,7 +48,7 @@ use sora_rt::input::{InputEvent, InputQueue};
 use sora_rt::process::{self, Command};
 use sora_rt::service::{self, Listener};
 use sora_rt::sysinfo::{self, Timer};
-use sora_rt::time::Instant;
+use sora_rt::time::{Duration, Instant};
 use sora_rt::{Error, Handle, println};
 use sora_wm::{Config, Engine, HostAction, Status};
 
@@ -59,8 +61,12 @@ sora_rt::entry!(main);
 const STATUS_PERIOD_MS: u64 = 2000;
 /// Fixed wait items before the client channels: input, listener, timer, display.
 const FIXED_ITEMS: usize = 4;
-/// Clients the glue serves: one wait slot each, within the kernel's `wait_many` limit.
-const MAX_CLIENTS: usize = limits::WAIT_MANY_MAX - FIXED_ITEMS;
+/// Clients the glue serves: one wait slot each, within the kernel's `wait_many` limit (the last
+/// two are the threads of the wallpaper and of the sound).
+const MAX_CLIENTS: usize = limits::WAIT_MANY_MAX - FIXED_ITEMS - 2;
+/// How long the first frame waits for a wallpaper that is not ready (the kernel's boot animation
+/// plays meanwhile); after that it starts on a plain colour and the wallpaper fades in.
+const WALLPAPER_WAIT_MS: u64 = 250;
 
 fn ms(ns: u64) -> u64 {
     ns / 1_000_000
@@ -144,6 +150,11 @@ struct Compositor {
     grants: Vec<options::Grant>,
     clients: Vec<Client>,
     decoder: input::Decoder,
+    wall: wallload::Loader,
+    /// Its place in `items` while a wallpaper is being made.
+    wall_item: Option<usize>,
+    sound: sound::Sound,
+    sound_item: Option<usize>,
     /// Present in flight: (start ns, includes a commit made after a key press).
     in_flight: Option<(u64, bool)>,
     late_ema: u64,
@@ -248,11 +259,23 @@ fn main() -> i32 {
         software_cursor: opts.sw_cursor,
         tz_minutes: settings.tz_minutes,
         clock_24h: settings.clock_24h,
+        wallpaper: settings.wallpaper.clone(),
+        wallpaper_minutes: settings.wallpaper_minutes,
+        volume: settings.volume,
+        muted: settings.muted,
         apps,
         ..Config::default()
     };
     let napps = cfg.apps.len();
-    let eng = Engine::new(cfg, fonts);
+    let mut eng = Engine::new(cfg, fonts);
+    // The wallpaper is made while the rest starts.
+    let mut wall = wallload::Loader::default();
+    let mut made = None;
+    while let Some(a) = eng.next_action() {
+        if let HostAction::LoadWallpaper { name, size, dark } = a {
+            made = wall.request(name, size, dark);
+        }
+    }
     let t_engine = Instant::now().as_nanos();
     println!(
         "compositor: {}x{}, {} apps, layout {}, {} theme, tz {:+} min, scale {} %{}{}{} (setup {} us, engine {} us)",
@@ -277,6 +300,9 @@ fn main() -> i32 {
         (t_setup - start_ns) / 1000,
         (t_engine - t_setup) / 1000,
     );
+    if wall.wait(Duration::from_millis(WALLPAPER_WAIT_MS)) {
+        made = wall.take_done()[0].take();
+    }
     // Mapped last: the kernel's boot animation plays until someone takes the screen.
     let fb = match display.map_framebuffer() {
         Ok(f) => f,
@@ -300,6 +326,10 @@ fn main() -> i32 {
         grants,
         clients: Vec::new(),
         decoder: input::Decoder::default(),
+        wall,
+        wall_item: None,
+        sound: sound::Sound::look(),
+        sound_item: None,
         in_flight: None,
         late_ema: 0,
         sampler: Sampler::default(),
@@ -319,6 +349,10 @@ fn main() -> i32 {
         start_ns,
         wm_seen: (Vec::new(), false, false),
     };
+    if let Some(d) = made {
+        c.wallpaper_made(d, 0);
+    }
+    c.set_volume();
     c.setup_cursor();
     c.run()
 }
@@ -502,6 +536,14 @@ impl Compositor {
             }
             self.items.push(wait_item(&c.ch, s));
         }
+        self.wall_item = self.wall.handle().map(|h| {
+            self.items.push(wait_item(h, signals::TERMINATED));
+            self.items.len() - 1
+        });
+        self.sound_item = self.sound.handle().map(|h| {
+            self.items.push(wait_item(h, signals::TERMINATED));
+            self.items.len() - 1
+        });
         wait_many(&mut self.items, None)
     }
 
@@ -562,6 +604,21 @@ impl Compositor {
             } else if obs & signals::PEER_CLOSED != 0 {
                 self.clients[k].dead = true;
             }
+        }
+        if self
+            .wall_item
+            .is_some_and(|i| self.items[i].observed & signals::TERMINATED != 0)
+        {
+            for d in self.wall.take_done().into_iter().flatten() {
+                self.wallpaper_made(d, now);
+            }
+        }
+        if self
+            .sound_item
+            .is_some_and(|i| self.items[i].observed & signals::TERMINATED != 0)
+        {
+            let found = self.sound.found();
+            self.eng.set_sound(found);
         }
         if self.items[1].observed & signals::READABLE != 0 {
             self.accept();
@@ -682,6 +739,49 @@ impl Compositor {
         }
     }
 
+    /// The volume as it was chosen.
+    fn set_volume(&mut self) {
+        let s = self.eng.settings();
+        self.sound.set(self.root.as_ref(), s.volume, s.muted);
+    }
+
+    /// Gives a finished wallpaper to the engine. A picture of the slideshow that cannot be read
+    /// is passed over.
+    fn wallpaper_made(&mut self, d: wallload::Done, now: u64) {
+        let name = sora_proto::wallpaper_picture(&d.name).unwrap_or(&d.name);
+        match d.made {
+            Ok(s) => {
+                let used = self
+                    .eng
+                    .wallpaper_loaded(now, &d.name, d.size, d.dark, Some(s));
+                println!(
+                    "compositor: wallpaper {} {}x{}{}{} in {} ms{}",
+                    name,
+                    d.size.w,
+                    d.size.h,
+                    if d.dark { " dark" } else { "" },
+                    match d.bytes {
+                        0 => alloc::string::String::new(),
+                        n => alloc::format!(" ({} KiB)", n.div_ceil(1024)),
+                    },
+                    d.ms,
+                    if used { "" } else { ", no longer wanted" }
+                );
+            }
+            Err(e) => {
+                println!("compositor: warning: wallpaper {}: {}", name, e);
+                if self
+                    .eng
+                    .wallpaper_loaded(now, &d.name, d.size, d.dark, None)
+                    && self.eng.settings().wallpaper_minutes > 0
+                    && let Some(next) = self.wall.next_after(&d.name)
+                {
+                    self.eng.rotate_wallpaper(&next);
+                }
+            }
+        }
+    }
+
     /// Client events, host actions, cursor.
     fn flush_outputs(&mut self, now: u64) {
         while let Some((id, ev)) = self.eng.next_event() {
@@ -713,13 +813,27 @@ impl Compositor {
                     launch(&command, hs)
                 }
                 HostAction::SettingChanged { setting } => {
-                    if matches!(setting, sora_proto::Setting::Scale(_)) {
-                        self.log_display();
+                    match setting {
+                        sora_proto::Setting::Scale(_) => self.log_display(),
+                        sora_proto::Setting::Volume(_) | sora_proto::Setting::Muted(_) => {
+                            self.set_volume()
+                        }
+                        _ => {}
                     }
                     self.store.changed(&setting, now)
                 }
                 HostAction::SetResolution { width, height } => {
                     self.switch_mode(width, height, now);
+                }
+                HostAction::LoadWallpaper { name, size, dark } => {
+                    if let Some(d) = self.wall.request(name, size, dark) {
+                        self.wallpaper_made(d, now);
+                    }
+                }
+                HostAction::NextWallpaper { current } => {
+                    if let Some(next) = self.wall.next_after(&current) {
+                        self.eng.rotate_wallpaper(&next);
+                    }
                 }
                 HostAction::PowerOff | HostAction::Reboot => {
                     let reboot = matches!(a, HostAction::Reboot);
@@ -768,9 +882,9 @@ impl Compositor {
         let old = self.eng.screen_size();
         if self.in_flight.take().is_some() {
             // The host may still be reading the old framebuffer.
-            let _ = self.display.wait_present_done(Some(Instant::after(
-                sora_rt::time::Duration::from_millis(500),
-            )));
+            let _ = self
+                .display
+                .wait_present_done(Some(Instant::after(Duration::from_millis(500))));
         }
         let t0 = Instant::now().as_nanos();
         let r = self

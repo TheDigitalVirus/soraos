@@ -56,6 +56,9 @@ pub struct Raw {
     pub log: Vec<(ClientId, Event)>,
     pub actions: Vec<HostAction>,
     pub fb: Surface<'static>,
+    /// Built-in wallpapers are handed over as soon as the engine asks for them (pictures are
+    /// left to the test).
+    pub draws: bool,
     next_handle: u32,
 }
 
@@ -71,6 +74,15 @@ impl Raw {
     }
 
     pub fn with(cfg: Config) -> Raw {
+        let mut r = Raw::bare(cfg);
+        r.draws = true;
+        r.drain();
+        r.actions.clear();
+        r
+    }
+
+    /// Without a host that makes wallpapers.
+    pub fn bare(cfg: Config) -> Raw {
         let size = cfg.screen;
         Raw {
             eng: Engine::new(cfg, fonts()),
@@ -79,6 +91,7 @@ impl Raw {
             log: Vec::new(),
             actions: Vec::new(),
             fb: Surface::new(size.w, size.h),
+            draws: false,
             next_handle: 1,
         }
     }
@@ -93,6 +106,17 @@ impl Raw {
             self.log.push(e);
         }
         while let Some(a) = self.eng.next_action() {
+            if let HostAction::LoadWallpaper { name, size, dark } = &a
+                && self.draws
+                && sora_proto::BUILTIN_WALLPAPERS.contains(&name.as_str())
+            {
+                let s = sora_wallpaper::builtin(name, *size, *dark);
+                assert!(
+                    self.eng
+                        .wallpaper_loaded(self.now, name, *size, *dark, Some(s))
+                );
+                continue;
+            }
             self.actions.push(a);
         }
     }

@@ -1,0 +1,11 @@
+[package]
+name = "sora-audio"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+bench = false
+doctest = false
+
+[dependencies]
+sora-mp4.workspace = true

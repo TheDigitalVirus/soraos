@@ -45,9 +45,11 @@ pub fn grouped(n: u64) -> String {
     out
 }
 
-/// `Empty`, `1 item`, `12 items` (the size column of a folder: its entry count).
+/// `Empty`, `1 item`, `12 items` (the size column of a folder: its entry count; nothing if it
+/// was not counted).
 pub fn items(n: u64) -> String {
     match n {
+        sora_rt::fs::UNCOUNTED => String::new(),
         0 => String::from("Empty"),
         1 => String::from("1 item"),
         n => format!("{n} items"),

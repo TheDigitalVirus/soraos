@@ -53,7 +53,7 @@ use crate::handle::{AsHandle, Handle};
 use crate::sys;
 use crate::vmo::Vmo;
 
-pub use sora_abi::fs::{KIND_DEVICE, KIND_DIR, KIND_FILE};
+pub use sora_abi::fs::{DISKS, KIND_DEVICE, KIND_DIR, KIND_FILE, KIND_LINK, UNCOUNTED};
 pub use sora_abi::limits::{NAME_MAX, PATH_MAX};
 
 /// Raw filesystem syscalls (validated by the kernel; prefer the typed API).
@@ -165,7 +165,7 @@ pub enum SeekFrom {
 pub struct Metadata {
     /// `KIND_FILE`, `KIND_DIR`.
     pub kind: u32,
-    /// Bytes; number of entries for a directory.
+    /// Bytes; number of entries for a directory, or [`UNCOUNTED`].
     pub size: u64,
     /// Disk space used, bytes.
     pub alloc_bytes: u64,
@@ -703,7 +703,7 @@ pub fn map_static(path: &str) -> Result<&'static [u8]> {
 pub struct DirEntry {
     pub name: String,
     pub kind: u32,
-    /// File size in bytes; number of entries for a directory.
+    /// File size in bytes; number of entries for a directory, or [`UNCOUNTED`].
     pub size: u64,
     /// ns since the Unix epoch (0 = unknown).
     pub mtime: u64,
@@ -716,9 +716,19 @@ impl DirEntry {
     pub fn is_file(&self) -> bool {
         self.kind == KIND_FILE
     }
+    /// A symbolic link, on the disk of another system: [`metadata`] says what it leads to.
+    pub fn is_link(&self) -> bool {
+        self.kind == KIND_LINK
+    }
+    /// Whether this entry of `dir` is a link to a directory. It may lead back up: a program
+    /// that goes down a tree must not follow it, or it may never end.
+    pub fn is_dir_link(&self, dir: &str) -> bool {
+        self.is_link() && metadata(&path::join(dir, &self.name)).is_ok_and(|m| m.is_dir())
+    }
 }
 
-/// Iterator over a directory's entries (unspecified order; the system image lists sorted).
+/// Iterator over a directory's entries (unspecified order; the system image lists sorted). An
+/// error is the last item: of a damaged directory, the entries that can be read come before it.
 pub struct ReadDir {
     dir: File,
     buf: Vec<sora_abi::DirEntry>,
@@ -754,6 +764,7 @@ impl Iterator for ReadDir {
                 }
                 Err(e) => {
                     self.done = true;
+                    self.buf.clear();
                     return Some(Err(e));
                 }
             }

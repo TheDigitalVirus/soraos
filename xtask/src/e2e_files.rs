@@ -9,6 +9,10 @@
 //! * pasting into the read-only system image fails with a message, not a crash;
 //! * opening a program from the list launches it; opening a text file starts the editor
 //!   (or explains that none is installed);
+//! * "Other disks" in the sidebar shows the volumes of other systems; a folder copied from
+//!   one arrives whole but for what cannot be copied, which is told, and nothing can be made
+//!   there. Those disks do not change;
+//! * a copy takes the place of what is there only if it is whole and the disk has no doubts;
 //! * the serial log holds no panic, no protocol error.
 //!
 //! Screenshots: `target/e2e/files-*.png`.
@@ -22,6 +26,8 @@ use crate::e2e::{Image, Report, shot};
 use crate::screenshot::Session;
 
 const DISK_MIB: u64 = 64;
+/// The middle of the row "Other disks" of the sidebar, from the top of the window's content.
+const OTHER_DISKS_Y: i32 = 384;
 
 fn disk_path(out: &Path) -> PathBuf {
     out.join("files-disk.img")
@@ -63,6 +69,17 @@ fn pick(s: &mut Session, prefix: &str) -> Result<(), String> {
     sleep(1100); // a fresh type-ahead
     s.type_text(prefix)?;
     sleep(150);
+    Ok(())
+}
+
+/// Pastes over what is there: the buttons of the question are Cancel, Skip, Replace, Keep Both.
+fn paste_and_replace(s: &mut Session) -> Result<(), String> {
+    s.chord(&["ctrl", "v"])?;
+    sleep(400);
+    for key in ["tab", "tab", "tab", "spc"] {
+        s.chord(&[key])?;
+        sleep(50);
+    }
     Ok(())
 }
 
@@ -197,6 +214,77 @@ pub fn run(s: &mut Session, out: &Path) -> Result<Report, String> {
     sleep(300);
     shot(s, "files-6-text", out)?;
 
+    // The disks of other systems, from the sidebar's last place (32 px rows).
+    s.chord(&["alt", "f4"])?;
+    sleep(400);
+    crate::e2e_display::click(s, cx + 60, cy + OTHER_DISKS_Y)?;
+    let l = s.wait_serial("files: listed /disks (", t)?;
+    // x86_64 has the one it starts from too.
+    let all = l.contains("(7 entries)") || l.contains("(8 entries)");
+    r.check(all, || format!("other disks: {l}"));
+    sleep(300);
+    shot(s, "files-7-other-disks", out)?;
+    goto(s, "/disks/sda2-SORAEXT4")?;
+    s.chord(&["ctrl", "shift", "n"])?;
+    let l = s.wait_serial("files: error:", t)?;
+    r.check(l.contains("a disk of another system"), || {
+        format!("new folder on another system: {l}")
+    });
+    pick(s, "links")?;
+    s.chord(&["ctrl", "c"])?;
+    goto(s, "/data/e2e")?;
+    s.chord(&["ctrl", "v"])?;
+    let l = s.wait_serial("files: copy ", t)?;
+    r.check(l.contains("copy done:"), || format!("copy: {l}"));
+    let l = s.wait_serial(" left out, the first at ", t)?;
+    r.check(l.contains("files: 4 left out"), || format!("left out: {l}"));
+    sleep(200);
+    shot(s, "files-8-left-out", out)?;
+
+    // A damaged folder: what can be read of it is shown, and copied, and the rest is told.
+    goto(s, "/disks/nvme0n1p5-SORAEXT2/photos")?;
+    let told = "files: error: Some of this folder is missing";
+    let told = s.serial_lines().iter().any(|l| l.contains(told));
+    r.check(told, || "nothing tells that a folder is damaged".into());
+    sleep(200);
+    shot(s, "files-9-damaged", out)?;
+    goto(s, "/disks/nvme0n1p5-SORAEXT2")?;
+    pick(s, "photos")?;
+    s.chord(&["ctrl", "c"])?;
+    goto(s, "/data/e2e")?;
+    s.chord(&["ctrl", "v"])?;
+    // The part that cannot be read, and the second of two files with one name.
+    let l = s.wait_serial(" left out, the first at ", t)?;
+    r.check(l.contains("files: 2 left out"), || format!("left out: {l}"));
+
+    // A file that lost a block is copied, and told; but it does not take the place of another.
+    const LOST: &str = "/disks/nvme0n1p5-SORAEXT2/data";
+    let told = format!("files: 1 copied but doubtful, the first at {LOST}/holes.bin");
+    goto(s, LOST)?;
+    pick(s, "holes")?;
+    s.chord(&["ctrl", "c"])?;
+    goto(s, "/data/e2e/sub")?;
+    s.chord(&["ctrl", "v"])?;
+    s.wait_serial(&told, t)?;
+    s.wait_serial("files: listed /data/e2e/sub (2 entries)", t)?;
+    paste_and_replace(s)?;
+    s.wait_serial(&told, t)?;
+    let l = s.wait_serial("files: error:", t)?;
+    r.check(l.contains("\u{201c}holes (2).bin\u{201d}"), || {
+        format!("where the copy is: {l}")
+    });
+    s.wait_serial("files: listed /data/e2e/sub (3 entries)", t)?;
+    sleep(200);
+    shot(s, "files-10-doubtful", out)?;
+    // A good one does, and nothing else is left of it.
+    goto(s, "/bin")?;
+    pick(s, "about")?;
+    s.chord(&["ctrl", "c"])?;
+    goto(s, "/data/e2e")?;
+    paste_and_replace(s)?;
+    let l = s.wait_serial("files: copy ", t)?;
+    r.check(l.contains("copy done: 1 items"), || format!("replace: {l}"));
+
     // Make it durable, then close the window.
     s.serial_line("sync")?;
     s.serial_line("echo e2e-synced")?;
@@ -216,9 +304,21 @@ pub fn run(s: &mut Session, out: &Path) -> Result<Report, String> {
         })
         .collect();
     r.check(bad.is_empty(), || format!("bad log lines: {bad:?}"));
+    // What the kernel says of the disks that `disk::other_disks` damaged, each thing once.
+    let said: Vec<&String> = log.iter().filter(|l| l.contains("] disks: ")).collect();
+    let want = [
+        "usb0: not shut down cleanly",
+        "ext2 nvme0n1p5: damaged: a part of this folder cannot be read",
+        "ext2 nvme0n1p5: damaged: a file with more or fewer blocks than it says",
+    ];
+    let right = said.len() == want.len() && said.iter().zip(want).all(|(l, w)| l.contains(w));
+    r.check(right, || format!("about the other disks: {said:?}"));
     let errors = log.iter().filter(|l| l.contains("files: error:")).count();
-    r.check(errors <= 2, || {
-        format!("{errors} error messages from files (want the read-only one, maybe the editor one)")
+    r.check(errors <= 8, || {
+        format!(
+            "{errors} error messages from files (want two of read-only folders, that of the \
+             damaged one, four copies', maybe the editor one)"
+        )
     });
     Ok(r)
 }
@@ -253,6 +353,38 @@ pub fn check_disk(out: &Path, r: &mut Report) -> Result<(), String> {
             .is_ok_and(|s| s.kind == Kind::File && s.size > 10_000),
         || format!("/e2e/about on the disk: {about:?}"),
     );
+    // What came from the ext4 volume: the links to files, as those files.
+    for (path, want) in [
+        ("/e2e/links/caf\u{e9}.txt", 9),
+        ("/e2e/links/file", 14),
+        ("/e2e/links/absolute", 300_000),
+    ] {
+        let s = fs.resolve(path).and_then(|i| fs.stat(i));
+        r.check(s.as_ref().is_ok_and(|s| s.size == want), || {
+            format!("{path} on the disk: {s:?}")
+        });
+    }
+    for path in ["/e2e/links/self", "/e2e/links/folder", "/e2e/links/broken"] {
+        r.check(fs.resolve(path).is_err(), || format!("{path} was copied"));
+    }
+    // From the damaged folder: 150 but for the 31 after the damage and one that has the name of
+    // another.
+    let photos = fs.resolve("/e2e/photos").and_then(|i| fs.stat(i));
+    r.check(photos.as_ref().is_ok_and(|s| s.entries == 118), || {
+        format!("/e2e/photos on the disk: {photos:?}")
+    });
+    // The doubtful file, and the copy that did not replace it.
+    for path in ["/e2e/sub/holes.bin", "/e2e/sub/holes (2).bin"] {
+        let s = fs.resolve(path).and_then(|i| fs.stat(i));
+        r.check(s.as_ref().is_ok_and(|s| s.size == 1_294_336), || {
+            format!("{path} on the disk: {s:?}")
+        });
+    }
+    r.check(fs.resolve("/e2e/about (2)").is_err(), || {
+        "the copy of about is beside it".into()
+    });
+    let same = crate::disk::check_other_disks(&crate::root().join("target").join("vibeos"));
+    r.check(same.is_ok(), || format!("other disks: {same:?}"));
     let f = fs.fsck().map_err(|e| e.to_string())?;
     r.check(f.errors.is_empty(), || format!("fsck: {:?}", f.errors));
     Ok(())

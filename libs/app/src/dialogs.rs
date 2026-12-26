@@ -722,15 +722,19 @@ impl<M: Clone + From<DialogMsg> + 'static> FileState<M> {
                 return false;
             }
         };
-        let mut v: Vec<Entry> = rd
-            .filter_map(|e| e.ok())
-            .map(|e| Entry {
-                name: e.name,
-                dir: e.kind == fs::KIND_DIR,
-                size: e.size,
-                mtime: e.mtime,
-            })
-            .collect();
+        let mut broken = String::new();
+        let mut v: Vec<Entry> = Vec::new();
+        for e in rd {
+            match e {
+                Ok(e) => v.push(Entry {
+                    name: e.name,
+                    dir: e.kind == fs::KIND_DIR,
+                    size: e.size,
+                    mtime: e.mtime,
+                }),
+                Err(e) => broken = format!("Some of this folder is missing: {}", describe(e)),
+            }
+        }
         arrange_entries(&mut v, Some(self.filter()));
         self.dir = String::from(dir);
         *LAST_DIR.lock() = Some(self.dir.clone());
@@ -771,7 +775,7 @@ impl<M: Clone + From<DialogMsg> + 'static> FileState<M> {
             st.push_str(" \u{b7} read-only");
         }
         ui.set_text(self.status, &st);
-        self.show_error(ui, "");
+        self.show_error(ui, &broken);
         self.typed.clear();
         true
     }

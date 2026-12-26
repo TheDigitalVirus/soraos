@@ -278,6 +278,66 @@ pub fn pc_disk_args(disks: &[PcDisk]) -> Vec<String> {
     a
 }
 
+/// A sound device of the machine (`--sound`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SoundDevice {
+    Virtio,
+    /// An Intel HD Audio controller with a codec that has one line out, as in PCs.
+    Hda,
+}
+
+impl SoundDevice {
+    pub fn parse(v: &str) -> Option<SoundDevice> {
+        match v {
+            "virtio" => Some(SoundDevice::Virtio),
+            "hda" => Some(SoundDevice::Hda),
+            _ => None,
+        }
+    }
+}
+
+/// A sound device and what of the host plays it: an `-audiodev` without its id, such as `none`,
+/// `pa` or `wav,path=FILE`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SoundCard {
+    pub device: SoundDevice,
+    pub host: String,
+}
+
+impl SoundCard {
+    /// `virtio`: the name of that device on the machine's bus.
+    pub fn args(&self, virtio: &str) -> Vec<String> {
+        let mut a = vec!["-audiodev".into(), format!("{},id=snd0", self.host)];
+        let mut device = |d: String| a.extend(["-device".into(), d]);
+        match self.device {
+            SoundDevice::Virtio => device(format!("{virtio},audiodev=snd0")),
+            SoundDevice::Hda => {
+                device("ich9-intel-hda,id=hda".into());
+                device("hda-output,bus=hda.0,audiodev=snd0".into());
+            }
+        }
+        a
+    }
+}
+
+/// The first of QEMU's sound drivers that should work here; `none` if there is no such.
+pub fn host_sound(qemu: &str) -> &'static str {
+    let help = Command::new(qemu).args(["-audiodev", "help"]).output();
+    let help = help.map_or(String::new(), |o| String::from_utf8_lossy(&o.stdout).into());
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    let there = |name: &str| runtime.as_ref().is_some_and(|d| d.join(name).exists());
+    let pulse = std::env::var_os("PULSE_SERVER").is_some() || there("pulse/native");
+    let known = [
+        ("coreaudio", cfg!(target_os = "macos")),
+        ("dsound", cfg!(windows)),
+        ("pipewire", there("pipewire-0")),
+        ("pa", pulse),
+        ("alsa", std::path::Path::new("/dev/snd/controlC0").exists()),
+    ];
+    let works = |d: &&(&str, bool)| d.1 && help.lines().any(|l| l.trim() == d.0);
+    known.iter().find(works).map_or("none", |d| d.0)
+}
+
 /// Default virtio-gpu scanout size (the kernel uses whatever mode the device reports;
 /// `--res WxH` picks another one).
 pub const SCREEN: (u32, u32) = (1280, 800);
@@ -313,6 +373,7 @@ pub struct QemuConfig {
     pub bus: Bus,
     /// A virtio-rng entropy device (`--no-rng` removes it to test the kernel failing closed).
     pub rng: bool,
+    pub sound: Option<SoundCard>,
 }
 
 impl QemuConfig {
@@ -392,6 +453,9 @@ impl QemuConfig {
             ]);
         }
         d.extend(pc_disk_args(&self.pc_disks));
+        if let Some(s) = &self.sound {
+            d.extend(s.args(&self.virtio("sound", true)));
+        }
         if let Some(u) = &self.uefi {
             d.extend([
                 "-drive".into(),

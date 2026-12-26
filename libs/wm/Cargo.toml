@@ -7,3 +7,6 @@ edition.workspace = true
 sora-gfx = { workspace = true }
 sora-ui = { workspace = true }
 sora-proto = { workspace = true }
+
+[dev-dependencies]
+sora-wallpaper = { workspace = true }

@@ -1,0 +1,13 @@
+[package]
+name = "play"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "play"
+test = false
+bench = false
+
+[dependencies]
+sora-rt = { workspace = true }
+sora-media = { workspace = true }

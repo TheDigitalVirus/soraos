@@ -129,6 +129,8 @@ fn crate_value_opt(a: &str) -> bool {
             | "--qemu-log"
             | "--disk"
             | "--kbd"
+            | "--sound"
+            | "--audio"
             | "--theme"
             | "--tz"
             | "--res"
@@ -238,7 +240,22 @@ impl Session {
         if let Some(wh) = found {
             s.screen = wh;
         }
+        if so.ready == "compositor: ready" {
+            s.wait_wallpaper()?;
+        }
         Ok(s)
+    }
+
+    /// Waits until the desktop has its wallpaper: a thread makes it, and if that takes long, the
+    /// desktop starts on a plain colour and the wallpaper fades in.
+    fn wait_wallpaper(&mut self) -> Result<(), String> {
+        let ready = std::mem::replace(&mut self.cursor, 0);
+        self.wait_serial("compositor: wallpaper ", Duration::from_secs(30))?;
+        if self.cursor > ready {
+            std::thread::sleep(Duration::from_millis(900));
+        }
+        self.cursor = ready;
+        Ok(())
     }
 
     /// Follows runtime mode switches (`virtio-gpu: mode set to WxH`, `ramfb: ...`): pointer

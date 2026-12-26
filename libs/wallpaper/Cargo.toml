@@ -1,0 +1,17 @@
+[package]
+name = "sora-wallpaper"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+bench = false
+doctest = false
+
+[dependencies]
+sora-gfx.workspace = true
+sora-jpeg.workspace = true
+sora-png.workspace = true
+sora-proto.workspace = true
+
+[dev-dependencies]
+sora-flate.workspace = true

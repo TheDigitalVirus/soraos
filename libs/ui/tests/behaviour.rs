@@ -470,6 +470,32 @@ fn list_is_virtualized() {
     assert_eq!(e.msgs.last(), Some(&Msg::Activate(99_997)));
 }
 
+/// The pointer over a canvas changes at once, and only there.
+#[test]
+fn canvas_changes_the_pointer() {
+    let mut cv = WidgetId::NONE;
+    let mut e = Env::new(200, 100, |b| {
+        b.row().children(|bd| {
+            bd.canvas(Color::WHITE).size(100, 100).bind(&mut cv);
+            bd.label("beside it").fill();
+        });
+    });
+    let shapes = |e: &mut Env| {
+        let all = e.ui.take_requests().into_iter();
+        let shape = all.filter_map(|r| if let Request::SetCursor(c) = r { Some(c) } else { None });
+        shape.collect::<Vec<_>>()
+    };
+    e.ev(Event::PointerMove(Point::new(50, 50)));
+    assert_eq!(shapes(&mut e), []);
+    e.ui.set_cursor(cv, CursorShape::Hidden);
+    e.ui.set_cursor(cv, CursorShape::Hidden);
+    assert_eq!(shapes(&mut e), [CursorShape::Hidden]);
+    e.ev(Event::PointerMove(Point::new(150, 50)));
+    assert_eq!(shapes(&mut e), [CursorShape::Default]);
+    e.ui.set_cursor(cv, CursorShape::Default);
+    assert_eq!(shapes(&mut e), []);
+}
+
 #[test]
 fn canvas_is_told_to_redraw_after_a_theme_change() {
     let mut e = Env::new(200, 100, |bd| {

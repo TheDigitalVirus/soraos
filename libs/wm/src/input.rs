@@ -249,6 +249,7 @@ impl Engine {
         match self.grab {
             Grab::Move { .. } => self.drag_move(),
             Grab::Resize { .. } => self.drag_resize(),
+            Grab::Volume => self.drag_volume(),
             Grab::Client { win } => {
                 if let Some(i) = self.idx(win) {
                     let o = self.content_origin(i);
@@ -297,10 +298,22 @@ impl Engine {
             },
             _ => None,
         };
+        if self.grab == Grab::None && self.over_volume() {
+            self.scroll_volume(dy);
+        }
         if let Some(i) = target.and_then(|t| self.idx(t)) {
             let o = self.content_origin(i);
             let (c, cid, p) = (self.wins[i].client, self.wins[i].cid, self.pointer);
             self.send(c, Event::Scroll { window: cid, x: p.x - o.x, y: p.y - o.y, dx, dy });
+        }
+    }
+
+    /// The pointer is over something that shows the volume.
+    fn over_volume(&self) -> bool {
+        match self.hit(self.pointer) {
+            Hit::Panel(h) => h == PanelHit::Volume,
+            Hit::Menu(Some(i)) => Menu::item(i) == Some(MenuItem::Volume),
+            _ => false,
         }
     }
 
@@ -330,7 +343,16 @@ impl Engine {
         }
         match hit {
             Hit::Switcher(_) | Hit::Menu(None) | Hit::Launcher(LauncherHit::Inside) | Hit::Desktop => {}
-            Hit::Menu(Some(i)) => self.grab = Grab::Shell(ShellTarget::Menu(i)),
+            Hit::Menu(Some(i)) => {
+                let at = Point::new(p.x - self.menu.rect.x, p.y - self.menu.rect.y);
+                let row = Menu::volume_row(self.look.s, self.menu.sound).filter(|r| r.contains(at));
+                if left && row.is_some_and(|r| !crate::volume::on_icon(r, self.look.s, at)) {
+                    self.grab = Grab::Volume;
+                    self.drag_volume();
+                } else {
+                    self.grab = Grab::Shell(ShellTarget::Menu(i));
+                }
+            }
             Hit::Launcher(h) => {
                 if left {
                     self.grab = Grab::Shell(ShellTarget::Launcher(h));
@@ -415,6 +437,10 @@ impl Engine {
                     self.snap_preview(None);
                     self.set_mode(win, mode);
                 }
+                self.hover();
+            }
+            Grab::Volume if button == Button::Left => {
+                self.grab = Grab::None;
                 self.hover();
             }
             Grab::Resize { win, .. } if button == Button::Left => {
@@ -600,6 +626,7 @@ impl Engine {
                     self.open_menu(r);
                 }
             }
+            ShellTarget::Panel(PanelHit::Volume) => self.toggle_mute(),
             ShellTarget::Panel(PanelHit::Layout) => {
                 let l = self.kbd.layout().next();
                 self.change_setting(sora_proto::Setting::Layout(l.code().into()));
@@ -631,6 +658,7 @@ impl Engine {
 
     fn menu_activate(&mut self, i: usize) {
         match Menu::item(i) {
+            Some(MenuItem::Volume) => self.toggle_mute(),
             Some(MenuItem::Dark) => {
                 let d = !self.look.dark;
                 self.change_setting(sora_proto::Setting::Dark(d));
@@ -745,6 +773,9 @@ impl Engine {
             match ev.key {
                 Key::Up => self.menu.nav(-1),
                 Key::Down | Key::Tab => self.menu.nav(1),
+                Key::Left | Key::Right if self.menu.sel.and_then(Menu::item) == Some(MenuItem::Volume) => {
+                    self.step_volume(ev.key == Key::Right);
+                }
                 Key::Enter => {
                     if let Some(i) = self.menu.sel {
                         self.menu_activate(i);
@@ -768,6 +799,9 @@ impl Engine {
         let m = ev.mods;
         let (alt, logo, ctrl) = (m.has(Modifiers::ALT), m.has(Modifiers::LOGO), m.has(Modifiers::CTRL));
         let focused = self.focus;
+        if self.volume.sound && self.volume_key(ev) {
+            return true;
+        }
         match ev.key {
             Key::Tab if alt && !ctrl => {
                 if ev.state == KeyState::Pressed {

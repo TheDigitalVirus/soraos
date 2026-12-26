@@ -83,11 +83,19 @@ impl Workspace {
         fs::write_atomic(abs, data).map_err(|e| format!("{}: {e}", self.show(abs)))
     }
 
-    pub fn list(&self, abs: &str) -> Result<Vec<fs::DirEntry>, String> {
+    /// The entries of a directory, and whether there are more that cannot be read (on a
+    /// damaged disk).
+    pub fn list(&self, abs: &str) -> Result<(Vec<fs::DirEntry>, bool), String> {
         let rd = fs::read_dir(abs).map_err(|e| format!("{}: {e}", self.show(abs)))?;
-        let mut v: Vec<fs::DirEntry> = rd.flatten().collect();
-        v.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(v)
+        let (mut v, mut broken) = (Vec::new(), false);
+        for e in rd {
+            match e {
+                Ok(e) => v.push(e),
+                Err(_) => broken = true,
+            }
+        }
+        v.sort_by(|a: &fs::DirEntry, b| a.name.cmp(&b.name));
+        Ok((v, broken))
     }
 }
 
@@ -318,8 +326,8 @@ impl Tool<Ctx> for List {
     fn run(&mut self, v: &Value, cx: &mut Ctx) -> ToolOutput {
         let r: Result<String, String> = (|| {
             let abs = cx.ws.path(str_arg(v, "path"))?;
-            let entries = cx.ws.list(&abs)?;
-            if entries.is_empty() {
+            let (entries, broken) = cx.ws.list(&abs)?;
+            if entries.is_empty() && !broken {
                 return Ok(format!("{} is empty", cx.ws.show(&abs)));
             }
             let mut out = String::new();
@@ -335,6 +343,9 @@ impl Tool<Ctx> for List {
                     "[{} more entries not shown]\n",
                     entries.len() - LIST_MAX
                 ));
+            }
+            if broken {
+                out.push_str("[the disk is damaged: some entries cannot be read]\n");
             }
             Ok(out)
         })();
@@ -392,10 +403,16 @@ impl Tool<Ctx> for Search {
             matches: 0,
             files: 0,
             truncated: false,
+            broken: false,
         };
         s.walk(&cx.ws, &abs, pat, 0);
+        if s.broken {
+            s.out
+                .push_str("[the disk is damaged: some folders were not searched whole]\n");
+        }
         if s.matches == 0 {
-            return ToolOutput::ok(format!("no match for '{pat}' ({} files searched)", s.files));
+            let none = format!("no match for '{pat}' ({} files searched)", s.files);
+            return ToolOutput::ok(if s.broken { none + "\n" + &s.out } else { none });
         }
         if s.truncated {
             s.out
@@ -410,6 +427,8 @@ struct Walk {
     matches: usize,
     files: usize,
     truncated: bool,
+    /// A folder could not be read to its end.
+    broken: bool,
 }
 
 impl Walk {
@@ -426,7 +445,10 @@ impl Walk {
             self.truncated = true;
             return;
         }
-        let Ok(entries) = ws.list(abs) else { return };
+        let Ok((entries, broken)) = ws.list(abs) else {
+            return;
+        };
+        self.broken |= broken;
         for e in entries {
             let p = fs::path::join(abs, &e.name);
             if e.is_dir() {

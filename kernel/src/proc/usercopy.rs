@@ -140,6 +140,12 @@ unsafe impl Pod for sora_abi::InputEvent {}
 unsafe impl Pod for sora_abi::InputDeviceInfo {}
 // SAFETY: as above.
 unsafe impl Pod for sora_abi::InputQueueInfo {}
+// SAFETY: as above.
+unsafe impl Pod for sora_abi::audio::Info {}
+// SAFETY: as above.
+unsafe impl Pod for sora_abi::audio::Device {}
+// SAFETY: as above (a frame of sound).
+unsafe impl Pod for [i16; 2] {}
 
 /// Byte view of a POD value.
 pub fn bytes_of<T: Pod>(v: &T) -> &[u8] {

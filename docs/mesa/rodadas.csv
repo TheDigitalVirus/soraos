@@ -4,3 +4,19 @@ quando,onde,commit,arvore,portao,resultado,segundos,testes,falha,comando,log
 2026-12-24T18:56:49-03:00,nuvem,be0ab6a,e6deac7049f622bf9a4ed6dfda97547cab38472b,parcial,verde,521,2,,cargo xtask test --append 'test=nenhum utest=basic::wait_cancel',target/mesa/20261224-184808-707439-parcial.log
 2026-12-24T19:09:47-03:00,nuvem,be0ab6a,e6deac7049f622bf9a4ed6dfda97547cab38472b,x86_64,verde,233,459,,cargo xtask test --arch x86_64,target/mesa/20261224-190554-978861-x86_64.log
 2026-12-24T19:13:09-03:00,nuvem,be0ab6a,e6deac7049f622bf9a4ed6dfda97547cab38472b,aarch64,verde,202,458,,cargo xtask test --arch aarch64,target/mesa/20261224-190947-966194-aarch64.log
+2026-12-26T11:39:22-03:00,nuvem,cccba35,80719cfe92385ff8942760878071aeb133547be5,x86_64,verde,284,477,,cargo xtask test --arch x86_64,target/mesa/20261226-113438-715877-x86_64.log
+2026-12-26T11:42:49-03:00,nuvem,cccba35,80719cfe92385ff8942760878071aeb133547be5,aarch64,verde,206,476,,cargo xtask test --arch aarch64,target/mesa/20261226-113923-088713-aarch64.log
+2026-12-26T11:48:47-03:00,nuvem,cccba35,80719cfe92385ff8942760878071aeb133547be5,release-x86_64,verde,358,477,,cargo xtask test --arch x86_64 --release,target/mesa/20261226-114249-535826-release-x86_64.log
+2026-12-26T11:53:28-03:00,nuvem,cccba35,80719cfe92385ff8942760878071aeb133547be5,release-aarch64,verde,281,476,,cargo xtask test --arch aarch64 --release,target/mesa/20261226-114847-779658-release-aarch64.log
+2026-12-26T11:57:55-03:00,nuvem,cccba35,80719cfe92385ff8942760878071aeb133547be5,e2e-x86_64,verde,266,,,cargo xtask e2e --arch x86_64,target/mesa/20261226-115328-961999-e2e-x86_64.log
+2026-12-26T12:01:22-03:00,nuvem,cccba35,80719cfe92385ff8942760878071aeb133547be5,e2e-aarch64,verde,207,,,cargo xtask e2e --arch aarch64,target/mesa/20261226-115755-299488-e2e-aarch64.log
+2026-12-26T12:05:07-03:00,nuvem,cccba35,80719cfe92385ff8942760878071aeb133547be5,disco,verde,225,,,cargo xtask fstest --arch aarch64 && cargo xtask fstest --arch x86_64,target/mesa/20261226-120122-379807-disco.log
+2026-12-26T16:01:30-03:00,nuvem,cccba35,2ff06fdf868926c87ddeb39f0925ab869dda4b35,x86_64,verde,447,487,,cargo xtask test --arch x86_64,target/mesa/20261226-155403-151694-x86_64.log
+2026-12-26T16:07:10-03:00,nuvem,cccba35,2ff06fdf868926c87ddeb39f0925ab869dda4b35,aarch64,verde,340,486,,cargo xtask test --arch aarch64,target/mesa/20261226-160130-956739-aarch64.log
+2026-12-26T16:07:20-03:00,nuvem,cccba35,2ff06fdf868926c87ddeb39f0925ab869dda4b35,release-x86_64,vermelho,9,,error[E0432]: unresolved import `sora_rt::audio`,cargo xtask test --arch x86_64 --release,target/mesa/20261226-160710-988412-release-x86_64.log
+2026-12-26T16:14:23-03:00,nuvem,cccba35,2ff06fdf868926c87ddeb39f0925ab869dda4b35,release-x86_64,verde,404,487,,cargo xtask test --arch x86_64 --release,target/mesa/20261226-160739-520795-release-x86_64.log
+2026-12-26T16:18:04-03:00,nuvem,cccba35,2ff06fdf868926c87ddeb39f0925ab869dda4b35,release-x86_64,verde,221,487,,cargo xtask test --arch x86_64 --release,target/mesa/20261226-161423-735276-release-x86_64.log
+2026-12-26T16:23:58-03:00,nuvem,cccba35,2ff06fdf868926c87ddeb39f0925ab869dda4b35,release-aarch64,verde,354,486,,cargo xtask test --arch aarch64 --release,target/mesa/20261226-161804-823420-release-aarch64.log
+2026-12-26T16:30:49-03:00,nuvem,cccba35,2ff06fdf868926c87ddeb39f0925ab869dda4b35,e2e-x86_64,verde,410,,,cargo xtask e2e --arch x86_64,target/mesa/20261226-162359-079693-e2e-x86_64.log
+2026-12-26T16:36:27-03:00,nuvem,cccba35,2ff06fdf868926c87ddeb39f0925ab869dda4b35,e2e-aarch64,verde,337,,,cargo xtask e2e --arch aarch64,target/mesa/20261226-163049-578486-e2e-aarch64.log
+2026-12-26T16:40:06-03:00,nuvem,cccba35,2ff06fdf868926c87ddeb39f0925ab869dda4b35,disco,verde,219,,,cargo xtask fstest --arch aarch64 && cargo xtask fstest --arch x86_64,target/mesa/20261226-163627-333277-disco.log

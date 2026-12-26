@@ -45,6 +45,7 @@ pub(crate) struct Inner<M> {
     pub(crate) now: u64,
     pub(crate) visible: bool,
     pub(crate) focused: bool,
+    pub(crate) fullscreen: bool,
     pub(crate) dark: bool,
     pub(crate) screen: Size,
     pub(crate) scale: sora_ui::Scale,
@@ -98,6 +99,7 @@ impl<M: Clone + 'static> Context<M> {
                 now,
                 visible: true,
                 focused: false,
+                fullscreen: false,
                 dark,
                 screen,
                 scale: sora_ui::Scale::ONE,
@@ -263,6 +265,19 @@ impl<M: Clone + 'static> Context<M> {
             width: size.w.max(1) as u32,
             height: size.h.max(1) as u32,
         });
+    }
+
+    /// Asks the compositor to give the window the whole screen, without a title bar, or to put it
+    /// back. The new size arrives as usual.
+    pub fn set_fullscreen(&self, on: bool) {
+        let mut i = self.inner.borrow_mut();
+        let window = i.window;
+        i.outbox.push(Request::SetFullscreen { window, on });
+    }
+
+    /// Whether the window has the whole screen: also if the user did that by the desktop's keys.
+    pub fn fullscreen(&self) -> bool {
+        self.inner.borrow().fullscreen
     }
 
     /// The desktop's UI scale (the toolkit follows it by itself; `ui.scale()` is the same).

@@ -1,4 +1,4 @@
-//! settings: the vibeOS Settings app — appearance, display, network, keyboard, date & time,
+//! settings: the vibeOS Settings app — appearance, display, sound, network, keyboard, date & time,
 //! storage, about.
 //!
 //! Every control talks to the compositor through `sora_app`'s settings API: a change is a
@@ -22,6 +22,8 @@ mod network;
 mod pages;
 mod preview;
 mod remote;
+mod sound;
+mod wallpaper;
 
 use alloc::format;
 use alloc::string::String;
@@ -37,9 +39,10 @@ use pages::Ids;
 sora_rt::entry!(main);
 
 /// Sidebar sections, in order.
-pub const SECTIONS: [(&str, Icon); 8] = [
+pub const SECTIONS: [(&str, Icon); 9] = [
     ("Appearance", Icon::Sun),
     ("Display", Icon::Grid),
+    ("Sound", Icon::Volume),
     ("Network", Icon::Network),
     ("Remote Login", Icon::Terminal),
     ("Keyboard", Icon::Edit),
@@ -47,10 +50,12 @@ pub const SECTIONS: [(&str, Icon); 8] = [
     ("Storage", Icon::Folder),
     ("About", Icon::Info),
 ];
-const NETWORK: usize = 2;
-const REMOTE: usize = 3;
-const DATE_TIME: usize = 5;
-const STORAGE: usize = 6;
+const APPEARANCE: usize = 0;
+const SOUND: usize = 2;
+const NETWORK: usize = 3;
+const REMOTE: usize = 4;
+const DATE_TIME: usize = 6;
+const STORAGE: usize = 7;
 
 #[derive(Clone)]
 pub enum Msg {
@@ -69,6 +74,8 @@ pub enum Msg {
     OpenAbout,
     Resolution(usize),
     Scale(usize),
+    Wall(wallpaper::WallMsg),
+    Sound(sound::SoundMsg),
     Net(network::NetMsg),
     Remote(remote::RemoteMsg),
     Dialog(DialogMsg),
@@ -96,6 +103,8 @@ struct SettingsApp {
     modes: alloc::vec::Vec<Resolution>,
     /// A resolution was asked for and the compositor has not answered yet.
     pending_res: Option<Resolution>,
+    wall: wallpaper::WallPage,
+    sound: sound::SoundPage,
     net: network::NetPage,
     remote: remote::RemotePage,
     dialogs: Dialogs<Msg>,
@@ -113,6 +122,8 @@ impl SettingsApp {
             ..Settings::default()
         };
         let mut ids = pages::build(ui, &settings);
+        let wall = wallpaper::WallPage::new(core::mem::take(&mut ids.wall));
+        let sound = sound::SoundPage::new(core::mem::take(&mut ids.sound));
         let net = network::NetPage::new(core::mem::take(&mut ids.net), cx);
         let remote = remote::RemotePage::new(core::mem::take(&mut ids.remote), cx);
         cx.watch_settings(|s| Msg::Settings(s.clone()));
@@ -131,6 +142,8 @@ impl SettingsApp {
             ticking: false,
             modes: alloc::vec::Vec::new(),
             pending_res: None,
+            wall,
+            sound,
             net,
             remote,
             dialogs: Dialogs::new(),
@@ -154,6 +167,12 @@ impl SettingsApp {
     fn show_section(&mut self, ui: &mut Ui<Msg>) {
         for (i, p) in self.ids.pages.iter().enumerate() {
             ui.set_visible(*p, i == self.section);
+        }
+        if self.section == APPEARANCE && self.known {
+            self.wall.refresh(ui, &self.cx);
+        }
+        if self.section == SOUND {
+            self.sound.refresh(ui);
         }
         if self.section == STORAGE {
             self.refresh_storage(ui);
@@ -207,9 +226,10 @@ impl SettingsApp {
                 hover: self.hover[k],
                 focused: self.focus[k],
             };
+            let wall = self.wall.preview(dark);
             ui.draw_canvas(self.ids.tiles[k], |d| {
                 let k = d.theme.scale;
-                preview::draw(&mut d.canvas, dark, &look, &host, st, k)
+                preview::draw(&mut d.canvas, wall, &look, &host, st, k)
             });
         }
     }
@@ -235,6 +255,8 @@ impl SettingsApp {
         let s = &self.settings;
         let (tz, h24) = (s.tz_minutes, s.clock_24h);
         self.dialogs.set_clock(tz, h24);
+        self.wall.apply(ui, &self.cx, &self.settings);
+        self.sound.apply(ui, &self.settings);
         self.redraw_tiles(ui);
         self.net.draw_glyph(ui);
         if self.ticking {
@@ -512,6 +534,12 @@ impl App for SettingsApp {
                     self.set(Setting::Scale(p));
                 }
             }
+            Msg::Wall(m) => {
+                if self.wall.update(ui, &mut self.dialogs, &self.cx, m) {
+                    self.redraw_tiles(ui);
+                }
+            }
+            Msg::Sound(m) => self.sound.update(ui, &self.cx, m),
             Msg::Net(m) => {
                 let changed = matches!(m, network::NetMsg::Changed);
                 self.net.update(ui, m);

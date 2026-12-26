@@ -64,7 +64,7 @@
 //! - client messages: [`Engine::next_event`] until `None` → encode with
 //!   [`sora_proto::Event::encode`] and write to the client's channel;
 //! - host actions: [`Engine::next_action`] ([`HostAction`]: launch, power off, reboot,
-//!   release a buffer, disconnect a misbehaving client);
+//!   release a buffer, disconnect a misbehaving client, make a wallpaper);
 //! - cursor: [`Engine::take_cursor`] (image changed: upload [`Engine::cursor_image`] with
 //!   its hotspot, or hide) and [`Engine::pointer`] (move the hardware cursor). With
 //!   [`Config::software_cursor`] the engine draws the cursor itself instead.
@@ -150,6 +150,8 @@ mod look;
 pub mod prefs;
 mod render;
 mod shell;
+mod volume;
+mod wallpaper;
 mod window;
 mod wm;
 
@@ -161,6 +163,7 @@ pub use engine::{Engine, Stats, WindowInfo};
 pub use keymap::{KeyEvent, Keyboard, Layout};
 pub use sora_gfx::{Point, Rect, Region, Size};
 pub use sora_ui::{Fonts, Icon};
+pub use wallpaper::FADE_MS;
 pub use window::Mode;
 
 /// Maximum simultaneously connected clients.
@@ -251,6 +254,15 @@ pub struct Config {
     pub repeat_interval_ms: u16,
     /// Apps offered by the launcher.
     pub apps: Vec<AppEntry>,
+    /// The wallpaper ([`sora_proto::Settings::wallpaper`]; an invalid name means the default).
+    pub wallpaper: String,
+    /// Slideshow interval in minutes (0: never).
+    pub wallpaper_minutes: u16,
+    /// The machine's volume, 0 to 100, and silence (shown once there is a sound device:
+    /// [`Engine::set_sound`]).
+    pub volume: u8,
+    /// Start silent.
+    pub muted: bool,
 }
 
 impl Default for Config {
@@ -272,6 +284,10 @@ impl Default for Config {
             repeat_delay_ms: 500,
             repeat_interval_ms: 33,
             apps: Vec::new(),
+            wallpaper: String::from(sora_proto::BUILTIN_WALLPAPERS[0]),
+            wallpaper_minutes: 0,
+            volume: sora_proto::DEFAULT_VOLUME,
+            muted: false,
         }
     }
 }
@@ -315,6 +331,24 @@ pub enum HostAction {
         width: u32,
         /// Height in pixels.
         height: u32,
+    },
+    /// Make this wallpaper for a screen of `size` pixels, off the frame loop: a built-in one
+    /// ([`sora_proto::BUILTIN_WALLPAPERS`]) in its dark or light version, or a picture by its
+    /// path. Then call [`Engine::wallpaper_loaded`] with it, or with `None` if it cannot be
+    /// read. Only the last one asked for is wanted.
+    LoadWallpaper {
+        /// A name accepted by [`sora_proto::wallpaper_ok`].
+        name: String,
+        /// The screen's size.
+        size: Size,
+        /// The dark version (pictures have only one).
+        dark: bool,
+    },
+    /// The slideshow's time has come: choose the wallpaper after `current` and call
+    /// [`Engine::rotate_wallpaper`].
+    NextWallpaper {
+        /// The wallpaper shown now.
+        current: String,
     },
 }
 

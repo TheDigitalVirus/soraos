@@ -1,3 +1,4 @@
+use std::format;
 use super::*;
 use alloc::string::ToString;
 use alloc::vec;
@@ -47,6 +48,11 @@ fn requests() -> Vec<Request> {
         Request::SetSetting { setting: Setting::Scale(150) },
         Request::SetSetting { setting: Setting::Scale(u16::MAX) },
         Request::SetSetting { setting: Setting::Resolution { w: 1920, h: 1200 } },
+        Request::SetSetting { setting: Setting::Wallpaper("aurora".to_string()) },
+        Request::SetSetting { setting: Setting::Wallpaper("x".repeat(MAX_WALLPAPER_NAME)) },
+        Request::SetSetting { setting: Setting::WallpaperMinutes(u16::MAX) },
+        Request::SetSetting { setting: Setting::Volume(u8::MAX) },
+        Request::SetSetting { setting: Setting::Muted(true) },
         Request::GetFullSettings,
         Request::SetSize { window: 2, width: 1104, height: 708 },
     ]
@@ -88,6 +94,11 @@ fn events() -> Vec<Event> {
                 resolution: Resolution::new(2560, 1600),
                 boot_resolution: Resolution::new(1280, 800),
                 fixed_resolution: true,
+                wallpaper: "/data/wallpapers/Praia é.jpg".to_string(),
+                wallpaper_minutes: 30,
+                sound: true,
+                volume: 35,
+                muted: true,
             },
         },
     ]
@@ -274,7 +285,7 @@ fn settings_messages() {
     Request::GetSettings.encode(&mut b, &mut h).unwrap();
     assert_eq!(b, [16]);
     // Unknown setting tag, bad bool, over-long layout name.
-    assert_eq!(Request::decode(&[17, 7, 0], &[]), Err(DecodeError::BadValue));
+    assert_eq!(Request::decode(&[17, 0xff, 0], &[]), Err(DecodeError::BadValue));
     assert_eq!(Request::decode(&[17, 0, 2], &[]), Err(DecodeError::BadValue));
     let long = Request::SetSetting { setting: Setting::Layout("x".repeat(MAX_LAYOUT_NAME + 1)) };
     assert_eq!(long.encode(&mut b, &mut h), Err(EncodeError::TooLong));
@@ -294,6 +305,10 @@ fn settings_messages() {
         Setting::Clock24h(false),
         Setting::Scale(125),
         Setting::Resolution { w: 1440, h: 900 },
+        Setting::Wallpaper("atom".to_string()),
+        Setting::WallpaperMinutes(15),
+        Setting::Volume(80),
+        Setting::Muted(true),
     ] {
         s.apply(&c);
     }
@@ -309,6 +324,11 @@ fn settings_messages() {
             resolution: Resolution::new(1440, 900),
             boot_resolution: Resolution::default(),
             fixed_resolution: false,
+            wallpaper: "atom".to_string(),
+            wallpaper_minutes: 15,
+            sound: false,
+            volume: 80,
+            muted: true,
         }
     );
     // Settings events are not about a window.
@@ -338,6 +358,43 @@ fn display_settings() {
     let f = Settings { fixed_resolution: true, ..s.clone() };
     assert_eq!(f.resolution_choices(), [Resolution::new(2560, 1600)]);
     assert!(s.resolution_choices().len() > 1);
+}
+
+#[test]
+fn wallpaper_names() {
+    let (mut b, mut h) = (Vec::new(), Vec::new());
+    Request::SetSetting { setting: Setting::Wallpaper("atom".to_string()) }.encode(&mut b, &mut h).unwrap();
+    assert_eq!(b, [17, 7, 4, 0, b'a', b't', b'o', b'm']);
+    Request::SetSetting { setting: Setting::WallpaperMinutes(300) }.encode(&mut b, &mut h).unwrap();
+    assert_eq!(b, [17, 8, 44, 1]);
+    let long = Request::SetSetting { setting: Setting::Wallpaper("x".repeat(MAX_WALLPAPER_NAME + 1)) };
+    assert_eq!(long.encode(&mut b, &mut h), Err(EncodeError::TooLong));
+    // A full settings event with the longest name still fits a message.
+    let s = Settings { wallpaper: "x".repeat(MAX_WALLPAPER_NAME), layout: "l".repeat(MAX_LAYOUT_NAME), ..Settings::default() };
+    Event::FullSettings { settings: s.clone() }.encode(&mut b, &mut h).unwrap();
+    assert_eq!(Event::decode(&b, &[]), Ok(Event::FullSettings { settings: s }));
+
+    assert!(wallpaper_ok(BUILTIN_WALLPAPERS[0]) && Settings::default().wallpaper == BUILTIN_WALLPAPERS[0]);
+    for (i, id) in BUILTIN_WALLPAPERS.iter().enumerate() {
+        assert!(wallpaper_ok(id) && wallpaper_picture(id).is_none() && !BUILTIN_WALLPAPERS[..i].contains(id));
+    }
+    let at = |f: &str| format!("{WALLPAPER_DIR}/{f}");
+    for file in ["a.png", "a.jpg", "a.JPEG", "Férias na praia.PnG", "a.b.jpg", " .png"] {
+        assert_eq!(wallpaper_picture(&at(file)), Some(file));
+        assert!(wallpaper_ok(&at(file)));
+    }
+    for file in ["", "png", ".png", ".a.png", "a", "a.", "a.gif", "a.pngx", "a.png ", "a/b.png", "../a.png", "a\n.png", "a\u{7f}.png"] {
+        assert!(!wallpaper_ok(&at(file)), "{file:?}");
+    }
+    for name in ["", "Orbit", "a.png", "/data/wallpapersa.png", "/data/wallpaper/a.png", "/data//wallpapers/a.png", "data/wallpapers/a.png"] {
+        assert!(!wallpaper_ok(name), "{name:?}");
+    }
+    let n = MAX_WALLPAPER_NAME - WALLPAPER_DIR.len() - 5;
+    assert!(wallpaper_ok(&at(&format!("{}.png", "x".repeat(n)))));
+    assert!(!wallpaper_ok(&at(&format!("{}.png", "x".repeat(n + 1)))));
+    // The intervals offered are all accepted, and "never" is one of them.
+    assert!(WALLPAPER_MINUTES.contains(&0) && WALLPAPER_MINUTES.iter().all(|&m| m <= MAX_WALLPAPER_MINUTES));
+    assert!(WALLPAPER_MINUTES.is_sorted());
 }
 
 #[test]

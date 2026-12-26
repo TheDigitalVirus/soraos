@@ -60,7 +60,7 @@ fn main() {
     for (w, h) in [(1280, 800), (1920, 1080)] {
         let t = Instant::now();
         let e = sora_wm::Engine::new(Config { screen: Size::new(w, h), ..Config::default() }, fonts());
-        println!("{w}x{h}  Engine::new (wallpaper + cursors)       {:8.0} µs", t.elapsed().as_secs_f64() * 1e6);
+        println!("{w}x{h}  Engine::new (look + cursors)            {:8.0} µs", t.elapsed().as_secs_f64() * 1e6);
         drop(e);
         let mut s = desktop(w, h);
         let mut fb = Surface::new(w, h);

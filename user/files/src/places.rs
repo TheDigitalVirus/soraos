@@ -68,7 +68,8 @@ impl Places {
         Places(v)
     }
 
-    pub fn locations(data: bool) -> Places {
+    /// `disks`: whether there are other disks to look at (which is done when they are opened).
+    pub fn locations(data: bool, disks: bool) -> Places {
         Places(Vec::from([
             Place {
                 name: "Data disk",
@@ -87,6 +88,12 @@ impl Places {
                 icon: Icon::Terminal,
                 path: String::from("/bin"),
                 available: true,
+            },
+            Place {
+                name: "Other disks",
+                icon: Icon::Memory,
+                path: String::from(fs::DISKS),
+                available: disks,
             },
         ]))
     }

@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::gpt;
 use crate::qemu::{DiskBus, Drive, PcDisk};
 
 /// Size of the writable test disk (`vda`).
@@ -103,7 +104,7 @@ pub fn test_pc_disks(dir: &Path) -> Result<Vec<PcDisk>, String> {
 /// After the tests: what the kernel wrote to those disks is in the image files.
 pub fn check_pc_disks(disks: &[PcDisk]) -> Result<(), String> {
     use std::io::{Read, Seek, SeekFrom};
-    for d in disks {
+    for d in disks.iter().filter(|d| d.serial.starts_with(TEST_SERIAL)) {
         let path = d.path.display();
         let mut end = [0u8; 4096];
         std::fs::File::open(&d.path)
@@ -120,6 +121,185 @@ pub fn check_pc_disks(disks: &[PcDisk]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Disks with volumes of other systems, made by their own tools (`libs/foreign/fixtures`), for
+/// the guest to find below `/disks`:
+///
+/// - SATA, with a GPT: FAT32, ext4, NTFS, and one that says it is encrypted by BitLocker;
+/// - NVMe with 4 KiB blocks and an MBR: FAT16, and ext2 in a logical partition. A sector of a
+///   file on the FAT16 is bad;
+/// - a USB stick that is one FAT12 volume, without partitions.
+///
+/// They are attached for writing, as a real disk is: [`check_other_disks`] proves that nothing
+/// wrote to them.
+fn other_images() -> Result<[(DiskBus, u32, Vec<u8>); 3], String> {
+    const MIB: usize = 1 << 20;
+    let volume = |name: &str| {
+        let path = crate::root().join(format!("libs/foreign/fixtures/{name}.img.gz"));
+        let gz = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        sora_flate::gzip::decompress(&gz, 64 * MIB).map_err(|e| format!("{name}: {e:?}"))
+    };
+    let mut locked = vec![0u8; MIB];
+    locked[3..11].copy_from_slice(b"-FVE-FS-");
+
+    // Each partition starts at a multiple of 1 MiB; the backup of the table needs the last.
+    let mut gpt_disk = vec![0u8; MIB];
+    let mut parts = Vec::new();
+    for (name, linux, bytes) in [
+        ("fat32", false, volume("fat32")?),
+        ("ext4", true, volume("ext4")?),
+        ("ntfs", false, volume("ntfs")?),
+        ("bitlocker", false, locked),
+    ] {
+        let first_lba = gpt_disk.len() as u64 / 512;
+        gpt_disk.extend(&bytes);
+        parts.push(gpt::Partition {
+            type_guid: if linux { LINUX_TYPE } else { WINDOWS_TYPE },
+            guid: gpt::Guid::derived(name),
+            first_lba,
+            last_lba: gpt_disk.len() as u64 / 512 - 1,
+            name: name.into(),
+        });
+        gpt_disk.resize(gpt_disk.len().next_multiple_of(MIB), 0);
+    }
+    gpt_disk.resize(gpt_disk.len() + MIB, 0);
+    let sectors = gpt_disk.len() as u64 / 512;
+    for (lba, bytes) in gpt::build(sectors, gpt::Guid::derived("other disk"), &parts) {
+        gpt_disk[lba as usize * 512..][..bytes.len()].copy_from_slice(&bytes);
+    }
+
+    let (fat16, mut ext2) = (volume("fat16")?, volume("ext2")?);
+    damage_photos(&mut ext2)?;
+    lose_block(&mut ext2)?;
+    let mut mbr_disk = vec![0u8; MIB];
+    mbr_disk.extend(&fat16);
+    // The logical partition is described by a sector of its own, at the start of the extended
+    // one, relative to it.
+    let extended = mbr_disk.len();
+    mbr_disk.resize(extended + MIB, 0);
+    mbr_disk.extend(&ext2);
+    let mut entry = |table: usize, slot: usize, ty: u8, start: usize, len: usize| {
+        let e = &mut mbr_disk[table + 446 + 16 * slot..][..16];
+        e[4] = ty;
+        e[8..12].copy_from_slice(&((start / 4096) as u32).to_le_bytes());
+        e[12..16].copy_from_slice(&((len / 4096) as u32).to_le_bytes());
+        mbr_disk[table + 510..table + 512].copy_from_slice(&[0x55, 0xaa]);
+    };
+    entry(0, 0, 0x0e, MIB, fat16.len());
+    entry(0, 1, 0x0f, extended, MIB + ext2.len());
+    entry(extended, 0, 0x83, MIB, ext2.len());
+    // As a pendrive pulled out while it was in use.
+    let mut fat12 = volume("fat12")?;
+    fat12[37] |= 1;
+    Ok([
+        (DiskBus::Sata, 512, gpt_disk),
+        (DiskBus::Nvme, 4096, mbr_disk),
+        (DiskBus::Usb, 512, fat12),
+    ])
+}
+
+/// Damages the folder `photos` of the ext2 volume: an entry in the second of its blocks (1 KiB)
+/// has no length, so that those after it are lost, and one in the first has another's name.
+fn damage_photos(ext2: &mut [u8]) -> Result<(), String> {
+    const NAME: usize = "photo000.jpg".len();
+    let is_name = |w: &[u8]| w.starts_with(b"photo") && w.ends_with(b".jpg");
+    let names = ext2.windows(NAME).enumerate().filter(|(_, w)| is_name(w));
+    let names: Vec<usize> = names.map(|(at, _)| at).collect();
+    let in_block = |n: usize| {
+        let mut blocks: Vec<usize> = names.iter().map(|at| at / 1024).collect();
+        blocks.dedup();
+        let block = *blocks.get(n)?;
+        Some(names.iter().copied().filter(move |at| at / 1024 == block))
+    };
+    let pick = |block, n| in_block(block)?.nth(n);
+    let (Some(broken), Some(first), Some(second), 150) =
+        (pick(1, 20), pick(0, 8), pick(0, 13), names.len())
+    else {
+        return Err("the ext2 fixture has no folder of 150 photos".into());
+    };
+    ext2[broken - 4..broken - 2].fill(0); // the header of an entry ends with its name's length
+    ext2.copy_within(first..first + NAME, second);
+    Ok(())
+}
+
+/// Takes a block (1 KiB) out of `data/holes.bin` of the ext2 volume: in its inode are the numbers
+/// of the first twelve, which follow each other, and the fourth becomes that of none.
+fn lose_block(ext2: &mut [u8]) -> Result<(), String> {
+    let first = ext2.chunks(1024).position(|b| b == [1; 1024]).unwrap_or(0) as u32;
+    let numbers: Vec<u8> = (first..first + 12).flat_map(u32::to_le_bytes).collect();
+    let mut places = (0..ext2.len()).step_by(4);
+    let at = places.find(|&i| first > 0 && ext2[i..].starts_with(&numbers));
+    let at = at.ok_or("the ext2 fixture has no holes.bin")?;
+    ext2[at + 12..at + 16].fill(0);
+    Ok(())
+}
+
+/// Partition types: Microsoft basic data, and Linux.
+const WINDOWS_TYPE: gpt::Guid = gpt::Guid(
+    0xebd0_a0a2,
+    0xb9e5,
+    0x4433,
+    [0x87, 0xc0, 0x68, 0xb6, 0xb7, 0x26, 0x99, 0xc7],
+);
+const LINUX_TYPE: gpt::Guid = gpt::Guid(
+    0x0fc6_3daf,
+    0x8483,
+    0x4772,
+    [0x8e, 0x79, 0x3d, 0x69, 0xd8, 0x47, 0x7d, 0xe4],
+);
+
+/// [`other_images`] as disks, made anew under `dir` (`cargo xtask run --other-disks` too).
+pub fn other_disks(dir: &Path) -> Result<Vec<PcDisk>, String> {
+    let images = other_images()?.into_iter().enumerate();
+    images
+        .map(|(i, (bus, block, bytes))| {
+            let path = other_path(dir, i);
+            std::fs::write(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            let faults = if bus == DiskBus::Nvme {
+                // The sector 100 KiB into `data/big.bin` (`make.sh`).
+                let text: Vec<u8> = (102_400..102_912).map(|i| (i % 251) as u8).collect();
+                let sector = bytes.chunks(512).position(|c| c == text);
+                let sector = sector.ok_or("the FAT16 fixture has no big.bin")?;
+                let path = dir.join("test-other-faults.cfg");
+                let rule = format!(
+                    "[inject-error]\nevent = \"read_aio\"\nerrno = \"5\"\nsector = \"{sector}\"\n"
+                );
+                std::fs::write(&path, rule).map_err(|e| format!("{}: {e}", path.display()))?;
+                Some(path)
+            } else {
+                None
+            };
+            Ok(PcDisk {
+                path,
+                bus,
+                block,
+                behind_hub: false,
+                serial: format!("other-system{i}"),
+                faults,
+            })
+        })
+        .collect()
+}
+
+/// After a run with [`other_disks`]: not a byte of them changed.
+pub fn check_other_disks(dir: &Path) -> Result<(), String> {
+    for (i, (_, _, want)) in other_images()?.into_iter().enumerate() {
+        let path = other_path(dir, i);
+        let got = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if got != want {
+            let at = got.iter().zip(&want).take_while(|(a, b)| a == b).count();
+            return Err(format!(
+                "{}: byte {at} changed: SORAOS wrote to the disk of another system",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn other_path(dir: &Path, i: usize) -> PathBuf {
+    dir.join(format!("test-other{i}.img"))
 }
 
 /// `--disk FILE`: attach an existing image, or create an empty 64 MiB one if missing.
@@ -284,4 +464,30 @@ pub fn main(args: &[String]) -> Result<std::process::ExitCode, String> {
 
 fn exit(code: i32) -> std::process::ExitCode {
     std::process::ExitCode::from(code.clamp(0, 255) as u8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_write_to_another_system_shows() {
+        let dir = std::env::temp_dir().join(format!("other-disks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let disks = other_disks(&dir).unwrap();
+        assert_eq!(check_other_disks(&dir), Ok(()));
+        for d in &disks {
+            let clean = std::fs::read(&d.path).unwrap();
+            let mut b = clean.clone();
+            let at = b.len() - 1;
+            b[at] ^= 1;
+            std::fs::write(&d.path, &b).unwrap();
+            let e = check_other_disks(&dir).unwrap_err();
+            assert!(e.contains(&format!("byte {at} changed")), "{e}");
+            std::fs::write(&d.path, &clean[..at]).unwrap();
+            assert!(check_other_disks(&dir).is_err(), "a shorter disk");
+            std::fs::write(&d.path, &clean).unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

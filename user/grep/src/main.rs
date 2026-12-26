@@ -166,7 +166,18 @@ fn main() -> i32 {
                 }
                 match fs::read_dir(&f) {
                     Ok(rd) => {
-                        let mut names: Vec<String> = rd.flatten().map(|e| e.name).collect();
+                        let mut names: Vec<String> = Vec::new();
+                        for e in rd {
+                            match e {
+                                // Links to directories are not followed, as grep does.
+                                Ok(e) if e.is_dir_link(&f) => {}
+                                Ok(e) => names.push(e.name),
+                                Err(e) => {
+                                    let _ = writeln!(io.err(), "grep: {f}: {e}");
+                                    st.error = true;
+                                }
+                            }
+                        }
                         names.sort_unstable();
                         for n in names.into_iter().rev() {
                             files.push(if implicit && f == "." {

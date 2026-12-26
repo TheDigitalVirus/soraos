@@ -16,6 +16,7 @@ pub mod net;
 pub mod pci;
 pub mod queue;
 pub mod rng;
+pub mod snd;
 #[cfg(feature = "selftest")]
 mod tests;
 pub mod transport;
@@ -57,6 +58,7 @@ static DRIVERS: &[Driver] = &[
     input::DRIVER,
     net::DRIVER,
     rng::DRIVER,
+    snd::DRIVER,
 ];
 
 pub mod device_id {

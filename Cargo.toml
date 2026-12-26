@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["kernel", "boot/efi", "xtask", "libs/abi", "libs/gfx", "libs/ui", "libs/proto", "libs/wm", "libs/term", "libs/fs", "libs/fdt", "libs/platform", "libs/boot", "libs/acpi", "libs/frames", "boot/x86_64", "kernel-x64", "libs/http", "libs/html", "libs/json", "libs/agent", "libs/net", "libs/crypto", "libs/ssh", "libs/tls", "libs/flate", "libs/archive", "libs/text", "libs/rt", "libs/app", "libs/splash", "user/*", "probes/*"]
+members = ["kernel", "boot/efi", "xtask", "libs/abi", "libs/gfx", "libs/ui", "libs/proto", "libs/wm", "libs/term", "libs/fs", "libs/foreign", "libs/fdt", "libs/platform", "libs/boot", "libs/acpi", "libs/frames", "boot/x86_64", "kernel-x64", "libs/http", "libs/html", "libs/json", "libs/agent", "libs/net", "libs/crypto", "libs/ssh", "libs/tls", "libs/flate", "libs/png", "libs/jpeg", "libs/wallpaper", "libs/sound", "libs/audio", "libs/mp4", "libs/media", "libs/h264", "libs/film", "libs/archive", "libs/text", "libs/rt", "libs/app", "libs/splash", "user/*", "probes/*"]
 default-members = ["xtask"]
 
 [workspace.package]
@@ -15,6 +15,7 @@ sora-proto = { path = "libs/proto" }
 sora-wm = { path = "libs/wm" }
 sora-term = { path = "libs/term" }
 sora-fs = { path = "libs/fs" }
+sora-foreign = { path = "libs/foreign" }
 sora-fdt = { path = "libs/fdt" }
 sora-platform = { path = "libs/platform" }
 sora-boot = { path = "libs/boot" }
@@ -29,6 +30,15 @@ sora-crypto = { path = "libs/crypto" }
 sora-ssh = { path = "libs/ssh" }
 sora-tls = { path = "libs/tls" }
 sora-flate = { path = "libs/flate" }
+sora-png = { path = "libs/png" }
+sora-jpeg = { path = "libs/jpeg" }
+sora-wallpaper = { path = "libs/wallpaper" }
+sora-sound = { path = "libs/sound" }
+sora-audio = { path = "libs/audio" }
+sora-mp4 = { path = "libs/mp4" }
+sora-media = { path = "libs/media" }
+sora-h264 = { path = "libs/h264" }
+sora-film = { path = "libs/film" }
 sora-archive = { path = "libs/archive" }
 sora-text = { path = "libs/text" }
 sora-rt = { path = "libs/rt" }
@@ -38,6 +48,11 @@ sora-splash = { path = "libs/splash" }
 [profile.dev]
 opt-level = 1
 panic = "abort"
+
+# Video of 1920 x 1080 needs most of a processor: without this a development build shows 13 pictures
+# a second where it can show 30.
+[profile.dev.package.sora-h264]
+opt-level = 3
 
 [profile.release]
 opt-level = 3

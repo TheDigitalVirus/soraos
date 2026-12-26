@@ -96,6 +96,30 @@ pub fn check_range(dev: &dyn BlockDevice, lba: u64, len: usize) -> Result<u64, B
     }
 }
 
+/// Reads the bytes from `at` on, which need not start or end with a block.
+pub fn read_bytes(dev: &dyn BlockDevice, at: u64, buf: &mut [u8]) -> Result<(), BlockError> {
+    let bs = dev.block_size();
+    let mut block = Vec::new();
+    let mut done = 0;
+    while done < buf.len() {
+        let at = at + done as u64;
+        let (lba, skip) = (at / bs as u64, (at % bs as u64) as usize);
+        let left = buf.len() - done;
+        let whole = if skip == 0 { left / bs * bs } else { 0 };
+        if whole > 0 {
+            dev.read_blocks(lba, &mut buf[done..done + whole])?;
+            done += whole;
+            continue;
+        }
+        block.resize(bs, 0);
+        dev.read_blocks(lba, &mut block)?;
+        let n = (bs - skip).min(left);
+        buf[done..done + n].copy_from_slice(&block[skip..skip + n]);
+        done += n;
+    }
+    Ok(())
+}
+
 /// Physical segments of a kernel buffer, merged when contiguous.
 pub fn segments(va: usize, len: usize, out: &mut [(u64, u32)]) -> Result<usize, BlockError> {
     let mut n = 0;

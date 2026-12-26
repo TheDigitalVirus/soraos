@@ -14,5 +14,7 @@ sora-gfx = { workspace = true }
 sora-ui = { workspace = true }
 sora-app = { workspace = true }
 sora-proto = { workspace = true }
+sora-wallpaper = { workspace = true }
+sora-media = { workspace = true }
 sora-ssh = { workspace = true }
 sora-crypto = { workspace = true }

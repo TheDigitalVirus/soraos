@@ -13,6 +13,7 @@ use crate::shell::{
     blit_overlay, render_launcher, render_menu, render_panel, render_switcher, Launcher, Menu, MenuState, Panel, PanelState,
     Switcher, L_ANIM_MS,
 };
+use crate::volume::Indicator;
 use crate::window::{content_of, Window};
 
 /// How far overlay shadows reach beyond their rectangle (logical units).
@@ -35,6 +36,7 @@ struct Scene<'a> {
     launcher: &'a Launcher,
     menu: &'a Menu,
     switcher: &'a Switcher,
+    indicator: &'a Indicator,
     snap: Option<Rect>,
     cursor: Option<(&'a CursorImage, Point)>,
 }
@@ -193,6 +195,10 @@ fn paint(c: &mut Canvas<'_>, ctx: &mut Ctx<'_>, s: &Scene<'_>, r: Rect, start: O
         c.draw_shadow(ctx.shadows.get(pxf(20.0), px(30)), s.switcher.rect.translate(0, px(10)), look.popup_shadow);
         blit_overlay(c, &s.switcher.cache, s.switcher.rect.origin(), 255);
     }
+    if s.indicator.until.is_some() && s.indicator.rect.outset(reach).intersects(&r) {
+        c.draw_shadow(ctx.shadows.get(pxf(14.0), px(24)), s.indicator.rect.translate(0, px(6)), look.popup_shadow);
+        blit_overlay(c, &s.indicator.cache, s.indicator.rect.origin(), 255);
+    }
     if let Some((img, p)) = s.cursor {
         let at = Point::new(p.x - img.hotspot.x, p.y - img.hotspot.y);
         c.blit(&img.view(), Rect::new(0, 0, img.width, img.height), at, BlitMode::Over);
@@ -272,6 +278,7 @@ impl Engine {
                 status: self.status,
                 clock: self.clock_face,
                 layout: self.kbd.layout(),
+                volume: self.volume,
             };
             render_panel(&mut self.panel, &st, &look, &mut self.glyphs, &mut self.icons);
         }
@@ -279,8 +286,11 @@ impl Engine {
             render_launcher(&mut self.launcher, &self.apps, &look, &mut self.glyphs, &mut self.icons);
         }
         if self.menu.open && self.menu.dirty {
-            let st = MenuState { dark: look.dark, layout: self.kbd.layout(), reduce_motion: self.reduce_motion };
+            let st = MenuState { dark: look.dark, layout: self.kbd.layout(), reduce_motion: self.reduce_motion, volume: self.volume };
             render_menu(&mut self.menu, &st, &look, &mut self.glyphs, &mut self.icons);
+        }
+        if self.indicator.until.is_some() && self.indicator.dirty {
+            crate::volume::render_indicator(&mut self.indicator, self.volume, &look, &mut self.glyphs, &mut self.icons);
         }
         if self.switcher.open && (self.switcher.dirty || self.switcher.thumbs_dirty || !self.switcher.part.is_empty()) {
             render_switcher(&mut self.switcher, &self.wins, &look, &mut self.glyphs, &mut self.icons);
@@ -301,6 +311,7 @@ impl Engine {
             launcher: &self.launcher,
             menu: &self.menu,
             switcher: &self.switcher,
+            indicator: &self.indicator,
             snap: self.snap.map(|(_, r)| r),
             cursor,
         };

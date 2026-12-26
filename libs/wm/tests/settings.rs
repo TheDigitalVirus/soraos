@@ -139,6 +139,11 @@ fn get_subscribes_and_set_applies_validates_and_broadcasts() {
             resolution: sora_proto::Resolution::new(1280, 800),
             boot_resolution: sora_proto::Resolution::new(1280, 800),
             fixed_resolution: false,
+            wallpaper: "orbit".into(),
+            wallpaper_minutes: 0,
+            sound: false,
+            volume: 60,
+            muted: false,
         }
     );
 

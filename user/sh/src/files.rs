@@ -50,14 +50,19 @@ pub fn msg(e: Error) -> &'static str {
         Error::BAD_ELF => "not an executable",
         Error::NO_MEMORY => "out of memory",
         Error::UNSUPPORTED => "not supported",
+        Error::LIMIT => "a limit was reached",
         // Only spawning says it (`sora_rt::process::ARGS_ROOM`).
         Error::TOO_BIG => "argument list too long",
         e => e.name(),
     }
 }
 
-fn kind_char(dir: bool) -> char {
-    if dir { 'd' } else { '-' }
+fn kind_char(kind: u32) -> char {
+    match kind {
+        fs::KIND_DIR => 'd',
+        fs::KIND_LINK => 'l',
+        _ => '-',
+    }
 }
 
 fn time_str(ns: u64) -> String {
@@ -183,9 +188,9 @@ impl Shell {
                 }
             };
             if !m.is_dir() {
-                let name = self.ls_name(t, false, false);
+                let name = self.ls_name(t, m.kind, false);
                 if long {
-                    self.ls_long(&name, false, m.size, m.mtime);
+                    self.ls_long(&name, m.kind, m.size, m.mtime);
                 } else {
                     out!(self, "{:<28} {:>8}\n", name, m.size);
                 }
@@ -194,8 +199,8 @@ impl Shell {
             if many {
                 out!(self, "{}{}:\n", if k > 0 { "\n" } else { "" }, t);
             }
-            let mut ents: Vec<fs::DirEntry> = match fs::read_dir(&p) {
-                Ok(rd) => rd.filter_map(|e| e.ok()).collect(),
+            let (mut ents, broken) = match entries(&p) {
+                Ok(r) => r,
                 Err(e) => {
                     err!(self, "ls: {}: {}\n", t, msg(e));
                     continue;
@@ -205,11 +210,11 @@ impl Shell {
             let exec = p == "/bin";
             let names: Vec<String> = ents
                 .iter()
-                .map(|e| self.ls_name(&e.name, e.is_dir(), exec))
+                .map(|e| self.ls_name(&e.name, e.kind, exec))
                 .collect();
             if long {
                 for (e, n) in ents.iter().zip(&names) {
-                    self.ls_long(n, e.is_dir(), e.size, e.mtime);
+                    self.ls_long(n, e.kind, e.size, e.mtime);
                 }
             } else {
                 // Columns that fit the terminal, filled column by column.
@@ -219,15 +224,20 @@ impl Shell {
                 write_columns(&refs, &widths, self.term.cols(), &mut buf);
                 let _ = self.write_out(&buf);
             }
+            if let Some(e) = broken {
+                err!(self, "ls: {}: some of it is missing: {}\n", t, msg(e));
+            }
         }
     }
 
-    /// A name as `ls` shows it: directories with `/` (and blue in a terminal), programs
-    /// green in a terminal.
-    fn ls_name(&self, name: &str, dir: bool, exec: bool) -> String {
+    /// A name as `ls` shows it: directories with `/` (and blue in a terminal), links with `@`
+    /// (cyan), programs green in a terminal.
+    fn ls_name(&self, name: &str, kind: u32, exec: bool) -> String {
         let r = self.sgr("\x1b[0m");
-        if dir {
+        if kind == fs::KIND_DIR {
             format!("{}{name}{r}/", self.sgr("\x1b[1;34m"))
+        } else if kind == fs::KIND_LINK {
+            format!("{}{name}{r}@", self.sgr("\x1b[1;36m"))
         } else if exec {
             format!("{}{name}{r}", self.sgr("\x1b[1;32m"))
         } else {
@@ -235,16 +245,16 @@ impl Shell {
         }
     }
 
-    fn ls_long(&mut self, name: &str, dir: bool, size: u64, mtime: u64) {
-        let sz = if dir {
-            format!("{size} ent")
-        } else {
-            format!("{size}")
+    fn ls_long(&mut self, name: &str, kind: u32, size: u64, mtime: u64) {
+        let sz = match kind {
+            fs::KIND_DIR if size == fs::UNCOUNTED => String::from("-"),
+            fs::KIND_DIR => format!("{size} ent"),
+            _ => format!("{size}"),
         };
         out!(
             self,
             "{} {:>10} {} {}\n",
-            kind_char(dir),
+            kind_char(kind),
             sz,
             time_str(mtime),
             name
@@ -388,10 +398,21 @@ impl Shell {
             match fs::rename(&from, &to) {
                 Ok(()) => {}
                 Err(Error::CROSS_DEVICE) => {
-                    // Different filesystems: copy, then delete the source.
-                    match copy_tree(&from, &to).and_then(|_| fs::remove_dir_all(&from)) {
-                        Ok(()) => {}
-                        Err(e) => err!(self, "mv: {}: {}\n", s, msg(e)),
+                    // Different filesystems: copy, then delete the source if all of it was.
+                    let mut whole = true;
+                    let r = copy_tree(&from, &to, &mut |p, why| {
+                        whole = false;
+                        err!(self, "mv: {}: {}\n", p, why);
+                    });
+                    match r {
+                        Ok(()) if !whole => {
+                            err!(self, "mv: {}: kept, as not all of it was copied\n", s)
+                        }
+                        r => {
+                            if let Err(e) = r.and_then(|()| fs::remove_dir_all(&from)) {
+                                err!(self, "mv: {}: {}\n", s, msg(e));
+                            }
+                        }
                     }
                 }
                 Err(e) => err!(self, "mv: {}: {}\n", s, msg(e)),
@@ -409,7 +430,9 @@ impl Shell {
             let (from, to) = (self.abs(s), self.target(s, dst));
             let r = match fs::metadata(&from) {
                 Ok(m) if m.is_dir() && !rec => Err(Error::IS_DIR),
-                Ok(_) => copy_tree(&from, &to),
+                Ok(_) => copy_tree(&from, &to, &mut |p, why| {
+                    err!(self, "cp: {}: {}\n", p, why);
+                }),
                 Err(e) => Err(e),
             };
             match r {
@@ -440,6 +463,12 @@ impl Shell {
             paths.push(String::from("/"));
             if fs::exists("/data") {
                 paths.push(String::from("/data"));
+            }
+            // The volumes of other systems.
+            if let Ok((mut v, _)) = entries(fs::DISKS) {
+                v.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+                let volumes = v.iter().filter(|e| e.is_dir());
+                paths.extend(volumes.map(|e| path::join(fs::DISKS, &e.name)));
             }
         }
         out!(
@@ -483,12 +512,15 @@ impl Shell {
             match fs::metadata(&self.abs(a)) {
                 Ok(m) => out!(
                     self,
-                    "{}: {}, {} {}, {} allocated, inode {}, mode {:o}, links {}{}\n  \
+                    "{}: {}, {}, {} allocated, inode {}, mode {:o}, links {}{}\n  \
                      modified {}  created {}  filesystem {}\n",
                     a,
                     if m.is_dir() { "directory" } else { "file" },
-                    m.size,
-                    if m.is_dir() { "entries" } else { "bytes" },
+                    match (m.is_dir(), m.size) {
+                        (true, fs::UNCOUNTED) => String::from("entries not counted"),
+                        (true, n) => format!("{n} entries"),
+                        (false, n) => format!("{n} bytes"),
+                    },
                     human(m.alloc_bytes),
                     m.ino,
                     m.mode,
@@ -504,10 +536,100 @@ impl Shell {
     }
 }
 
-/// Copies a file or (recursively) a directory.
-fn copy_tree(from: &str, to: &str) -> sora_rt::Result<()> {
-    if !fs::metadata(from)?.is_dir() {
-        return fs::copy(from, to).map(drop);
+/// The entries of a directory, and the error that ended it before its end: a part of a damaged
+/// one can be read.
+fn entries(dir: &str) -> sora_rt::Result<(Vec<fs::DirEntry>, Option<Error>)> {
+    let mut v = Vec::new();
+    for e in fs::read_dir(dir)? {
+        match e {
+            Ok(e) => v.push(e),
+            Err(e) => return Ok((v, Some(e))),
+        }
+    }
+    Ok((v, None))
+}
+
+/// Whether an error is about where a copy goes: the other files would fail too.
+fn stops_all(e: Error) -> bool {
+    matches!(e, Error::NO_SPACE | Error::READ_ONLY)
+}
+
+/// A free name beside `to`: `notes (2).txt`.
+fn beside(to: &str) -> String {
+    let name = path::file_name(to);
+    let dot = name.rfind('.').filter(|&i| i > 0);
+    let (stem, end) = name.split_at(dot.unwrap_or(name.len()));
+    let mut stem = String::from(stem);
+    // Names have at most 255 bytes.
+    while stem.len() + end.len() > 245 && stem.pop().is_some() {}
+    let dir = &to[..to.len() - name.len()];
+    let mut n = 2;
+    loop {
+        let free = format!("{dir}{stem} ({n}){end}");
+        if !fs::exists(&free) {
+            return free;
+        }
+        n += 1;
+    }
+}
+
+/// Copies a file. One that is at `to` stays until the copy, beside it, is whole. An error comes
+/// with the bytes copied before it, and where they are: they stay, as of a file on a damaged
+/// disk they may be all there is to save.
+fn copy_file(from: &str, to: &str) -> Result<(), (Error, u64, String)> {
+    let nothing = |e| (e, 0, String::new());
+    let src = File::open(from).map_err(nothing)?;
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut n = src.read(&mut buf).map_err(nothing)?;
+    let old = fs::metadata(to).is_ok_and(|m| m.is_file());
+    let at = if old { beside(to) } else { String::from(to) };
+    let dst = File::create(&at).map_err(nothing)?;
+    let mut done = 0;
+    let r = loop {
+        if n == 0 {
+            break Ok(());
+        }
+        if let Err(e) = dst.write_all(&buf[..n]) {
+            break Err(e);
+        }
+        done += n as u64;
+        match src.read(&mut buf) {
+            Ok(m) => n = m,
+            Err(e) => break Err(e),
+        }
+    };
+    let r = r.map_err(|e| (e, done, at.clone()));
+    if !old {
+        return r;
+    }
+    let r = r.and_then(|()| fs::rename(&at, to).map_err(nothing));
+    // Nothing is lost if it could not be written: the source has it all.
+    if r.as_ref().is_err_and(|e| e.1 == 0 || stops_all(e.0)) {
+        let _ = fs::remove_file(&at);
+    }
+    r
+}
+
+/// Copies a file or (recursively) a directory. What cannot be read is left out, told to `left`
+/// with the reason, and the rest is copied; an error is of `from` itself, or stops it all.
+fn copy_tree(from: &str, to: &str, left: &mut dyn FnMut(&str, &str)) -> sora_rt::Result<()> {
+    let meta = fs::metadata(from)?;
+    if !meta.is_dir() {
+        return match copy_file(from, to) {
+            Err((e, n, at)) if n > 0 && !stops_all(e) => {
+                // After the last byte: the disk has more of it, or less, than its size says.
+                let mut why = match n == meta.size {
+                    true => "all of it was copied, but it may be damaged".into(),
+                    false => format!("only its first {n} bytes were copied"),
+                };
+                if at != to {
+                    why += &format!("; the copy is {at}, and {to} was not changed");
+                }
+                left(from, &format!("{}; {why}", msg(e)));
+                Ok(())
+            }
+            r => r.map_err(|(e, ..)| e),
+        };
     }
     if to.starts_with(from) && to.as_bytes().get(from.len()) == Some(&b'/') {
         return Err(Error::INVALID); // into itself
@@ -516,9 +638,36 @@ fn copy_tree(from: &str, to: &str) -> sora_rt::Result<()> {
         Ok(()) | Err(Error::ALREADY_EXISTS) => {}
         Err(e) => return Err(e),
     }
-    let ents: Vec<fs::DirEntry> = fs::read_dir(from)?.collect::<sora_rt::Result<_>>()?;
-    for e in ents {
-        copy_tree(&path::join(from, &e.name), &path::join(to, &e.name))?;
+    let (ents, broken) = entries(from)?;
+    // A damaged folder may have a name twice, and only one of them can be opened by it: the
+    // others must not take the place of its copy.
+    let mut names: Vec<&str> = ents.iter().map(|e| e.name.as_str()).collect();
+    names.sort_unstable();
+    let twice = names.windows(2).filter(|w| w[0] == w[1]);
+    let mut twice: Vec<(&str, bool)> = twice.map(|w| (w[0], false)).collect();
+    twice.dedup();
+    for (name, _) in &twice {
+        let f = path::join(from, name);
+        left(&f, "there twice, only one of them can be read");
+    }
+    for e in &ents {
+        let known = twice.iter_mut().find(|t| t.0 == e.name);
+        if known.is_some_and(|t| core::mem::replace(&mut t.1, true)) {
+            continue;
+        }
+        let f = path::join(from, &e.name);
+        if e.is_dir_link(from) {
+            left(&f, "a link to a directory, not copied");
+            continue;
+        }
+        match copy_tree(&f, &path::join(to, &e.name), left) {
+            Ok(()) => {}
+            Err(e) if stops_all(e) => return Err(e),
+            Err(e) => left(&f, msg(e)),
+        }
+    }
+    if let Some(e) = broken {
+        left(from, &format!("some of it is missing: {}", msg(e)));
     }
     Ok(())
 }

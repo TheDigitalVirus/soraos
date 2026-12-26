@@ -30,8 +30,9 @@ use crate::ops::{self, OpKind, OpState};
 use crate::places::{HOME, Places};
 use crate::view::{self, SIDEBAR_W, W};
 
-/// The text editor, by convention: `/bin/editor <path>`.
+/// The text editor and the player of video and sound, by convention: `/bin/editor <path>`.
 const EDITOR: &str = "/bin/editor";
+const PLAYER: &str = "/bin/player";
 
 /// Commands from menus, toolbar buttons and shortcuts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,6 +211,7 @@ fn display_name(path: &str) -> &str {
     match path {
         "/" => "System",
         "/data" => "Data disk",
+        fs::DISKS => "Other disks",
         HOME => "Home",
         p => file_name(p),
     }
@@ -243,7 +245,7 @@ impl Files {
             ui,
             &mut w,
             Places::favourites(home),
-            Places::locations(data),
+            Places::locations(data, fs::exists(fs::DISKS)),
             Listing::new(clock),
         );
         let mut f = Files {
@@ -421,6 +423,8 @@ impl Files {
                 let total = s.total_bytes();
                 let text = if self.ro && s.has_errors() {
                     String::from("Read-only (disk error)")
+                } else if self.ro && total == 0 {
+                    String::from("Read-only")
                 } else if self.ro {
                     format!("Read-only \u{b7} {}", fmt::size(total))
                 } else {
@@ -536,6 +540,11 @@ impl Files {
                 return;
             }
             self.load_error = Some(e);
+            // With nothing to show, the list says it.
+            if count > 0 {
+                let why = errors::reason(e);
+                self.info(ui, &format!("Some of this folder is missing: {why}"), true);
+            }
         }
         if l.refresh {
             let keep = if l.select.is_empty() {
@@ -604,12 +613,12 @@ impl Files {
             0 => {}
             1 => {
                 let e = &sel[0];
-                let what = if e.is_dir {
-                    fmt::items(e.size)
-                } else {
-                    fmt::size(e.size)
-                };
-                s.push_str(&format!("  \u{b7}  {} selected ({what})", quoted(&e.name)));
+                s.push_str(&format!("  \u{b7}  {} selected", quoted(&e.name)));
+                match e.is_dir {
+                    true if e.size == fs::UNCOUNTED => {}
+                    true => s.push_str(&format!(" ({})", fmt::items(e.size))),
+                    false => s.push_str(&format!(" ({})", fmt::size(e.size))),
+                }
             }
             k => {
                 let bytes: u64 = sel.iter().filter(|e| !e.is_dir).map(|e| e.size).sum();
@@ -749,20 +758,17 @@ impl Files {
                 Ok(p) => println!("files: launched {} (pid {})", path, p.pid()),
                 Err(e) => self.info(ui, &errors::failed("open", name, e), true),
             },
-            Opener::Text => {
-                if !fs::exists(EDITOR) {
-                    self.info(
-                        ui,
-                        &format!(
-                            "{} is a text file, but no text editor is installed ({EDITOR}).",
-                            quoted(name)
-                        ),
-                        true,
-                    );
-                    return;
+            Opener::Text | Opener::Media => {
+                let (app, what) = match how {
+                    Opener::Text => (EDITOR, "text editor"),
+                    _ => (PLAYER, "player"),
+                };
+                if !fs::exists(app) {
+                    let text = format!("{} needs a {what}, and there is none ({app}).", quoted(name));
+                    return self.info(ui, &text, true);
                 }
-                match Command::new(EDITOR).arg(&path).spawn() {
-                    Ok(_) => println!("files: opened {} with {}", path, EDITOR),
+                match Command::new(app).arg(&path).spawn() {
+                    Ok(_) => println!("files: opened {} with {}", path, app),
                     Err(e) => self.info(ui, &errors::failed("open", name, e), true),
                 }
             }
@@ -926,10 +932,12 @@ impl Files {
 
     fn read_only(&mut self, ui: &mut Ui<Msg>) -> bool {
         if self.ro {
-            let what = if self.cwd == "/" || !is_within(&self.cwd, "/data") {
-                "the read-only system image"
-            } else {
+            let what = if is_within(&self.cwd, "/data") {
                 "a read-only disk"
+            } else if is_within(&self.cwd, fs::DISKS) {
+                "a disk of another system"
+            } else {
+                "the read-only system image"
             };
             self.info(
                 ui,
@@ -1209,6 +1217,9 @@ impl Files {
         }
         let kind = st.kind;
         let error = st.error.clone();
+        let (left_out, first) = (st.left_out, st.left_out_first.clone());
+        let (doubtful, first_doubtful) = (st.doubtful, st.doubtful_first.clone());
+        let beside = st.beside.clone();
         let canceled = st.canceled;
         let finished = st.finished.clone();
         let (bytes, items_done, top) = (st.bytes_done, st.items_done, st.top);
@@ -1237,6 +1248,12 @@ impl Files {
                 .map(|(e, p)| format!(" at {p}: {e:?}"))
                 .unwrap_or_default()
         );
+        if let Some((e, p)) = &first {
+            println!("files: {left_out} left out, the first at {p}: {e:?}");
+        }
+        if let Some(p) = &first_doubtful {
+            println!("files: {doubtful} copied but doubtful, the first at {p}");
+        }
         if let Some((e, p)) = error {
             let mut msg = errors::failed(kind.verb(), file_name(&p), e);
             if top > 1 {
@@ -1249,6 +1266,22 @@ impl Files {
                 &format!("Canceled. {} of {top} items were done.", finished.len()),
                 false,
             );
+        } else if first.is_some() || first_doubtful.is_some() {
+            let mut msg = match (&first, &first_doubtful) {
+                (Some((e, p)), _) => errors::failed(kind.verb(), file_name(p), *e),
+                (_, p) => errors::doubtful(file_name(p.as_deref().unwrap_or_default())),
+            };
+            if left_out > 1 {
+                msg.push_str(&format!(" ({left_out} items were left out.)"));
+            } else if first.is_none() && doubtful > 1 {
+                msg.push_str(&format!(" ({doubtful} items may be.)"));
+            } else if first.is_some() && !finished.is_empty() && beside.is_none() {
+                msg.push_str(" (The rest was copied.)");
+            }
+            if let Some(p) = beside {
+                msg.push_str(&errors::beside(file_name(&p)));
+            }
+            self.info(ui, &msg, true);
         } else if clear {
             self.clip = None;
         }
@@ -1539,7 +1572,7 @@ impl Files {
         );
         let hint = format!("Keep Both saves the new one as {}.", quoted(&both));
         let replace_note =
-            existing_dir.then_some("Replacing a folder deletes everything in it first.");
+            existing_dir.then_some("Replacing a folder deletes everything that is in it.");
         modal_card(ui, |b| {
             b.row().spacing(14).align_items(Align::Start).children(|b| {
                 b.icon(Icon::Copy, 28).tone(Tone::Accent);

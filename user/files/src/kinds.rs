@@ -12,6 +12,8 @@ pub enum Opener {
     Run,
     /// `/bin/editor <path>`.
     Text,
+    /// `/bin/player <path>`.
+    Media,
     /// Decide by looking at the first bytes (ELF -> run, UTF-8 text -> editor).
     Sniff,
     /// Nothing on vibeOS opens it.
@@ -119,9 +121,28 @@ pub static TYPES: &[FileType] = &[
         open: Opener::Sniff,
     },
     FileType {
-        exts: &["wav", "mp3", "ogg", "flac"],
+        exts: &["wav", "mp3", "flac", "m4a", "aac"],
         kind: "Audio",
         icon: Icon::Volume,
+        open: Opener::Media,
+    },
+    FileType {
+        exts: &["mp4", "m4v", "mov"],
+        kind: "Video",
+        icon: Icon::Play,
+        open: Opener::Media,
+    },
+    // Known, but nothing here plays them yet.
+    FileType {
+        exts: &["ogg", "oga", "opus", "wma", "mid"],
+        kind: "Audio",
+        icon: Icon::Volume,
+        open: Opener::Nothing,
+    },
+    FileType {
+        exts: &["mkv", "webm", "avi", "wmv", "mpg", "mpeg", "flv", "3gp"],
+        kind: "Video",
+        icon: Icon::Play,
         open: Opener::Nothing,
     },
 ];
@@ -191,6 +212,9 @@ mod tests {
         assert_eq!(of_file("compositor", true), PROGRAM);
         assert_eq!(of_file("README", false), FILE);
         assert_eq!(get(of_file("photo.jpeg", false)).icon, Icon::Image);
+        assert_eq!(get(of_file("Film.MP4", false)).open, Opener::Media);
+        assert_eq!(get(of_file("song.flac", false)).open, Opener::Media);
+        assert_eq!(get(of_file("old.avi", false)).open, Opener::Nothing);
         assert_eq!(of_file("x.unknownext", false), FILE);
         assert_eq!(of_file(".profile", false), FILE);
         assert_eq!(get(200).kind, "File");

@@ -214,13 +214,19 @@ fn files(a: &str, b: &str, o: &Opts, io: &mut Io, st: &mut St, header: bool) {
 fn names(d: &str, io: &mut Io, st: &mut St) -> Vec<(String, bool)> {
     match fs::read_dir(d) {
         Ok(rd) => {
-            let mut v: Vec<(String, bool)> = rd
-                .flatten()
-                .map(|e| {
-                    let dir = e.is_dir();
-                    (e.name, dir)
-                })
-                .collect();
+            let mut v: Vec<(String, bool)> = Vec::new();
+            for e in rd {
+                match e {
+                    Ok(e) => {
+                        let dir = e.is_dir();
+                        v.push((e.name, dir));
+                    }
+                    Err(e) => {
+                        let _ = writeln!(io.err(), "diff: {d}: {e}");
+                        st.trouble = true;
+                    }
+                }
+            }
             v.sort_unstable();
             v
         }

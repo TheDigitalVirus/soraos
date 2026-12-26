@@ -26,7 +26,7 @@ pub struct Step {
     pub src: String,
     pub dst: String,
     pub is_dir: bool,
-    /// `dst` exists and the user chose to replace it (remove it first).
+    /// `dst` exists and the user chose to replace it.
     pub replace: bool,
     /// `dst` exists: the user must choose (see [`resolve`]).
     pub conflict: bool,

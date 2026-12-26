@@ -42,6 +42,8 @@ pub struct Ids {
     pub looks_like: WidgetId,
     pub scale_note: WidgetId,
     pub display_error: WidgetId,
+    pub wall: crate::wallpaper::WallIds,
+    pub sound: crate::sound::SoundIds,
     pub net: crate::network::NetIds,
     pub remote: crate::remote::RemoteIds,
 }
@@ -135,6 +137,8 @@ pub fn build(ui: &mut Ui<Msg>, s: &Settings) -> Ids {
                     ids.pages.push(p);
                     let p = display(b, &mut ids, s);
                     ids.pages.push(p);
+                    let p = crate::sound::build(b, &mut ids.sound, s);
+                    ids.pages.push(p);
                     let p = crate::network::build(b, &mut ids.net);
                     ids.pages.push(p);
                     let p = crate::remote::build(b, &mut ids.remote);
@@ -191,6 +195,7 @@ fn appearance(b: &mut Builder<'_, Msg>, ids: &mut Ids, s: &Settings) -> WidgetId
                     .wrap()
                     .bind(&mut ids.theme_caption);
             });
+            crate::wallpaper::build(b, &mut ids.wall, s);
             b.card().children(|b| {
                 b.heading("Motion");
                 setting_row(

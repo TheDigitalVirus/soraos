@@ -570,7 +570,7 @@ impl Sim {
         let size = cfg.screen;
         let mut eng = Engine::new(cfg, fonts());
         eng.set_status(Status { cpu: 12, mem_used: 310, mem_total: 1024 });
-        Sim {
+        let mut s = Sim {
             eng,
             fb: Surface::new(size.w, size.h),
             now: 1_000,
@@ -582,7 +582,10 @@ impl Sim {
             prefix: String::new(),
             shots: 0,
             dark,
-        }
+        };
+        // The wallpaper, before the first frame.
+        s.pump();
+        s
     }
 
     /// Starts a client running `app` (slow if `delay_ms > 0`). Returns its index.
@@ -655,6 +658,12 @@ impl Sim {
                 }
             }
             while let Some(a) = self.eng.next_action() {
+                if let HostAction::LoadWallpaper { name, size, dark } = &a {
+                    let s = sora_wallpaper::builtin(name, *size, *dark);
+                    self.eng.wallpaper_loaded(self.now, name, *size, *dark, Some(s));
+                    any = true;
+                    continue;
+                }
                 if let HostAction::ReleaseBuffer { client, buffer } = &a
                     && let Some(c) = self.clients.iter_mut().find(|c| c.id == *client) {
                         c.buffers.remove(buffer);
