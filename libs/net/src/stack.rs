@@ -524,6 +524,29 @@ impl Stack {
         }
     }
 
+    /// The interface moves to another network card, or gets its first one. What was learnt
+    /// on the old one goes: neighbours, and with DHCP the lease (and so the connections bound
+    /// to its address). A static configuration is the machine's, not the card's: it stays.
+    pub fn set_device(&mut self, mac: MacAddr, mtu: usize, up: bool, now: u64) {
+        self.cfg.mac = Some(mac);
+        self.cfg.mtu = mtu;
+        self.link_up = up;
+        self.arp.clear();
+        self.arp_out.clear();
+        let mut client = dhcp::Client::new(mac);
+        if self.mode == AddrMode::Dhcp {
+            self.set_addr(None);
+            self.gateway = None;
+            self.dns = [None; dhcp::MAX_DNS];
+            if up {
+                client.start(now, &mut self.rng);
+            } else {
+                client.state = dhcp::State::Init;
+            }
+        }
+        self.dhcp = Some(client);
+    }
+
     pub fn set_dns(&mut self, dns: &[Ipv4Addr]) {
         self.dns = [None; dhcp::MAX_DNS];
         for (s, d) in self.dns.iter_mut().zip(dns) {

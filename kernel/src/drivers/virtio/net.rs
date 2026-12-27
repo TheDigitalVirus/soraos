@@ -51,6 +51,7 @@ struct TxState {
 }
 
 struct VirtioNet {
+    name: alloc::string::String,
     t: Transport,
     rxq: Virtqueue,
     txq: Virtqueue,
@@ -90,6 +91,7 @@ fn probe(mut t: Transport) -> Result<(), VirtioError> {
     let ntx = txq.size();
     let link = read_link(&t, has_status);
     let d = leak(VirtioNet {
+        name: net::next_name(),
         t,
         rxq,
         txq,
@@ -118,13 +120,13 @@ fn probe(mut t: Transport) -> Result<(), VirtioError> {
     d.rxq.kick();
     net::register(d);
     info!(
-        "virtio-net: {} link {}, {} rx / {} tx buffers",
+        "virtio-net: {} {} link {}, {} rx / {} tx buffers",
+        d.name,
         d.mac_string(),
         if link { "up" } else { "down" },
         d.rxq.size(),
         ntx
     );
-    net::wake();
     Ok(())
 }
 
@@ -166,7 +168,7 @@ fn net_irq(_intid: u32, ctx: usize) {
 
 impl NetDevice for VirtioNet {
     fn name(&self) -> &str {
-        "eth0"
+        &self.name
     }
 
     fn mac(&self) -> [u8; 6] {

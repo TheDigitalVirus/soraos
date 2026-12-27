@@ -1,6 +1,9 @@
 //! Network interface devices: the [`NetDevice`] trait and a registry the network subsystem
 //! (`crate::net`) takes its interface from. Backed by virtio-net.
 //!
+//! Cards are named `eth0`, `eth1`, ... in the order they are found. There is one interface:
+//! it is on the first card with a link ([`preferred`]), and moves when that changes.
+//!
 //! Both directions are interrupt driven: a device calls [`wake`] (from its IRQ handler) when frames arrived, transmit room came back after
 //! the queue was full, or the link changed. All frame handling happens in the network
 //! thread, never in IRQ context. Received frames that find no buffer are dropped by the
@@ -37,13 +40,55 @@ pub trait NetDevice: Send + Sync {
 
 static DEVICES: SpinLock<Vec<&'static dyn NetDevice>> = SpinLock::new(Vec::new());
 
-pub fn register(dev: &'static dyn NetDevice) {
-    DEVICES.lock().push(dev);
+/// The name for one more wired card. Drivers probe one at a time.
+pub fn next_name() -> alloc::string::String {
+    alloc::format!("eth{}", DEVICES.lock().len())
 }
 
-/// The first network device, if any.
-pub fn first() -> Option<&'static dyn NetDevice> {
-    DEVICES.lock().first().copied()
+/// Adds a card. One found after the network stack started is picked up by it.
+pub fn register(dev: &'static dyn NetDevice) {
+    DEVICES.lock().push(dev);
+    wake();
+}
+
+/// Whether the card has a link to carry the network.
+pub fn link_up(dev: &'static dyn NetDevice) -> bool {
+    #[cfg(feature = "selftest")]
+    if unplugged(dev) {
+        return false;
+    }
+    dev.link_up()
+}
+
+/// The card the interface should be on: the first with a link. `None`: no card has one.
+pub fn preferred() -> Option<&'static dyn NetDevice> {
+    (0..).map_while(get).find(|d| link_up(*d))
+}
+
+/// The network device number `i`, in the order they were found (`eth0`, `eth1`, ...).
+pub fn get(i: usize) -> Option<&'static dyn NetDevice> {
+    DEVICES.lock().get(i).copied()
+}
+
+/// Self-tests only: the cards whose cable is "unplugged", one bit per device.
+#[cfg(feature = "selftest")]
+static UNPLUGGED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+#[cfg(feature = "selftest")]
+fn unplugged(dev: &'static dyn NetDevice) -> bool {
+    let mask = UNPLUGGED.load(core::sync::atomic::Ordering::Acquire);
+    (0..32).any(|i| mask & (1 << i) != 0 && get(i).is_some_and(|d| core::ptr::addr_eq(d, dev)))
+}
+
+#[cfg(feature = "selftest")]
+pub fn test_unplug(i: usize, unplugged: bool) {
+    use core::sync::atomic::Ordering;
+    if unplugged {
+        UNPLUGGED.fetch_or(1 << i, Ordering::AcqRel);
+    } else {
+        UNPLUGGED.fetch_and(!(1 << i), Ordering::AcqRel);
+    }
+    wake();
 }
 
 /// Called by drivers (IRQ context) when there is work for the network thread.

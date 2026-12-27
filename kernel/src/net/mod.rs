@@ -23,6 +23,10 @@
 //! spinlocks. Device access (receive, transmit) happens only with the stack mutex held; the
 //! NIC interrupt handler touches neither, it only kicks the thread.
 //!
+//! The interface is on one card at a time, the first with a link
+//! ([`crate::drivers::net::preferred`]); the thread moves it when that changes ([`Net::select`]).
+//! The other cards' received frames are thrown away.
+//!
 //! Configuration: `net=off` on the kernel command line leaves the NIC alone (loopback
 //! still works); `ip=ADDR/PREFIX,GATEWAY[,DNS]` configures statically; otherwise DHCP runs
 //! in the background (boot does not wait for it).
@@ -101,7 +105,8 @@ struct Inner {
 
 pub struct Net {
     inner: Mutex<Inner>,
-    dev: Option<&'static dyn NetDevice>,
+    /// The card the interface is on. Changed only with `inner` held.
+    dev: SpinLock<Option<&'static dyn NetDevice>>,
     disabled: bool,
     /// Socket objects by stack id, with their creating process.
     sockets: SpinLock<BTreeMap<u32, (Weak<Socket>, u64)>>,
@@ -183,7 +188,7 @@ pub fn init() {
     let dev = if disabled {
         None
     } else {
-        crate::drivers::net::first()
+        crate::drivers::net::preferred().or_else(|| crate::drivers::net::get(0))
     };
     let ram = crate::mm::frame::managed_pages() * crate::mm::PAGE_SIZE;
     let cfg = Config {
@@ -204,7 +209,10 @@ pub fn init() {
     drop(seed); // erases the kernel's copy
     let mut how = "loopback only";
     if let Some(d) = dev {
-        stack.set_link(d.link_up(), now);
+        stack.set_link(crate::drivers::net::link_up(d), now);
+    }
+    // The configuration method holds whether or not a card is there yet.
+    if !disabled {
         match bootargs::value("ip").map(|v| (v, static_config(v))) {
             Some((_, Some((addr, gw, dns)))) => {
                 let dns: Vec<Ipv4Addr> = dns.into_iter().collect();
@@ -240,7 +248,7 @@ pub fn init() {
             shown_link: true,
             shape,
         }),
-        dev,
+        dev: SpinLock::new(dev),
         disabled,
         sockets: SpinLock::new(BTreeMap::new()),
         closing: SpinLock::new(Vec::new()),
@@ -311,9 +319,10 @@ impl Net {
     /// Timers, loopback and transmission; signals; makes sure the thread's deadline is
     /// early enough.
     fn after(&self, g: &mut Inner, now: u64) {
-        let mut link = DevLink(self.dev);
+        let dev = self.device();
+        let mut link = DevLink(dev);
         g.stack.process(&mut link, now);
-        if let Some(d) = self.dev {
+        if let Some(d) = dev {
             d.tx_flush();
         }
         // In batches through two vectors sized at boot: no allocation here, however many
@@ -389,8 +398,40 @@ impl Net {
         }
     }
 
+    /// The card the interface is on.
     pub fn device(&self) -> Option<&'static dyn NetDevice> {
-        self.dev
+        *self.dev.lock()
+    }
+
+    /// Moves the interface to the preferred card, if it is on another (stack lock held, and
+    /// nothing left to transmit: every step flushes). Without any link it stays where it is.
+    fn select(&self, st: &mut Stack, now: u64) {
+        if self.disabled {
+            return;
+        }
+        let current = self.device();
+        let want = crate::drivers::net::preferred()
+            .or_else(|| current.is_none().then(|| crate::drivers::net::get(0))?);
+        let Some(d) = want else { return };
+        if current.is_some_and(|c| core::ptr::addr_eq(c, d)) {
+            return;
+        }
+        *self.dev.lock() = Some(d);
+        let up = crate::drivers::net::link_up(d) && !self.admin_down.load(Ordering::Acquire);
+        st.set_device(sora_net::MacAddr(d.mac()), d.mtu(), up, now);
+        info!("net: interface on {}", d.name());
+    }
+
+    /// Takes what the other cards received and drops it, so their rings keep turning.
+    /// `true`: one of them has more.
+    fn discard_others(&self) -> bool {
+        let current = self.device();
+        (0..)
+            .map_while(crate::drivers::net::get)
+            .filter(|d| !current.is_some_and(|c| core::ptr::addr_eq(c, *d)))
+            .fold(false, |more, d| {
+                (d.receive(RX_BUDGET, &mut |_| {}) >= RX_BUDGET) | more
+            })
     }
 
     pub fn disabled(&self) -> bool {
@@ -403,7 +444,8 @@ impl Net {
     }
 
     fn link_up(&self) -> bool {
-        self.dev.is_some_and(|d| d.link_up()) && !self.admin_down.load(Ordering::Acquire)
+        self.device().is_some_and(crate::drivers::net::link_up)
+            && !self.admin_down.load(Ordering::Acquire)
     }
 
     pub fn configured_at(&self) -> u64 {
@@ -482,12 +524,14 @@ fn worker() {
             let mut g = net.inner.lock();
             let now = time::now_ns();
             net.close_dropped(&mut g.stack, now);
-            if let Some(d) = net.dev {
+            net.select(&mut g.stack, now);
+            if let Some(d) = net.device() {
                 g.stack.set_link(net.link_up(), now);
                 let stack = &mut g.stack;
                 let n = d.receive(RX_BUDGET, &mut |f| stack.ingest(f, now));
                 more = n >= RX_BUDGET;
             }
+            more |= net.discard_others();
             net.after(&mut g, now);
             net.log_changes(&mut g, now);
             let d = g.stack.next_deadline();

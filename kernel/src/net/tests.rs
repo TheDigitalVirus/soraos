@@ -343,3 +343,44 @@ ktest!(
         assert_eq!(info.kind, Some(Kind::Ping));
     }
 );
+
+/// Waits for the interface to have an address in `10.0.<net>.0/24`.
+fn address_in(net: u8) -> bool {
+    for _ in 0..2000 {
+        if with(|st, _| st.addr())
+            .flatten()
+            .is_some_and(|(a, _)| a.0[..3] == [10, 0, net])
+        {
+            return true;
+        }
+        sched::sleep(Duration::from_millis(5));
+    }
+    false
+}
+
+ktest!(
+    fn two_cards_the_network_follows_the_cable() {
+        use crate::drivers::net as cards;
+        // `nics=2`: the test boot gives QEMU a second card, on a network of its own.
+        if crate::bootargs::value("nics") != Some("2") {
+            kprint!("  (one network card: skipped)\n");
+            return;
+        }
+        let first = cards::get(0).expect("eth0");
+        let second = cards::get(1).expect("eth1");
+        assert_eq!((first.name(), second.name()), ("eth0", "eth1"));
+        assert!(address_in(2), "not on the first card");
+        let mac = || with(|st, _| st.info().mac.0).unwrap();
+        assert_eq!(mac(), first.mac());
+
+        cards::test_unplug(0, true);
+        let moved = address_in(3);
+        let on_second = mac() == second.mac();
+        cards::test_unplug(0, false);
+        assert!(moved, "no address on the second card");
+        assert!(on_second);
+
+        assert!(address_in(2), "did not return to the first card");
+        assert_eq!(mac(), first.mac());
+    }
+);

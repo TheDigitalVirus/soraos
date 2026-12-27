@@ -241,8 +241,12 @@ userspace).
   `SECRETS` (it can be neither moved nor duplicated). Not protected: the disk image on the host (no encryption
   at rest), old blocks of a replaced or removed record (copy-on-write, no secure delete), and a kernel without
   this guard booted on the same disk.
-- **Network** (`kernel/src/net/`, `drivers/virtio/net.rs`): one virtio-net interface plus loopback, IPv4 only (TLS is
-  userspace: see TLS below). The `sora-net` stack runs behind one mutex; a `net` kernel thread does the device- and
+- **Network** (`kernel/src/net/`, `drivers/net.rs`, `drivers/virtio/net.rs`): one interface plus loopback, IPv4 only
+  (TLS is userspace: see TLS below). Cards (virtio-net only so far) are `eth0`, `eth1`... in the order found; the
+  interface is on the first with a link, a card found later included, and moves when that changes: a DHCP lease (and
+  its connections) does not move with it, a static configuration does. Without any link it stays where it is. What
+  the other cards receive is dropped. No way to pin a card yet.
+  The `sora-net` stack runs behind one mutex; a `net` kernel thread does the device- and
   time-driven work (woken by the NIC interrupt and the stack's one-shot deadline: an idle network takes no wakeups).
   Sockets are `Socket` objects (`READABLE`/`WRITABLE`/`PEER_CLOSED`), syscalls 140..=159 (`sora_abi::net` documents
   the model). DHCP in the background by default; kernel command line `ip=ADDR/PREFIX,GATEWAY[,DNS]` or `net=off`. Name
@@ -620,7 +624,8 @@ store is built from; `--bus pci` puts the
 virtio devices on PCI (`--bus mixed`: some on each bus).
 `run`/`build`/`screenshot` ship the production kernel and an image without `/bin/tests`; `test`/`e2e`/`fstest`
 (or `--selftest`) use the test configuration: kernel `selftest` feature (self-tests, `gfxdemo`) and `/bin/tests`.
-Every QEMU boot gets a virtio-net NIC on QEMU user networking (guest 10.0.2.15, host = 10.0.2.2) unless `--no-net`.
+Every QEMU boot gets a virtio-net NIC on QEMU user networking (guest 10.0.2.15, host = 10.0.2.2) unless `--no-net`;
+`test` adds a second one on 10.0.3.0/24 and says so with `nics=2`.
 Network tests are hermetic: `test` and `e2e` start small servers on the host's 127.0.0.1 (`xtask/src/netserve.rs`:
 HTTP routes, TCP/UDP echo, DNS) and pass their ports as `nettest=`; tests needing them say `skipped` without them.
 With OpenSSL 3+ on the host, `openssl s_server` peers (`xtask/src/tlsserve.rs`, ports as `tlstest=`) serve HTTPS with

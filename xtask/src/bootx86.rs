@@ -693,6 +693,14 @@ fn suite_devices(cfg: &QemuConfig) -> Vec<String> {
             net.push_str(f);
         }
         args.extend(["-netdev".into(), net]);
+        if cfg.second_nic {
+            args.extend([
+                "-netdev".into(),
+                "user,id=n1,net=10.0.3.0/24".into(),
+                "-device".into(),
+                "virtio-net-pci,netdev=n1,romfile=,disable-legacy=on".into(),
+            ]);
+        }
     }
     args.extend(cfg.extra.iter().cloned());
     args

@@ -625,6 +625,7 @@ fn qemu_config(o: &Opts, kernel: PathBuf, display: Display, append: &str) -> Qem
         usb_extra: false,
         uefi,
         net: (!o.no_net).then(|| o.hostfwd.clone()),
+        second_nic: false,
         bus: o.bus,
         rng: !o.no_rng,
         sound: o.sound.flatten().map(|device| SoundCard {
@@ -921,7 +922,11 @@ fn test(o: &Opts, arch: Arch) -> Result<bool, String> {
         audio: Some(o.audio.clone().unwrap_or("none".into())),
         ..o.clone()
     };
+    if !o.no_net {
+        append.push_str(" nics=2");
+    }
     let mut cfg = qemu_config(o, kernel, Display::Headless, &append);
+    cfg.second_nic = !o.no_net;
     let drives = disk::test_drives()?;
     // Fake keys for this run in the test disk's secret store, bound to the front (or to a
     // port where nothing listens): the agent's direct-path tests use them, the scans below
