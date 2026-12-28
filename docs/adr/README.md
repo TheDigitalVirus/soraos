@@ -15,3 +15,4 @@ A numeração continua a do repositório anterior (x86_64 + WASM, até ADR-045; 
 | [054](054-video.md) | Vídeo: decodificador próprio de H.264 e um reprodutor | Proposto |
 | [055](055-animacao-de-boot-em-duas-partes.md) | Animação de boot em duas partes, de 2 s | Proposto |
 | [056](056-wifi-mt7601u.md) | Wi-Fi: o stick USB MT7601U | Proposto |
+| [057](057-fonte-aleatoria-do-processador.md) | Fonte aleatória do processador (RDRAND) | Proposto |

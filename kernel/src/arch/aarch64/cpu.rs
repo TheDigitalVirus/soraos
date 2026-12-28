@@ -92,6 +92,11 @@ pub fn has_pan() -> bool {
     (v >> 20) & 0xf != 0
 }
 
+/// None: the machines here have virtio-rng, and FEAT_RNG (RNDR) is not read yet.
+pub fn hardware_random() -> Option<u64> {
+    None
+}
+
 pub fn irq_save() -> u64 {
     let daif: u64;
     // SAFETY: reading DAIF and masking IRQs has no memory effects; the compiler barrier

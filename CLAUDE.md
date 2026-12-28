@@ -292,7 +292,7 @@ userspace).
   readiness batches and `NET_SOCKETS` work in page-sized pieces; loopback segments shrink to a page when no
   larger block is free.
 - **Randomness** (`kernel/src/random.rs`): one kernel CSPRNG (`sora_crypto::rand::Csprng`, ChaCha20 with
-  fast key erasure) seeded from virtio-rng (`drivers/entropy.rs`) on first use and reseeded at most once a
+  fast key erasure) seeded from the entropy source (`drivers/entropy.rs`: virtio-rng, else x86_64 RDRAND, ADR-057; `norng` leaves RDRAND out) on first use and reseeded at most once a
   minute; each request expands a one-use key outside the lock. `RANDOM` (160) fills a user buffer
   (`sora_rt::random::fill`). It **fails closed**: no entropy source, `UNSUPPORTED`, never weak bytes. Kernel
   code takes randomness from `random::fill`, not from the entropy driver. The network stack gets two separate

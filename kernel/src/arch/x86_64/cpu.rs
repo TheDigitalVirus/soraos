@@ -98,6 +98,22 @@ pub fn halt() -> ! {
 }
 
 /// Initial APIC id of this CPU.
+pub fn hardware_random() -> Option<u64> {
+    if __cpuid(1).ecx & (1 << 30) == 0 {
+        return None;
+    }
+    // The generator may be momentarily empty: the maker's advice is ten tries.
+    for _ in 0..10 {
+        let (value, ok): (u64, u8);
+        // SAFETY: RDRAND exists (CPUID above); it writes only its operand and the flags.
+        unsafe { asm!("rdrand {v}", "setc {ok}", v = out(reg) value, ok = out(reg_byte) ok, options(nomem, nostack)) };
+        if ok != 0 {
+            return Some(value);
+        }
+    }
+    None
+}
+
 pub fn hw_id() -> u64 {
     u64::from(__cpuid(1).ebx >> 24)
 }

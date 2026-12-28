@@ -43,6 +43,7 @@ pub mod cpu {
     pub use super::imp::cpu::PerCpuArch;
     pub use super::imp::cpu::{dcache_clean_pou, icache_invalidate_all};
     pub use super::imp::cpu::io_barrier;
+    pub use super::imp::cpu::hardware_random;
     // The saved interrupt state is opaque: only `irq_save` makes one.
     pub use super::imp::cpu::{irq_restore, irq_state_masked};
     // Hardware CPU ids and the per-CPU block pointer.
