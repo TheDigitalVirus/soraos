@@ -17,6 +17,7 @@ sora-term = { workspace = true }
 sora-http = { workspace = true }
 sora-agent = { workspace = true }
 sora-crypto = { workspace = true, features = ["testing"] }
+sora-users = { workspace = true }
 sora-ssh = { workspace = true, features = ["client", "testing"] }
 sora-tls = { workspace = true, features = ["testing"] }
 sora-flate = { workspace = true }

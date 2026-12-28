@@ -16,3 +16,4 @@ A numeração continua a do repositório anterior (x86_64 + WASM, até ADR-045; 
 | [055](055-animacao-de-boot-em-duas-partes.md) | Animação de boot em duas partes, de 2 s | Proposto |
 | [056](056-wifi-mt7601u.md) | Wi-Fi: o stick USB MT7601U | Proposto |
 | [057](057-fonte-aleatoria-do-processador.md) | Fonte aleatória do processador (RDRAND) | Proposto |
+| [058](058-usuarios-e-permissoes.md) | Usuários e permissões: as regras e a senha guardada | Proposto |

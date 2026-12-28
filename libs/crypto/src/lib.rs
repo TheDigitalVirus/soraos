@@ -13,6 +13,8 @@
 //! | [`cipher::chacha20`] | ChaCha20, IETF (32-bit counter) and original (64-bit counter) layouts | RFC 8439, Bernstein |
 //! | [`mac::poly1305`] | Poly1305 | RFC 8439; radix 2^44 "donna-64" limbs |
 //! | [`kdf::pbkdf2`](kdf::pbkdf2()) | PBKDF2-HMAC, for WPA2's passphrase | RFC 8018 |
+//! | [`kdf::argon2`] | Argon2id, for stored passwords (caller's memory; its reads depend on the password after the first half pass, by design) | RFC 9106 |
+//! | [`hash::Blake2b`] | BLAKE2b, unkeyed, 1 to 64 bytes, for Argon2 | RFC 7693 |
 //! | [`cipher::keywrap`] | AES key wrap and unwrap | RFC 3394 |
 //! | [`aead::chacha20poly1305`] | ChaCha20-Poly1305 AEAD | RFC 8439 section 2.8 |
 //! | [`cipher::aes`] | AES-128/256 encryption (and one-block decryption), bitsliced, constant time | FIPS 197; BearSSL `aes_ct64` (Boyar–Peralta S-box) |

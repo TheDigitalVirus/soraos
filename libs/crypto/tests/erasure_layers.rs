@@ -15,6 +15,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use sora_crypto::aead::{
     Aes128Gcm, Aes256Gcm, ChaCha20Poly1305, ChaCha20Poly1305OpenSsh, OpeningKey, SealingKey,
 };
+use sora_crypto::kdf::argon2::{Block, Params, argon2id};
 use sora_crypto::testing::{ERASURES_CHECKED, ERASURES_MISSED, STACK_SCRUBS};
 
 #[test]
@@ -97,6 +98,14 @@ fn aes_gcm_erasure_layers() {
     );
     s.open_in_place(0, &mut p, &tag).unwrap();
     assert_eq!(STACK_SCRUBS.load(Relaxed) - scrubs, 12);
+    let p = Params::new(8, 1, 1).unwrap();
+    let mut memory = vec![Block::ZERO; p.blocks()];
+    argon2id(&p, b"password", &[1; 16], &mut [0; 32], &mut memory).unwrap();
+    assert_eq!(
+        STACK_SCRUBS.load(Relaxed) - scrubs,
+        13,
+        "argon2id must scrub its stack"
+    );
     // The AES-256 opening key's three schedule temporaries and its tag pre-image (12 in
     // all with the above); ChaCha20-Poly1305 has no probed temporaries; the OpenSSH cipher's
     // three tags erased three one-time keys.

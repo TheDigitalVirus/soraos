@@ -92,3 +92,11 @@ quando,onde,commit,arvore,portao,resultado,segundos,testes,falha,comando,log
 2026-12-28T15:10:02-03:00,vm,533f64d,2b392fc4562048919f498058529155ef09e446fc,release-aarch64,verde,164,493,,cargo xtask test --arch aarch64 --release,target/mesa/20261228-150718-663773-release-aarch64.log
 2026-12-28T15:17:08-03:00,vm,533f64d,2b392fc4562048919f498058529155ef09e446fc,e2e-x86_64,verde,426,,,cargo xtask e2e --arch x86_64,target/mesa/20261228-151002-644820-e2e-x86_64.log
 2026-12-28T15:22:52-03:00,vm,533f64d,2b392fc4562048919f498058529155ef09e446fc,e2e-aarch64,verde,343,,,cargo xtask e2e --arch aarch64,target/mesa/20261228-151708-843270-e2e-aarch64.log
+2026-12-28T17:35:15-03:00,nuvem,0cd19d9,fede0dd7e6585aabbe6ccc40b8a4b148db856a14,x86_64,verde,456,495,,cargo xtask test --arch x86_64,target/mesa/20261228-172740-183905-x86_64.log
+2026-12-28T17:41:08-03:00,nuvem,0cd19d9,fede0dd7e6585aabbe6ccc40b8a4b148db856a14,aarch64,verde,352,494,,cargo xtask test --arch aarch64,target/mesa/20261228-173516-302204-aarch64.log
+2026-12-28T17:49:39-03:00,nuvem,0cd19d9,fede0dd7e6585aabbe6ccc40b8a4b148db856a14,e2e-x86_64,verde,511,,,cargo xtask e2e --arch x86_64,target/mesa/20261228-174108-451927-e2e-x86_64.log
+2026-12-28T17:56:27-03:00,nuvem,0cd19d9,fede0dd7e6585aabbe6ccc40b8a4b148db856a14,e2e-aarch64,verde,407,,,cargo xtask e2e --arch aarch64,target/mesa/20261228-174940-048136-e2e-aarch64.log
+2026-12-28T18:01:47-03:00,nuvem,b552464,27833f7822f070caa309f84b709d98163f521a2e,x86_64,verde,293,495,,cargo xtask test --arch x86_64,target/mesa/20261228-175653-697169-x86_64.log
+2026-12-28T18:05:43-03:00,nuvem,b552464,27833f7822f070caa309f84b709d98163f521a2e,aarch64,verde,236,494,,cargo xtask test --arch aarch64,target/mesa/20261228-180147-558342-aarch64.log
+2026-12-28T18:14:19-03:00,nuvem,b552464,27833f7822f070caa309f84b709d98163f521a2e,e2e-x86_64,verde,516,,,cargo xtask e2e --arch x86_64,target/mesa/20261228-180543-584101-e2e-x86_64.log
+2026-12-28T18:21:05-03:00,nuvem,b552464,27833f7822f070caa309f84b709d98163f521a2e,e2e-aarch64,verde,406,,,cargo xtask e2e --arch aarch64,target/mesa/20261228-181419-972983-e2e-aarch64.log

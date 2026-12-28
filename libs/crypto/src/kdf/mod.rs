@@ -1,5 +1,6 @@
-//! Key derivation: HKDF (RFC 5869) and PBKDF2 (RFC 8018).
+//! Key derivation: HKDF (RFC 5869), PBKDF2 (RFC 8018) and, for passwords, Argon2id (RFC 9106).
 
+pub mod argon2;
 pub mod hkdf;
 pub mod pbkdf2;
 

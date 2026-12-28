@@ -294,6 +294,16 @@ mod tests {
                 }),
             ),
             (
+                "argon2id",
+                depth(|| {
+                    let p = crate::kdf::argon2::Params::new(64, 2, 1).unwrap();
+                    let mut m = std::vec![crate::kdf::argon2::Block::ZERO; p.blocks()];
+                    let mut out = [0; 100];
+                    crate::kdf::argon2::work(&p, [&seed, &seed, &[], &[]], &mut out, &mut m);
+                    core::hint::black_box(out);
+                }),
+            ),
+            (
                 "x25519 ladder",
                 depth(|| {
                     core::hint::black_box(crate::x25519::ladder(&seed, &crate::x25519::BASEPOINT));

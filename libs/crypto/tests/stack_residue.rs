@@ -169,6 +169,48 @@ fn x25519_diffie_hellman_leaves_no_key_material_on_the_stack() {
     );
 }
 
+// ---- passwords ---------------------------------------------------------------------------
+
+#[inline(never)]
+fn do_argon2id(password: &[u8]) -> u8 {
+    use sora_crypto::kdf::argon2::{Block, Params, argon2id};
+    let p = Params::new(64, 1, 1).unwrap();
+    let mut out = [0; 32];
+    argon2id(
+        &p,
+        password,
+        &[7; 16],
+        &mut out,
+        &mut vec![Block::ZERO; p.blocks()],
+    )
+    .unwrap();
+    out[0]
+}
+
+/// Neither the password nor the first hash, from which it can be tried without the price.
+#[test]
+fn argon2id_leaves_no_password_on_the_stack() {
+    let mut first = [0; 64];
+    let mut input = Vec::new();
+    for n in [1u32, 32, 64, 1, 0x13, 2, 32] {
+        input.extend(n.to_le_bytes());
+    }
+    input.extend(K256);
+    input.extend(16u32.to_le_bytes());
+    input.extend([7; 16]);
+    input.extend([0; 8]);
+    sora_crypto::hash::Blake2b::digest(&[&input], &mut first);
+    let needles = [
+        ("password", K256[..16].to_vec()),
+        ("password, second half", K256[16..].to_vec()),
+        ("first hash", first[..16].to_vec()),
+        ("first hash, last part", first[48..].to_vec()),
+    ];
+    // (Zeroed after the needles were made, in `residue_of`.)
+    let left = residue_of(&needles, || do_argon2id(&K256));
+    assert!(left.is_empty(), "argon2id left: {left:?}");
+}
+
 // ---- AEAD keys ---------------------------------------------------------------------------
 
 const K128: [u8; 16] = [

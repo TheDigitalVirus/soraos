@@ -22,6 +22,7 @@ use sora_rt::abi::{err, sys as nr, vm};
 use sora_rt::time::{Duration, Instant};
 use sora_rt::vmo::Vmo;
 use sora_rt::{Error, println, random, sysinfo, thread};
+use sora_users::password::{Block, PasswordHash};
 
 use crate::{Test, check, check_eq, raw};
 
@@ -41,6 +42,10 @@ pub static TESTS: &[Test] = &[
     Test {
         name: "crypto::aes_gcm",
         f: aes_gcm,
+    },
+    Test {
+        name: "crypto::password",
+        f: password,
     },
     Test {
         name: "crypto::x25519",
@@ -290,6 +295,27 @@ fn aes_gcm() {
     check!(o.open_in_place(b"hdr", &mut r, &[0; 16]).is_err());
     let t = s.seal_in_place(b"hdr", &mut r).unwrap().into_bytes();
     check!(o.open_in_place(b"hdr", &mut r, &t).is_err());
+}
+
+/// A password stored by the reference implementation of Argon2id, at the price new ones have
+/// here (19 MiB); the memory comes back erased.
+fn password() {
+    let stored = PasswordHash::parse(
+        "$argon2id$v=19$m=19456,t=2,p=1$yMnKy8zNzs/Q0dLT1NXW1w$QVvaRVp05Iju0lsjowNDz09oMIRDzqXGV2wIac9lWJU",
+    );
+    let stored = stored.expect("a good line");
+    let mut mem = vec![Block::ZERO; stored.params().blocks()];
+    let t = Instant::now();
+    check_eq!(
+        stored.verify("a\u{e7}\u{e3}o".as_bytes(), &mut mem),
+        Ok(true)
+    );
+    println!(
+        "  argon2id, 19 MiB, 2 passes: {} ms",
+        t.elapsed().as_millis()
+    );
+    check!(mem.iter().all(Block::is_zero));
+    check_eq!(stored.verify(b"acao", &mut mem), Ok(false));
 }
 
 fn x25519_kat() {

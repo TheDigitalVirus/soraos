@@ -906,6 +906,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sora-users"
+version = "0.1.0"
+dependencies = [
+ "sora-crypto",
+]
+
+[[package]]
 name = "sora-wallpaper"
 version = "0.1.0"
 dependencies = [
@@ -1013,6 +1020,7 @@ dependencies = [
  "sora-ssh",
  "sora-term",
  "sora-tls",
+ "sora-users",
 ]
 
 [[package]]

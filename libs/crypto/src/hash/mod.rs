@@ -1,10 +1,12 @@
 //! Hash functions: SHA-1 (WPA2 only), SHA-256, SHA-384, SHA-512 (FIPS 180-4), behind one streaming trait that
-//! HMAC and HKDF are generic over.
+//! HMAC and HKDF are generic over; and BLAKE2b, for Argon2.
 
+pub mod blake2b;
 pub mod sha1;
 pub mod sha256;
 pub mod sha512;
 
+pub use blake2b::Blake2b;
 pub use sha1::Sha1;
 pub use sha256::Sha256;
 pub use sha512::{Sha384, Sha512};
