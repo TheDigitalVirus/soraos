@@ -65,6 +65,10 @@ pub static LATE_INIT: &[InitStage] = &[
         run: crate::drivers::rtc::init,
     },
     InitStage {
+        name: "r8168",
+        run: crate::drivers::r8168::init,
+    },
+    InitStage {
         name: "net",
         run: crate::net::init,
     },

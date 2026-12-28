@@ -779,6 +779,7 @@ dependencies = [
  "sora-fs",
  "sora-net",
  "sora-platform",
+ "sora-r8168",
  "sora-sound",
  "sora-splash",
 ]
@@ -831,6 +832,10 @@ dependencies = [
 
 [[package]]
 name = "sora-proto"
+version = "0.1.0"
+
+[[package]]
+name = "sora-r8168"
 version = "0.1.0"
 
 [[package]]

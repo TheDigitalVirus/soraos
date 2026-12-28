@@ -1,0 +1,6 @@
+[package]
+name = "sora-r8168"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

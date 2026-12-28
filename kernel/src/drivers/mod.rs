@@ -40,6 +40,7 @@ pub mod nvme;
 pub mod observer;
 pub mod partition;
 pub mod pci;
+pub mod r8168;
 pub mod rtc;
 pub mod usb;
 pub mod virtio;

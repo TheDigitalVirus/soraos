@@ -38,6 +38,8 @@ libs/splash/   sora-splash   the boot animation as pixels (pure, host-tested): t
 libs/fs/       sora-fs       persistent copy-on-write filesystem (pure library, linked into the kernel and xtask)
 libs/foreign/  sora-foreign  reading the disks of other systems: GPT and MBR tables, FAT12/16/32, ext2/3/4, NTFS
                              (pure library; no unsafe, and lints refuse unchecked indexing and arithmetic)
+libs/r8168/    sora-r8168    Realtek RTL8111H Ethernet: registers, start-up and rings (pure library; a scripted chip
+                             in its tests, QEMU has none)
 libs/fdt/      sora-fdt      device tree reader (the kernel's) + editable tree/writer (the loader's), host-tested
 libs/net/      sora-net      IPv4 network stack: Ethernet, ARP, IPv4, ICMP, UDP, TCP, DHCP, loopback (pure library,
                              linked into the kernel; time, frames and randomness fed in)
@@ -104,7 +106,7 @@ user/*/                      userspace programs: init, sh, compositor, the apps 
 xtask/                       host build tool: build, image packing, run/test/e2e QEMU, screenshots with input
 ```
 
-Pure libraries (`gfx`, `ui`, `proto`, `wm`, `term`, `fs`, `foreign`, `net`, `http`, `json`, `html`, `agent`, `crypto`, `ssh`,
+Pure libraries (`r8168`, `gfx`, `ui`, `proto`, `wm`, `term`, `fs`, `foreign`, `net`, `http`, `json`, `html`, `agent`, `crypto`, `ssh`,
 `tls`, `flate`, `png`, `jpeg`, `wallpaper`, `sound`, `audio`, `mp4`, `h264`, `film`, `archive`, `text`, `splash`) never make syscalls:
 OS glue feeds them events and time.
 That keeps them testable on the host with pixel-exact damage harnesses — keep it that way.
@@ -152,6 +154,10 @@ only on context switch between user threads.
   the rule for a machine's own disks below (formatted only when `data=` names it). No SuperSpeed hubs (what
   is behind one is not seen), hot-plug or UAS yet. `test` gives QEMU a stick on a root port and one with
   4 KiB blocks behind a hub, plus a keyboard behind a second hub (`qemu::pc_disk_args`).
+- Realtek Ethernet (`kernel/src/drivers/r8168.rs` over `sora-r8168`, both architectures): PCIe 10ec:8168,
+  revision RTL8111H/8168H only (XID 0x541; any other is logged and not written to). No PHY firmware or
+  tuning, checksum offload, VLAN, jumbo frames or multicast. QEMU does not emulate it: only the library
+  is tested; **never run on the real chip**.
 - NVMe and SATA (both architectures, `kernel/src/drivers/{nvme,ahci}.rs`): block devices `nvme0n1`, ... and
   `sda`, ... (partitions `nvme0n1p2`, `sda2`), on MSI-X, MSI or INTx (`PciDevice::hook_interrupt`). AHCI runs one
   command at a time per disk (no NCQ) and ignores optical drives. These are a machine's own disks: a sora-fs
