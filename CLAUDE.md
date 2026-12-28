@@ -611,6 +611,7 @@ cargo xtask test             # boot headless, run kernel self-tests then the use
 cargo xtask fstest           # persistence across reboot + power-cut tests on scratch disk images
 cargo xtask disk ls /        # inspect the persistent disk image (target/vibeos/disk.img) from the host
 cargo xtask image --check    # UEFI-bootable GPT disk image target/vibeos/<profile>/vibeos.img, re-read + host tools
+cargo xtask image --arch x86_64 --check   # UEFI x86_64 disk image target/x86_64/soraos.img (formatted data partition)
 cargo xtask e2e              # boot headless, check screen pixels and injected input end to end
 cargo xtask e2e --only wallpaper   # the wallpapers on the screen against the same made on the host (three boots)
 cargo xtask e2e --only boot   # the boot animation to its end, against the same drawn on the host; what skips it (four boots)

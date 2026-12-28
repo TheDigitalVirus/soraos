@@ -802,6 +802,35 @@ fn check_user_log(log: &str) -> Result<Vec<String>, String> {
     Ok(shown)
 }
 
+/// `cargo xtask image --arch x86_64`: the release loader, kernel and system image on a disk
+/// image (`target/x86_64/soraos.img`) that a UEFI PC or virtual machine boots.
+pub fn image(data_mib: u64, check: bool, append: &str) -> Result<(), String> {
+    let root = crate::root();
+    let efi = build("sora-efi-x64", LOADER_TARGET, true, &[], ".efi", None)?;
+    let system = build_system(true)?;
+    let work = root.join("target/x86_64");
+    let kernel = build_kernel(true, &work, &[])?;
+    let read = |p: &Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
+    let cmdline = format!("{SYSTEM_CMDLINE} {append}").trim_end().to_string();
+    let files = [
+        ("/EFI/BOOT/BOOTX64.EFI", read(&efi)?),
+        ("/sora/kernel", read(&kernel)?),
+        ("/sora/sysimg", read(&system.image)?),
+        ("/sora/cmdline", cmdline.into_bytes()),
+    ];
+    let out = work.join("soraos.img");
+    crate::uefi::write_disk_x86(&out, &files, data_mib)?;
+    println!(
+        "xtask: x86_64 UEFI disk image {} (data partition {data_mib} MiB)",
+        out.display()
+    );
+    if check {
+        crate::uefi::verify_disk_x86(&out, &files)?;
+        println!("xtask: image re-read: GPT and every ESP file match");
+    }
+    Ok(())
+}
+
 /// `cargo xtask boot-x86 --run`: the system, for a person to use.
 fn run_system(o: &Opts) -> Result<bool, String> {
     let root = crate::root();

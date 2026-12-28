@@ -87,6 +87,89 @@ pub fn write_image(out: &Path, c: &Contents<'_>, data_mib: u64) -> Result<u64, S
     Ok(used)
 }
 
+/// Writes the x86_64 disk image: the same GPT layout as [`write_image`], the ESP holding
+/// `files`, and the data partition already formatted as sora-fs. The kernel formats a blank
+/// SATA or NVMe disk only when `data=` names it, so a blank one would leave no `/data` there.
+pub fn write_disk_x86(out: &Path, files: &[(&str, Vec<u8>)], data_mib: u64) -> Result<(), String> {
+    let used: u64 = files.iter().map(|(_, d)| d.len() as u64).sum();
+    // Room for FAT metadata and growth.
+    let esp_mib = ESP_MIB.max((used + used / 8).div_ceil(MIB) + 8);
+    let esp_first = MIB / gpt::SECTOR;
+    let esp_sectors = esp_mib * MIB / gpt::SECTOR;
+    let data_first = esp_first + esp_sectors;
+    let data_sectors = data_mib * MIB / gpt::SECTOR;
+    let total = data_first + data_sectors + gpt::FIRST_USABLE - 1;
+    let parts = [
+        Partition {
+            type_guid: gpt::ESP_TYPE,
+            guid: Guid::derived("soraos esp"),
+            first_lba: esp_first,
+            last_lba: esp_first + esp_sectors - 1,
+            name: "EFI System".into(),
+        },
+        Partition {
+            type_guid: gpt::VIBE_DATA_TYPE,
+            guid: Guid::derived("soraos data"),
+            first_lba: data_first,
+            last_lba: data_first + data_sectors - 1,
+            name: "SORAOS data".into(),
+        },
+    ];
+    let mut b = fat::Builder::new(esp_sectors * gpt::SECTOR, esp_first as u32, "SORAOS-ESP");
+    for (path, data) in files {
+        b.add(path, data.clone())?;
+    }
+    let (esp, _) = b.build()?;
+
+    let scratch = out.with_extension("data");
+    drop(sora_fs::host::create_image(&scratch, data_mib * MIB)?);
+    let data = std::fs::read(&scratch).map_err(|e| format!("{}: {e}", scratch.display()))?;
+    let _ = std::fs::remove_file(&scratch);
+
+    let io = |e: std::io::Error| format!("{}: {e}", out.display());
+    let _ = std::fs::remove_file(out);
+    let mut f = std::fs::File::create(out).map_err(io)?;
+    f.set_len(total * gpt::SECTOR).map_err(io)?;
+    let mut put = |off: u64, data: &[u8]| -> Result<(), String> {
+        // Sparse: skip all-zero 64 KiB runs.
+        for (i, chunk) in data.chunks(64 * 1024).enumerate() {
+            if chunk.iter().any(|&b| b != 0) {
+                f.seek(SeekFrom::Start(off + (i * 64 * 1024) as u64))
+                    .and_then(|_| f.write_all(chunk))
+                    .map_err(io)?;
+            }
+        }
+        Ok(())
+    };
+    for (lba, data) in gpt::build(total, Guid::derived("soraos disk"), &parts) {
+        put(lba * gpt::SECTOR, &data)?;
+    }
+    put(esp_first * gpt::SECTOR, &esp)?;
+    put(data_first * gpt::SECTOR, &data)
+}
+
+/// Re-reads an x86_64 image: the GPT, then every ESP file byte for byte.
+pub fn verify_disk_x86(path: &Path, files: &[(&str, Vec<u8>)]) -> Result<(), String> {
+    let disk = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let parts = gpt::read(&disk)?;
+    let esp = parts
+        .iter()
+        .find(|p| p.type_guid == gpt::ESP_TYPE)
+        .ok_or("no ESP in the partition table")?;
+    if !parts.iter().any(|p| p.type_guid == gpt::VIBE_DATA_TYPE) {
+        return Err("no SORAOS data partition".into());
+    }
+    let vol =
+        &disk[(esp.first_lba * gpt::SECTOR) as usize..((esp.last_lba + 1) * gpt::SECTOR) as usize];
+    let r = fat::Reader::new(vol)?;
+    for (p, want) in files {
+        if r.read(p)? != *want {
+            return Err(format!("{p} differs from what was written"));
+        }
+    }
+    Ok(())
+}
+
 /// Re-reads an image with the independent readers: GPT, then the ESP's files byte for byte.
 pub fn verify_image(path: &Path, c: &Contents<'_>) -> Result<(), String> {
     let disk = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;

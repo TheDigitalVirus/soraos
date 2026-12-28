@@ -74,7 +74,9 @@ commands:
                         (GPT: FAT32 ESP with EFI/BOOT/BOOTAA64.EFI, the kernel, system.img and
                         cmdline.txt from --append and the desktop options; a blank SORAOS
                         data partition); `--check` re-reads it and runs the host's tools,
-                        `--data-mib N` sizes the data partition (default 256)
+                        `--data-mib N` sizes the data partition (default 256);
+                        `--arch x86_64` writes target/x86_64/soraos.img instead (always
+                        release; EFI/BOOT/BOOTX64.EFI and a formatted data partition)
   run                   build and boot in QEMU (window + serial on stdio)
   test                  build and run the in-kernel self-tests headless (with test disks);
                         `--arch aarch64|x86_64|all` (default all): the aarch64 suite and/or the
@@ -505,7 +507,7 @@ fn cmdline(o: &Opts, append: &str) -> String {
     cmdline
 }
 
-/// `cargo xtask image [--check] [--data-mib N]`.
+/// `cargo xtask image [--arch A] [--check] [--data-mib N]`.
 fn image_cmd(args: &[String]) -> Result<ExitCode, String> {
     let mut check = false;
     let mut data_mib = uefi::DATA_MIB;
@@ -526,7 +528,8 @@ fn image_cmd(args: &[String]) -> Result<ExitCode, String> {
     }
     let o = parse(&rest)?;
     if o.x86 {
-        return Err("image is aarch64's: there is no x86_64 disk image yet".into());
+        bootx86::image(data_mib, check, &o.append)?;
+        return Ok(ExitCode::SUCCESS);
     }
     let kernel = build(&o)?;
     let out = kernel.with_file_name(if selftest() {
