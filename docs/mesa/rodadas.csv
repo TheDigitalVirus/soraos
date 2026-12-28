@@ -63,3 +63,11 @@ quando,onde,commit,arvore,portao,resultado,segundos,testes,falha,comando,log
 2026-12-28T10:53:16-03:00,vm,b9354c1,4eed5f30e0a1f23252fdda125db62c9a4e81060a,x86_64,verde,217,490,,cargo xtask test --arch x86_64,target/mesa/20261228-104939-316237-x86_64.log
 2026-12-28T10:56:57-03:00,vm,b9354c1,4eed5f30e0a1f23252fdda125db62c9a4e81060a,x86_64,verde,220,490,,cargo xtask test --arch x86_64,target/mesa/20261228-105317-014690-x86_64.log
 2026-12-28T11:00:58-03:00,vm,b9354c1,4eed5f30e0a1f23252fdda125db62c9a4e81060a,aarch64,verde,241,489,,cargo xtask test --arch aarch64,target/mesa/20261228-105657-359008-aarch64.log
+2026-12-28T11:36:41-03:00,vm,07b29fb,9680c3e2861fb3cdeaeb14482c2f564b0cdea6a0,x86_64,verde,307,491,,cargo xtask test --arch x86_64,target/mesa/20261228-113134-918243-x86_64.log
+2026-12-28T11:40:21-03:00,vm,07b29fb,9680c3e2861fb3cdeaeb14482c2f564b0cdea6a0,aarch64,verde,219,490,,cargo xtask test --arch aarch64,target/mesa/20261228-113642-205439-aarch64.log
+2026-12-28T11:45:12-03:00,vm,07b29fb,9680c3e2861fb3cdeaeb14482c2f564b0cdea6a0,release-x86_64,vermelho,290,181,!!! KERNEL PANIC on cpu0 at kernel/src/sync/irqwatch.rs:159:9,cargo xtask test --arch x86_64 --release,target/mesa/20261228-114021-960505-release-x86_64.log
+2026-12-28T11:48:47-03:00,vm,07b29fb,9680c3e2861fb3cdeaeb14482c2f564b0cdea6a0,release-x86_64,verde,207,491,,cargo xtask test --arch x86_64 --release,target/mesa/20261228-114519-710960-release-x86_64.log
+2026-12-28T11:52:14-03:00,vm,07b29fb,9680c3e2861fb3cdeaeb14482c2f564b0cdea6a0,release-x86_64,verde,207,491,,cargo xtask test --arch x86_64 --release,target/mesa/20261228-114847-348665-release-x86_64.log
+2026-12-28T11:56:59-03:00,vm,07b29fb,9680c3e2861fb3cdeaeb14482c2f564b0cdea6a0,release-aarch64,verde,285,490,,cargo xtask test --arch aarch64 --release,target/mesa/20261228-115214-415231-release-aarch64.log
+2026-12-28T12:03:57-03:00,vm,07b29fb,9680c3e2861fb3cdeaeb14482c2f564b0cdea6a0,e2e-x86_64,verde,417,,,cargo xtask e2e --arch x86_64,target/mesa/20261228-115700-060616-e2e-x86_64.log
+2026-12-28T12:09:35-03:00,vm,07b29fb,9680c3e2861fb3cdeaeb14482c2f564b0cdea6a0,e2e-aarch64,verde,338,,,cargo xtask e2e --arch aarch64,target/mesa/20261228-120357-781460-e2e-aarch64.log

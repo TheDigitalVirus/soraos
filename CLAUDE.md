@@ -44,6 +44,8 @@ libs/wifi/     sora-wifi     joining a WiFi network (pure library; nothing links
                              WPA2-Personal (CCMP) association, the 4-way and group handshakes, data frames as
                              Ethernet; the chip encrypts. No WPA3, TKIP, 802.1X, 802.11n or roaming.
                              `tests/capture.rs` (ignored) checks it against a capture of a real access point
+libs/mt7601u/  sora-mt7601u  MediaTek MT7601U USB WiFi (pure library; a scripted chip in its tests): wake, firmware
+                             upload, address from the eFUSE; no radio yet (ADR-056)
 libs/r8168/    sora-r8168    Realtek RTL8111H Ethernet: registers, start-up and rings (pure library; a scripted chip
                              in its tests, QEMU has none)
 libs/fdt/      sora-fdt      device tree reader (the kernel's) + editable tree/writer (the loader's), host-tested
@@ -169,6 +171,12 @@ only on context switch between user threads.
   are `usb/stream.rs`: several transfers under way at once, into buffers that are never freed. `test` gives QEMU
   a `usb-net` on a controller of its own (10.0.4.0/24, `nics=3`) and moves the network onto it. **Never run with
   a real adapter.**
+- WiFi (ADR-056; `drivers/usb/wifi.rs` over `sora-mt7601u`, adapted from OpenBSD's `mtw`): an MT7601U stick found by
+  the USB scan waits for the `mt7601u` stage, after the system image is mounted, which starts it on its own thread
+  with `/lib/firmware/mt7601u.bin`. That file is not in the tree: `cargo xtask firmware` fetches and verifies it into
+  `firmware/` (git ignored), and images built after carry it (its license is in `assets/lib/firmware/`). So far it
+  only says its address. QEMU does not emulate it: `cargo xtask run -- -device qemu-xhci,id=wifi -device
+  usb-host,bus=wifi.0,vendorid=0x148f,productid=0x7601` passes a real stick through.
 - NVMe and SATA (both architectures, `kernel/src/drivers/{nvme,ahci}.rs`): block devices `nvme0n1`, ... and
   `sda`, ... (partitions `nvme0n1p2`, `sda2`), on MSI-X, MSI or INTx (`PciDevice::hook_interrupt`). AHCI runs one
   command at a time per disk (no NCQ) and ignores optical drives. These are a machine's own disks: a sora-fs
@@ -582,6 +590,7 @@ userspace).
 ## Build, run, test
 
 ```sh
+cargo xtask firmware         # once: the WiFi stick's firmware into firmware/ (ADR-056)
 cargo xtask build            # build kernel (+ userland + image when they exist)
 cargo xtask run              # boot to the desktop in a QEMU window (--kbd fr, --theme light, --tz MIN,
                              # --res 1920x1200, --scale 150,
@@ -610,7 +619,7 @@ cargo test -p sora-gfx       # host unit tests for pure libraries (same for sora
                              # sora-fs, sora-foreign, sora-net, sora-http, sora-json, sora-html, sora-agent, sora-crypto, sora-ssh,
                              # sora-tls, sora-flate, sora-png, sora-jpeg, sora-wallpaper, sora-sound, sora-audio, sora-mp4,
                              # sora-h264, sora-film, sora-archive,
-                             # sora-text, sora-splash, sora-intro, sora-r8168, sora-wifi; `-p sh` the shell's parser and patterns,
+                             # sora-text, sora-splash, sora-intro, sora-r8168, sora-mt7601u, sora-wifi; `-p sh` the shell's parser and patterns,
                              # `-p sora-rt` the runtime's pure parts: paths, environment encoding, line editor;
                              # `-p gzip`, `-p tar`, `-p unzip` the tools' options and names)
 SORA_ROUNDS=4000 cargo test -p sora-foreign --release --test corrupt   # more volumes damaged at random (SORA_SEED=n);

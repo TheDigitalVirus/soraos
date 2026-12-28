@@ -25,6 +25,7 @@ mod e2e_video;
 mod e2e_wallpaper;
 mod fakemodel;
 mod fat;
+mod firmware;
 mod fstest;
 mod gpt;
 mod image;
@@ -92,6 +93,8 @@ commands:
   relay                 the agent's relay to the model providers on 127.0.0.1:8787 (plain HTTP
                         from the guest, HTTPS upstream through the host's curl; keys from
                         ANTHROPIC_API_KEY / DEEPSEEK_API_KEY; `--port N`, `--upstream URL`)
+  firmware              fetch the firmware files devices need (the MT7601U Wi-Fi stick's) into
+                        firmware/, checked by SHA-256; images built after carry them
   boot-x86              build the x86_64 UEFI loader (BOOTX64.EFI), boot it in QEMU + OVMF and
                         check the serial log (gate `BOOT x86_64`); `--run` runs the x86_64
                         system instead, with a window and the serial shell (`--help` for
@@ -1262,6 +1265,7 @@ fn main() -> ExitCode {
         "disk" => Some(disk::main(&args[1..])),
         "image" => Some(image_cmd(&args[1..])),
         "relay" => Some(relay::main(&args[1..])),
+        "firmware" => Some(firmware::main(&args[1..])),
         "boot-x86" => Some(bootx86::main(&args[1..])),
         _ => None,
     };

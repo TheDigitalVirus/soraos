@@ -120,6 +120,29 @@ pub fn storage_interface(cfg: &[u8]) -> Option<StorageInterface> {
         })
 }
 
+/// The first bulk OUT endpoint of the first interface (alternate setting 0).
+pub fn first_bulk_out(cfg: &[u8]) -> Option<BulkEndpoint> {
+    let mut inside = false;
+    for d in descriptors(cfg) {
+        match *d {
+            [_, INTERFACE, ..] if inside => break,
+            [_, INTERFACE, _, 0, ..] => inside = true,
+            [_, ENDPOINT, address, attributes, lo, hi, ..]
+                if inside && address & 0x80 == 0 && address & 0x0f != 0 && attributes & 3 == 2 =>
+            {
+                let max_packet = u16::from_le_bytes([lo, hi]) & 0x7ff;
+                return (max_packet != 0).then_some(BulkEndpoint {
+                    number: address & 0x0f,
+                    max_packet,
+                    burst: 0,
+                });
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// A CDC Ethernet (ECM) function: a control interface and a data interface with two bulk
 /// endpoints.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -258,6 +281,23 @@ pub fn hid_interfaces(cfg: &[u8]) -> Vec<HidInterface> {
 #[cfg(feature = "selftest")]
 mod tests {
     use super::*;
+
+    crate::ktest!(
+        fn usb_first_bulk_out() {
+            // Vendor interface: bulk IN first, then two OUT.
+            #[rustfmt::skip]
+            let cfg = [
+                9, 2, 39, 0, 1, 1, 0, 0x80, 50,
+                9, 4, 0, 0, 3, 0xff, 0xff, 0xff, 0,
+                7, 5, 0x84, 2, 0, 2, 0,
+                7, 5, 0x08, 2, 0, 2, 0,
+                7, 5, 0x04, 2, 0, 2, 0,
+            ];
+            let found = first_bulk_out(&cfg).unwrap();
+            assert_eq!((found.number, found.max_packet), (8, 512));
+            assert!(first_bulk_out(&cfg[..18]).is_none());
+        }
+    );
 
     crate::ktest!(
         fn usb_hid_interfaces() {

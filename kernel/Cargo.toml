@@ -25,6 +25,7 @@ sora-fdt = { workspace = true }
 sora-platform = { workspace = true }
 sora-net = { workspace = true }
 sora-r8168 = { workspace = true }
+sora-mt7601u = { workspace = true }
 sora-crypto = { workspace = true }
 sora-splash = { workspace = true }
 sora-sound = { workspace = true }

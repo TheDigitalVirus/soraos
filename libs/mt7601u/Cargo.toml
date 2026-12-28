@@ -1,0 +1,6 @@
+[package]
+name = "sora-mt7601u"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

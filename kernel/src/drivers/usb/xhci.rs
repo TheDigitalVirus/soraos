@@ -27,6 +27,7 @@ use super::msc;
 use super::net;
 use super::ring::{self, RING_TRBS, Ring, Trb};
 use super::stream::Stream;
+use super::wifi;
 use crate::arch::cpu;
 use crate::drivers::input::{self, DeviceKind, InputDeviceInfo, InputEvent};
 use crate::drivers::pci::{self, PciDevice};
@@ -506,11 +507,48 @@ impl Controller {
         self.pci.disable_bus_master();
     }
 
-    /// A control transfer on the default endpoint, the data (if any) in `self.data`. Returns
-    /// the completion code of a failed one. (Only enumeration, which is one thread, has data.)
+    /// A control transfer on the default endpoint without data. Returns the completion code
+    /// of a failed one.
     fn control(&self, d: &mut Device, setup: [u8; 8]) -> Result<(), u32> {
+        self.control_data(d, setup, &[], &mut [])
+    }
+
+    /// A control transfer that reads into `buf` (the last two bytes of `setup` are set here).
+    pub(super) fn control_in(
+        &self,
+        d: &mut Device,
+        mut setup: [u8; 8],
+        buf: &mut [u8],
+    ) -> Result<(), u32> {
+        [setup[6], setup[7]] = (buf.len() as u16).to_le_bytes();
+        self.control_data(d, setup, &[], buf)
+    }
+
+    /// A control transfer that sends `data` (the last two bytes of `setup` are set here).
+    pub(super) fn control_out(
+        &self,
+        d: &mut Device,
+        mut setup: [u8; 8],
+        data: &[u8],
+    ) -> Result<(), u32> {
+        [setup[6], setup[7]] = (data.len() as u16).to_le_bytes();
+        self.control_data(d, setup, data, &mut [])
+    }
+
+    /// The one control transfer: `out` is sent, or `into` is filled, through `self.data`,
+    /// which `admin` guards as it does the transfer.
+    fn control_data(
+        &self,
+        d: &mut Device,
+        setup: [u8; 8],
+        out: &[u8],
+        into: &mut [u8],
+    ) -> Result<(), u32> {
         let input = setup[0] & 0x80 != 0;
         let len = u32::from(u16::from_le_bytes([setup[6], setup[7]]));
+        if len as usize > PAGE_SIZE {
+            return Err(0);
+        }
         // Transfer type: no data, out, in.
         let kind = match (len, input) {
             (0, _) => 0,
@@ -520,6 +558,14 @@ impl Controller {
         let dir = |d: bool| u32::from(d) << 16;
         let param = u64::from_le_bytes(setup);
         let turn = self.admin.lock();
+        if len > 0 {
+            if input {
+                self.data.write_bytes(0, &alloc::vec![0; len as usize]);
+            } else {
+                self.data.write_bytes(0, out);
+            }
+            cpu::io_barrier();
+        }
         d.ep0
             .push(Trb::new(ring::SETUP, param, 8, ring::IDT | kind << 16));
         if len > 0 {
@@ -536,7 +582,13 @@ impl Controller {
         }
         self.ring_doorbell(d.slot, 1);
         let code = match self.wait_completion() {
-            Ok(e) if e.code() == SUCCESS || e.code() == SHORT_PACKET => return Ok(()),
+            Ok(e) if e.code() == SUCCESS || e.code() == SHORT_PACKET => {
+                if input && !into.is_empty() {
+                    cpu::io_barrier();
+                    self.data.read_bytes(0, into);
+                }
+                return Ok(());
+            }
             Ok(e) => e.code(),
             Err(_) => 0,
         };
@@ -549,16 +601,6 @@ impl Controller {
             let _ = self.command(Trb::new(SET_DEQUEUE, at, 0, slot | 1 << 16));
         }
         Err(code)
-    }
-
-    /// A control transfer that reads into `buf` (the last two bytes of `setup` are set here).
-    fn control_in(&self, d: &mut Device, mut setup: [u8; 8], buf: &mut [u8]) -> Result<(), u32> {
-        [setup[6], setup[7]] = (buf.len() as u16).to_le_bytes();
-        self.data.write_bytes(0, &alloc::vec![0; buf.len()]);
-        self.control(d, setup)?;
-        cpu::io_barrier();
-        self.data.read_bytes(0, buf);
-        Ok(())
     }
 
     /// Reads a descriptor into `buf`.
@@ -857,6 +899,37 @@ impl Controller {
         net::attach(self, d.slot, &d.place(), mac, streams, notify)
     }
 
+    /// Configures a Wi-Fi stick's first bulk OUT endpoint and hands it to its driver.
+    fn start_wifi(
+        &'static self,
+        mut device: Device,
+        configuration: u8,
+        out: desc::BulkEndpoint,
+    ) -> Result<(), &'static str> {
+        let d = &mut device;
+        let dci = 2 * out.number;
+        self.input_context(d, 1 | 1 << dci);
+        let dw0 = d.output.read::<u32>(0);
+        self.put(d, 1, 0, (dw0 & !(0x1f << 27)) | u32::from(dci) << 27);
+        let ring = Ring::new().ok_or("no memory")?;
+        let mps = u32::from(out.max_packet);
+        let dw = [0, 3 << 1 | 2 << 3 | u32::from(out.burst) << 8 | mps << 16];
+        self.put_endpoint(d, dci, dw, ring.position(), 3072);
+        self.input_command(d, CONFIGURE_ENDPOINT)?;
+        self.control(d, [0, 9, configuration, 0, 0, 0, 0, 0])
+            .map_err(|_| "cannot be configured")?;
+        self.state.lock().pipes.push(Pipe {
+            slot: d.slot,
+            dci,
+            ring,
+            max_packet: usize::from(out.max_packet),
+            waiting: Vec::with_capacity(MAX_TD),
+            completion: None,
+        });
+        wifi::found(self, device, dci);
+        Ok(())
+    }
+
     /// Tells the controller that an endpoint has transfers queued.
     pub(super) fn ring(&self, slot: u8, dci: u8) {
         self.ring_doorbell(slot, dci);
@@ -1026,7 +1099,18 @@ impl Controller {
         self.descriptor(d, 2, 0, &mut cfg).map_err(failed)?;
         let interfaces = desc::hid_interfaces(&cfg);
         let storage = desc::storage_interface(&cfg);
+        let cfg_value = cfg[5];
         let name = self.string(d, dev[15]);
+        if sora_mt7601u::IDS.contains(&(vendor, product)) {
+            let out = desc::first_bulk_out(&cfg).ok_or("no bulk endpoint")?;
+            let place = d.place();
+            info!(
+                "usb: {:04x}:{:04x} \"{}\" {}: MT7601U",
+                vendor, product, name, place
+            );
+            self.start_wifi(device, cfg_value, out)?;
+            return Ok(Found::Driven);
+        }
         const HUB: u8 = 9;
         if dev[4] != HUB
             && interfaces.is_empty()

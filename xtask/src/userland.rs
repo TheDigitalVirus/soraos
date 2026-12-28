@@ -227,6 +227,7 @@ fn assemble(
     out: PathBuf,
 ) -> Result<PathBuf, String> {
     collect_assets(&root.join("assets"), "", &mut files)?;
+    files.extend(crate::firmware::image_files(root)?);
     let list = out.with_file_name(if crate::selftest() {
         "roots-selftest.txt"
     } else {

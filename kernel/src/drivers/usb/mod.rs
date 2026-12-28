@@ -11,6 +11,7 @@
 //! * [`msc`] — disks: SCSI over the bulk-only transport.
 //! * [`net`] — Ethernet adapters (CDC ECM).
 //! * [`stream`] — endpoints with several transfers under way, for [`net`].
+//! * [`wifi`] — MT7601U sticks (the chip itself is `sora-mt7601u`).
 //! * [`ring`] — the rings the driver and a controller talk through.
 //!
 //! Devices are found once, at boot.
@@ -26,6 +27,8 @@ mod msc;
 mod net;
 mod ring;
 mod stream;
+mod wifi;
 pub mod xhci;
 
+pub use wifi::init as start_wifi;
 pub use xhci::init;

@@ -81,6 +81,11 @@ pub static LATE_INIT: &[InitStage] = &[
         name: "proc",
         run: crate::proc::init,
     },
+    // After `proc`, which mounts the system image: the chip's firmware is a file of it.
+    InitStage {
+        name: "mt7601u",
+        run: crate::drivers::usb::start_wifi,
+    },
 ];
 
 /// Runs the stages of [`LATE_INIT`] in order, but for those named in `skip`.
