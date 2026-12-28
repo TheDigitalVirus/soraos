@@ -700,6 +700,7 @@ fn suite_devices(cfg: &QemuConfig) -> Vec<String> {
                 "-device".into(),
                 "virtio-net-pci,netdev=n1,romfile=,disable-legacy=on".into(),
             ]);
+            args.extend(crate::qemu::usb_net_args());
         }
     }
     args.extend(cfg.extra.iter().cloned());

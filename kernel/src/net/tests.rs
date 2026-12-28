@@ -362,7 +362,7 @@ ktest!(
     fn two_cards_the_network_follows_the_cable() {
         use crate::drivers::net as cards;
         // `nics=2`: the test boot gives QEMU a second card, on a network of its own.
-        if crate::bootargs::value("nics") != Some("2") {
+        if crate::bootargs::value("nics").is_none() {
             kprint!("  (one network card: skipped)\n");
             return;
         }
@@ -382,5 +382,51 @@ ktest!(
 
         assert!(address_in(2), "did not return to the first card");
         assert_eq!(mac(), first.mac());
+    }
+);
+
+ktest!(
+    fn usb_card_carries_the_network() {
+        use crate::drivers::net as cards;
+        // `nics=3`: the test boot also plugs a CDC Ethernet adapter into a USB port.
+        if crate::bootargs::value("nics") != Some("3") {
+            kprint!("  (no USB network adapter: skipped)\n");
+            return;
+        }
+        let usb = cards::get(2).expect("eth2");
+        cards::test_unplug(0, true);
+        cards::test_unplug(1, true);
+        let moved = address_in(4) && with(|st, _| st.info().mac.0).unwrap() == usb.mac();
+        // Frames of every kind of length, more than either ring holds: an exact multiple of
+        // the endpoint's packet size needs its zero-length packet.
+        let gateway = SocketAddr::v4(Ipv4Addr([10, 0, 4, 2]), 0);
+        let s = sock(Kind::Ping);
+        let mut echoed = 0;
+        let mut back = vec![0u8; 1480];
+        const ROUNDS: usize = 100;
+        for n in 0..ROUNDS {
+            // With the 34 bytes of the other headers: frames of 64, 128, 1472 (all multiples
+            // of 64), 1514 and 43 bytes.
+            let len = [30, 94, 1438, 1480, 9][n % 5];
+            // An echo request: type, code, checksum, identifier, sequence number, payload.
+            let mut data: Vec<u8> = (0..len).map(|i| (i + n) as u8).collect();
+            data[..8].copy_from_slice(&[8, 0, 0, 0, 0, 0, 0, n as u8]);
+            if with(|st, now| st.send_to(s.id(), &data, gateway, now)).is_none_or(|r| r.is_err()) {
+                break;
+            }
+            super::kick();
+            if !wait_for(&s, signals::READABLE, 2000) {
+                break;
+            }
+            let got = with(|st, _| st.recv_from(s.id(), &mut back)).unwrap();
+            if got.is_ok_and(|(n, _)| n == len && back[0] == 0 && back[8..n] == data[8..]) {
+                echoed += 1;
+            }
+        }
+        cards::test_unplug(0, false);
+        cards::test_unplug(1, false);
+        assert!(moved, "no address on the USB card");
+        assert_eq!(echoed, ROUNDS, "frames lost");
+        assert!(address_in(2), "did not return to the first card");
     }
 );

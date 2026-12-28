@@ -86,6 +86,21 @@ impl InputDevices {
     }
 }
 
+/// A CDC Ethernet adapter on a USB controller of its own, on 10.0.4.0/24: the test boot's
+/// third network card.
+pub fn usb_net_args() -> Vec<String> {
+    [
+        "-netdev",
+        "user,id=n2,net=10.0.4.0/24",
+        "-device",
+        "qemu-xhci,id=usbnet",
+        "-device",
+        "usb-net,bus=usbnet.0,netdev=n2",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
 /// An xHCI controller with a keyboard and a mouse on two of its ports.
 pub fn usb_input_args() -> Vec<String> {
     [
@@ -449,6 +464,7 @@ impl QemuConfig {
                     "-device".into(),
                     format!("{},netdev=n1", self.virtio("net", true)),
                 ]);
+                d.extend(usb_net_args());
             }
         }
         for (i, drv) in self.drives.iter().enumerate() {

@@ -1,6 +1,7 @@
 //! USB: the xHCI host controllers of the PCI bus and what is plugged into them, hubs
 //! included: HID boot keyboards and mice, whose events go to [`input`](super::input) as evdev
-//! events, and mass storage, which becomes block devices `usb0`, `usb1`, ...
+//! events, mass storage, which becomes block devices `usb0`, `usb1`, ..., and Ethernet
+//! adapters of the CDC ECM class, which become network cards.
 //!
 //! * [`xhci`] — the controller: rings, commands, control and bulk transfers, enumeration and
 //!   the interrupt endpoints.
@@ -8,6 +9,8 @@
 //! * [`hid`] — boot protocol reports to evdev events.
 //! * [`hub`] — where a device behind hubs is, and what a hub says.
 //! * [`msc`] — disks: SCSI over the bulk-only transport.
+//! * [`net`] — Ethernet adapters (CDC ECM).
+//! * [`stream`] — endpoints with several transfers under way, for [`net`].
 //! * [`ring`] — the rings the driver and a controller talk through.
 //!
 //! Devices are found once, at boot.
@@ -20,7 +23,9 @@ mod desc;
 mod hid;
 mod hub;
 mod msc;
+mod net;
 mod ring;
+mod stream;
 pub mod xhci;
 
 pub use xhci::init;

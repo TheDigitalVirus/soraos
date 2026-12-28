@@ -53,3 +53,9 @@ quando,onde,commit,arvore,portao,resultado,segundos,testes,falha,comando,log
 2026-12-27T21:55:26-03:00,nuvem,2a64c2b,2fa31eb021188d718b68eff797f5281e89cc935d,release-aarch64,verde,202,487,,cargo xtask test --arch aarch64 --release,target/mesa/20261227-215204-308251-release-aarch64.log
 2026-12-27T22:03:36-03:00,nuvem,2a64c2b,2fa31eb021188d718b68eff797f5281e89cc935d,e2e-x86_64,verde,490,,,cargo xtask e2e --arch x86_64,target/mesa/20261227-215526-359682-e2e-x86_64.log
 2026-12-27T22:10:14-03:00,nuvem,2a64c2b,2fa31eb021188d718b68eff797f5281e89cc935d,e2e-aarch64,verde,398,,,cargo xtask e2e --arch aarch64,target/mesa/20261227-220336-590046-e2e-aarch64.log
+2026-12-28T09:14:50-03:00,vm,9e0f861,3513ea0d3b809f96d7da0a42e949ad02d9115ff4,x86_64,verde,219,490,,cargo xtask test --arch x86_64,target/mesa/20261228-091111-680477-x86_64.log
+2026-12-28T09:18:33-03:00,vm,9e0f861,3513ea0d3b809f96d7da0a42e949ad02d9115ff4,aarch64,verde,223,489,,cargo xtask test --arch aarch64,target/mesa/20261228-091450-713263-aarch64.log
+2026-12-28T09:23:12-03:00,vm,9e0f861,3513ea0d3b809f96d7da0a42e949ad02d9115ff4,release-x86_64,verde,278,490,,cargo xtask test --arch x86_64 --release,target/mesa/20261228-091834-174226-release-x86_64.log
+2026-12-28T09:26:32-03:00,vm,9e0f861,3513ea0d3b809f96d7da0a42e949ad02d9115ff4,release-aarch64,verde,199,489,,cargo xtask test --arch aarch64 --release,target/mesa/20261228-092312-684960-release-aarch64.log
+2026-12-28T09:33:27-03:00,vm,9e0f861,3513ea0d3b809f96d7da0a42e949ad02d9115ff4,e2e-x86_64,verde,415,,,cargo xtask e2e --arch x86_64,target/mesa/20261228-092632-398201-e2e-x86_64.log
+2026-12-28T09:39:05-03:00,vm,9e0f861,3513ea0d3b809f96d7da0a42e949ad02d9115ff4,e2e-aarch64,verde,337,,,cargo xtask e2e --arch aarch64,target/mesa/20261228-093328-162667-e2e-aarch64.log

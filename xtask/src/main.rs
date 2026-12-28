@@ -924,7 +924,7 @@ fn test(o: &Opts, arch: Arch) -> Result<bool, String> {
         ..o.clone()
     };
     if !o.no_net {
-        append.push_str(" nics=2");
+        append.push_str(" nics=3");
     }
     let mut cfg = qemu_config(o, kernel, Display::Headless, &append);
     cfg.second_nic = !o.no_net;

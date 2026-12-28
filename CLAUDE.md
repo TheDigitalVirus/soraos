@@ -160,6 +160,11 @@ only on context switch between user threads.
   revision RTL8111H/8168H only (XID 0x541; any other is logged and not written to). No PHY firmware or
   tuning, checksum offload, VLAN, jumbo frames or multicast. QEMU does not emulate it: only the library
   is tested; **never run on the real chip**.
+- USB Ethernet (`usb/net.rs`): adapters of the CDC ECM class, found at boot in any of their first four
+  configurations (no RNDIS, NCM or vendor protocols; no hot-plug: plug it in before power on). Their endpoints
+  are `usb/stream.rs`: several transfers under way at once, into buffers that are never freed. `test` gives QEMU
+  a `usb-net` on a controller of its own (10.0.4.0/24, `nics=3`) and moves the network onto it. **Never run with
+  a real adapter.**
 - NVMe and SATA (both architectures, `kernel/src/drivers/{nvme,ahci}.rs`): block devices `nvme0n1`, ... and
   `sda`, ... (partitions `nvme0n1p2`, `sda2`), on MSI-X, MSI or INTx (`PciDevice::hook_interrupt`). AHCI runs one
   command at a time per disk (no NCQ) and ignores optical drives. These are a machine's own disks: a sora-fs
@@ -250,7 +255,7 @@ userspace).
   at rest), old blocks of a replaced or removed record (copy-on-write, no secure delete), and a kernel without
   this guard booted on the same disk.
 - **Network** (`kernel/src/net/`, `drivers/net.rs`, `drivers/virtio/net.rs`): one interface plus loopback, IPv4 only
-  (TLS is userspace: see TLS below). Cards (virtio-net only so far) are `eth0`, `eth1`... in the order found; the
+  (TLS is userspace: see TLS below). Cards (virtio-net, RTL8111H, USB CDC ECM) are `eth0`, `eth1`... in the order found; the
   interface is on the first with a link, a card found later included, and moves when that changes: a DHCP lease (and
   its connections) does not move with it, a static configuration does. Without any link it stays where it is. What
   the other cards receive is dropped. No way to pin a card yet.

@@ -24,7 +24,9 @@ use super::desc::{self, Boot, HidInterface};
 use super::hid;
 use super::hub::{self, Location};
 use super::msc;
+use super::net;
 use super::ring::{self, RING_TRBS, Ring, Trb};
+use super::stream::Stream;
 use crate::arch::cpu;
 use crate::drivers::input::{self, DeviceKind, InputDeviceInfo, InputEvent};
 use crate::drivers::pci::{self, PciDevice};
@@ -290,6 +292,8 @@ struct State {
     completion: Option<Trb>,
     endpoints: Vec<Endpoint>,
     pipes: Vec<Pipe>,
+    /// The endpoints of network adapters: several transfers under way on each.
+    streams: Vec<Stream>,
     /// The slots that are enabled, a bit each.
     slots: u64,
     /// Keyboards and mice, and disks, found behind a hub.
@@ -369,6 +373,14 @@ enum Found {
     Nothing,
 }
 
+/// An interrupt endpoint's `bInterval` as the controller wants it: a power of two of 125 us.
+fn interval(speed: u32, b_interval: u8) -> u32 {
+    match speed {
+        1 | 2 => (u32::from(b_interval.max(1)) * 8).ilog2().clamp(3, 10),
+        _ => u32::from(b_interval.clamp(1, 16) - 1),
+    }
+}
+
 fn leak_page() -> Result<&'static DmaBuf, &'static str> {
     Ok(Box::leak(Box::new(
         DmaBuf::new(PAGE_SIZE).ok_or("no memory")?,
@@ -384,7 +396,7 @@ impl Controller {
 
     /// Takes the events the controller has written (IRQ-safe).
     fn take_events(&self) {
-        let (mut wake, mut rescheduled) = (false, false);
+        let (mut wake, mut rescheduled, mut network) = (false, false, false);
         {
             let mut s = self.state.lock();
             let mut taken = 0;
@@ -425,6 +437,8 @@ impl Controller {
                             p.completion = Some(e);
                             p.waiting.clear();
                             wake = true;
+                        } else if let Some(st) = s.streams.iter_mut().find(|p| of(p.slot, p.dci)) {
+                            network |= st.complete(e);
                         }
                     }
                     // Port status changes: devices are found at boot only.
@@ -437,6 +451,9 @@ impl Controller {
         }
         if wake {
             self.done.wake_all();
+        }
+        if network {
+            crate::drivers::net::wake();
         }
         if rescheduled {
             self.repeats.fetch_add(1, Ordering::Release);
@@ -667,15 +684,16 @@ impl Controller {
         if self.command(t).is_err() {
             return false;
         }
-        let (endpoints, pipes) = {
+        let (endpoints, pipes, streams) = {
             let mut s = self.state.lock();
             s.slots &= !(1u64 << slot);
             // Freed outside the lock.
             let endpoints: Vec<_> = s.endpoints.extract_if(.., |p| p.slot == slot).collect();
             let pipes: Vec<_> = s.pipes.extract_if(.., |p| p.slot == slot).collect();
-            (endpoints, pipes)
+            let streams: Vec<_> = s.streams.extract_if(.., |p| p.slot == slot).collect();
+            (endpoints, pipes, streams)
         };
-        drop((endpoints, pipes));
+        drop((endpoints, pipes, streams));
         true
     }
 
@@ -747,6 +765,133 @@ impl Controller {
             event = take();
         }
         event.ok_or("a transfer does not end")
+    }
+
+    /// The oldest buffer of a stream that the controller is done with: its index and how
+    /// many bytes it moved. It is the caller's until it posts it again.
+    pub(super) fn stream_take(&self, slot: u8, dci: u8) -> Option<(usize, usize)> {
+        let mut s = self.state.lock();
+        let p = s
+            .streams
+            .iter_mut()
+            .find(|p| p.slot == slot && p.dci == dci)?;
+        p.take()
+    }
+
+    /// Queues `len` bytes of buffer `buffer` of a stream (to be filled, or to be sent).
+    pub(super) fn stream_post(&self, slot: u8, dci: u8, buffer: usize, len: usize) {
+        if self.dead.load(Ordering::Acquire) {
+            return;
+        }
+        {
+            let mut s = self.state.lock();
+            let found = s
+                .streams
+                .iter_mut()
+                .find(|p| p.slot == slot && p.dci == dci);
+            let Some(p) = found else { return };
+            p.post(buffer, len);
+        }
+        self.ring_doorbell(slot, dci);
+    }
+
+    /// Whether a stream still runs: a failed transfer ends it.
+    pub(super) fn stream_runs(&self, slot: u8, dci: u8) -> bool {
+        let s = self.state.lock();
+        s.streams
+            .iter()
+            .any(|p| p.slot == slot && p.dci == dci && !p.stopped)
+    }
+
+    /// Configures a network adapter's interfaces and endpoints and starts its driver.
+    fn start_adapter(
+        &'static self,
+        d: &mut Device,
+        a: &desc::EcmInterface,
+    ) -> Result<(), &'static str> {
+        let interrupt = a.interrupt.map(|i| (2 * i.number + 1, i));
+        let (rx, tx) = (2 * a.bulk_in.number + 1, 2 * a.bulk_out.number);
+        let mut add = 1 | 1u32 << rx | 1u32 << tx;
+        let mut last = rx.max(tx);
+        if let Some((dci, _)) = interrupt {
+            add |= 1 << dci;
+            last = last.max(dci);
+        }
+        self.input_context(d, add);
+        let dw0 = d.output.read::<u32>(0);
+        self.put(d, 1, 0, (dw0 & !(0x1f << 27)) | u32::from(last) << 27);
+
+        let mut streams = Vec::new();
+        for (dci, kind, ep) in [(rx, 6, a.bulk_in), (tx, 2, a.bulk_out)] {
+            let ring = Ring::new().ok_or("no memory")?;
+            let mps = u32::from(ep.max_packet);
+            let dw = [0, 3 << 1 | kind << 3 | u32::from(ep.burst) << 8 | mps << 16];
+            self.put_endpoint(d, dci, dw, ring.position(), 1514);
+            streams.push((dci, ring, usize::from(ep.max_packet)));
+        }
+        let mut notify = None;
+        if let Some((dci, ep)) = interrupt {
+            let ring = Ring::new().ok_or("no memory")?;
+            let mps = u32::from(ep.max_packet);
+            let dw = [
+                interval(d.speed, a.interval) << 16,
+                3 << 1 | 7 << 3 | mps << 16,
+            ];
+            self.put_endpoint(d, dci, dw, ring.position(), mps << 16 | mps);
+            notify = Some((dci, ring, usize::from(ep.max_packet)));
+        }
+        self.input_command(d, CONFIGURE_ENDPOINT)?;
+        self.control(d, [0, 9, a.configuration, 0, 0, 0, 0, 0])
+            .map_err(|_| "cannot be configured")?;
+        if a.alternate != 0 {
+            self.control(d, [0x01, 0x0b, a.alternate, 0, a.data, 0, 0, 0])
+                .map_err(|_| "the data interface is not selected")?;
+        }
+        // SET_ETHERNET_PACKET_FILTER: our address and broadcasts. Optional in a device.
+        match self.control(d, [0x21, 0x43, 0x0c, 0, a.control, 0, 0, 0]) {
+            Ok(()) | Err(STALLED) => {}
+            Err(_) => return Err("the packet filter is not set"),
+        }
+        let mac = desc::mac_address(&self.string(d, a.mac_string))
+            .unwrap_or([0x02, 0x53, 0x4f, 0x52, 0x41, d.slot]);
+        net::attach(self, d.slot, &d.place(), mac, streams, notify)
+    }
+
+    /// Tells the controller that an endpoint has transfers queued.
+    pub(super) fn ring(&self, slot: u8, dci: u8) {
+        self.ring_doorbell(slot, dci);
+    }
+
+    /// Gives a stream a buffer the driver starts with.
+    pub(super) fn stream_free(&self, slot: u8, dci: u8, buffer: usize) {
+        let mut s = self.state.lock();
+        if let Some(p) = s
+            .streams
+            .iter_mut()
+            .find(|p| p.slot == slot && p.dci == dci)
+        {
+            p.free(buffer);
+        }
+    }
+
+    /// Adds a stream over buffers that are never freed (see [`Stream`]).
+    pub(super) fn add_stream(&self, stream: Stream) {
+        self.state.lock().streams.push(stream);
+    }
+
+    /// The first configuration of a device that is an Ethernet adapter.
+    fn ethernet(&self, d: &mut Device, configurations: u8) -> Option<desc::EcmInterface> {
+        for index in 0..configurations.min(4) {
+            let mut head = [0u8; 9];
+            self.descriptor(d, 2, index, &mut head).ok()?;
+            let total = usize::from(u16::from_le_bytes([head[2], head[3]])).clamp(9, MAX_CONFIG);
+            let mut cfg = alloc::vec![0u8; total];
+            self.descriptor(d, 2, index, &mut cfg).ok()?;
+            if let Some(found) = desc::ecm_interface(&cfg) {
+                return Some(found);
+            }
+        }
+        None
     }
 
     /// Gets a bulk endpoint going again after a stall, at both ends.
@@ -883,6 +1028,14 @@ impl Controller {
         let storage = desc::storage_interface(&cfg);
         let name = self.string(d, dev[15]);
         const HUB: u8 = 9;
+        if dev[4] != HUB
+            && interfaces.is_empty()
+            && storage.is_none()
+            && let Some(adapter) = self.ethernet(d, dev[17])
+        {
+            self.start_adapter(d, &adapter)?;
+            return Ok(Found::Driven);
+        }
         let what = if dev[4] == HUB {
             "a hub"
         } else if interfaces.is_empty() && storage.is_none() {
@@ -931,11 +1084,7 @@ impl Controller {
         let mut rings = Vec::new();
         for i in &interfaces {
             let r = Ring::new().ok_or("no memory")?;
-            // The interval as a power of two of 125 us.
-            let interval = match d.speed {
-                1 | 2 => (u32::from(i.interval.max(1)) * 8).ilog2().clamp(3, 10),
-                _ => u32::from(i.interval.clamp(1, 16) - 1),
-            };
+            let interval = interval(d.speed, i.interval);
             let mps = u32::from(i.max_packet);
             // Interrupt IN, 3 tries; at most a packet each interval.
             let dw = [interval << 16, 3 << 1 | 7 << 3 | mps << 16];
@@ -1278,6 +1427,7 @@ fn start(d: &'static PciDevice) -> Result<(), &'static str> {
             completion: None,
             endpoints: Vec::new(),
             pipes: Vec::new(),
+            streams: Vec::new(),
             slots: 0,
             #[cfg(feature = "selftest")]
             behind_hubs: (0, 0),
