@@ -340,3 +340,29 @@ fn the_command_line_is_one_trimmed_line_cut_at_a_character() {
     bi.cmdline_len = u32::MAX;
     assert!(bi.cmdline().len() <= info::CMDLINE_MAX);
 }
+
+#[test]
+fn owned_ranges_are_cut_out_of_the_firmware_map() {
+    let owned = [
+        d(info::SYSIMG_MEM_TYPE, 0x10_6000, 2),
+        d(info::KERNEL_MEM_TYPE, 0x10_2000, 2),
+    ];
+    let mut bi = BootInfo::empty();
+    bi.fill_regions(info::retype([d(mem::LOADER_DATA, 0x10_0000, 10)], &owned))
+        .unwrap();
+    let got: std::vec::Vec<_> = bi
+        .regions()
+        .iter()
+        .map(|r| (r.start, r.pages, r.kind().unwrap()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (0x10_0000, 2, Kind::Usable),
+            (0x10_2000, 2, Kind::Kernel),
+            (0x10_4000, 2, Kind::Usable),
+            (0x10_6000, 2, Kind::SysImg),
+            (0x10_8000, 2, Kind::Usable),
+        ]
+    );
+}

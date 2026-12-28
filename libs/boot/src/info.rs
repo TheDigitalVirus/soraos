@@ -11,8 +11,10 @@ pub const MAX_REGIONS: usize = 256;
 /// Bytes of kernel command line the block carries (a longer one is cut by the loader).
 pub const CMDLINE_MAX: usize = 1024;
 
-/// `EFI_MEMORY_TYPE` values (OS-defined range) the loader gives its own allocations, so the
-/// final memory map tells the kernel what is the kernel image and what is this block.
+/// `EFI_MEMORY_TYPE` values (OS-defined range) naming the loader's own allocations, so the
+/// kernel knows what is the kernel image and what is this block. They are applied to the final
+/// memory map with [`retype`] and never handed to the firmware: VirtualBox's EDK2 indexes a
+/// table with the type in `ExitBootServices` and faults on values outside the specified ones.
 pub const KERNEL_MEM_TYPE: u32 = 0x8000_0001;
 pub const BOOTINFO_MEM_TYPE: u32 = 0x8000_0002;
 pub const SYSIMG_MEM_TYPE: u32 = 0x8000_0003;
@@ -46,6 +48,41 @@ impl Kind {
             _ => return None,
         })
     }
+}
+
+/// `map` with the ranges in `owned` given their types, splitting descriptors where needed.
+/// The ranges in `owned` must not overlap each other.
+pub fn retype<'a>(
+    map: impl IntoIterator<Item = MemDesc> + 'a,
+    owned: &'a [MemDesc],
+) -> impl Iterator<Item = MemDesc> + 'a {
+    let end_of = |d: &MemDesc| d.start.saturating_add(d.bytes());
+    map.into_iter().flat_map(move |d| {
+        let end = end_of(&d);
+        let mut at = d.start;
+        core::iter::from_fn(move || {
+            if at >= end {
+                return None;
+            }
+            // The first owned range that reaches into what is left of this descriptor.
+            let next = owned
+                .iter()
+                .filter(|o| o.pages > 0 && o.start < end && end_of(o) > at)
+                .min_by_key(|o| o.start);
+            let (ty, stop) = match next {
+                Some(o) if o.start <= at => (o.ty, end_of(o).min(end)),
+                Some(o) => (d.ty, o.start),
+                None => (d.ty, end),
+            };
+            let piece = MemDesc {
+                ty,
+                start: at,
+                pages: (stop - at) / PAGE,
+            };
+            at = stop;
+            Some(piece)
+        })
+    })
 }
 
 /// How a memory-map entry shows up in `BootInfo` (`None`: MMIO, not RAM, left out).

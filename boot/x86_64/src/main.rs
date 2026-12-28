@@ -441,12 +441,12 @@ fn dump_map() {
     }
 }
 
-/// Places the segments of `elf` at their physical addresses (one `KERNEL_MEM_TYPE` allocation
+/// Places the segments of `elf` at their physical addresses (one allocation
 /// over the whole span, zeroed, so .bss is clean).
 fn place_kernel(data: &[u8], e: &elf::Elf) -> Result<(), Status> {
     let (lo, hi) = e.span();
     let pages = ((hi - lo) / PAGE64) as usize;
-    if let Err(s) = alloc_pages(efi::ALLOCATE_ADDRESS, info::KERNEL_MEM_TYPE, pages, lo) {
+    if let Err(s) = alloc_pages(efi::ALLOCATE_ADDRESS, LOADER_DATA, pages, lo) {
         say!(
             "kernel: cannot reserve {:#x}..{:#x} ({}): the firmware uses that memory",
             lo,
@@ -520,16 +520,11 @@ fn boot(image: Handle) -> Result<(), Status> {
     })?;
     place_kernel(kdata, &kelf)?;
     // After the kernel: its fixed addresses must not be taken by these.
-    let sysimg = read_optional(image, SYSIMG_PATH, info::SYSIMG_MEM_TYPE, SYSIMG_MAX)?;
+    let sysimg = read_optional(image, SYSIMG_PATH, LOADER_DATA, SYSIMG_MAX)?;
     let cmdline = read_optional(image, CMDLINE_PATH, LOADER_DATA, CMDLINE_FILE_MAX)?;
 
     let info_pages = core::mem::size_of::<BootInfo>().div_ceil(PAGE);
-    let info_addr = alloc_pages(
-        efi::ALLOCATE_ANY_PAGES,
-        info::BOOTINFO_MEM_TYPE,
-        info_pages,
-        0,
-    )?;
+    let info_addr = alloc_pages(efi::ALLOCATE_ANY_PAGES, LOADER_DATA, info_pages, 0)?;
     let bootinfo = info_addr as *mut BootInfo;
     // SAFETY: freshly allocated, page-aligned, large enough.
     unsafe {
@@ -564,13 +559,33 @@ fn boot(image: Handle) -> Result<(), Status> {
         return Err(efi::LOAD_ERROR);
     }
 
+    // What the kernel must not take for free memory (all `EfiLoaderData` to the firmware).
+    let owned = |ty, start, bytes: u64| MemDesc {
+        ty,
+        start,
+        pages: bytes.div_ceil(PAGE64),
+    };
+    let (lo, hi) = kelf.span();
+    let (sys_base, sys_len) = sysimg.unwrap_or((0, 0));
+    let owned = [
+        owned(info::KERNEL_MEM_TYPE, lo, hi - lo),
+        owned(
+            info::BOOTINFO_MEM_TYPE,
+            info_addr,
+            (info_pages * PAGE) as u64,
+        ),
+        owned(info::SYSIMG_MEM_TYPE, sys_base, sys_len as u64),
+    ];
+
     // The map key must be fresh and nothing (printing included) may run between the map and
     // the exit: the BootInfo regions are rebuilt from the same map on every attempt.
     let mut tries = 0;
     loop {
         let (size, key, dsize) = get_map(&mut buf)?;
         // SAFETY: `bootinfo` is ours; the map buffer holds `size / dsize` descriptors.
-        let filled = unsafe { (*bootinfo).fill_regions(descs(&buf, size, dsize)) };
+        let filled = unsafe {
+            (*bootinfo).fill_regions(info::retype(descs(&buf, size, dsize), &owned))
+        };
         if filled.is_err() {
             say!("boot: the memory map has too many regions for BootInfo");
             return Err(efi::OUT_OF_RESOURCES);
