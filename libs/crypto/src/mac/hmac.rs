@@ -7,7 +7,7 @@
 //! buffer is erased; the hash states erase themselves on drop.
 
 use crate::error::{Error, Result};
-use crate::hash::{ByteArray, Hash, Sha256, Sha384, Sha512};
+use crate::hash::{ByteArray, Hash, Sha1, Sha256, Sha384, Sha512};
 use crate::mac::tag::Tag;
 use crate::zeroize::Zeroize;
 
@@ -17,6 +17,7 @@ pub struct Hmac<H: Hash> {
     outer: H,
 }
 
+pub type HmacSha1 = Hmac<Sha1>;
 pub type HmacSha256 = Hmac<Sha256>;
 pub type HmacSha384 = Hmac<Sha384>;
 pub type HmacSha512 = Hmac<Sha512>;

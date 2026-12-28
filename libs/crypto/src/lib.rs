@@ -7,13 +7,15 @@
 //!
 //! | module | what | reference construction |
 //! |---|---|---|
-//! | [`hash`] | SHA-256, SHA-384, SHA-512, streaming | FIPS 180-4 |
+//! | [`hash`] | SHA-256, SHA-384, SHA-512, streaming; SHA-1 for WPA2 only | FIPS 180-4 |
 //! | [`mac::hmac`] | HMAC over any hash | RFC 2104 |
 //! | [`kdf::hkdf`] | HKDF extract/expand (multi-part info for TLS labels) | RFC 5869 |
 //! | [`cipher::chacha20`] | ChaCha20, IETF (32-bit counter) and original (64-bit counter) layouts | RFC 8439, Bernstein |
 //! | [`mac::poly1305`] | Poly1305 | RFC 8439; radix 2^44 "donna-64" limbs |
+//! | [`kdf::pbkdf2`](kdf::pbkdf2()) | PBKDF2-HMAC, for WPA2's passphrase | RFC 8018 |
+//! | [`cipher::keywrap`] | AES key wrap and unwrap | RFC 3394 |
 //! | [`aead::chacha20poly1305`] | ChaCha20-Poly1305 AEAD | RFC 8439 section 2.8 |
-//! | [`cipher::aes`] | AES-128/256 encryption, bitsliced, constant time | FIPS 197; BearSSL `aes_ct64` (Boyar–Peralta S-box) |
+//! | [`cipher::aes`] | AES-128/256 encryption (and one-block decryption), bitsliced, constant time | FIPS 197; BearSSL `aes_ct64` (Boyar–Peralta S-box) |
 //! | [`aead::aes_gcm`] | AES-128-GCM, AES-256-GCM (96-bit nonces); GHASH without tables | SP 800-38D; BearSSL `ghash_ctmul64` |
 //! | [`x25519`] | X25519 key exchange, all-zero output rejected | RFC 7748 Montgomery ladder |
 //! | [`ed25519`] | Ed25519 keys, signing, strict verification | RFC 8032; HWCD extended coordinates |

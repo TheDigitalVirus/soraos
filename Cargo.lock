@@ -911,6 +911,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sora-wifi"
+version = "0.1.0"
+dependencies = [
+ "sora-crypto",
+]
+
+[[package]]
 name = "sora-wm"
 version = "0.1.0"
 dependencies = [

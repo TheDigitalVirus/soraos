@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["kernel", "boot/efi", "xtask", "libs/abi", "libs/gfx", "libs/ui", "libs/proto", "libs/wm", "libs/term", "libs/fs", "libs/foreign", "libs/fdt", "libs/platform", "libs/boot", "libs/acpi", "libs/frames", "boot/x86_64", "kernel-x64", "libs/http", "libs/html", "libs/json", "libs/agent", "libs/net", "libs/crypto", "libs/ssh", "libs/tls", "libs/flate", "libs/png", "libs/jpeg", "libs/wallpaper", "libs/sound", "libs/audio", "libs/mp4", "libs/media", "libs/h264", "libs/film", "libs/archive", "libs/text", "libs/rt", "libs/app", "libs/splash", "libs/intro", "libs/r8168", "user/*", "probes/*"]
+members = ["kernel", "boot/efi", "xtask", "libs/abi", "libs/gfx", "libs/ui", "libs/proto", "libs/wm", "libs/term", "libs/fs", "libs/foreign", "libs/fdt", "libs/platform", "libs/boot", "libs/acpi", "libs/frames", "boot/x86_64", "kernel-x64", "libs/http", "libs/html", "libs/json", "libs/agent", "libs/net", "libs/crypto", "libs/ssh", "libs/tls", "libs/flate", "libs/png", "libs/jpeg", "libs/wallpaper", "libs/sound", "libs/audio", "libs/mp4", "libs/media", "libs/h264", "libs/film", "libs/archive", "libs/text", "libs/rt", "libs/app", "libs/splash", "libs/intro", "libs/r8168", "libs/wifi", "user/*", "probes/*"]
 default-members = ["xtask"]
 
 [workspace.package]

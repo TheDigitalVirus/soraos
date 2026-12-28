@@ -1,11 +1,11 @@
-//! Hash functions: SHA-256, SHA-384, SHA-512 (FIPS 180-4), behind one streaming trait that
+//! Hash functions: SHA-1 (WPA2 only), SHA-256, SHA-384, SHA-512 (FIPS 180-4), behind one streaming trait that
 //! HMAC and HKDF are generic over.
-//!
-//! Round 2 slot: SHA-1 only if X.509 chains force it (verification only), next to these.
 
+pub mod sha1;
 pub mod sha256;
 pub mod sha512;
 
+pub use sha1::Sha1;
 pub use sha256::Sha256;
 pub use sha512::{Sha384, Sha512};
 

@@ -1,4 +1,4 @@
-//! AES-128 and AES-256 (FIPS 197), encryption only, constant time: bitsliced, no tables.
+//! AES-128 and AES-256 (FIPS 197), constant time: bitsliced, no tables.
 //!
 //! Construction: BearSSL's `aes_ct64` (Thomas Pornin; `src/symcipher/aes_ct64.c`,
 //! `aes_ct64_enc.c`, `aes_ct64_ctr.c`), translated function by function. Four blocks are
@@ -17,8 +17,10 @@
 //!   block counter incremented modulo 2^32 (GCM's `inc32`), four counter blocks per batch, the
 //!   keystream XORed into the data (BearSSL's `br_aes_ct64_ctr_run`).
 //!
-//! There is no decryption: GCM (the only mode this crate builds on AES) needs only the
-//! forward cipher.
+//! Decryption (`Aes128::decrypt_block`, BearSSL's `aes_ct64_dec.c`) exists for the key unwrap
+//! only; GCM needs the forward cipher alone. InvMixColumns is MixColumns three times
+//! (MixColumns has order 4): slower than a circuit of its own, and nothing here to get wrong.
+//! The code inspection below did not cover it.
 //!
 //! The expanded key (`AesKey`, about 1 KB) is built in place (`set_key` writes the round keys
 //! into the key object, its temporaries are erased), so a key keyed where it lives has no
@@ -269,6 +271,40 @@ fn shift_rows(q: &mut [u64; 8]) {
     }
 }
 
+/// BearSSL `br_aes_ct64_bitslice_invSbox`: the S-box between two copies of the same affine
+/// map.
+#[inline(always)]
+fn inv_sbox(q: &mut [u64; 8]) {
+    fn affine(q: &mut [u64; 8]) {
+        let [q0, q1, q2, q3, q4, q5, q6, q7] = [!q[0], !q[1], q[2], q[3], q[4], !q[5], !q[6], q[7]];
+        q[7] = q1 ^ q4 ^ q6;
+        q[6] = q0 ^ q3 ^ q5;
+        q[5] = q7 ^ q2 ^ q4;
+        q[4] = q6 ^ q1 ^ q3;
+        q[3] = q5 ^ q0 ^ q2;
+        q[2] = q4 ^ q7 ^ q1;
+        q[1] = q3 ^ q6 ^ q0;
+        q[0] = q2 ^ q5 ^ q7;
+    }
+    affine(q);
+    sbox(q);
+    affine(q);
+}
+
+#[inline(always)]
+fn inv_shift_rows(q: &mut [u64; 8]) {
+    for x in q.iter_mut() {
+        let v = *x;
+        *x = (v & 0x0000_0000_0000_FFFF)
+            | ((v & 0x0000_0000_0FFF_0000) << 4)
+            | ((v & 0x0000_0000_F000_0000) >> 12)
+            | ((v & 0x0000_00FF_0000_0000) << 8)
+            | ((v & 0x0000_FF00_0000_0000) >> 8)
+            | ((v & 0x000F_0000_0000_0000) << 12)
+            | ((v & 0xFFF0_0000_0000_0000) >> 4);
+    }
+}
+
 #[inline(always)]
 fn rotr32(x: u64) -> u64 {
     x.rotate_left(32)
@@ -442,6 +478,36 @@ impl AesKey {
         q.zeroize();
     }
 
+    /// FIPS 197 `InvCipher` of one block, in place.
+    pub(crate) fn decrypt_block(&self, block: &mut [u8; 16]) {
+        let mut w = [0u32; 4];
+        for (o, c) in w.iter_mut().zip(block.as_chunks::<4>().0) {
+            *o = u32::from_le_bytes(*c);
+        }
+        let mut q = [0u64; 8];
+        (q[0], q[4]) = interleave_in(&w);
+        ortho(&mut q);
+        add_round_key(&mut q, &self.sk[self.rounds * 8..self.rounds * 8 + 8]);
+        for u in (1..self.rounds).rev() {
+            inv_shift_rows(&mut q);
+            inv_sbox(&mut q);
+            add_round_key(&mut q, &self.sk[u * 8..u * 8 + 8]);
+            for _ in 0..3 {
+                mix_columns(&mut q);
+            }
+        }
+        inv_shift_rows(&mut q);
+        inv_sbox(&mut q);
+        add_round_key(&mut q, &self.sk[..8]);
+        ortho(&mut q);
+        interleave_out(&mut w, q[0], q[4]);
+        for (c, v) in block.as_chunks_mut::<4>().0.iter_mut().zip(w) {
+            *c = v.to_le_bytes();
+        }
+        q.zeroize();
+        w.zeroize();
+    }
+
     pub(crate) fn encrypt_block(&self, block: &mut [u8; 16]) {
         let mut w = [0u32; 16];
         for (i, c) in block.as_chunks::<4>().0.iter().enumerate() {
@@ -509,6 +575,11 @@ impl Aes128 {
     /// modes; it costs as much as four blocks.
     pub fn encrypt_block(&self, block: &mut [u8; 16]) {
         self.0.encrypt_block(block);
+    }
+
+    /// Decrypts one block in place (FIPS 197 `InvCipher`).
+    pub fn decrypt_block(&self, block: &mut [u8; 16]) {
+        self.0.decrypt_block(block);
     }
 }
 

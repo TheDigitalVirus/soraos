@@ -59,3 +59,7 @@ quando,onde,commit,arvore,portao,resultado,segundos,testes,falha,comando,log
 2026-12-28T09:26:32-03:00,vm,9e0f861,3513ea0d3b809f96d7da0a42e949ad02d9115ff4,release-aarch64,verde,199,489,,cargo xtask test --arch aarch64 --release,target/mesa/20261228-092312-684960-release-aarch64.log
 2026-12-28T09:33:27-03:00,vm,9e0f861,3513ea0d3b809f96d7da0a42e949ad02d9115ff4,e2e-x86_64,verde,415,,,cargo xtask e2e --arch x86_64,target/mesa/20261228-092632-398201-e2e-x86_64.log
 2026-12-28T09:39:05-03:00,vm,9e0f861,3513ea0d3b809f96d7da0a42e949ad02d9115ff4,e2e-aarch64,verde,337,,,cargo xtask e2e --arch aarch64,target/mesa/20261228-093328-162667-e2e-aarch64.log
+2026-12-28T10:49:30-03:00,vm,b9354c1,4eed5f30e0a1f23252fdda125db62c9a4e81060a,x86_64,vermelho,244,180,!!! KERNEL PANIC on cpu0 at kernel/src/sync/irqwatch.rs:159:9,cargo xtask test --arch x86_64,target/mesa/20261228-104526-828061-x86_64.log
+2026-12-28T10:53:16-03:00,vm,b9354c1,4eed5f30e0a1f23252fdda125db62c9a4e81060a,x86_64,verde,217,490,,cargo xtask test --arch x86_64,target/mesa/20261228-104939-316237-x86_64.log
+2026-12-28T10:56:57-03:00,vm,b9354c1,4eed5f30e0a1f23252fdda125db62c9a4e81060a,x86_64,verde,220,490,,cargo xtask test --arch x86_64,target/mesa/20261228-105317-014690-x86_64.log
+2026-12-28T11:00:58-03:00,vm,b9354c1,4eed5f30e0a1f23252fdda125db62c9a4e81060a,aarch64,verde,241,489,,cargo xtask test --arch aarch64,target/mesa/20261228-105657-359008-aarch64.log

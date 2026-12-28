@@ -40,6 +40,10 @@ libs/intro/    sora-intro    the boot animation's second part, on sora-gfx (pure
 libs/fs/       sora-fs       persistent copy-on-write filesystem (pure library, linked into the kernel and xtask)
 libs/foreign/  sora-foreign  reading the disks of other systems: GPT and MBR tables, FAT12/16/32, ext2/3/4, NTFS
                              (pure library; no unsafe, and lints refuse unchecked indexing and arithmetic)
+libs/wifi/     sora-wifi     joining a WiFi network (pure library; nothing links it yet): beacons, open and
+                             WPA2-Personal (CCMP) association, the 4-way and group handshakes, data frames as
+                             Ethernet; the chip encrypts. No WPA3, TKIP, 802.1X, 802.11n or roaming.
+                             `tests/capture.rs` (ignored) checks it against a capture of a real access point
 libs/r8168/    sora-r8168    Realtek RTL8111H Ethernet: registers, start-up and rings (pure library; a scripted chip
                              in its tests, QEMU has none)
 libs/fdt/      sora-fdt      device tree reader (the kernel's) + editable tree/writer (the loader's), host-tested
@@ -55,7 +59,7 @@ libs/html/     sora-html     reading web pages (pure library): a tolerant HTML t
 libs/agent/    sora-agent    the agent's core: provider wire formats (Anthropic Messages, DeepSeek Chat Completions),
                              the loop as a state machine, tools, sessions, agent.conf (pure library; also the
                              scripted fake model the tests use)
-libs/crypto/   sora-crypto   cryptography (pure, no_std, no alloc): SHA-2, HMAC, HKDF, ChaCha20, Poly1305,
+libs/crypto/   sora-crypto   cryptography (pure, no_std, no alloc): SHA-2 (and SHA-1, PBKDF2 and the AES key wrap, for WPA2 only), HMAC, HKDF, ChaCha20, Poly1305,
                              ChaCha20-Poly1305, AES-128/256-GCM (bitsliced, constant time), X25519, Ed25519,
                              verify-only ECDSA P-256/P-384 and RSA PKCS#1 v1.5/PSS, constant-time helpers,
                              zeroization, and the ChaCha20 fast-key-erasure `Csprng` the kernel uses; vectors in
@@ -108,7 +112,7 @@ user/*/                      userspace programs: init, sh, compositor, the apps 
 xtask/                       host build tool: build, image packing, run/test/e2e QEMU, screenshots with input
 ```
 
-Pure libraries (`r8168`, `gfx`, `ui`, `proto`, `wm`, `term`, `fs`, `foreign`, `net`, `http`, `json`, `html`, `agent`, `crypto`, `ssh`,
+Pure libraries (`wifi`, `r8168`, `gfx`, `ui`, `proto`, `wm`, `term`, `fs`, `foreign`, `net`, `http`, `json`, `html`, `agent`, `crypto`, `ssh`,
 `tls`, `flate`, `png`, `jpeg`, `wallpaper`, `sound`, `audio`, `mp4`, `h264`, `film`, `archive`, `text`, `splash`, `intro`) never make syscalls:
 OS glue feeds them events and time.
 That keeps them testable on the host with pixel-exact damage harnesses — keep it that way.
@@ -606,7 +610,7 @@ cargo test -p sora-gfx       # host unit tests for pure libraries (same for sora
                              # sora-fs, sora-foreign, sora-net, sora-http, sora-json, sora-html, sora-agent, sora-crypto, sora-ssh,
                              # sora-tls, sora-flate, sora-png, sora-jpeg, sora-wallpaper, sora-sound, sora-audio, sora-mp4,
                              # sora-h264, sora-film, sora-archive,
-                             # sora-text, sora-splash, sora-intro; `-p sh` the shell's parser and patterns,
+                             # sora-text, sora-splash, sora-intro, sora-r8168, sora-wifi; `-p sh` the shell's parser and patterns,
                              # `-p sora-rt` the runtime's pure parts: paths, environment encoding, line editor;
                              # `-p gzip`, `-p tar`, `-p unzip` the tools' options and names)
 SORA_ROUNDS=4000 cargo test -p sora-foreign --release --test corrupt   # more volumes damaged at random (SORA_SEED=n);
