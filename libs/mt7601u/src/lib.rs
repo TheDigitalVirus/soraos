@@ -21,18 +21,22 @@
 //! OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 //! ```
 //!
-//! [`Radio`] brings the radio up and gives the frames that arrive.
+//! [`Radio`] brings the radio up, gives the frames that arrive and joins an access point;
+//! [`transmit`] makes a frame ready to send.
 //!
 //! QEMU does not emulate this chip; the tests in `tests/chip.rs` script one. Linux's
 //! `mt7601u` was consulted where noted (no code taken).
 //!
-//! Left out: every other chip of the family (MT7610U, MT7612U), and for now transmitting.
+//! Left out: every other chip of the family (MT7610U, MT7612U), 802.11n rates and choosing a
+//! rate by how the link does.
 #![no_std]
 #![forbid(unsafe_code)]
 
+mod link;
 mod radio;
 mod tables;
 
+pub use link::{MAX_FRAME, TX_BUFFER, transmit};
 pub use radio::{CHANNELS, RX_BUFFER, Radio, Received};
 
 /// Vendor and product of the sticks that have this chip.

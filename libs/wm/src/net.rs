@@ -1,7 +1,8 @@
 //! The network on the desktop: an item of the panel and what it opens, with the cable's state
 //! and the Wi-Fi networks heard. The host says how things are ([`Engine::set_network`]); the
 //! engine only asks for a new search and for the network settings. Without a network device
-//! nothing of it is there. Joining a network is not here yet, so none of them can be clicked.
+//! nothing of it is there. Which network to join is not chosen here yet (`wifi.conf`), so
+//! none of them can be clicked.
 
 use alloc::format;
 use alloc::string::String;
@@ -36,6 +37,8 @@ pub struct WifiNetwork {
     pub secured: bool,
     /// dBm.
     pub signal: i8,
+    /// The one joined.
+    pub connected: bool,
 }
 
 /// The Wi-Fi device.
@@ -47,6 +50,10 @@ pub struct Wifi {
     pub failed: bool,
     /// A search is under way.
     pub scanning: bool,
+    /// Joined to a network.
+    pub connected: bool,
+    /// The IPv4 address, when the network interface is the Wi-Fi one.
+    pub address: Option<[u8; 4]>,
     /// What the last search heard, the strongest first.
     pub networks: Vec<WifiNetwork>,
 }
@@ -69,13 +76,14 @@ impl NetworkStatus {
     pub(crate) fn icon(&self) -> Icon {
         match self.cable {
             Cable::Up(_) => Icon::Network,
+            _ if self.wifi.connected => Icon::Wifi,
             _ if self.wifi.present => Icon::Wifi,
             _ => Icon::Network,
         }
     }
 
     pub(crate) fn connected(&self) -> bool {
-        matches!(self.cable, Cable::Up(_))
+        matches!(self.cable, Cable::Up(_)) || self.wifi.connected
     }
 }
 
@@ -137,7 +145,7 @@ fn rows(status: &NetworkStatus, listed: usize) -> Vec<Row> {
     if n > listed {
         rows.push(Row::More(n - listed));
     }
-    if n > 0 {
+    if n > 0 && !status.wifi.connected {
         rows.push(Row::Note);
     }
     rows.push(Row::Separator);
@@ -331,6 +339,10 @@ pub(crate) fn render_popup(
                 );
                 let w = &status.wifi;
                 let state = match (w.present, w.failed, w.scanning, w.networks.len()) {
+                    (true, false, ..) if w.connected => match w.address {
+                        Some([a, b, x, d]) => format!("Connected \u{b7} {a}.{b}.{x}.{d}"),
+                        None => String::from("Connected"),
+                    },
                     (false, ..) => String::from("No adapter"),
                     (_, true, ..) => String::from("Not working"),
                     (_, _, true, _) => String::from("Searching\u{2026}"),
@@ -345,7 +357,8 @@ pub(crate) fn render_popup(
                     continue;
                 };
                 bars(&mut c, look, icon_at, n.signal);
-                let s = style(look, 13.5, colors.text);
+                let name = if n.connected { colors.accent } else { colors.text };
+                let s = style(look, 13.5, name);
                 sora_gfx::draw_text_elided(
                     &mut c,
                     g,
@@ -375,7 +388,7 @@ pub(crate) fn render_popup(
                     g,
                     &s,
                     Point::new(r.x + px(10), baseline(&s, r.y, r.h)),
-                    "Joining a network is not supported yet",
+                    "To join one, name it in /data/etc/wifi.conf",
                 );
             }
             Row::Action(a) => {

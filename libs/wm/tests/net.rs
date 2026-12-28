@@ -18,6 +18,7 @@ fn network(name: &str, secured: bool, signal: i8) -> WifiNetwork {
         name: name.into(),
         secured,
         signal,
+        connected: false,
     }
 }
 
@@ -28,6 +29,8 @@ fn status(networks: Vec<WifiNetwork>) -> NetworkStatus {
             present: true,
             failed: false,
             scanning: false,
+            connected: false,
+            address: None,
             networks,
         },
     }

@@ -736,9 +736,8 @@ pub fn kernel_fault_fixup(tf: &mut TrapFrame, info: &FaultInfo) -> bool {
 /// Starts the first user process (`/bin/init`), passing it the kernel command line and the
 /// root resource.
 pub fn start_init() {
-    let args = crate::bootargs::get();
     let mut blob: Vec<u8> = b"init".to_vec();
-    for a in args.split_whitespace() {
+    for a in crate::bootargs::public() {
         blob.push(0);
         blob.extend_from_slice(a.as_bytes());
     }

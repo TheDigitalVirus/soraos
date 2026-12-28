@@ -2,7 +2,7 @@
 //! in. Adapted from the same OpenBSD driver as the rest (`mtw_init`, `mt7601_*`,
 //! `mtw_rx_frame`); the notice is at the top of the crate.
 //!
-//! Receiving only, so far: nothing is transmitted, and networks are found by their beacons.
+//! Networks are found by their beacons; what is sent is in [`crate::link`].
 
 use crate::{Bus, Error, efuse, read32, reg, tables, write32};
 
@@ -69,6 +69,10 @@ pub struct Received<'a> {
     pub frame: &'a [u8],
     /// Signal strength, in dBm.
     pub signal: i8,
+    /// The chip decrypted it (and took its check value off).
+    pub decrypted: bool,
+    /// Decrypted, but the 8 bytes of CCMP header are still before the data.
+    pub has_iv: bool,
 }
 
 /// What the eFUSE says of this stick's radio.
@@ -412,7 +416,7 @@ impl Radio {
         write32(bus, WPDMA_GLO_CFG, dma | 1 << 0 | 1 << 2 | 1 << 6)?;
         write32(bus, reg::USB_DMA_CFG, USB_TX_EN | USB_RX_EN | USB_RX_AGG)?;
         // Every beacon is wanted: drop only what arrived damaged and control frames.
-        write32(bus, RX_FILTER, 1 | 1 << 1 | 1 << 4 | 0x1ff00)?;
+        write32(bus, RX_FILTER, crate::link::FILTER_SEARCH)?;
         write32(bus, LEGACY_BASIC_RATE, 0x17f)?;
         write32(bus, MAC_SYS_CTRL, MAC_RX_EN | MAC_TX_EN)?;
         Ok(radio)
@@ -482,10 +486,12 @@ impl Radio {
                 continue;
             }
             let signal = self.signal(w[12]);
+            let decrypted = flags & 1 << 16 != 0;
+            let has_iv = decrypted && flags & 7 << 19 != 0;
             let body = &w[INFO..];
             if flags & L2PAD == 0 {
                 if let Some(frame) = body.get(..len) {
-                    f(Received { frame, signal });
+                    f(Received { frame, signal, decrypted, has_iv });
                 }
                 continue;
             }
@@ -503,6 +509,8 @@ impl Radio {
                 f(Received {
                     frame: &joined[..len],
                     signal,
+                    decrypted,
+                    has_iv,
                 });
             }
         }

@@ -844,7 +844,8 @@ fn sys_info(topic: u64, buf: u64, len: u64) -> SysResult {
             Ok(threads.len() as u64)
         }
         info::CMDLINE => {
-            let s = crate::bootargs::get().as_bytes();
+            let s = alloc::format!("{}", crate::bootargs::Public);
+            let s = s.as_bytes();
             copy_to_user(buf, &s[..s.len().min(len)])?;
             Ok(s.len() as u64)
         }

@@ -47,7 +47,7 @@ extern "C" fn kmain(dtb_pa: usize, kernel_pa: usize, entry_ticks: u64, entry_el:
         entry_el,
         kernel_pa,
         dtb_pa,
-        bootargs::get()
+        bootargs::Public
     );
     // The virtual counter starts near 0 when QEMU starts the VM (TCG and HVF), so raw values
     // are times since power-on; the UEFI loader records when it started.

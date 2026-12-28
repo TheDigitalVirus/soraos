@@ -355,3 +355,63 @@ fn hostile_transfers_give_nothing_and_do_not_panic() {
     lying[10..12].copy_from_slice(&33u16.to_le_bytes());
     frames(&radio, &lying);
 }
+
+#[test]
+fn joining_sets_the_access_point_and_its_keys_and_leaving_erases_them() {
+    let mut chip = Chip::new();
+    let mut radio = Radio::default();
+    let ap = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55];
+    radio.join(&mut chip, ap).unwrap();
+    assert_eq!(chip.get(0x1010), 0x3322_1102);
+    assert_eq!(chip.get(0x1014), 0x0000_5544);
+    assert_eq!((chip.get(0x1808), chip.get(0x180c)), (0x3322_1102, 0x5544));
+    // No key yet, and other stations' frames stay out.
+    assert_eq!(chip.get(0xa804), 1);
+    assert_eq!(chip.get(0x1400) & (1 << 2), 1 << 2);
+
+    let key: [u8; 16] = core::array::from_fn(|i| i as u8 + 1);
+    radio.pairwise_key(&mut chip, &key).unwrap();
+    assert_eq!((chip.get(0x8020), chip.get(0x802c)), (0x0403_0201, 0x100f_0e0d));
+    assert_eq!(chip.get(0x8030), 0);
+    assert_eq!((chip.get(0xa008), chip.get(0xa00c)), (0x2000_0001, 0));
+    assert_eq!(chip.get(0xa804), 4 << 1 | 1);
+    radio.group_key(&mut chip, 2, &key).unwrap();
+    assert_eq!(chip.get(0xac40), 0x0403_0201);
+    assert_eq!(chip.get(0xb000), 4 << 8);
+
+    radio.leave(&mut chip).unwrap();
+    for register in [0x8020, 0x802c, 0xac40, 0xb000, 0x1010] {
+        assert_eq!(chip.get(register), 0, "{register:#x}");
+    }
+    assert_eq!(chip.get(0xa804), 1);
+    assert_eq!(chip.get(0x1400) & (1 << 2), 0);
+}
+
+#[test]
+fn a_frame_is_described_for_the_chip() {
+    let mut frame = [0u8; 27];
+    frame[0] = 0x08;
+    frame[4] = 0x02; // to one station
+    let mut out = [0xaau8; sora_mt7601u::TX_BUFFER];
+    let n = sora_mt7601u::transmit(&frame, true, false, &mut out).unwrap();
+    // Descriptor, frame description, the frame padded to four, four zeros.
+    assert_eq!(n, 4 + 20 + 28 + 4);
+    let word = u32::from_le_bytes(out[..4].try_into().unwrap());
+    assert_eq!(word, 48 | 1 << 19 | 2 << 25);
+    assert_eq!(&out[4..12], &[0, 3, 2, 0x40, 1, 1, 27, 0]);
+    assert_eq!(&out[26..28], &44u16.to_le_bytes());
+    assert_eq!(&out[n - 4..n], &[0; 4]);
+
+    // In the clear: the chip is told it has no key to use.
+    sora_mt7601u::transmit(&frame, false, true, &mut out).unwrap();
+    assert_eq!(u32::from_le_bytes(out[..4].try_into().unwrap()) & (1 << 24), 1 << 24);
+    assert_eq!(&out[6..10], &[0, 0, 1, 0xff]);
+    // To everybody: no acknowledgement to wait for, at the lowest rate.
+    frame[4] = 0xff;
+    sora_mt7601u::transmit(&frame, false, false, &mut out).unwrap();
+    assert_eq!((out[6], out[8]), (0, 0));
+
+    assert!(sora_mt7601u::transmit(&[0; 23], false, false, &mut out).is_none());
+    assert!(sora_mt7601u::transmit(&[0; 1601], false, false, &mut out).is_none());
+    assert!(sora_mt7601u::transmit(&frame, false, false, &mut out[..16]).is_none());
+}

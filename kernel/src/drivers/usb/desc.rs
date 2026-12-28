@@ -120,13 +120,19 @@ pub fn storage_interface(cfg: &[u8]) -> Option<StorageInterface> {
         })
 }
 
-/// The first bulk IN and the first bulk OUT endpoint of the first interface (alternate
-/// setting 0).
-pub fn first_bulk_pair(cfg: &[u8]) -> Option<(BulkEndpoint, BulkEndpoint)> {
-    Some((first_bulk(cfg, 0x80)?, first_bulk(cfg, 0)?))
+/// The endpoints of a Wi-Fi stick's first interface: bulk IN for what it receives, the first
+/// bulk OUT for its microcontroller and the third for the frames to send (MT7601U: in the
+/// order commands, background, best effort).
+pub fn wifi_bulks(cfg: &[u8]) -> Option<(BulkEndpoint, BulkEndpoint, BulkEndpoint)> {
+    Some((
+        bulk(cfg, 0x80, 0)?,
+        bulk(cfg, 0, 0)?,
+        bulk(cfg, 0, 2)?,
+    ))
 }
 
-fn first_bulk(cfg: &[u8], direction: u8) -> Option<BulkEndpoint> {
+/// Bulk endpoint number `nth` of one direction, on the first interface.
+fn bulk(cfg: &[u8], direction: u8, mut nth: usize) -> Option<BulkEndpoint> {
     let mut inside = false;
     for d in descriptors(cfg) {
         match *d {
@@ -138,6 +144,10 @@ fn first_bulk(cfg: &[u8], direction: u8) -> Option<BulkEndpoint> {
                     && address & 0x0f != 0
                     && attributes & 3 == 2 =>
             {
+                if nth > 0 {
+                    nth -= 1;
+                    continue;
+                }
                 let max_packet = u16::from_le_bytes([lo, hi]) & 0x7ff;
                 return (max_packet != 0).then_some(BulkEndpoint {
                     number: address & 0x0f,
@@ -291,19 +301,21 @@ mod tests {
     use super::*;
 
     crate::ktest!(
-        fn usb_first_bulk_pair() {
-            // Vendor interface: bulk IN first, then two OUT.
+        fn usb_wifi_bulks() {
+            // Vendor interface: bulk IN first, then three OUT.
             #[rustfmt::skip]
             let cfg = [
-                9, 2, 39, 0, 1, 1, 0, 0x80, 50,
-                9, 4, 0, 0, 3, 0xff, 0xff, 0xff, 0,
+                9, 2, 46, 0, 1, 1, 0, 0x80, 50,
+                9, 4, 0, 0, 4, 0xff, 0xff, 0xff, 0,
                 7, 5, 0x84, 2, 0, 2, 0,
                 7, 5, 0x08, 2, 0, 2, 0,
                 7, 5, 0x04, 2, 0, 2, 0,
+                7, 5, 0x05, 2, 0, 2, 0,
             ];
-            let (input, out) = first_bulk_pair(&cfg).unwrap();
-            assert_eq!((input.number, out.number, out.max_packet), (4, 8, 512));
-            assert!(first_bulk_pair(&cfg[..25]).is_none());
+            let (input, command, data) = wifi_bulks(&cfg).unwrap();
+            assert_eq!((input.number, command.number, data.number), (4, 8, 5));
+            assert_eq!(data.max_packet, 512);
+            assert!(wifi_bulks(&cfg[..39]).is_none());
         }
     );
 

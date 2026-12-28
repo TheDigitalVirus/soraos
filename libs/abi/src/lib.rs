@@ -1129,6 +1129,8 @@ pub mod net {
     pub const WLAN_SCANNING: u32 = 2;
     /// `WlanInfo::flags`: the device stopped working.
     pub const WLAN_FAILED: u32 = 4;
+    /// `WlanInfo::flags`: joined to a network, the link is up.
+    pub const WLAN_CONNECTED: u32 = 8;
     /// `wlan_info` flag: ask for a new scan.
     pub const WLAN_SCAN: u32 = 1;
     /// `WlanNetwork::security`.
@@ -1266,7 +1268,9 @@ pub struct WlanNetwork {
     pub security: u8,
     /// dBm.
     pub signal: i8,
-    pub _pad: [u8; 4],
+    /// Not 0: the system is joined to this one.
+    pub connected: u8,
+    pub _pad: [u8; 3],
 }
 
 /// Networks `WlanInfo` holds.

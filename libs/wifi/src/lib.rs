@@ -12,6 +12,7 @@
 //! | [`eapol`] | EAPOL-Key messages |
 //! | [`wpa`] | passphrase to key, key derivation, the supplicant's handshakes |
 //! | [`scan`] | the list of networks a scan has heard |
+//! | [`config`] | which network to join, as the system is told |
 //! | [`station`] | the states from authentication to a connected link |
 //!
 //! Not here: WPA3 (SAE), WPA and TKIP, 802.1X, management frame protection, 802.11n rates and
@@ -27,6 +28,7 @@
 
 extern crate alloc;
 
+pub mod config;
 pub mod eapol;
 pub mod frame;
 pub mod rsn;

@@ -176,9 +176,13 @@ only on context switch between user threads.
   the USB scan waits for the `mt7601u` stage, after the system image is mounted, which starts it on its own thread
   with `/lib/firmware/mt7601u.bin`. That file is not in the tree: `cargo xtask firmware` fetches and verifies it into
   `firmware/` (git ignored), and images built after carry it (its license is in `assets/lib/firmware/`). The thread
-  (only the first stick's) starts the radio and searches channels 1 to 13 (210 ms each, about 3 s), then stops
-  receiving until a search is asked for; joining a network is not here yet. `drivers/wlan.rs` keeps what the last
-  search heard: `WLAN_INFO` (155; `sora_rt::net::wlan`) reads it and may ask for another search, and a net watch
+  (only the first stick's) starts the radio and searches channels 1 to 13 (210 ms each, about 3 s). The network named
+  in `/data/etc/wifi.conf` (`ssid = …`, `key = …`) or by `wifi.ssid=`/`wifi.key=` (`%20` for a space; the key is
+  left out of the log, init's arguments and `INFO_CMDLINE`: `bootargs::Public`) is then joined (open or WPA2-PSK
+  CCMP, `sora_wifi::station`) and carries the interface `wlan0`; a lost or refused link is tried again after 15 s,
+  and while joined nothing is searched. A second thread, `wlan-tx`, does all sending of frames. Without a network
+  named, the radio stops receiving until a search is asked for. `drivers/wlan.rs` keeps the interface's queues and
+  what the last search heard: `WLAN_INFO` (155; `sora_rt::net::wlan`) reads it and may ask for another search, and a net watch
   fires when it changes. Any program may do both. Names come from the air: any bytes. The panel's network item
   (`sora-wm` `net.rs`, fed by `user/compositor/src/net.rs` from the net watch) shows the cable and these networks.
   QEMU does not emulate the chip: `cargo xtask run -- -device qemu-xhci,id=wifi -device

@@ -919,20 +919,21 @@ impl Controller {
         net::attach(self, d.slot, &d.place(), mac, streams, notify)
     }
 
-    /// Configures a Wi-Fi stick's first bulk IN and OUT endpoints and hands it to its driver.
+    /// Configures a Wi-Fi stick's bulk endpoints and hands it to its driver.
     fn start_wifi(
         &'static self,
         mut device: Device,
         configuration: u8,
-        (input, out): (desc::BulkEndpoint, desc::BulkEndpoint),
+        (input, out, data): (desc::BulkEndpoint, desc::BulkEndpoint, desc::BulkEndpoint),
     ) -> Result<(), &'static str> {
         let d = &mut device;
-        let (rx, tx) = (2 * input.number + 1, 2 * out.number);
-        self.input_context(d, 1 | 1 << rx | 1 << tx);
+        let (rx, tx, send) = (2 * input.number + 1, 2 * out.number, 2 * data.number);
+        self.input_context(d, 1 | 1 << rx | 1 << tx | 1 << send);
         let dw0 = d.output.read::<u32>(0);
-        self.put(d, 1, 0, (dw0 & !(0x1f << 27)) | u32::from(rx.max(tx)) << 27);
+        let last = rx.max(tx).max(send);
+        self.put(d, 1, 0, (dw0 & !(0x1f << 27)) | u32::from(last) << 27);
         let mut rings = Vec::new();
-        for (dci, kind, ep) in [(rx, 6, input), (tx, 2, out)] {
+        for (dci, kind, ep) in [(rx, 6, input), (tx, 2, out), (send, 2, data)] {
             let ring = Ring::new().ok_or("no memory")?;
             let mps = u32::from(ep.max_packet);
             let dw = [0, 3 << 1 | kind << 3 | u32::from(ep.burst) << 8 | mps << 16];
@@ -942,7 +943,8 @@ impl Controller {
         self.input_command(d, CONFIGURE_ENDPOINT)?;
         self.control(d, [0, 9, configuration, 0, 0, 0, 0, 0])
             .map_err(|_| "cannot be configured")?;
-        let (Some(tx_ring), Some(rx_ring)) = (rings.pop(), rings.pop()) else {
+        let (Some(send_ring), Some(tx_ring), Some(rx_ring)) = (rings.pop(), rings.pop(), rings.pop())
+        else {
             return Err("an endpoint is missing");
         };
         let bytes = wifi::RX_BUFFERS * sora_mt7601u::RX_BUFFER;
@@ -964,7 +966,15 @@ impl Controller {
             waiting: Vec::with_capacity(MAX_TD),
             completion: None,
         });
-        wifi::found(self, device, rx, tx, memory);
+        self.state.lock().pipes.push(Pipe {
+            slot: d.slot,
+            dci: send,
+            ring: send_ring,
+            max_packet: usize::from(data.max_packet),
+            waiting: Vec::with_capacity(MAX_TD),
+            completion: None,
+        });
+        wifi::found(self, device, rx, tx, send, memory);
         Ok(())
     }
 
@@ -1140,7 +1150,7 @@ impl Controller {
         let cfg_value = cfg[5];
         let name = self.string(d, dev[15]);
         if sora_mt7601u::IDS.contains(&(vendor, product)) {
-            let pair = desc::first_bulk_pair(&cfg).ok_or("no bulk endpoints")?;
+            let pair = desc::wifi_bulks(&cfg).ok_or("no bulk endpoints")?;
             let place = d.place();
             info!(
                 "usb: {:04x}:{:04x} \"{}\" {}: MT7601U",

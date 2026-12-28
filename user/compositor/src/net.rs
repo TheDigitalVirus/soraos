@@ -28,15 +28,20 @@ impl Network {
     pub fn read(&mut self) -> Option<NetworkStatus> {
         // The interface first: it clears the signal, so a change made meanwhile fires again.
         let interface = self.watch.as_ref()?.interface().ok()?;
-        let cable = match interface.addr {
+        let (mut wifi, wifi_mac) = wifi();
+        let address = interface.addr.filter(|_| interface.link_up).map(|(a, _)| a.0);
+        // The system has one interface: it is on the cable or on the Wi-Fi.
+        let on_wifi = wifi.present && interface.mac == wifi_mac;
+        if on_wifi {
+            wifi.address = address.filter(|_| wifi.connected);
+        }
+        let cable = match address {
             _ if !interface.present => Cable::Absent,
-            Some((a, _)) if interface.link_up => Cable::Up(a.0),
-            _ => Cable::Down,
+            _ if on_wifi => Cable::Down,
+            Some(a) => Cable::Up(a),
+            None => Cable::Down,
         };
-        Some(NetworkStatus {
-            cable,
-            wifi: wifi(),
-        })
+        Some(NetworkStatus { cable, wifi })
     }
 
     /// Asks for the networks to be searched for again.
@@ -46,9 +51,10 @@ impl Network {
     }
 }
 
-fn wifi() -> Wifi {
+/// The Wi-Fi device and its address on the air.
+fn wifi() -> (Wifi, [u8; 6]) {
     let Ok(info) = net::wlan(false) else {
-        return Wifi::default();
+        return Default::default();
     };
     let count = (info.count as usize).min(info.networks.len());
     let networks = info.networks[..count].iter().map(|n| {
@@ -57,12 +63,18 @@ fn wifi() -> Wifi {
             name: String::from_utf8_lossy(&n.ssid[..len]).into_owned(),
             secured: n.security != nabi::SECURITY_OPEN,
             signal: n.signal,
+            connected: n.connected != 0,
         }
     });
-    Wifi {
+    let wifi = Wifi {
         present: info.flags & nabi::WLAN_PRESENT != 0,
         failed: info.flags & nabi::WLAN_FAILED != 0,
         scanning: info.flags & nabi::WLAN_SCANNING != 0,
+        connected: info.flags & nabi::WLAN_CONNECTED != 0,
+        address: None,
         networks: networks.collect(),
-    }
+    };
+    let mut mac = [0; 6];
+    mac.copy_from_slice(&info.mac[..6]);
+    (wifi, mac)
 }

@@ -42,7 +42,8 @@ static DEVICES: SpinLock<Vec<&'static dyn NetDevice>> = SpinLock::new(Vec::new()
 
 /// The name for one more wired card. Drivers probe one at a time.
 pub fn next_name() -> alloc::string::String {
-    alloc::format!("eth{}", DEVICES.lock().len())
+    let wired = DEVICES.lock().iter().filter(|d| d.name().starts_with("eth")).count();
+    alloc::format!("eth{wired}")
 }
 
 /// Adds a card. One found after the network stack started is picked up by it.
