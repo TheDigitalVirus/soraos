@@ -16,6 +16,7 @@ sora-flate = { workspace = true }
 sora-gfx = { workspace = true }
 sora-film = { workspace = true }
 sora-wallpaper = { workspace = true }
+sora-intro = { workspace = true }
 ovmf-prebuilt = { version = "=0.2.10", optional = true }
 
 [features]

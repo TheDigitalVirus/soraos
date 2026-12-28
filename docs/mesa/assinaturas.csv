@@ -2,3 +2,4 @@ quando,commit,arvore,motivo
 2026-12-26T16:40:29-03:00,cccba35,2ff06fdf868926c87ddeb39f0925ab869dda4b35,"Pedro pediu no chat em 26/12/2026 (""faça o commit e minha assinatura""); registrado pelo Claude em nome dele. Sete portoes verdes na nuvem (QEMU TCG). Sem veredito do cetico: a oitava revisao dos discos foi interrompida, e papeis de parede, som e video foram revistos so pelo implementador. KVM e maquina real nao testados."
 2026-12-27T19:43:03-03:00,f12fc19,bc1c4f2f7bf2cf741143b4f2e200afdc235630c2,"passo 1 da rede: sem cetico, portoes verdes"
 2026-12-27T21:03:03-03:00,b31481c,3cb915bc423fdbcb38a4f2e76372762549a3beff,"passo 2 da rede: sem cetico, portoes verdes"
+2026-12-27T22:23:33-03:00,2a64c2b,2fa31eb021188d718b68eff797f5281e89cc935d,"animacao de boot: sem cetico, portoes verdes"

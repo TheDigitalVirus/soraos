@@ -132,6 +132,7 @@ name = "compositor"
 version = "0.1.0"
 dependencies = [
  "sora-gfx",
+ "sora-intro",
  "sora-proto",
  "sora-rt",
  "sora-ui",
@@ -759,6 +760,14 @@ name = "sora-http"
 version = "0.1.0"
 
 [[package]]
+name = "sora-intro"
+version = "0.1.0"
+dependencies = [
+ "sora-gfx",
+ "sora-splash",
+]
+
+[[package]]
 name = "sora-jpeg"
 version = "0.1.0"
 
@@ -1232,6 +1241,7 @@ dependencies = [
  "sora-fs",
  "sora-gfx",
  "sora-http",
+ "sora-intro",
  "sora-json",
  "sora-ssh",
  "sora-tls",

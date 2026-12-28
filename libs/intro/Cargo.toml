@@ -1,0 +1,8 @@
+[package]
+name = "sora-intro"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+sora-gfx.workspace = true
+sora-splash.workspace = true

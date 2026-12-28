@@ -14,8 +14,8 @@
 //!   the command line wins, else [`DEFAULT_SESSION`] — the desktop — unless `nogui`, or
 //!   `gfxdemo` where the kernel owns the screen), plus `/bin/sh` on the console. A session
 //!   that fails (non-zero exit, fault, kill) is restarted with fresh duplicates of the display
-//!   and input handles (the kernel has already reset the cursor); a clean exit is not. The
-//!   shell exiting powers off.
+//!   and input handles (the kernel has already reset the cursor) and `nosplash` after its
+//!   arguments; a clean exit is not. The shell exiting powers off.
 //!
 //! Before anything but the test suite runs, init applies the saved network configuration
 //! (`/data/etc/net.conf`, written by Settings → Network) unless the kernel command line
@@ -282,7 +282,11 @@ struct Running {
 
 impl Running {
     fn start(&mut self, dev: &Devices, mgr: &Option<Manager>) {
-        let mut cmd = Command::new(self.program).args(self.args.iter().map(|s| s.as_str()));
+        // The boot animation is for the boot: a session that comes back shows itself at once.
+        let again = (!self.restarts.is_empty()).then_some("nosplash");
+        let mut cmd = Command::new(self.program)
+            .args(self.args.iter().map(|s| s.as_str()))
+            .args(again);
         cmd = dev.lend(cmd);
         if let Some(r) = dev
             .root

@@ -56,7 +56,8 @@ memory objects, channels, files, sockets; rights on every handle).
 - A userspace compositor with shared-memory surfaces and damage tracking; windows that move,
   resize, tile, maximise and minimise; light and dark themes; UI scaling from 100 % to 200 %.
 - A 2D graphics library with a TrueType rasteriser, and a widget toolkit on top of it.
-- A boot animation, played by the kernel until the desktop takes the screen (`nosplash` turns it off).
+- A boot animation of about 2 s, begun by the kernel and finished by the compositor (any key skips it, `nosplash`
+  turns it off).
 - Apps: Terminal, Files, Editor, Calculator, System Monitor, Settings, About, a widget gallery.
 
 **Command line**

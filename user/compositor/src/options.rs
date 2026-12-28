@@ -20,6 +20,7 @@ pub const APPS_CONF: &str = "/etc/apps.conf";
 /// | `perf` | log frame / latency statistics every few seconds |
 /// | `perfpanel` | (measurement) offset every other CPU sample so each status period repaints the panel's gauges: with `perf`, one panel-tick frame per 2 s window |
 /// | `wmlog` | log the window list (geometry, state) whenever it changes (tests) |
+/// | `nosplash` | no boot animation (the kernel's part neither); init adds it when it restarts the desktop |
 /// | `debugkeys` | Ctrl+Alt+Shift+F12 crashes the compositor on purpose (restart tests) |
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
@@ -28,6 +29,7 @@ pub struct Options {
     pub perf_panel: bool,
     pub wmlog: bool,
     pub debug_keys: bool,
+    pub no_splash: bool,
 }
 
 impl Options {
@@ -42,6 +44,7 @@ impl Options {
                     "perfpanel" => o.perf_panel = true,
                     "wmlog" => o.wmlog = true,
                     "debugkeys" => o.debug_keys = true,
+                    "nosplash" => o.no_splash = true,
                     _ => {}
                 },
             }

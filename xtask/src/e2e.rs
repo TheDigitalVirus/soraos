@@ -383,6 +383,7 @@ fn run_arch(args: &[String]) -> Result<ExitCode, String> {
         && !phases.iter().any(|p| p.0 == o)
         && o != "settings"
         && o != "wallpaper"
+        && o != "boot"
         && o != "sound"
         && o != "video"
         && o != "display"
@@ -390,7 +391,7 @@ fn run_arch(args: &[String]) -> Result<ExitCode, String> {
         && o != "ssh"
     {
         return Err(format!(
-            "--only takes kernel, user, desktop, terminal, apps, files, editor, settings, wallpaper, sound, video, display, net, netui, agent or ssh, not '{o}'"
+            "--only takes kernel, user, desktop, terminal, apps, files, editor, settings, boot, wallpaper, sound, video, display, net, netui, agent or ssh, not '{o}'"
         ));
     }
     // One directory per architecture: the screenshots of one stay beside the other's.
@@ -521,6 +522,18 @@ fn run_arch(args: &[String]) -> Result<ExitCode, String> {
         let (r, b) = crate::e2e_settings::run(&rest, quiet, &out)?;
         eprintln!(
             "xtask: e2e settings: {} checks, {} failed, {b} warning/error log lines",
+            r.checks,
+            r.failures.len()
+        );
+        checks += r.checks;
+        failures += r.failures.len();
+        bad += b;
+    }
+    // The boot animation: several boots.
+    if only.as_deref().is_none_or(|o| o == "boot") {
+        let (r, b) = crate::e2e_boot::run(&rest, quiet, &out)?;
+        eprintln!(
+            "xtask: e2e boot: {} checks, {} failed, {b} warning/error log lines",
             r.checks,
             r.failures.len()
         );

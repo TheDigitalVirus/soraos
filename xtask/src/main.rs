@@ -7,6 +7,7 @@ mod disk;
 mod e2e;
 mod e2e_agent;
 mod e2e_apps;
+mod e2e_boot;
 mod e2e_desktop;
 mod e2e_display;
 mod e2e_display_fixed;
@@ -82,9 +83,9 @@ commands:
   e2e                   end-to-end display/input checks: the kernel `gfxdemo` boot mode, the
                         userspace path (`ugfx`: init -> /bin/gfxdemo), then the desktop
                         (compositor + apps), terminal, apps, files, editor, settings,
-                        wallpaper, sound; display (resolution / UI scale); the SSH server against
+                        boot (the animation), wallpaper, sound; display (resolution / UI scale); the SSH server against
                         the host's ssh client; `--only kernel|user|desktop|terminal|apps|files|
-                        editor|settings|wallpaper|sound|display|net|netui|agent|ssh`
+                        editor|settings|boot|wallpaper|sound|display|net|netui|agent|ssh`
   fstest                persistent filesystem: persistence across reboot, foreign/no disk,
                         power cuts at random moments + host fsck (`--iterations N`,
                         `--bench` for throughput numbers); scratch images only

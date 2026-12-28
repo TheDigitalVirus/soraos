@@ -14,7 +14,8 @@ fix one of them in the same change.
 1. **Third-party crates only by ADR (ADR-047).** The default is still zero: kernel, libraries, userland and `xtask` depend only on `core`, `alloc` (and `std` for host-side tools/tests). A crate enters only when reimplementing it is large and hard, it is maintained, `no_std` where it runs in the OS, fits the size/RAM budget, is version-pinned and listed in its own ADR. Approved: `ovmf-prebuilt` (xtask only). Rejected: `bootloader`/`bootloader_api` (SORAOS writes its own `BOOTX64.EFI`), `smoltcp` (`sora-net` stays).
 2. **Stable Rust by default (ADR-047).** Nightly or `build-std` only where a target or crate requires it, with an ADR. Toolchain is pinned in `rust-toolchain.toml`.
 3. **Light and fast.** Prefer simple data structures and few allocations. No busy-waiting: idle CPUs sleep
-   in `wfi`. No polling loops for I/O: everything is interrupt/event driven. Boot to desktop target: < 1 s.
+   in `wfi`. No polling loops for I/O: everything is interrupt/event driven. Boot to desktop target: < 1 s,
+   the boot animation's 2 s apart (measure with `nosplash`).
 4. **`unsafe` is confined and justified.** Every `unsafe` block has a `// SAFETY:` comment. Wrap raw
    hardware/pointer access behind small safe APIs; the rest of the code stays safe.
 5. **SMP-ready from day one.** All shared kernel state is behind locks or per-CPU. No `static mut`.
@@ -34,7 +35,8 @@ libs/ui/       sora-ui       widget toolkit on top of sora-gfx (retained tree, t
 libs/proto/    sora-proto    client <-> compositor wire protocol (no deps)
 libs/wm/       sora-wm       compositor engine + desktop shell as a pure library (host-testable)
 libs/term/     sora-term     terminal emulator core: VT parser, screen model, renderer (host-testable)
-libs/splash/   sora-splash   the boot animation as pixels (pure, host-tested): the kernel plays it on the display
+libs/splash/   sora-splash   the boot animation's first part as pixels (pure, whole numbers, host-tested): the kernel plays it
+libs/intro/    sora-intro    the boot animation's second part, on sora-gfx (pure library): the compositor plays it, 2 s
 libs/fs/       sora-fs       persistent copy-on-write filesystem (pure library, linked into the kernel and xtask)
 libs/foreign/  sora-foreign  reading the disks of other systems: GPT and MBR tables, FAT12/16/32, ext2/3/4, NTFS
                              (pure library; no unsafe, and lints refuse unchecked indexing and arithmetic)
@@ -107,7 +109,7 @@ xtask/                       host build tool: build, image packing, run/test/e2e
 ```
 
 Pure libraries (`r8168`, `gfx`, `ui`, `proto`, `wm`, `term`, `fs`, `foreign`, `net`, `http`, `json`, `html`, `agent`, `crypto`, `ssh`,
-`tls`, `flate`, `png`, `jpeg`, `wallpaper`, `sound`, `audio`, `mp4`, `h264`, `film`, `archive`, `text`, `splash`) never make syscalls:
+`tls`, `flate`, `png`, `jpeg`, `wallpaper`, `sound`, `audio`, `mp4`, `h264`, `film`, `archive`, `text`, `splash`, `intro`) never make syscalls:
 OS glue feeds them events and time.
 That keeps them testable on the host with pixel-exact damage harnesses — keep it that way.
 
@@ -316,11 +318,16 @@ userspace).
 
 - Pixel format everywhere: `u32` `0xAARRGGBB`, **premultiplied alpha** (matches virtio-gpu `B8G8R8A8`).
 - The kernel exposes the display as a `Display` object (mode info, framebuffer `Vmo`, `present(rects)`).
-- **Boot animation** (`kernel/src/splash.rs` over `sora-splash`, ADR-050): a kernel thread started right after
-  the `display` stage (which comes before the disk and USB stages for it); boot never waits for it. The first
-  framebuffer mapping, present or mode change by userspace ends it, so **map the screen last**, when you are
-  about to draw (the compositor maps after building its engine). `nosplash` turns it off; `test`, `utest`,
-  `gfxdemo` and `archtest` boots have none.
+- **Boot animation** (two parts, ADR-050 and ADR-055). The kernel's (`kernel/src/splash.rs` over `sora-splash`:
+  a satellite among stars) is a thread started right after the `display` stage (which comes before the disk and
+  USB stages for it); boot never waits for it. The first framebuffer mapping, present or mode change by userspace
+  ends it, so **map the screen last**, when you are about to draw. The compositor maps after building its engine and
+  goes on from there (`user/compositor/src/intro.rs` over `sora-intro`), 2 s by the clock, however few frames that
+  is. The two meet without a seam because both paint the ground with `Splash::paint` and take the satellite's place
+  from the uptime alone (`sora_splash::angle`): change them together. A key or a click skips it, "reduce motion"
+  leaves out the compositor's part, `nosplash` both; init adds `nosplash` when it restarts the desktop. `test`,
+  `utest`, `gfxdemo` and `archtest` boots have none. A test that waits for the desktop waits for
+  `compositor: ready`, never for a time.
 - The **compositor is a userspace process**. Clients render into shared `Vmo` surfaces and talk to the
   compositor over a `Channel`. Damage-tracked: only changed rectangles are composited and flushed.
 - **Wallpapers** (ADR-052): `sora-wm` asks for one (`HostAction::LoadWallpaper`) and the compositor's thread makes it
@@ -578,6 +585,7 @@ cargo xtask disk ls /        # inspect the persistent disk image (target/vibeos/
 cargo xtask image --check    # UEFI-bootable GPT disk image target/vibeos/<profile>/vibeos.img, re-read + host tools
 cargo xtask e2e              # boot headless, check screen pixels and injected input end to end
 cargo xtask e2e --only wallpaper   # the wallpapers on the screen against the same made on the host (three boots)
+cargo xtask e2e --only boot   # the boot animation to its end, against the same drawn on the host; what skips it (four boots)
 cargo xtask e2e --only sound   # what the guest plays, recorded by QEMU and measured: tones, volume, gaps (two boots)
 cargo xtask e2e --only video   # a film from Files to its end: its pictures on the screen against the host's, its sound
 cargo xtask run --sound virtio|hda|none --audio pa   # the sound device, and what plays it on this computer
@@ -593,7 +601,7 @@ cargo test -p sora-gfx       # host unit tests for pure libraries (same for sora
                              # sora-fs, sora-foreign, sora-net, sora-http, sora-json, sora-html, sora-agent, sora-crypto, sora-ssh,
                              # sora-tls, sora-flate, sora-png, sora-jpeg, sora-wallpaper, sora-sound, sora-audio, sora-mp4,
                              # sora-h264, sora-film, sora-archive,
-                             # sora-text, sora-splash; `-p sh` the shell's parser and patterns,
+                             # sora-text, sora-splash, sora-intro; `-p sh` the shell's parser and patterns,
                              # `-p sora-rt` the runtime's pure parts: paths, environment encoding, line editor;
                              # `-p gzip`, `-p tar`, `-p unzip` the tools' options and names)
 SORA_ROUNDS=4000 cargo test -p sora-foreign --release --test corrupt   # more volumes damaged at random (SORA_SEED=n);

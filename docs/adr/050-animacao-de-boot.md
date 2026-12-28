@@ -1,6 +1,6 @@
 # ADR-050 — Animação de boot no kernel
 
-**Estado:** aceito (24/12/2026)
+**Estado:** aceito (24/12/2026). A [ADR-055](055-animacao-de-boot-em-duas-partes.md) troca o desenho, põe uma barra e passa parte da animação para o compositor.
 
 ## Contexto
 Entre o vídeo ligar e o primeiro quadro do desktop a tela ficava preta (cerca de 0,2 a 0,3 s no QEMU emulado; a maior parte é o compositor montando o desktop). O SORAOS anterior tinha uma animação (`libs/splash`, tag `legacy-wasm-x86`).

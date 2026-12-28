@@ -31,6 +31,7 @@ extern crate alloc;
 
 mod clients;
 mod input;
+mod intro;
 mod options;
 mod prefs;
 mod sound;
@@ -64,8 +65,9 @@ const FIXED_ITEMS: usize = 4;
 /// Clients the glue serves: one wait slot each, within the kernel's `wait_many` limit (the last
 /// two are the threads of the wallpaper and of the sound).
 const MAX_CLIENTS: usize = limits::WAIT_MANY_MAX - FIXED_ITEMS - 2;
-/// How long the first frame waits for a wallpaper that is not ready (the kernel's boot animation
-/// plays meanwhile); after that it starts on a plain colour and the wallpaper fades in.
+/// How long the first frame waits for a wallpaper that is not ready (the boot animation, or its
+/// last frame, is on the screen meanwhile); after that it starts on a plain colour and the
+/// wallpaper fades in.
 const WALLPAPER_WAIT_MS: u64 = 250;
 
 fn ms(ns: u64) -> u64 {
@@ -300,17 +302,28 @@ fn main() -> i32 {
         (t_setup - start_ns) / 1000,
         (t_engine - t_setup) / 1000,
     );
-    if wall.wait(Duration::from_millis(WALLPAPER_WAIT_MS)) {
-        made = wall.take_done()[0].take();
+    let animate = !opts.no_splash && !settings.reduce_motion;
+    let mut wallpaper = || {
+        if wall.wait(Duration::from_millis(WALLPAPER_WAIT_MS)) {
+            made = wall.take_done()[0].take();
+        }
+    };
+    if !animate {
+        wallpaper();
     }
-    // Mapped last: the kernel's boot animation plays until someone takes the screen.
-    let fb = match display.map_framebuffer() {
+    // Mapped last: the kernel's part of the boot animation plays until someone takes the screen.
+    let mut fb = match display.map_framebuffer() {
         Ok(f) => f,
         Err(e) => {
             println!("compositor: cannot map the framebuffer: {:?}", e);
             return 1;
         }
     };
+    if animate {
+        // The wallpaper's thread works meanwhile.
+        intro::play(&display, &input, &mut fb, &fonts);
+        wallpaper();
+    }
     let mut c = Compositor {
         opts,
         eng,

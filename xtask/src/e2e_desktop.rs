@@ -428,6 +428,14 @@ pub fn run(s: &mut Session, out: &Path) -> Result<Report, String> {
     s.chord(&["ctrl", "alt", "shift", "f12"])?;
     s.wait_serial("init: /bin/compositor exited with", Duration::from_secs(5))?;
     s.wait_serial("compositor: ready", Duration::from_secs(10))?;
+    let played = s
+        .serial_lines()
+        .iter()
+        .filter(|l| l.contains("compositor: boot animation"))
+        .count();
+    r.check(played == 1, || {
+        format!("the boot animation played {played} times, a restart included")
+    });
     // The app notices before or after the new compositor is up: search the whole log.
     let gone = (0..50).any(|_| {
         sleep(100);
