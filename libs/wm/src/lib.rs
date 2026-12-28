@@ -147,6 +147,7 @@ mod engine;
 mod input;
 pub mod keymap;
 mod look;
+mod net;
 pub mod prefs;
 mod render;
 mod shell;
@@ -161,6 +162,7 @@ use alloc::vec::Vec;
 pub use cursor::{CursorImage, CursorKind, CursorSet};
 pub use engine::{Engine, Stats, WindowInfo};
 pub use keymap::{KeyEvent, Keyboard, Layout};
+pub use net::{Cable, NetworkStatus, Wifi, WifiNetwork};
 pub use sora_gfx::{Point, Rect, Region, Size};
 pub use sora_ui::{Fonts, Icon};
 pub use wallpaper::FADE_MS;
@@ -295,6 +297,11 @@ impl Default for Config {
 /// Something only the host can do, drained with [`Engine::next_action`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostAction {
+    /// Search for Wi-Fi networks again; what is heard comes back through
+    /// [`Engine::set_network`].
+    ScanWifi,
+    /// Show the network settings.
+    NetworkSettings,
     /// Start an app (the launcher's [`AppEntry::command`]).
     Launch {
         /// The command.

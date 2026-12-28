@@ -8,6 +8,7 @@ use crate::cursor::CursorKind;
 use crate::engine::{Engine, Grab};
 use crate::keymap::KeyEvent;
 use crate::look::dist2;
+use crate::net::NetAction;
 use crate::shell::{LauncherHit, Menu, MenuItem, PanelHit};
 use crate::window::{Ctl, Mode, Zone};
 use crate::HostAction;
@@ -18,6 +19,7 @@ pub(crate) enum ShellTarget {
     Panel(PanelHit),
     Launcher(LauncherHit),
     Menu(usize),
+    Net(NetAction),
     Switcher(usize),
 }
 
@@ -26,6 +28,7 @@ pub(crate) enum ShellTarget {
 pub(crate) enum Hit {
     Switcher(Option<usize>),
     Menu(Option<usize>),
+    Net(Option<NetAction>),
     Launcher(LauncherHit),
     Panel(PanelHit),
     Window(u32, Zone),
@@ -74,6 +77,9 @@ impl Engine {
         }
         if let Some(h) = self.menu.hit(p) {
             return Hit::Menu(h);
+        }
+        if let Some(h) = self.net_popup.hit(p) {
+            return Hit::Net(h);
         }
         if self.launcher_active()
             && let Some(h) = self.launcher.hit(p) {
@@ -171,6 +177,18 @@ impl Engine {
             }
             self.menu.dirty = true;
             self.damage.add(self.menu.rect);
+        }
+        let nh = match hit {
+            Hit::Net(h) => h,
+            _ => None,
+        };
+        if self.net_popup.open && self.net_popup.hover != nh {
+            self.net_popup.hover = nh;
+            if nh.is_some() {
+                self.net_popup.sel = None;
+            }
+            self.net_popup.dirty = true;
+            self.damage.add(self.net_popup.rect);
         }
         let sh = match hit {
             Hit::Switcher(h) => h,
@@ -337,12 +355,25 @@ impl Engine {
                 return;
             }
         }
+        // A press outside the network popup closes it; on its panel item, the release does.
+        if self.net_popup.open && !matches!(hit, Hit::Net(_) | Hit::Panel(PanelHit::Network)) {
+            self.close_network();
+            if !matches!(hit, Hit::Panel(_)) {
+                self.refresh_pointer();
+                return;
+            }
+        }
         if self.launcher_active() && !matches!(hit, Hit::Launcher(_) | Hit::Menu(_)) {
             self.close_launcher();
             return;
         }
         match hit {
-            Hit::Switcher(_) | Hit::Menu(None) | Hit::Launcher(LauncherHit::Inside) | Hit::Desktop => {}
+            Hit::Switcher(_) | Hit::Menu(None) | Hit::Net(None) | Hit::Launcher(LauncherHit::Inside) | Hit::Desktop => {}
+            Hit::Net(Some(a)) => {
+                if left {
+                    self.grab = Grab::Shell(ShellTarget::Net(a));
+                }
+            }
             Hit::Menu(Some(i)) => {
                 let at = Point::new(p.x - self.menu.rect.x, p.y - self.menu.rect.y);
                 let row = Menu::volume_row(self.look.s, self.menu.sound).filter(|r| r.contains(at));
@@ -478,6 +509,7 @@ impl Engine {
                     Hit::Panel(h) => Some(ShellTarget::Panel(h)),
                     Hit::Launcher(h) => Some(ShellTarget::Launcher(h)),
                     Hit::Menu(Some(i)) => Some(ShellTarget::Menu(i)),
+                    Hit::Net(Some(a)) => Some(ShellTarget::Net(a)),
                     Hit::Switcher(Some(k)) => Some(ShellTarget::Switcher(k)),
                     _ => None,
                 };
@@ -627,6 +659,13 @@ impl Engine {
                 }
             }
             ShellTarget::Panel(PanelHit::Volume) => self.toggle_mute(),
+            ShellTarget::Panel(PanelHit::Network) => {
+                if self.net_popup.open {
+                    self.close_network();
+                } else {
+                    self.open_network();
+                }
+            }
             ShellTarget::Panel(PanelHit::Layout) => {
                 let l = self.kbd.layout().next();
                 self.change_setting(sora_proto::Setting::Layout(l.code().into()));
@@ -641,6 +680,7 @@ impl Engine {
             }
             ShellTarget::Launcher(LauncherHit::Inside) => {}
             ShellTarget::Menu(i) => self.menu_activate(i),
+            ShellTarget::Net(a) => self.network_activate(a),
             ShellTarget::Switcher(k) => {
                 self.switcher.sel = k;
                 self.close_switcher(true);
@@ -764,6 +804,22 @@ impl Engine {
         }
         if pressed && !modifier && self.launcher_active() {
             self.launcher_key(&ev);
+            if ev.state == KeyState::Pressed {
+                self.consume(ev.code);
+            }
+            return;
+        }
+        if pressed && !modifier && self.net_popup.open {
+            match ev.key {
+                Key::Up | Key::Down | Key::Tab => self.net_popup.nav(),
+                Key::Enter => {
+                    if let Some(a) = self.net_popup.sel {
+                        self.network_activate(a);
+                    }
+                }
+                _ => self.close_network(),
+            }
+            self.damage.add(self.net_popup.rect);
             if ev.state == KeyState::Pressed {
                 self.consume(ev.code);
             }

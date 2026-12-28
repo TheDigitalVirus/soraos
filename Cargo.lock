@@ -792,6 +792,7 @@ dependencies = [
  "sora-r8168",
  "sora-sound",
  "sora-splash",
+ "sora-wifi",
 ]
 
 [[package]]

@@ -40,12 +40,13 @@ libs/intro/    sora-intro    the boot animation's second part, on sora-gfx (pure
 libs/fs/       sora-fs       persistent copy-on-write filesystem (pure library, linked into the kernel and xtask)
 libs/foreign/  sora-foreign  reading the disks of other systems: GPT and MBR tables, FAT12/16/32, ext2/3/4, NTFS
                              (pure library; no unsafe, and lints refuse unchecked indexing and arithmetic)
-libs/wifi/     sora-wifi     joining a WiFi network (pure library; nothing links it yet): beacons, open and
+libs/wifi/     sora-wifi     joining a WiFi network (pure library; only its beacon reading and scan list are used
+                             yet): beacons, the list of networks heard, open and
                              WPA2-Personal (CCMP) association, the 4-way and group handshakes, data frames as
                              Ethernet; the chip encrypts. No WPA3, TKIP, 802.1X, 802.11n or roaming.
                              `tests/capture.rs` (ignored) checks it against a capture of a real access point
 libs/mt7601u/  sora-mt7601u  MediaTek MT7601U USB WiFi (pure library; a scripted chip in its tests): wake, firmware
-                             upload, address from the eFUSE; no radio yet (ADR-056)
+                             upload, address from the eFUSE, the radio and the frames it receives; nothing is sent yet (ADR-056)
 libs/r8168/    sora-r8168    Realtek RTL8111H Ethernet: registers, start-up and rings (pure library; a scripted chip
                              in its tests, QEMU has none)
 libs/fdt/      sora-fdt      device tree reader (the kernel's) + editable tree/writer (the loader's), host-tested
@@ -174,8 +175,13 @@ only on context switch between user threads.
 - WiFi (ADR-056; `drivers/usb/wifi.rs` over `sora-mt7601u`, adapted from OpenBSD's `mtw`): an MT7601U stick found by
   the USB scan waits for the `mt7601u` stage, after the system image is mounted, which starts it on its own thread
   with `/lib/firmware/mt7601u.bin`. That file is not in the tree: `cargo xtask firmware` fetches and verifies it into
-  `firmware/` (git ignored), and images built after carry it (its license is in `assets/lib/firmware/`). So far it
-  only says its address. QEMU does not emulate it: `cargo xtask run -- -device qemu-xhci,id=wifi -device
+  `firmware/` (git ignored), and images built after carry it (its license is in `assets/lib/firmware/`). The thread
+  (only the first stick's) starts the radio and searches channels 1 to 13 (210 ms each, about 3 s), then stops
+  receiving until a search is asked for; joining a network is not here yet. `drivers/wlan.rs` keeps what the last
+  search heard: `WLAN_INFO` (155; `sora_rt::net::wlan`) reads it and may ask for another search, and a net watch
+  fires when it changes. Any program may do both. Names come from the air: any bytes. The panel's network item
+  (`sora-wm` `net.rs`, fed by `user/compositor/src/net.rs` from the net watch) shows the cable and these networks.
+  QEMU does not emulate the chip: `cargo xtask run -- -device qemu-xhci,id=wifi -device
   usb-host,bus=wifi.0,vendorid=0x148f,productid=0x7601` passes a real stick through.
 - NVMe and SATA (both architectures, `kernel/src/drivers/{nvme,ahci}.rs`): block devices `nvme0n1`, ... and
   `sda`, ... (partitions `nvme0n1p2`, `sda2`), on MSI-X, MSI or INTx (`PciDevice::hook_interrupt`). AHCI runs one

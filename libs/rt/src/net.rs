@@ -691,6 +691,14 @@ impl AsHandle for Watch {
     }
 }
 
+/// The Wi-Fi device and what its last scan heard; `scan` asks for a new one first. A
+/// [`Watch`] fires when this changes.
+pub fn wlan(scan: bool) -> Result<sora_abi::WlanInfo> {
+    let mut info = sora_abi::WlanInfo::default();
+    sys::wlan_info(&mut info, if scan { nabi::WLAN_SCAN } else { 0 })?;
+    Ok(info)
+}
+
 /// Reconfigures the interface (needs a resource handle with `MANAGE` — the root resource
 /// init holds — or `NET_ADMIN`, which the launcher gives apps flagged `network`). `addr:
 /// None` with `dhcp` false removes the address.

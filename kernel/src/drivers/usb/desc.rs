@@ -120,15 +120,23 @@ pub fn storage_interface(cfg: &[u8]) -> Option<StorageInterface> {
         })
 }
 
-/// The first bulk OUT endpoint of the first interface (alternate setting 0).
-pub fn first_bulk_out(cfg: &[u8]) -> Option<BulkEndpoint> {
+/// The first bulk IN and the first bulk OUT endpoint of the first interface (alternate
+/// setting 0).
+pub fn first_bulk_pair(cfg: &[u8]) -> Option<(BulkEndpoint, BulkEndpoint)> {
+    Some((first_bulk(cfg, 0x80)?, first_bulk(cfg, 0)?))
+}
+
+fn first_bulk(cfg: &[u8], direction: u8) -> Option<BulkEndpoint> {
     let mut inside = false;
     for d in descriptors(cfg) {
         match *d {
             [_, INTERFACE, ..] if inside => break,
             [_, INTERFACE, _, 0, ..] => inside = true,
             [_, ENDPOINT, address, attributes, lo, hi, ..]
-                if inside && address & 0x80 == 0 && address & 0x0f != 0 && attributes & 3 == 2 =>
+                if inside
+                    && address & 0x80 == direction
+                    && address & 0x0f != 0
+                    && attributes & 3 == 2 =>
             {
                 let max_packet = u16::from_le_bytes([lo, hi]) & 0x7ff;
                 return (max_packet != 0).then_some(BulkEndpoint {
@@ -283,7 +291,7 @@ mod tests {
     use super::*;
 
     crate::ktest!(
-        fn usb_first_bulk_out() {
+        fn usb_first_bulk_pair() {
             // Vendor interface: bulk IN first, then two OUT.
             #[rustfmt::skip]
             let cfg = [
@@ -293,9 +301,9 @@ mod tests {
                 7, 5, 0x08, 2, 0, 2, 0,
                 7, 5, 0x04, 2, 0, 2, 0,
             ];
-            let found = first_bulk_out(&cfg).unwrap();
-            assert_eq!((found.number, found.max_packet), (8, 512));
-            assert!(first_bulk_out(&cfg[..18]).is_none());
+            let (input, out) = first_bulk_pair(&cfg).unwrap();
+            assert_eq!((input.number, out.number, out.max_packet), (4, 8, 512));
+            assert!(first_bulk_pair(&cfg[..25]).is_none());
         }
     );
 

@@ -9,6 +9,7 @@ use crate::engine::Engine;
 use crate::look::{
     ease_out, progress, subtract, Look, PANEL_RADIUS, SHADOW_BLUR_FOCUS, SHADOW_BLUR_IDLE, SHADOW_OFF_FOCUS, SHADOW_OFF_IDLE,
 };
+use crate::net::NetPopup;
 use crate::shell::{
     blit_overlay, render_launcher, render_menu, render_panel, render_switcher, Launcher, Menu, MenuState, Panel, PanelState,
     Switcher, L_ANIM_MS,
@@ -35,6 +36,7 @@ struct Scene<'a> {
     panel_hidden: bool,
     launcher: &'a Launcher,
     menu: &'a Menu,
+    net: &'a NetPopup,
     switcher: &'a Switcher,
     indicator: &'a Indicator,
     snap: Option<Rect>,
@@ -191,6 +193,14 @@ fn paint(c: &mut Canvas<'_>, ctx: &mut Ctx<'_>, s: &Scene<'_>, r: Rect, start: O
         c.draw_shadow(ctx.shadows.get(pxf(14.0), px(24)), s.menu.rect.translate(0, px(6)), look.popup_shadow);
         blit_overlay(c, &s.menu.cache, s.menu.rect.origin(), 255);
     }
+    if s.net.open && s.net.rect.outset(reach).intersects(&r) {
+        c.draw_shadow(
+            ctx.shadows.get(pxf(14.0), px(24)),
+            s.net.rect.translate(0, px(6)),
+            look.popup_shadow,
+        );
+        blit_overlay(c, &s.net.cache, s.net.rect.origin(), 255);
+    }
     if s.switcher.open && s.switcher.rect.outset(reach).intersects(&r) {
         c.draw_shadow(ctx.shadows.get(pxf(20.0), px(30)), s.switcher.rect.translate(0, px(10)), look.popup_shadow);
         blit_overlay(c, &s.switcher.cache, s.switcher.rect.origin(), 255);
@@ -279,6 +289,8 @@ impl Engine {
                 clock: self.clock_face,
                 layout: self.kbd.layout(),
                 volume: self.volume,
+                network: &self.network,
+                network_open: self.net_popup.open,
             };
             render_panel(&mut self.panel, &st, &look, &mut self.glyphs, &mut self.icons);
         }
@@ -288,6 +300,15 @@ impl Engine {
         if self.menu.open && self.menu.dirty {
             let st = MenuState { dark: look.dark, layout: self.kbd.layout(), reduce_motion: self.reduce_motion, volume: self.volume };
             render_menu(&mut self.menu, &st, &look, &mut self.glyphs, &mut self.icons);
+        }
+        if self.net_popup.open && self.net_popup.dirty {
+            crate::net::render_popup(
+                &mut self.net_popup,
+                &self.network,
+                &look,
+                &mut self.glyphs,
+                &mut self.icons,
+            );
         }
         if self.indicator.until.is_some() && self.indicator.dirty {
             crate::volume::render_indicator(&mut self.indicator, self.volume, &look, &mut self.glyphs, &mut self.icons);
@@ -310,6 +331,7 @@ impl Engine {
             panel_hidden,
             launcher: &self.launcher,
             menu: &self.menu,
+            net: &self.net_popup,
             switcher: &self.switcher,
             indicator: &self.indicator,
             snap: self.snap.map(|(_, r)| r),

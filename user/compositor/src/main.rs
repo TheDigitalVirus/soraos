@@ -32,6 +32,7 @@ extern crate alloc;
 mod clients;
 mod input;
 mod intro;
+mod net;
 mod options;
 mod prefs;
 mod sound;
@@ -63,8 +64,10 @@ const STATUS_PERIOD_MS: u64 = 2000;
 /// Fixed wait items before the client channels: input, listener, timer, display.
 const FIXED_ITEMS: usize = 4;
 /// Clients the glue serves: one wait slot each, within the kernel's `wait_many` limit (the last
-/// two are the threads of the wallpaper and of the sound).
-const MAX_CLIENTS: usize = limits::WAIT_MANY_MAX - FIXED_ITEMS - 2;
+/// three are the threads of the wallpaper and of the sound, and the net watch).
+const MAX_CLIENTS: usize = limits::WAIT_MANY_MAX - FIXED_ITEMS - 3;
+/// The settings app, as `apps.conf` names it (its grants go by this).
+const SETTINGS: &str = "/bin/settings";
 /// How long the first frame waits for a wallpaper that is not ready (the boot animation, or its
 /// last frame, is on the screen meanwhile); after that it starts on a plain colour and the
 /// wallpaper fades in.
@@ -157,6 +160,8 @@ struct Compositor {
     wall_item: Option<usize>,
     sound: sound::Sound,
     sound_item: Option<usize>,
+    net: net::Network,
+    net_item: Option<usize>,
     /// Present in flight: (start ns, includes a commit made after a key press).
     in_flight: Option<(u64, bool)>,
     late_ema: u64,
@@ -343,6 +348,8 @@ fn main() -> i32 {
         wall_item: None,
         sound: sound::Sound::look(),
         sound_item: None,
+        net: net::Network::watch(),
+        net_item: None,
         in_flight: None,
         late_ema: 0,
         sampler: Sampler::default(),
@@ -366,11 +373,19 @@ fn main() -> i32 {
         c.wallpaper_made(d, 0);
     }
     c.set_volume();
+    c.read_network();
     c.setup_cursor();
     c.run()
 }
 
 impl Compositor {
+    /// Tells the panel how the network is.
+    fn read_network(&mut self) {
+        if let Some(s) = self.net.read() {
+            self.eng.set_network(s);
+        }
+    }
+
     fn setup_cursor(&mut self) {
         // Start where the pointer really is (after a restart it is not the screen centre).
         if let Ok(i) = self.display.info()
@@ -557,6 +572,10 @@ impl Compositor {
             self.items.push(wait_item(h, signals::TERMINATED));
             self.items.len() - 1
         });
+        self.net_item = self.net.handle().map(|h| {
+            self.items.push(wait_item(h, sora_rt::net::Watch::SIGNAL));
+            self.items.len() - 1
+        });
         wait_many(&mut self.items, None)
     }
 
@@ -632,6 +651,12 @@ impl Compositor {
         {
             let found = self.sound.found();
             self.eng.set_sound(found);
+        }
+        if self
+            .net_item
+            .is_some_and(|i| self.items[i].observed & sora_rt::net::Watch::SIGNAL != 0)
+        {
+            self.read_network();
         }
         if self.items[1].observed & signals::READABLE != 0 {
             self.accept();
@@ -824,6 +849,12 @@ impl Compositor {
                 HostAction::Launch { command } => {
                     let hs = self.grant(&command);
                     launch(&command, hs)
+                }
+                HostAction::ScanWifi => self.net.scan(),
+                HostAction::NetworkSettings => {
+                    let hs = self.grant(SETTINGS);
+                    // Its "Network" section.
+                    launch("/bin/settings --page 3", hs)
                 }
                 HostAction::SettingChanged { setting } => {
                     match setting {

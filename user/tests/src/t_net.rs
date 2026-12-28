@@ -59,6 +59,10 @@ pub static TESTS: &[Test] = &[
         f: hostile,
     },
     Test {
+        name: "net::wlan_without_a_device",
+        f: wlan_without_a_device,
+    },
+    Test {
         name: "net::interface_dhcp",
         f: interface_dhcp,
     },
@@ -1299,6 +1303,16 @@ fn config_capability() {
     );
     let want = if present { 0 } else { err::NET_DOWN };
     check_eq!(run(Some(admin.duplicate(rights::SAME).unwrap())), want);
+}
+
+/// `WLAN_INFO` on a machine without a Wi-Fi stick (QEMU has none to emulate).
+fn wlan_without_a_device() {
+    let none = net::wlan(false).unwrap();
+    check_eq!((none.flags, none.count, none.scans), (0, 0, 0));
+    // Asking for a scan of nothing changes nothing.
+    check_eq!(net::wlan(true).unwrap(), none);
+    let mut out = sora_rt::abi::WlanInfo::default();
+    check_eq!(sys::wlan_info(&mut out, 2), Err(Error::INVALID));
 }
 
 /// Waits up to `ms` for the watch; true if it fired.

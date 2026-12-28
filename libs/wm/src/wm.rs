@@ -594,6 +594,7 @@ impl Engine {
     }
 
     pub(crate) fn open_menu(&mut self, anchor: Rect) {
+        self.close_network();
         self.menu.open = true;
         self.menu.hover = None;
         self.menu.sel = None;
@@ -605,6 +606,8 @@ impl Engine {
     }
 
     pub(crate) fn close_menu(&mut self) {
+        // The network popup goes wherever the menu would.
+        self.close_network();
         if self.menu.open {
             self.menu.open = false;
             self.damage.add(self.menu.rect.outset(self.overlay_reach()));

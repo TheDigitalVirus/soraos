@@ -136,6 +136,13 @@ pub fn kick() {
     WAKE.wake_all();
 }
 
+/// Fires every net watch: something that is not the stack's changed (the Wi-Fi list).
+pub fn notify_watches() {
+    if let Some(n) = get() {
+        n.changed();
+    }
+}
+
 /// The subsystem, once initialised.
 pub fn get() -> Option<&'static Net> {
     NET.get()

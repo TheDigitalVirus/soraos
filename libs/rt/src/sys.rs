@@ -680,6 +680,19 @@ pub fn net_sockets(out: &mut [sora_abi::NetSocket]) -> Result<usize> {
     .map(|v| v as usize)
 }
 
+/// `WLAN_INFO`; `flags`: `net::WLAN_SCAN`.
+pub fn wlan_info(out: &mut sora_abi::WlanInfo, flags: u32) -> Result<u64> {
+    ret(raw(
+        sys::WLAN_INFO,
+        out as *mut _ as u64,
+        core::mem::size_of::<sora_abi::WlanInfo>() as u64,
+        flags as u64,
+        0,
+        0,
+        0,
+    ))
+}
+
 pub fn net_watch() -> Result<u32> {
     ret(raw(sys::NET_WATCH, 0, 0, 0, 0, 0, 0)).map(|v| v as u32)
 }

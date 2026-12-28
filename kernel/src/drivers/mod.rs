@@ -44,3 +44,4 @@ pub mod r8168;
 pub mod rtc;
 pub mod usb;
 pub mod virtio;
+pub mod wlan;

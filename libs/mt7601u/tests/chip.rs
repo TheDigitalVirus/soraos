@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use sora_mt7601u::{Bus, CHUNK, Error, Firmware, HEADER_LEN, IVB_LEN, reg, request, start};
+use sora_mt7601u::{Bus, CHUNK, Error, Firmware, HEADER_LEN, IVB_LEN, Radio, reg, request, start};
 
 #[derive(Default)]
 struct Chip {
@@ -18,6 +18,9 @@ struct Chip {
     stillborn: bool,
     unplugged: bool,
     waited_ms: u32,
+    /// Radio registers as written, by bank and number.
+    rf: HashMap<(u8, u8), u8>,
+    bbp: HashMap<u8, u8>,
 }
 
 const MAC: [u8; 6] = [0x00, 0x0c, 0x43, 0x76, 0x01, 0x99];
@@ -64,11 +67,41 @@ impl Bus for Chip {
                 let (at, shift) = (index & !3, (index & 2) * 8);
                 let v = self.get(at) & !(0xffff << shift) | u32::from(value) << shift;
                 self.regs.insert(at, v);
+                // The radio and baseband registers, behind one register each.
+                if at == 0x0500 && v & (1 << 31) != 0 {
+                    let key = (((v >> 14) & 0xf) as u8, (v >> 8) as u8 & 0x3f);
+                    let value = if v & (1 << 30) != 0 {
+                        self.rf.insert(key, v as u8);
+                        v as u8
+                    } else {
+                        *self.rf.get(&key).unwrap_or(&0)
+                    };
+                    self.regs
+                        .insert(at, v & !(1 << 31) & !0xff | u32::from(value));
+                }
+                if at == 0x101c && v & (1 << 17) != 0 {
+                    let register = (v >> 8) as u8;
+                    let value = if v & (1 << 16) != 0 {
+                        // Awake; 159 answers the calibration; 47 says the sensor is done.
+                        match register {
+                            0 => 0x50,
+                            159 => 0x0c,
+                            47 => *self.bbp.get(&47).unwrap_or(&0) & !0x10,
+                            r => *self.bbp.get(&r).unwrap_or(&0),
+                        }
+                    } else {
+                        self.bbp.insert(register, v as u8);
+                        v as u8
+                    };
+                    self.regs
+                        .insert(at, v & !(1 << 17) & !0xff | u32::from(value));
+                }
                 // The eFUSE answers at once: the block that the address asks for.
                 if at == reg::EFUSE_CTRL && v & (1 << 30) != 0 {
                     let block = ((v >> 16) & 0x3ff) as usize;
                     assert_eq!(block % 16, 0);
                     let found = block + 16 <= self.efuse.len();
+                    // Above what the test fills, the eFUSE is blank.
                     if found {
                         for i in 0..4 {
                             let b = &self.efuse[block + 4 * i..block + 4 * i + 4];
@@ -97,7 +130,14 @@ impl Bus for Chip {
 
     fn command(&mut self, data: &[u8]) -> Result<(), Error> {
         let len = usize::from(u16::from_le_bytes([data[0], data[1]]));
-        assert_eq!(u16::from_le_bytes([data[2], data[3]]), 0x1000);
+        let flags = u16::from_le_bytes([data[2], data[3]]);
+        if flags & (1 << 14) != 0 {
+            assert_eq!(flags & 0x3800, 0x1000);
+            assert_eq!(data.len(), len + 8);
+            assert!(self.running);
+            return Ok(());
+        }
+        assert_eq!(flags, 0x1000);
         assert_eq!(data.len(), len + 8);
         assert_eq!(data[4 + len..], [0; 4]);
         assert_eq!(self.get(reg::MCU_DMA_LEN), (len as u32) << 16);
@@ -210,4 +250,108 @@ fn the_real_firmware() {
     let mut chip = Chip::new();
     start(&mut chip, &fw).unwrap();
     assert_eq!(chip.memory.len(), file.len() - HEADER_LEN);
+}
+
+/// Answers the radio's indirect registers as an idle chip would.
+fn radio_ready(chip: &mut Chip) {
+    chip.regs.insert(0x1200, 0);
+}
+
+#[test]
+fn the_radio_comes_up_and_tunes() {
+    let file = image(1000);
+    let mut chip = Chip::new();
+    radio_ready(&mut chip);
+    let info = start(&mut chip, &Firmware::parse(&file).unwrap()).unwrap();
+    let mut radio = Radio::start(&mut chip, info.mac).unwrap();
+    // Receiving and sending are on, the address is the chip's.
+    assert_eq!(chip.get(0x1004), 0xc);
+    assert_eq!(
+        chip.get(0x1008),
+        u32::from_le_bytes([0x00, 0x0c, 0x43, 0x76])
+    );
+    // Each channel's four radio values.
+    chip.rf.clear();
+    radio.tune(&mut chip, 6).unwrap();
+    assert_eq!(chip.rf[&(0, 17)], 0xec);
+    assert_eq!(chip.rf[&(0, 18)], 0xee);
+    assert_eq!(chip.rf[&(0, 19)], 0x08);
+    assert_eq!(chip.rf[&(0, 20)], 0x51);
+    radio.listen(&mut chip, false).unwrap();
+    assert_eq!(chip.get(0x1004), 0x4);
+    radio.listen(&mut chip, true).unwrap();
+    assert_eq!(chip.get(0x1004), 0xc);
+    // Not a channel: nothing changes.
+    chip.rf.clear();
+    radio.tune(&mut chip, 0).unwrap();
+    radio.tune(&mut chip, 40).unwrap();
+    assert!(chip.rf.is_empty());
+}
+
+/// One frame as the chip hands it over.
+fn wrapped(flags: u32, frame: &[u8], rssi: u8) -> Vec<u8> {
+    let padded = frame.len().next_multiple_of(4);
+    let dma = 28 + padded;
+    let mut t = vec![0u8; 4 + dma + 4];
+    t[..2].copy_from_slice(&(dma as u16).to_le_bytes());
+    t[4..8].copy_from_slice(&flags.to_le_bytes());
+    t[10..12].copy_from_slice(&(frame.len() as u16).to_le_bytes());
+    t[16] = rssi;
+    t[32..32 + frame.len()].copy_from_slice(frame);
+    t
+}
+
+fn frames(radio: &Radio, transfer: &[u8]) -> Vec<(Vec<u8>, i8)> {
+    let mut all = Vec::new();
+    radio.receive(transfer, &mut |r| all.push((r.frame.to_vec(), r.signal)));
+    all
+}
+
+#[test]
+fn frames_come_out_of_a_transfer() {
+    let radio = Radio::default();
+    let beacon: Vec<u8> = (0..41).map(|i| if i == 0 { 0x80 } else { i }).collect();
+    let mut two = wrapped(0, &beacon, 40);
+    two.extend(wrapped(0, &beacon[..30], 60));
+    let got = frames(&radio, &two);
+    assert_eq!(got.len(), 2);
+    assert_eq!(got[0].0, beacon);
+    assert_eq!(got[1].0, beacon[..30]);
+    assert!(got[0].1 > got[1].1, "a stronger signal reads higher");
+    // Damaged frames are left out, the ones after them are not.
+    let mut mixed = wrapped(1 << 8, &beacon, 40);
+    mixed.extend(wrapped(0, &beacon, 40));
+    assert_eq!(frames(&radio, &mixed).len(), 1);
+    // A QoS frame whose header the chip padded.
+    let mut qos = vec![0x88u8, 0x02];
+    qos.extend((2..26).map(|i| i as u8));
+    qos.extend([0xaa; 8]);
+    let mut padded = qos.clone();
+    padded.splice(26..26, [0, 0]);
+    let mut t = wrapped(1 << 14, &padded, 40);
+    t[10..12].copy_from_slice(&(qos.len() as u16).to_le_bytes());
+    assert_eq!(frames(&radio, &t)[0].0, qos);
+}
+
+#[test]
+fn hostile_transfers_give_nothing_and_do_not_panic() {
+    let radio = Radio::default();
+    let good = wrapped(0, &[0x80; 32], 40);
+    for len in 0..good.len() {
+        assert!(frames(&radio, &good[..len]).is_empty(), "cut at {len}");
+    }
+    // Every byte, every value of it.
+    for at in 0..good.len() {
+        for v in 0..=255 {
+            let mut t = good.clone();
+            t[at] = v;
+            frames(&radio, &t);
+        }
+    }
+    let mut lying = good.clone();
+    lying[10..12].copy_from_slice(&0xfffu16.to_le_bytes());
+    assert!(frames(&radio, &lying).is_empty());
+    let mut lying = wrapped(1 << 14, &[0x88; 32], 40);
+    lying[10..12].copy_from_slice(&33u16.to_le_bytes());
+    frames(&radio, &lying);
 }

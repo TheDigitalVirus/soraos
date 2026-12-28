@@ -9,7 +9,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use sora_abi::{
-    DEADLINE_INFINITE, DatagramInfo, NetConfig, NetInfo, NetSocket, SockAddr, SocketInfo,
+    DEADLINE_INFINITE, DatagramInfo, NetConfig, NetInfo, NetSocket, SockAddr, SocketInfo, WlanInfo,
     net as nabi, rights, signals, sys,
 };
 use sora_net::{Error as NErr, IpAddr, Ipv4Addr, Kind, Shutdown, SocketAddr, Stack, tcp};
@@ -35,6 +35,8 @@ unsafe impl Pod for SocketInfo {}
 unsafe impl Pod for NetInfo {}
 // SAFETY: as above.
 unsafe impl Pod for NetConfig {}
+// SAFETY: as above (`WlanNetwork` has its padding as a field).
+unsafe impl Pod for WlanInfo {}
 // SAFETY: as above.
 unsafe impl Pod for NetSocket {}
 
@@ -59,6 +61,7 @@ pub fn call(nr: u64, a: &[u64; 6]) -> SysResult {
         sys::NET_CONFIGURE => net_configure(hv(a[0])?, a[1], a[2]),
         sys::NET_SOCKETS => net_sockets(a[0], a[1]),
         sys::NET_WATCH => net_watch(),
+        sys::WLAN_INFO => wlan_info(a[0], a[1], a[2]),
         _ => Err(Error::NOSYS),
     }
 }
@@ -553,6 +556,22 @@ pub fn info() -> NetInfo {
     ni.tcp_retransmits = c.tcp_retransmits;
     ni.generation = n.generation();
     ni
+}
+
+fn wlan_info(out: u64, len: u64, flags: u64) -> SysResult {
+    let size = core::mem::size_of::<WlanInfo>();
+    if (len as usize) < size {
+        return Err(Error::BUFFER_TOO_SMALL);
+    }
+    if flags & !u64::from(nabi::WLAN_SCAN) != 0 {
+        return Err(Error::INVALID);
+    }
+    check_range(out as usize, size)?;
+    if flags != 0 {
+        crate::drivers::wlan::request_scan();
+    }
+    write_user(out as usize, &crate::drivers::wlan::info())?;
+    Ok(size as u64)
 }
 
 fn net_info(out: u64, len: u64, watch: u32) -> SysResult {

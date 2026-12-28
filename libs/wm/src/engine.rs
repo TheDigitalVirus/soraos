@@ -11,6 +11,7 @@ use sora_ui::{Fonts, IconCache, Scale};
 use crate::cursor::{CursorImage, CursorKind, CursorSet};
 use crate::keymap::{Keyboard, Layout};
 use crate::look::Look;
+use crate::net::{NetPopup, NetworkStatus};
 use crate::shell::{ClockFace, Launcher, Menu, Panel, Switcher};
 use crate::volume::{Indicator, Volume};
 use crate::window::{Ctl, Window};
@@ -123,6 +124,8 @@ pub struct Engine {
     pub(crate) panel: Panel,
     pub(crate) launcher: Launcher,
     pub(crate) menu: Menu,
+    pub(crate) network: NetworkStatus,
+    pub(crate) net_popup: NetPopup,
     pub(crate) switcher: Switcher,
     pub(crate) clipboard: String,
 
@@ -257,6 +260,8 @@ impl Engine {
             panel: Panel::new(screen, scale),
             launcher: Launcher::new(),
             menu: Menu::new(),
+            network: NetworkStatus::default(),
+            net_popup: NetPopup::new(),
             switcher: Switcher::new(),
             clipboard: String::new(),
             now: 0,
@@ -316,8 +321,10 @@ impl Engine {
         self.launcher.place(self.panel.rect, scale);
         self.launcher.dirty = true;
         self.menu.open = false;
+        self.net_popup.open = false;
         self.indicator.until = None;
         self.menu.dirty = true;
+        self.net_popup.dirty = true;
         self.switcher.open = false;
         self.snap = None;
         let (o, n) = (old.percent() as i64, scale.percent() as i64);
@@ -407,6 +414,7 @@ impl Engine {
         self.launcher.place(self.panel.rect, self.look.s);
         self.launcher.dirty = true;
         self.menu.open = false;
+        self.net_popup.open = false;
         self.indicator.until = None;
         self.switcher.open = false;
         for i in 0..self.wins.len() {
@@ -448,6 +456,7 @@ impl Engine {
         self.panel.dirty = true;
         self.launcher.dirty = true;
         self.menu.dirty = true;
+        self.net_popup.dirty = true;
         self.switcher.dirty = true;
         self.indicator.dirty = true;
         let ids: Vec<ClientId> = self.clients.iter().filter(|c| c.greeted).map(|c| c.id).collect();
@@ -469,6 +478,7 @@ impl Engine {
             self.kbd.set_layout(l);
             self.dirty_panel();
             self.menu.dirty = true;
+            self.net_popup.dirty = true;
             if self.menu.open {
                 self.damage.add(self.menu.rect);
             }
@@ -483,6 +493,7 @@ impl Engine {
         }
         self.reduce_motion = on;
         self.menu.dirty = true;
+        self.net_popup.dirty = true;
         if self.menu.open {
             self.damage.add(self.menu.rect);
         }
@@ -831,6 +842,7 @@ impl Engine {
         self.panel.dirty = true;
         self.launcher.dirty = true;
         self.menu.dirty = true;
+        self.net_popup.dirty = true;
         if self.switcher.open {
             self.switcher.dirty = true;
             self.switcher.thumbs_dirty = true;

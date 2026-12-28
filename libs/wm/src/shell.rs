@@ -1,5 +1,5 @@
 //! The desktop shell built into the compositor: panel (launcher button, taskbar, status,
-//! keyboard layout, clock, power), the app launcher, the quick-settings / power menu and the
+//! network, volume, keyboard layout, clock, power), the app launcher, the quick-settings / power menu and the
 //! Alt-Tab window switcher.
 //!
 //! Each element owns a small cached surface re-rendered only when its state changes; the
@@ -17,6 +17,7 @@ use sora_ui::{Icon, IconCache, Scale};
 
 use crate::keymap::Layout;
 use crate::look::{Look, PANEL_H, PANEL_MARGIN};
+use crate::net::NetworkStatus;
 use crate::volume::{self, Volume};
 use crate::window::Window;
 use crate::{AppEntry, Status};
@@ -60,7 +61,7 @@ pub(crate) fn style(look: &Look, size: f32, color: Color) -> TextStyle<'static> 
 }
 
 /// Baseline that vertically centres a line of `st` in a box of height `h` starting at `y`.
-fn baseline(st: &TextStyle<'_>, y: i32, h: i32) -> i32 {
+pub(crate) fn baseline(st: &TextStyle<'_>, y: i32, h: i32) -> i32 {
     let lm = st.line_metrics();
     y + ((h as f32 + lm.ascent - lm.descent) / 2.0) as i32
 }
@@ -158,6 +159,7 @@ pub(crate) enum PanelHit {
     Launcher,
     Task(u32),
     Volume,
+    Network,
     Layout,
     Status,
     Clock,
@@ -179,13 +181,15 @@ pub(crate) struct Panel {
     pub s: Scale,
     /// There is a sound device: the volume has an item.
     pub sound: bool,
+    /// There is a network device: the network has an item.
+    pub network: bool,
 }
 
 const P_BTN: i32 = 38;
 
 impl Panel {
     pub fn new(screen: Size, s: Scale) -> Panel {
-        let mut p = Panel { rect: Rect::EMPTY, cache: Surface::new(0, 0), dirty: true, part: Rect::EMPTY, tasks: Vec::new(), hover: None, pressed: None, s, sound: false };
+        let mut p = Panel { rect: Rect::EMPTY, cache: Surface::new(0, 0), dirty: true, part: Rect::EMPTY, tasks: Vec::new(), hover: None, pressed: None, s, sound: false, network: false };
         p.place(screen, s);
         p
     }
@@ -229,8 +233,22 @@ impl Panel {
             Rect::new(l.x, self.y0(), 0, self.px(P_BTN))
         }
     }
+    /// The network (without a network device nothing, at the place of the item beside it).
+    pub fn network_rect(&self) -> Rect {
+        let v = self.volume_rect();
+        if self.network {
+            Rect::new(
+                v.x - self.px(4 + 34),
+                self.y0(),
+                self.px(34),
+                self.px(P_BTN),
+            )
+        } else {
+            Rect::new(v.x, self.y0(), 0, self.px(P_BTN))
+        }
+    }
     pub fn status_rect(&self) -> Rect {
-        let l = self.volume_rect();
+        let l = self.network_rect();
         Rect::new(l.x - self.px(4 + 64), self.y0(), self.px(64), self.px(P_BTN))
     }
 
@@ -241,6 +259,7 @@ impl Panel {
             PanelHit::Launcher => Some(self.launcher_btn()),
             PanelHit::Task(id) => self.tasks.iter().find(|(i, _)| *i == id).map(|(_, r)| *r),
             PanelHit::Volume => Some(self.volume_rect()).filter(|r| r.w > 0),
+            PanelHit::Network => Some(self.network_rect()).filter(|r| r.w > 0),
             PanelHit::Layout => Some(self.layout_rect()),
             PanelHit::Status => Some(self.status_rect()),
             PanelHit::Clock => Some(self.clock_rect()),
@@ -313,6 +332,9 @@ impl Panel {
         if self.volume_rect().contains(l) {
             return Some(PanelHit::Volume);
         }
+        if self.network_rect().contains(l) {
+            return Some(PanelHit::Network);
+        }
         if self.status_rect().contains(l) {
             return Some(PanelHit::Status);
         }
@@ -330,6 +352,8 @@ pub(crate) struct PanelState<'a> {
     pub clock: ClockFace,
     pub layout: Layout,
     pub volume: Volume,
+    pub network: &'a NetworkStatus,
+    pub network_open: bool,
 }
 
 /// Re-renders the panel cache: all of it when `p.dirty` (or resized), else only `p.part`
@@ -349,6 +373,7 @@ pub(crate) fn render_panel(p: &mut Panel, st: &PanelState<'_>, look: &Look, g: &
     let (hover, pressed) = (p.hover, p.pressed);
     let lb = p.launcher_btn();
     let (pw, cr, lr, vr, sr) = (p.power_btn(), p.clock_rect(), p.layout_rect(), p.volume_rect(), p.status_rect());
+    let nr = p.network_rect();
     let tasks = p.tasks.clone();
     let colors = look.ui.colors;
     let mut c = p.cache.canvas();
@@ -411,6 +436,18 @@ pub(crate) fn render_panel(p: &mut Panel, st: &PanelState<'_>, look: &Look, g: &
         let h = (track.h * v / 100).clamp(if *v > 0 { px(2) } else { 0 }, track.h);
         let col = if *v >= 90 { colors.danger } else if *v >= 70 { colors.warning } else { colors.accent };
         c.fill_rounded_rect(Rect::new(track.x, track.bottom() - h, track.w, h), tw as f32 * 0.5, col);
+    }
+    // Network.
+    if nr.w > 0 {
+        if let Some(bg) = bg_for(PanelHit::Network, st.network_open) {
+            c.fill_rounded_rect(nr, pxf(10.0), bg);
+        }
+        let color = if st.network.connected() {
+            colors.text
+        } else {
+            colors.text_dim
+        };
+        icons.draw_centered(&mut c, st.network.icon(), nr, px(18), color);
     }
     // Volume.
     if vr.w > 0 {

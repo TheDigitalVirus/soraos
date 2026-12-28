@@ -437,6 +437,11 @@ pub mod sys {
     /// `NET_INFO` is called with it. `NetInfo::generation` counts those changes. Waiting on a
     /// watch costs nothing while the network is quiet. Errors: `LIMIT`, `NO_MEMORY`.
     pub const NET_WATCH: u64 = 154;
+    /// `wlan_info(out: *mut WlanInfo, len, flags) -> size`. The Wi-Fi device and the networks
+    /// its last scan heard; `net::WLAN_SCAN` in `flags` asks for a new scan first (one under
+    /// way counts). A net watch (`NET_WATCH`) fires when any of this changes. Errors:
+    /// `BUFFER_TOO_SMALL`, `INVALID` (unknown flag).
+    pub const WLAN_INFO: u64 = 155;
     /// First and last numbers of the network range (`NOSYS` for unassigned ones).
     pub const NET_FIRST: u64 = 140;
     pub const NET_LAST: u64 = 159;
@@ -1118,6 +1123,23 @@ pub mod net {
     pub const DGRAM_BUFFER: usize = 64 * 1024;
     /// `DatagramInfo::flags`: the datagram was larger than the buffer.
     pub const DGRAM_TRUNCATED: u8 = 1;
+    /// `WlanInfo::flags`: there is a Wi-Fi device.
+    pub const WLAN_PRESENT: u32 = 1;
+    /// `WlanInfo::flags`: a scan is asked for or under way.
+    pub const WLAN_SCANNING: u32 = 2;
+    /// `WlanInfo::flags`: the device stopped working.
+    pub const WLAN_FAILED: u32 = 4;
+    /// `wlan_info` flag: ask for a new scan.
+    pub const WLAN_SCAN: u32 = 1;
+    /// `WlanNetwork::security`.
+    pub const SECURITY_OPEN: u8 = 0;
+    pub const SECURITY_WEP: u8 = 1;
+    pub const SECURITY_WPA: u8 = 2;
+    pub const SECURITY_WPA2: u8 = 3;
+    pub const SECURITY_WPA2_TKIP: u8 = 4;
+    pub const SECURITY_WPA3: u8 = 5;
+    pub const SECURITY_ENTERPRISE: u8 = 6;
+    pub const SECURITY_OTHER: u8 = 7;
     /// `SocketInfo::state` for TCP (RFC 9293 names); datagram sockets report 0.
     pub const TCP_CLOSED: u32 = 0;
     pub const TCP_LISTEN: u32 = 1;
@@ -1233,6 +1255,51 @@ pub struct SocketInfo {
     pub retransmits: u64,
 }
 
+/// One network of `WlanInfo` (40 bytes). The name is as it came from the air: any bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WlanNetwork {
+    pub ssid: [u8; 32],
+    pub ssid_len: u8,
+    pub channel: u8,
+    /// `net::SECURITY_*`.
+    pub security: u8,
+    /// dBm.
+    pub signal: i8,
+    pub _pad: [u8; 4],
+}
+
+/// Networks `WlanInfo` holds.
+pub const WLAN_NETWORKS: usize = 32;
+
+/// `WLAN_INFO` (1300 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WlanInfo {
+    /// `net::WLAN_*`.
+    pub flags: u32,
+    /// Entries of `networks` in use, the strongest first.
+    pub count: u32,
+    /// Scans finished since boot.
+    pub scans: u32,
+    pub mac: [u8; 6],
+    pub _pad: [u8; 2],
+    pub networks: [WlanNetwork; WLAN_NETWORKS],
+}
+
+impl Default for WlanInfo {
+    fn default() -> Self {
+        WlanInfo {
+            flags: 0,
+            count: 0,
+            scans: 0,
+            mac: [0; 6],
+            _pad: [0; 2],
+            networks: [WlanNetwork::default(); WLAN_NETWORKS],
+        }
+    }
+}
+
 /// `NET_INFO` (280 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -1318,6 +1385,8 @@ const _: () = assert!(
         && core::mem::size_of::<SocketInfo>() == 120
         && core::mem::size_of::<NetInfo>() == 280
         && core::mem::size_of::<NetConfig>() == 168
+        && core::mem::size_of::<WlanNetwork>() == 40
+        && core::mem::size_of::<WlanInfo>() == 1300
         && core::mem::size_of::<NetSocket>() == 112
 );
 

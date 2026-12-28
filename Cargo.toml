@@ -46,6 +46,7 @@ sora-app = { path = "libs/app" }
 sora-splash = { path = "libs/splash" }
 sora-r8168 = { path = "libs/r8168" }
 sora-mt7601u = { path = "libs/mt7601u" }
+sora-wifi = { path = "libs/wifi" }
 sora-intro = { path = "libs/intro" }
 
 [profile.dev]

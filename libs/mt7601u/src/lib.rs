@@ -21,12 +21,19 @@
 //! OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 //! ```
 //!
+//! [`Radio`] brings the radio up and gives the frames that arrive.
+//!
 //! QEMU does not emulate this chip; the tests in `tests/chip.rs` script one. Linux's
 //! `mt7601u` was consulted where noted (no code taken).
 //!
-//! Left out: every other chip of the family (MT7610U, MT7612U), and for now the radio.
+//! Left out: every other chip of the family (MT7610U, MT7612U), and for now transmitting.
 #![no_std]
 #![forbid(unsafe_code)]
+
+mod radio;
+mod tables;
+
+pub use radio::{CHANNELS, RX_BUFFER, Radio, Received};
 
 /// Vendor and product of the sticks that have this chip.
 pub const IDS: &[(u16, u16)] = &[

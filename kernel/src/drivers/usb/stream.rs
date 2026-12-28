@@ -118,6 +118,11 @@ impl Stream {
         self.finished.push_back((buffer, 0));
     }
 
+    /// Whether there is something to take, or nothing more will come.
+    pub fn ready(&self) -> bool {
+        self.stopped || !self.finished.is_empty()
+    }
+
     pub fn take(&mut self) -> Option<(usize, usize)> {
         self.finished.pop_front()
     }

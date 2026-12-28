@@ -439,7 +439,10 @@ impl Controller {
                             p.waiting.clear();
                             wake = true;
                         } else if let Some(st) = s.streams.iter_mut().find(|p| of(p.slot, p.dci)) {
-                            network |= st.complete(e);
+                            let news = st.complete(e);
+                            network |= news;
+                            // Who waits for a stream sleeps where commands do.
+                            wake |= news;
                         }
                     }
                     // Port status changes: devices are found at boot only.
@@ -820,6 +823,23 @@ impl Controller {
         p.take()
     }
 
+    /// Sleeps until a stream has a finished buffer (or has stopped), at most `timeout`;
+    /// takes the buffer.
+    pub(super) fn stream_wait(
+        &self,
+        slot: u8,
+        dci: u8,
+        timeout: Duration,
+    ) -> Option<(usize, usize)> {
+        let ready = || {
+            let s = self.state.lock();
+            let found = s.streams.iter().find(|p| p.slot == slot && p.dci == dci);
+            found.is_none_or(Stream::ready)
+        };
+        self.done.wait_timeout(ready, timeout);
+        self.stream_take(slot, dci)
+    }
+
     /// Queues `len` bytes of buffer `buffer` of a stream (to be filled, or to be sent).
     pub(super) fn stream_post(&self, slot: u8, dci: u8, buffer: usize, len: usize) {
         if self.dead.load(Ordering::Acquire) {
@@ -899,34 +919,52 @@ impl Controller {
         net::attach(self, d.slot, &d.place(), mac, streams, notify)
     }
 
-    /// Configures a Wi-Fi stick's first bulk OUT endpoint and hands it to its driver.
+    /// Configures a Wi-Fi stick's first bulk IN and OUT endpoints and hands it to its driver.
     fn start_wifi(
         &'static self,
         mut device: Device,
         configuration: u8,
-        out: desc::BulkEndpoint,
+        (input, out): (desc::BulkEndpoint, desc::BulkEndpoint),
     ) -> Result<(), &'static str> {
         let d = &mut device;
-        let dci = 2 * out.number;
-        self.input_context(d, 1 | 1 << dci);
+        let (rx, tx) = (2 * input.number + 1, 2 * out.number);
+        self.input_context(d, 1 | 1 << rx | 1 << tx);
         let dw0 = d.output.read::<u32>(0);
-        self.put(d, 1, 0, (dw0 & !(0x1f << 27)) | u32::from(dci) << 27);
-        let ring = Ring::new().ok_or("no memory")?;
-        let mps = u32::from(out.max_packet);
-        let dw = [0, 3 << 1 | 2 << 3 | u32::from(out.burst) << 8 | mps << 16];
-        self.put_endpoint(d, dci, dw, ring.position(), 3072);
+        self.put(d, 1, 0, (dw0 & !(0x1f << 27)) | u32::from(rx.max(tx)) << 27);
+        let mut rings = Vec::new();
+        for (dci, kind, ep) in [(rx, 6, input), (tx, 2, out)] {
+            let ring = Ring::new().ok_or("no memory")?;
+            let mps = u32::from(ep.max_packet);
+            let dw = [0, 3 << 1 | kind << 3 | u32::from(ep.burst) << 8 | mps << 16];
+            self.put_endpoint(d, dci, dw, ring.position(), 3072);
+            rings.push(ring);
+        }
         self.input_command(d, CONFIGURE_ENDPOINT)?;
         self.control(d, [0, 9, configuration, 0, 0, 0, 0, 0])
             .map_err(|_| "cannot be configured")?;
+        let (Some(tx_ring), Some(rx_ring)) = (rings.pop(), rings.pop()) else {
+            return Err("an endpoint is missing");
+        };
+        let bytes = wifi::RX_BUFFERS * sora_mt7601u::RX_BUFFER;
+        let memory = Box::leak(Box::new(DmaBuf::new(bytes).ok_or("no memory")?));
+        self.add_stream(Stream::new(
+            d.slot,
+            rx,
+            rx_ring,
+            usize::from(input.max_packet),
+            memory,
+            sora_mt7601u::RX_BUFFER,
+            wifi::RX_BUFFERS,
+        ));
         self.state.lock().pipes.push(Pipe {
             slot: d.slot,
-            dci,
-            ring,
+            dci: tx,
+            ring: tx_ring,
             max_packet: usize::from(out.max_packet),
             waiting: Vec::with_capacity(MAX_TD),
             completion: None,
         });
-        wifi::found(self, device, dci);
+        wifi::found(self, device, rx, tx, memory);
         Ok(())
     }
 
@@ -1102,13 +1140,13 @@ impl Controller {
         let cfg_value = cfg[5];
         let name = self.string(d, dev[15]);
         if sora_mt7601u::IDS.contains(&(vendor, product)) {
-            let out = desc::first_bulk_out(&cfg).ok_or("no bulk endpoint")?;
+            let pair = desc::first_bulk_pair(&cfg).ok_or("no bulk endpoints")?;
             let place = d.place();
             info!(
                 "usb: {:04x}:{:04x} \"{}\" {}: MT7601U",
                 vendor, product, name, place
             );
-            self.start_wifi(device, cfg_value, out)?;
+            self.start_wifi(device, cfg_value, pair)?;
             return Ok(Found::Driven);
         }
         const HUB: u8 = 9;
