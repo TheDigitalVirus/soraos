@@ -1,33 +1,35 @@
-# vibeOS
+# SORAOS
 
-An operating system for arm64, written from scratch in Rust — by language models.
+An operating system for x86_64 and arm64, written from scratch in Rust — by language models.
 
-![The vibeOS desktop: terminal, system monitor and calculator](docs/screenshots/desktop.png)
+![The desktop: terminal, system monitor and calculator](docs/screenshots/desktop.png)
 
-vibeOS is an experiment: can today's LLMs build a complete operating system, with a graphical
-desktop, and keep it small and fast? The code here was written by **Claude Opus 5.5** agents,
-organised and checked by **Claude Fable 5.2** acting as coordinator (briefs, code review,
-verification in QEMU, merges and a few small integration fixes). No code was written by hand:
-the human part was direction — what to build next, and the decisions the models asked for.
-It took four days (30 November – 3 December 2026).
+SORAOS builds on [vibeOS](docs/adr/046-base-vibeos.md) (MIT, by DimitriFourny), an experiment in
+whether today's LLMs can build a complete operating system, with a graphical desktop, and keep it
+small and fast. The vibeOS code was written by **Claude Opus 5.5** agents, organised and checked by
+**Claude Fable 5.2** acting as coordinator, with no code written by hand, between 30 November and
+3 December 2026. SORAOS takes it from there: x86_64, drivers for PC hardware, sound and video,
+reading other systems' disks, users and permissions.
 
-It boots in QEMU (`virt` machine) and uses no third-party code at all: the kernel, the
-libraries, the programs and the build tool depend only on Rust's `core`, `alloc` and, on the
-host, `std`.
+It boots in QEMU and depends on no third-party code: the kernel, the libraries and the programs
+use only Rust's `core` and `alloc`. The build tool uses `std`, and has one optional crate that
+downloads UEFI firmware (ADR-049).
 
 ## How light it is
 
-Measured on the release build, QEMU with HVF on Apple Silicon, 1 CPU, 512 MiB of RAM:
+Measured on 29 December 2026 on the release build of commit `6df685f`. Sizes are of the arm64
+build. Boot time and RAM are of the x86_64 build in QEMU with KVM inside WSL2 (nested
+virtualisation, Intel Core i7-10700), 1 CPU, 512 MiB of RAM, with `nosplash`.
 
 | | |
 |---|---|
-| Kernel image | 739 KiB |
-| Whole system image (42 programs, fonts, CA roots) | 10.8 MiB |
-| Kernel entry to the first desktop frame on screen | 10 ms |
-| RAM in use, idle desktop | 11 MiB |
-| RAM in use with terminal, system monitor and calculator open | 30 MiB |
-| Third-party crates | 0 |
-| Lines of Rust | about 259,000 (kernel 34k, libraries 141k, programs 68k, build tool 14k) |
+| Kernel image (arm64) | 1155 KiB |
+| Whole system image, arm64 (50 programs, fonts, CA roots) | 12.8 MiB |
+| Kernel entry to the first desktop frame on screen (x86_64, median of 3) | 193 ms |
+| RAM in use, idle desktop (x86_64) | 11 MiB |
+| RAM in use with terminal, system monitor and calculator open (x86_64) | 24 MiB |
+| Third-party crates in the operating system | 0 |
+| Lines of Rust | about 339,000 (kernel 53k, libraries 187k, programs 75k, build tool 18k, boot loaders and the rest 6k) |
 
 Nothing polls and nothing spins: idle CPUs sleep in `wfi`, the scheduler is tickless, and
 I/O is driven by interrupts and events. The compositor redraws only damaged rectangles.
@@ -39,12 +41,16 @@ memory objects, channels, files, sockets; rights on every handle).
 - Preemptive SMP scheduler with per-CPU run queues, fair-share virtual runtime and work
   stealing.
 - Virtual memory with W^X everywhere, a buddy allocator and a slab heap with per-CPU caches.
-- Hardware found through the device tree: PL011, GICv2/v3, ARM generic timer, PSCI, PL031,
-  virtio (gpu, input, blk, net, rng) over MMIO or PCI with MSI-X.
-- Two boot paths: QEMU `-kernel`, or UEFI with its own loader on a GPT disk image.
+- arm64 hardware found through the device tree (PL011, GICv2/v3, ARM generic timer, PSCI, PL031);
+  x86_64 through ACPI (APIC, TSC, CMOS clock, PS/2).
+- virtio (gpu, input, blk, net, rng, sound) over MMIO or PCI, NVMe, SATA (AHCI), USB (xHCI: hubs,
+  keyboards, mice, sticks, Ethernet), HD Audio, Realtek Ethernet and a MediaTek WiFi stick.
+- Boots by UEFI with its own loader (x86_64 and arm64), or by QEMU `-kernel` (arm64).
+- Users, groups and file permissions, checked in the kernel; accounts with Argon2id passwords.
 
 **Storage and network**
 - A persistent copy-on-write filesystem, tested with power cuts at random moments.
+- FAT, ext2/3/4 and NTFS volumes of other systems, mounted read only.
 - An IPv4 stack: Ethernet, ARP, ICMP, UDP, TCP, DHCP, loopback; DNS resolver in userspace.
 - Cryptography from scratch, constant time where it matters: SHA-2, HMAC, HKDF, ChaCha20-Poly1305,
   AES-GCM, X25519, Ed25519, ECDSA and RSA verification. Tested against published vectors
@@ -58,7 +64,9 @@ memory objects, channels, files, sockets; rights on every handle).
 - A 2D graphics library with a TrueType rasteriser, and a widget toolkit on top of it.
 - A boot animation of about 2 s, begun by the kernel and finished by the compositor (any key skips it, `nosplash`
   turns it off).
-- Apps: Terminal, Files, Editor, Calculator, System Monitor, Settings, About, a widget gallery.
+- Apps: Terminal, Files, Editor, Player, Calculator, System Monitor, Settings, About, a widget
+  gallery.
+- Sound (WAV, FLAC, MP3, AAC) and video (H.264 in MP4), decoded by the system's own libraries.
 
 **Command line**
 - A bash-like shell: `if`/`while`/`for`/`case`, functions, `$(...)`, `$((...))`, `[[ ]]`,
@@ -84,12 +92,14 @@ protected secret store that no path-taking system call can reach.
 
 ## Build and run
 
-You need the Rust toolchain (the version is pinned in `rust-toolchain.toml`; `rustup` installs
-it on first use) and `qemu-system-aarch64`. Development and testing happened on macOS on Apple
-Silicon, where QEMU uses HVF; elsewhere add `--tcg` for software emulation.
+You need a Unix host (Linux, WSL2 or macOS; the build tool does not compile on Windows itself),
+the Rust toolchain (the version is pinned in `rust-toolchain.toml`; `rustup` installs it on first
+use) and QEMU (`qemu-system-x86_64`, `qemu-system-aarch64`). QEMU uses KVM or HVF where it can;
+add `--tcg` for software emulation.
 
 ```sh
-cargo xtask run                   # boot to the desktop in a QEMU window
+cargo xtask run                   # boot to the desktop in a QEMU window (arm64)
+cargo xtask run --arch x86_64     # ... the x86_64 build
 cargo xtask run --theme light     # ... with the light theme (the default is dark)
 cargo xtask run --headless        # serial console only: a shell in your terminal
 cargo xtask run --ssh --ssh-key KEY.pub    # an ed25519 public key; then: ssh -p 2222 sora@127.0.0.1
@@ -109,22 +119,23 @@ cargo xtask fstest    # persistence across reboots and power cuts
 cargo test -p sora-gfx    # host unit tests of a pure library (same for the others)
 ```
 
-There are about 1,000 host unit tests, 150 kernel self-tests, a userspace suite that runs in
-the guest and end-to-end tests that drive the desktop with injected mouse and keyboard input
+There are about 1,400 host unit tests, about 180 kernel self-tests and 320 userspace tests that run
+in the guest, and end-to-end tests that drive the desktop with injected mouse and keyboard input
 and compare pixels. All of it is hermetic: the network tests talk to small servers that the
 build tool starts on the host's loopback address, and nothing reaches the Internet.
 
 ## How it was made
 
-The coordinator model never wrote features itself. For each piece of work it wrote a brief,
-started one or more Opus agents in their own git worktree, read their diff, and ran the full
-matrix in QEMU before merging: HVF and software emulation, debug and release builds, 1 to 8
-CPUs, both boot paths, both virtio buses. Security-sensitive and core changes (scheduler,
-memory, cryptography, TLS, SSH, the secret store) went to a second, independent agent whose
-job was to break them with tests, and its findings went back to the author.
+This describes vibeOS, the base. Its coordinator model never wrote features itself. For each
+piece of work it wrote a brief, started one or more Opus agents in their own git worktree, read
+their diff, and ran the full matrix in QEMU before merging: HVF and software emulation, debug and
+release builds, 1 to 8 CPUs, both boot paths, both virtio buses. Security-sensitive and core
+changes (scheduler, memory, cryptography, TLS, SSH, the secret store) went to a second,
+independent agent whose job was to break them with tests, and its findings went back to the
+author.
 
-[`CLAUDE.md`](CLAUDE.md) is the contract every agent worked from: the hard rules (no
-third-party crates, stable Rust, no busy-waiting, `unsafe` confined and justified), the
+[`CLAUDE.md`](CLAUDE.md) is the contract every agent works from: the hard rules (third-party
+crates only by a written decision, stable Rust, no busy-waiting, `unsafe` confined and justified), the
 architecture, and what each part guarantees and does not guarantee. It is the best place to
 start reading.
 
@@ -132,8 +143,11 @@ start reading.
 
 This is a demonstration, not a product.
 
-- It runs on QEMU's `virt` machine only. No real hardware has been tried.
-- IPv4 only; TLS 1.3 client only; no sound; no web browser; one user and no file permissions.
+- It is developed and tested in QEMU. Several drivers for real hardware (Realtek Ethernet, USB
+  Ethernet) have never run on the real chip.
+- IPv4 only; TLS 1.3 client only; no web browser.
+- Sound is output only. WiFi needs one particular USB stick (MT7601U), open or WPA2 networks only.
+- There are accounts and file permissions, but no login screen yet.
 - The cryptography follows the constructions of audited libraries and is heavily tested, but
   it has not been audited itself. Do not trust it with real secrets.
 - The shell is bash-like, not bash: no arrays, and variables are never split into words.
