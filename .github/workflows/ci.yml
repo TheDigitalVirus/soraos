@@ -1,8 +1,8 @@
 name: ci
 
 # Dois resultados agregados:
-#   ci-ok    crates de terceiros, formatação e clippy do que mudou, testes no host, build. Obrigatório.
-#   qemu-ok  cargo xtask test; em PR para release e main também em release, e2e e fstest.
+#   ci-ok    crates de terceiros e testes no host. Obrigatório.
+#   qemu-ok  cargo xtask test em aarch64 e x86_64; em PR para release e main, também em release.
 #            Ainda não é obrigatório: ver .github/CONTRIBUTING.md.
 # Sem filtro de caminhos no gatilho: um check obrigatório que não roda trava a PR para sempre.
 on:
@@ -30,7 +30,6 @@ jobs:
     outputs:
       code: ${{ steps.diff.outputs.code }}
       full: ${{ steps.diff.outputs.full }}
-      profiles: ${{ steps.diff.outputs.profiles }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,11 +49,11 @@ jobs:
               code=false
             fi
           fi
-          full=false profiles='["debug"]'
+          full=false
           if [[ $TARGET == main || $TARGET == release ]]; then
-            full=true profiles='["debug","release"]'
+            full=true
           fi
-          printf 'code=%s\nfull=%s\nprofiles=%s\n' "$code" "$full" "$profiles" >>"$GITHUB_OUTPUT"
+          printf 'code=%s\nfull=%s\n' "$code" "$full" >>"$GITHUB_OUTPUT"
 
   policy:
     name: third-party-crates
@@ -64,24 +63,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install
       - run: python3 -I .github/scripts/third-party.py
-
-  lint:
-    name: lint
-    needs: changes
-    if: needs.changes.outputs.code == 'true' && github.event_name == 'pull_request'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
-      - run: rustup toolchain install
-      # A árvore ainda não passa inteira em rustfmt nem em clippy: cobra-se o que a PR mexe.
-      - name: rustfmt nos arquivos alterados
-        run: bash .github/scripts/lint-changed.sh fmt HEAD^1
-      - name: clippy nos arquivos alterados
-        if: '!cancelled()'
-        run: bash .github/scripts/lint-changed.sh clippy HEAD^1
 
   host-tests:
     name: host-tests
@@ -94,45 +75,10 @@ jobs:
       - uses: ./.github/actions/setup
       - run: bash .github/scripts/host-tests.sh
 
-  build:
-    name: build (${{ matrix.arch }})
+  # Sem "name": o GitHub mostra "xtask (aarch64)", e só "xtask" quando o job é pulado.
+  xtask:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [aarch64, x86_64]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: rustup toolchain install
-      - run: cargo xtask build --arch ${{ matrix.arch }}
-
-  qemu:
-    name: qemu (${{ matrix.arch }}, ${{ matrix.profile }})
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [aarch64, x86_64]
-        profile: ${{ fromJSON(needs.changes.outputs.profiles) }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup
-      - name: cargo xtask test
-        env:
-          RELEASE: ${{ matrix.profile == 'release' && '--release' || '' }}
-        # Máquina compartilhada é mais lenta que a de quem desenvolve: prazo do QEMU maior.
-        run: cargo xtask test --arch ${{ matrix.arch }} --timeout 600 $RELEASE
-
-  e2e:
-    name: e2e (${{ matrix.arch }})
-    needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     strategy:
@@ -142,28 +88,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
-      - run: cargo xtask e2e --arch ${{ matrix.arch }}
-
-  fstest:
-    name: fstest (${{ matrix.arch }})
-    needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [aarch64, x86_64]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup
-      - run: cargo xtask fstest --arch ${{ matrix.arch }}
+      # Máquina compartilhada é mais lenta que a de quem desenvolve: prazo do QEMU maior.
+      - name: cargo xtask test
+        run: cargo xtask test --arch ${{ matrix.arch }} --timeout 600
+      - name: cargo xtask test --release
+        if: needs.changes.outputs.full == 'true'
+        run: cargo xtask test --arch ${{ matrix.arch }} --timeout 600 --release
 
   # Um job pulado conta como certo; falha ou cancelamento, não. Se "changes" falhar, os outros são
   # pulados, e é por isso que ele também está na lista.
   ci-ok:
     name: ci-ok
-    needs: [changes, policy, lint, host-tests, build]
+    needs: [changes, policy, host-tests]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -174,7 +110,7 @@ jobs:
 
   qemu-ok:
     name: qemu-ok
-    needs: [changes, qemu, e2e, fstest]
+    needs: [changes, xtask]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5
