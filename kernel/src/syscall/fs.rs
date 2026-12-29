@@ -3,16 +3,20 @@
 //! with `rights::SECRETS`). `FS_OPEN` and the stream calls live in `handlers`.
 
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec;
 use core::mem::size_of;
 
 use sora_abi::{Stat, StatFs, fs as vfs, limits, rights, sys};
 
 use super::SysResult;
-use crate::fs::{self, File, ops, secrets};
+use crate::fs::{self, Change, File, ops, secrets};
 use crate::object::{Error, KResult, Resource};
-use crate::proc::usercopy::{Pod, check_range, copy_from_user, copy_to_user, copy_vec_from_user, write_user};
-use crate::proc;
+use crate::proc::usercopy::{
+    Pod, check_range, copy_from_user, copy_to_user, copy_vec_from_user, write_user,
+};
+use crate::proc::{self, Cred, Gid, Uid};
+use sora_users::Mode;
 
 // SAFETY: repr(C) structs of integers and byte arrays without padding (sizes asserted in
 // sora-abi), so every byte is initialised and any bit pattern is valid.
@@ -26,21 +30,37 @@ pub const IO_CHUNK: usize = 256 * 1024;
 
 pub fn call(nr: u64, a: &[u64; 6]) -> SysResult {
     match nr {
-        sys::FS_MKDIR => ops::mkdir(&path(a[0], a[1])?).map(|_| 0),
-        sys::FS_UNLINK => ops::unlink(&path(a[0], a[1])?).map(|_| 0),
-        sys::FS_RMDIR => ops::rmdir(&path(a[0], a[1])?).map(|_| 0),
+        sys::FS_MKDIR => ops::mkdir(&cred(), &path(a[0], a[1])?).map(|_| 0),
+        sys::FS_UNLINK => ops::unlink(&cred(), &path(a[0], a[1])?).map(|_| 0),
+        sys::FS_RMDIR => ops::rmdir(&cred(), &path(a[0], a[1])?).map(|_| 0),
+        sys::FS_CHMOD => {
+            let p = path(a[0], a[1])?;
+            let mode = u16::try_from(a[2]).ok().and_then(Mode::new);
+            let mode = mode.ok_or(Error::INVALID)?;
+            ops::change(&cred(), &p, Change::Mode(mode)).map(|_| 0)
+        }
+        sys::FS_CHOWN => {
+            let p = path(a[0], a[1])?;
+            let id = |v: u64| match u32::try_from(v) {
+                Ok(vfs::KEEP) => Ok(None),
+                Ok(v) => u16::try_from(v).map(Some).map_err(|_| Error::INVALID),
+                Err(_) => Err(Error::INVALID),
+            };
+            let change = Change::Owner(id(a[2])?.map(Uid), id(a[3])?.map(Gid));
+            ops::change(&cred(), &p, change).map(|_| 0)
+        }
         sys::FS_RENAME => {
             let from = path(a[0], a[1])?;
             let to = path(a[2], a[3])?;
-            ops::rename(&from, &to).map(|_| 0)
+            ops::rename(&cred(), &from, &to).map(|_| 0)
         }
         sys::FS_STAT => {
             let p = path(a[0], a[1])?;
-            put(a[2], a[3], &ops::stat(&p)?)
+            put(a[2], a[3], &ops::stat(&cred(), &p)?)
         }
         sys::FS_STATFS => {
             let p = path(a[0], a[1])?;
-            put(a[2], a[3], &ops::statfs(&p)?)
+            put(a[2], a[3], &ops::statfs(&cred(), &p)?)
         }
         sys::FS_SYNC => fs::sync_all().map(|_| 0),
         sys::FILE_STAT => {
@@ -76,10 +96,15 @@ pub fn call(nr: u64, a: &[u64; 6]) -> SysResult {
                 vfs::TIME_NOW => Some(now),
                 v => Some(v),
             };
-            f.node().set_times(t(a[1]), t(a[2])).map(|_| 0)
+            f.node().set_times(&cred(), t(a[1]), t(a[2])).map(|_| 0)
         }
         _ => Err(Error::NOSYS),
     }
+}
+
+/// Who is calling.
+fn cred() -> Arc<Cred> {
+    proc::current().cred().clone()
 }
 
 /// Copies a path argument in (`NAME_TOO_LONG` over `PATH_MAX`, `INVALID` if not UTF-8).

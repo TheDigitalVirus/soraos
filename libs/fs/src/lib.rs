@@ -53,7 +53,7 @@
 //!
 //!   | type | key offset | value |
 //!   |------|------------|-------|
-//!   | inode | 0 | 64 bytes: kind, mode, nlink, size, blocks, parent, crtime, mtime (ns), entry count, flags |
+//!   | inode | 0 | 64 bytes: kind, mode, nlink, size, blocks, parent, crtime, mtime (ns), entry count, flags, owner, group |
 //!   | inline data | 0 | the file's bytes, for files of at most [`INLINE_MAX`] bytes |
 //!   | extent | file block | disk block, length, generation (64-bit everything) |
 //!   | dir entry | `hash48(name) << 16 \| collision` | child inode, kind, name (≤ 255 bytes UTF-8) |
@@ -310,6 +310,10 @@ pub struct Stat {
     pub blocks: u64,
     /// Free-form mode/flags word (permissions etc.; not interpreted by the filesystem).
     pub mode: u16,
+    /// Owner and group (not interpreted by the filesystem).
+    pub uid: u16,
+    /// See `uid`.
+    pub gid: u16,
     /// Creation time (caller's clock, nanoseconds).
     pub crtime: u64,
     /// Last modification time (caller's clock, nanoseconds).
@@ -320,6 +324,17 @@ pub struct Stat {
     pub parent: Ino,
     /// 0 once unlinked (the inode lives on while open).
     pub nlink: u32,
+}
+
+/// Whose a new file is and what its mode says ([`Fs::create_as`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Attr {
+    /// The mode word.
+    pub mode: u16,
+    /// Owner.
+    pub uid: u16,
+    /// Group.
+    pub gid: u16,
 }
 
 /// Volume usage.

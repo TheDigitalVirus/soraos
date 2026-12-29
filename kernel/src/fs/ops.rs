@@ -10,15 +10,23 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use sora_abi::{Stat, StatFs, fs as vfs, rights};
+use sora_users::{Access, Cred, Mode};
 
 use super::{
-    File, FileSystem, Node, Resolved, UserPath, is_mount_point, mount_for, resolve_comps,
-    resolve_comps_open,
+    Change, File, FileSystem, Node, Resolved, UserPath, check, is_mount_point, mount_for,
+    resolve_comps, resolve_comps_open,
 };
 use crate::object::{Error, KResult};
 
-const OPEN_FLAGS: u32 =
-    vfs::READ | vfs::WRITE | vfs::CREATE | vfs::EXCL | vfs::TRUNC | vfs::APPEND | vfs::DIRECTORY;
+const OPEN_FLAGS: u32 = vfs::READ
+    | vfs::WRITE
+    | vfs::CREATE
+    | vfs::EXCL
+    | vfs::TRUNC
+    | vfs::APPEND
+    | vfs::DIRECTORY
+    | vfs::MODE
+    | 0o7777 << 16;
 
 /// The parent directory of a path and the final name.
 pub struct Parent {
@@ -30,7 +38,7 @@ pub struct Parent {
 
 /// Resolves everything but the last component. The path itself must not be `/` or a mount
 /// point (`BUSY`).
-pub fn parent(path: &UserPath) -> KResult<Parent> {
+pub fn parent(cred: &Cred, path: &UserPath) -> KResult<Parent> {
     let comps = path.comps();
     let Some((&last, dir)) = comps.split_last() else {
         return Err(Error::BUSY);
@@ -38,7 +46,7 @@ pub fn parent(path: &UserPath) -> KResult<Parent> {
     if is_mount_point(comps) {
         return Err(Error::BUSY);
     }
-    let r = resolve_comps(dir)?;
+    let r = resolve_comps(cred, dir)?;
     if r.node.kind() != vfs::KIND_DIR {
         return Err(Error::NOT_DIR);
     }
@@ -51,10 +59,15 @@ pub fn parent(path: &UserPath) -> KResult<Parent> {
 }
 
 /// `FS_OPEN`: returns the file object and the handle rights.
-pub fn open(path: &str, flags: u32) -> KResult<(Arc<File>, u32)> {
-    if flags & !OPEN_FLAGS != 0 {
+pub fn open(cred: &Cred, path: &str, flags: u32) -> KResult<(Arc<File>, u32)> {
+    if flags & !OPEN_FLAGS != 0 || (flags & vfs::MODE == 0 && flags >> 16 != 0) {
         return Err(Error::INVALID);
     }
+    let mode = if flags & vfs::MODE == 0 {
+        None
+    } else {
+        Some(Mode::new((flags >> 16) as u16).ok_or(Error::INVALID)?)
+    };
     let write = flags & vfs::WRITE != 0;
     if (flags & (vfs::TRUNC | vfs::APPEND) != 0 && !write)
         || (flags & vfs::EXCL != 0 && flags & vfs::CREATE == 0)
@@ -67,11 +80,12 @@ pub fn open(path: &str, flags: u32) -> KResult<(Arc<File>, u32)> {
     let excl = flags & vfs::EXCL != 0;
     // Every branch yields a node whose open is registered; from `File::open` on, the file
     // owns it and dropping it (also on the error returns below) closes it.
+    let mut new = false;
     let r = if flags & vfs::CREATE != 0 {
-        let p = parent(&up).map_err(|e| if e == Error::BUSY { Error::IS_DIR } else { e })?;
+        let p = parent(cred, &up).map_err(|e| if e == Error::BUSY { Error::IS_DIR } else { e })?;
         if p.fs.read_only() {
             // Nothing can be created, but an existing file opens as usual.
-            match resolve_comps_open(comps) {
+            match resolve_comps_open(cred, comps) {
                 Ok(r) if excl => {
                     drop(File::open(r, comps, false));
                     return Err(Error::ALREADY_EXISTS);
@@ -81,7 +95,9 @@ pub fn open(path: &str, flags: u32) -> KResult<(Arc<File>, u32)> {
                 Err(e) => return Err(e),
             }
         } else {
-            let node = p.fs.create(&*p.dir, &p.name, vfs::KIND_FILE, excl)?;
+            let (node, made) =
+                p.fs.create(cred, &*p.dir, &p.name, vfs::KIND_FILE, excl, mode)?;
+            new = made;
             if node.kind() == vfs::KIND_DIR {
                 return Err(Error::IS_DIR); // an existing directory (not registered open)
             }
@@ -92,7 +108,7 @@ pub fn open(path: &str, flags: u32) -> KResult<(Arc<File>, u32)> {
             }
         }
     } else {
-        resolve_comps_open(comps)?
+        resolve_comps_open(cred, comps)?
     };
     let ro = r.fs.read_only();
     let f = File::open(r, comps, flags & vfs::APPEND != 0);
@@ -111,10 +127,24 @@ pub fn open(path: &str, flags: u32) -> KResult<(Arc<File>, u32)> {
             return Err(Error::READ_ONLY);
         }
     }
+    // Reading is what one asks for by not asking to write. Who made the file just now needs no
+    // leave; anyone else needs it for what was asked, on the very node that was opened.
+    let read = flags & vfs::READ != 0 || !write;
+    if !new {
+        let want = match (read, write) {
+            (true, true) => Access::READ | Access::WRITE,
+            (true, false) => Access::READ,
+            (false, _) => Access::WRITE,
+        };
+        check(cred, &f.node().perm(), f.node().kind(), want)?;
+    }
     if flags & vfs::TRUNC != 0 {
         f.node().truncate(0)?;
     }
-    let mut rt = rights::BASIC | rights::READ;
+    let mut rt = rights::BASIC;
+    if read {
+        rt |= rights::READ;
+    }
     if write {
         rt |= rights::WRITE;
     }
@@ -129,8 +159,8 @@ fn writable(fs: &Arc<dyn FileSystem>) -> KResult<()> {
     }
 }
 
-pub fn mkdir(path: &str) -> KResult<()> {
-    let p = parent(&UserPath::parse(path)?).map_err(|e| {
+pub fn mkdir(cred: &Cred, path: &str) -> KResult<()> {
+    let p = parent(cred, &UserPath::parse(path)?).map_err(|e| {
         if e == Error::BUSY {
             Error::ALREADY_EXISTS
         } else {
@@ -138,39 +168,48 @@ pub fn mkdir(path: &str) -> KResult<()> {
         }
     })?;
     writable(&p.fs)?;
-    p.fs.create(&*p.dir, &p.name, vfs::KIND_DIR, true)?;
+    p.fs.create(cred, &*p.dir, &p.name, vfs::KIND_DIR, true, None)?;
     Ok(())
 }
 
-pub fn unlink(path: &str) -> KResult<()> {
-    let p = parent(&UserPath::parse(path)?)?;
+pub fn unlink(cred: &Cred, path: &str) -> KResult<()> {
+    let p = parent(cred, &UserPath::parse(path)?)?;
     writable(&p.fs)?;
-    p.fs.unlink(&*p.dir, &p.name)
+    p.fs.unlink(cred, &*p.dir, &p.name)
 }
 
-pub fn rmdir(path: &str) -> KResult<()> {
-    let p = parent(&UserPath::parse(path)?)?;
+pub fn rmdir(cred: &Cred, path: &str) -> KResult<()> {
+    let p = parent(cred, &UserPath::parse(path)?)?;
     writable(&p.fs)?;
-    p.fs.rmdir(&*p.dir, &p.name)
+    p.fs.rmdir(cred, &*p.dir, &p.name)
 }
 
-pub fn rename(from: &str, to: &str) -> KResult<()> {
+pub fn rename(cred: &Cred, from: &str, to: &str) -> KResult<()> {
     // Both paths are checked before either is resolved.
     let (from, to) = (UserPath::parse(from)?, UserPath::parse(to)?);
-    let s = parent(&from)?;
-    let d = parent(&to)?;
+    let s = parent(cred, &from)?;
+    let d = parent(cred, &to)?;
     if s.fs_id != d.fs_id {
         return Err(Error::CROSS_DEVICE);
     }
     writable(&s.fs)?;
-    s.fs.rename(&*s.dir, &s.name, &*d.dir, &d.name)
+    s.fs.rename(cred, &*s.dir, &s.name, &*d.dir, &d.name)
 }
 
-pub fn stat(path: &str) -> KResult<Stat> {
+/// `FS_CHMOD` / `FS_CHOWN`.
+pub fn change(cred: &Cred, path: &str, change: Change) -> KResult<()> {
+    let up = UserPath::parse(path)?;
+    let comps = up.comps();
+    let (fs, _, skip) = mount_for(comps)?;
+    writable(&fs)?;
+    fs.change(cred, &comps[skip..], change)
+}
+
+pub fn stat(cred: &Cred, path: &str) -> KResult<Stat> {
     let up = UserPath::parse(path)?;
     let comps = up.comps();
     let (fs, fs_id, skip) = mount_for(comps)?;
-    let mut s = fs.stat_path(&comps[skip..])?;
+    let mut s = fs.stat_path(cred, &comps[skip..])?;
     s.fs_id = fs_id;
     if fs.read_only() {
         s.flags |= vfs::FLAG_READ_ONLY;
@@ -178,8 +217,8 @@ pub fn stat(path: &str) -> KResult<Stat> {
     Ok(s)
 }
 
-pub fn statfs(path: &str) -> KResult<StatFs> {
-    let r = resolve_comps(UserPath::parse(path)?.comps())?;
+pub fn statfs(cred: &Cred, path: &str) -> KResult<StatFs> {
+    let r = resolve_comps(cred, UserPath::parse(path)?.comps())?;
     let mut s = r.fs.statfs()?;
     s.fs_id = r.fs_id;
     Ok(s)
@@ -187,7 +226,7 @@ pub fn statfs(path: &str) -> KResult<StatFs> {
 
 /// Names in a directory (self-tests and diagnostics).
 pub fn list(path: &str) -> KResult<Vec<String>> {
-    let (f, _) = open(path, vfs::READ | vfs::DIRECTORY)?;
+    let (f, _) = open(&Cred::ROOT, path, vfs::READ | vfs::DIRECTORY)?;
     let mut out = Vec::new();
     let mut ents = alloc::vec![sora_abi::DirEntry::empty(); 16];
     loop {

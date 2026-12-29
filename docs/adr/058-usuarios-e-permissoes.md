@@ -1,6 +1,6 @@
 # ADR-058 — Usuários e permissões: as regras e a senha guardada
 
-**Estado:** proposto (28/12/2026). As decisões marcadas com (D) são do dono do projeto. O kernel ainda não usa nada disto: este é o primeiro passo (US1) do plano, só as bibliotecas.
+**Estado:** proposto (28/12/2026). As decisões marcadas com (D) são do dono do projeto. US1 (as bibliotecas) e US2 (o kernel confere) estão feitos; tudo ainda roda como root.
 
 ## Contexto
 O SORAOS não tem usuários: qualquer programa lê e troca qualquer arquivo de `/data`. O plano (`claude/SORAOS_plano_usuarios_permissoes.md`, no Projeto) leva a login, permissões de arquivo e `sudo` em sete passos.
@@ -16,8 +16,17 @@ O SORAOS não tem usuários: qualquer programa lê e troca qualquer arquivo de `
 - **Uma linha de senha estragada não derruba o login:** acima de 256 MiB, 16 passadas ou 4 lanes ela é recusada, e só vale a grafia que o próprio sistema escreve.
 - Linux é GPL: serviu de gabarito em execução, nenhum código foi copiado.
 
+## No kernel (US2)
+- **Identidade por processo**, um `Arc<Cred>` fixado na criação. Trocar de usuário é só ao criar o processo (`PROCESS_SPAWN_AS`) e exige `rights::SET_USER`, que o `init` tem e a sessão não recebe.
+- **O `sora-fs` guarda, o kernel confere.** A biblioteca não conhece política; o kernel confere e usa sob o mesmo lock do volume. As operações do `FileSystem` recebem `&Cred`, para que esquecer não compile.
+- **Formato:** uid e gid nos 4 bytes livres do registro; o bit `RO_OWNERS` em `ro_compat` faz um SORAOS antigo abrir o volume só para leitura, em vez de apagar os donos ao regravar.
+- **Recusa não informa:** sem `x` na pasta, a resposta é `ACCESS` exista o nome ou não.
+- **`x` para executar fica para o US3**, junto do `chmod` de linha de comando.
+- Medido em TCG, release: o kernel cresceu 8 KiB (arm64) e 12,5 KiB (x86_64); `stat`, `open` e listagem não mudaram acima do ruído.
+
 ## Como foi conferido
 - A regra contra um Linux em execução (`libs/users/tests/linux.py`): os 512 modos, arquivo e pasta, seis identidades, os sete acessos; e `unlink` com *sticky bit*, `chown` e `chmod` de verdade.
+- No kernel: `user/tests/src/t_users.rs` (dois usuários, cada operação proibida recusada; falha se a conferência for desligada) e `fstest` (dono e modo depois de reiniciar e de cortar a energia).
 - Argon2id contra o vetor do RFC e 59 casos da implementação de referência em C; BLAKE2b contra a `hashlib` do Python.
 
 ## Consequências

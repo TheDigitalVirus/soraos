@@ -16,6 +16,7 @@ use alloc::vec::Vec;
 
 use sora_abi::{fs as vfs, limits};
 use sora_crypto::zeroize::Zeroize;
+use sora_users::{Cred, Mode};
 
 use super::{FileSystem, Node, OpenNode};
 use crate::info;
@@ -72,7 +73,16 @@ fn store(fs: &dyn FileSystem, create: bool) -> KResult<Arc<dyn Node>> {
             if fs.read_only() {
                 return Err(Error::READ_ONLY);
             }
-            fs.create(&*root, vfs::SECRETS_DIR, vfs::KIND_DIR, false)?
+            let mode = Mode::new(0o700);
+            fs.create(
+                &Cred::ROOT,
+                &*root,
+                vfs::SECRETS_DIR,
+                vfs::KIND_DIR,
+                false,
+                mode,
+            )?
+            .0
         }
         Err(e) => return Err(e),
     };
@@ -86,7 +96,7 @@ fn store(fs: &dyn FileSystem, create: bool) -> KResult<Arc<dyn Node>> {
 pub fn read(fs: &dyn FileSystem, name: &str) -> KResult<SecretBuf> {
     check_name(name)?;
     let _g = LOCK.lock();
-    let node = OpenNode::from_registered(fs.walk_open(&[vfs::SECRETS_DIR, name])?);
+    let node = OpenNode::from_registered(fs.walk_open(&Cred::ROOT, &[vfs::SECRETS_DIR, name])?);
     if node.kind() != vfs::KIND_FILE {
         return Err(Error::NOT_FOUND);
     }
@@ -120,8 +130,10 @@ pub fn write(fs: &dyn FileSystem, name: &str, data: &[u8]) -> KResult<()> {
     let dir = store(fs, true)?;
     // `name` never starts with '.', so the temporary file cannot collide with a record.
     let tmp = format!(".tmp-{name}");
-    let _ = fs.unlink(&*dir, &tmp);
-    let node = OpenNode::from_registered(fs.create(&*dir, &tmp, vfs::KIND_FILE, true)?);
+    let _ = fs.unlink(&Cred::ROOT, &*dir, &tmp);
+    let mode = Mode::new(0o600);
+    let (file, _) = fs.create(&Cred::ROOT, &*dir, &tmp, vfs::KIND_FILE, true, mode)?;
+    let node = OpenNode::from_registered(file);
     let written = (|| {
         let mut done = 0;
         while done < data.len() {
@@ -134,8 +146,9 @@ pub fn write(fs: &dyn FileSystem, name: &str, data: &[u8]) -> KResult<()> {
         Ok(())
     })();
     drop(node);
-    if let Err(e) = written.and_then(|()| fs.rename(&*dir, &tmp, &*dir, name)) {
-        let _ = fs.unlink(&*dir, &tmp);
+    let renamed = |()| fs.rename(&Cred::ROOT, &*dir, &tmp, &*dir, name);
+    if let Err(e) = written.and_then(renamed) {
+        let _ = fs.unlink(&Cred::ROOT, &*dir, &tmp);
         return Err(e);
     }
     fs.sync()
@@ -151,8 +164,10 @@ pub fn remove(fs: &dyn FileSystem, name: &str) -> KResult<()> {
     let dir = store(fs, false)?;
     // A write that a crash cut between creating the temporary file and renaming it leaves
     // the record's bytes there: they go with the record.
-    let tmp_gone = fs.unlink(&*dir, &format!(".tmp-{name}")).is_ok();
-    match fs.unlink(&*dir, name) {
+    let tmp_gone = fs
+        .unlink(&Cred::ROOT, &*dir, &format!(".tmp-{name}"))
+        .is_ok();
+    match fs.unlink(&Cred::ROOT, &*dir, name) {
         Err(Error::NOT_FOUND) if tmp_gone => {}
         r => r?,
     }

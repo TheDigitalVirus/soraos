@@ -2,8 +2,9 @@
 //!
 //! `register(name)` creates a channel pair; the kernel keeps one end in the registry and the
 //! server gets the other (the *listener*). `connect(name)` creates a fresh channel pair, sends
-//! the server end to the listener as a message (8 bytes: client pid, LE + 1 handle) and gives
-//! the client end to the caller. When the listener is closed the name disappears.
+//! the server end to the listener as a message (16 bytes: the client's pid (8), uid (2),
+//! gid (2) and session (4), little-endian, + 1 handle) and gives the client end to the caller.
+//! The kernel says who the client is; a service never takes the client's word for it. When the listener is closed the name disappears.
 
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
@@ -11,6 +12,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use sora_abi::{limits, rights};
+use sora_users::Cred;
 
 use super::channel::{Channel, Message};
 use super::{Error, HandleEntry, KResult};
@@ -63,7 +65,12 @@ pub fn register(name: &[u8]) -> KResult<Arc<Channel>> {
 }
 
 /// Connects to `name`; returns the client endpoint.
-pub fn connect(name: &[u8], client_pid: u64) -> KResult<Arc<Channel>> {
+pub fn connect(name: &[u8], client_pid: u64, client: &Cred) -> KResult<Arc<Channel>> {
+    let mut who = Vec::with_capacity(16);
+    who.extend_from_slice(&client_pid.to_le_bytes());
+    who.extend_from_slice(&client.uid().0.to_le_bytes());
+    who.extend_from_slice(&client.gid().0.to_le_bytes());
+    who.extend_from_slice(&client.session().to_le_bytes());
     validate_name(name)?;
     let k = {
         let mut reg = REGISTRY.lock();
@@ -79,11 +86,7 @@ pub fn connect(name: &[u8], client_pid: u64) -> KResult<Arc<Channel>> {
         }
     };
     let (client, server) = Channel::create();
-    let msg = Message::new(
-        client_pid.to_le_bytes().to_vec(),
-        vec![HandleEntry::new(server, CHANNEL_RIGHTS)],
-        None,
-    )?;
+    let msg = Message::new(who, vec![HandleEntry::new(server, CHANNEL_RIGHTS)], None)?;
     match k.write(msg) {
         Ok(()) => Ok(client),
         Err((Error::PEER_CLOSED, _)) => Err(Error::NOT_FOUND),

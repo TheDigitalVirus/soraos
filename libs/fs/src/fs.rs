@@ -89,6 +89,23 @@ pub struct Fs<D: BlockDevice> {
     clock: Option<Clock>,
 }
 
+pub(crate) fn stat_of(ino: Ino, i: &Inode) -> Stat {
+    Stat {
+        ino,
+        kind: i.public_kind(),
+        size: i.size,
+        blocks: i.blocks,
+        mode: i.mode,
+        uid: i.uid,
+        gid: i.gid,
+        crtime: i.crtime,
+        mtime: i.mtime,
+        entries: i.nentries,
+        parent: i.parent,
+        nlink: i.nlink,
+    }
+}
+
 fn boxed_block() -> Box<[u8; BS]> {
     let v: Box<[u8]> = vec![0u8; BS].into_boxed_slice();
     match v.try_into() {
@@ -175,6 +192,7 @@ pub fn format<D: BlockDevice>(dev: &D, opts: &FormatOptions) -> Result<()> {
         uuid: opts.uuid,
         format_time: opts.time,
         commit_time: opts.time,
+        ro_compat: RO_OWNERS,
         ..Super::default()
     };
     let mut sbb = boxed_block();
@@ -471,6 +489,7 @@ impl<D: BlockDevice> Fs<D> {
             uuid: self.uuid,
             format_time: self.format_time,
             commit_time: self.now(),
+            ro_compat: RO_OWNERS,
             ..Super::default()
         };
         sb.encode(&mut self.tmp);
@@ -571,18 +590,7 @@ impl<D: BlockDevice> Fs<D> {
     /// Attributes of `ino`.
     pub fn stat(&mut self, ino: Ino) -> Result<Stat> {
         let i = self.inode(ino)?;
-        Ok(Stat {
-            ino,
-            kind: i.public_kind(),
-            size: i.size,
-            blocks: i.blocks,
-            mode: i.mode,
-            crtime: i.crtime,
-            mtime: i.mtime,
-            entries: i.nentries,
-            parent: i.parent,
-            nlink: i.nlink,
-        })
+        Ok(stat_of(ino, &i))
     }
 
     /// Sets the creation and/or modification time.
@@ -608,6 +616,18 @@ impl<D: BlockDevice> Fs<D> {
         self.ensure_space(self.meta_bound(1, 0), Class::Normal)?;
         self.op(|fs| {
             i.mode = mode;
+            fs.put_inode(ino, &i)
+        })
+    }
+
+    /// Sets the owner and the group.
+    pub fn set_owner(&mut self, ino: Ino, uid: u16, gid: u16) -> Result<()> {
+        self.writable()?;
+        let mut i = self.inode(ino)?;
+        self.ensure_space(self.meta_bound(1, 0), Class::Normal)?;
+        self.op(|fs| {
+            i.uid = uid;
+            i.gid = gid;
             fs.put_inode(ino, &i)
         })
     }

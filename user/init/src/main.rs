@@ -85,6 +85,8 @@ static SESSIONS: &[Session] = &[
 const CONSOLE_ROOT_RIGHTS: u32 =
     rights::BASIC | rights::MANAGE | rights::OPEN_PROCESS | rights::NET_ADMIN;
 const _: () = assert!(CONSOLE_ROOT_RIGHTS & rights::SECRETS == 0);
+const SESSION_ROOT_RIGHTS: u32 = CONSOLE_ROOT_RIGHTS | rights::SECRETS;
+const _: () = assert!(SESSION_ROOT_RIGHTS & rights::SET_USER == 0);
 
 /// Session started when no flag of [`SESSIONS`] is given (`nogui` and the kernel's own
 /// `gfxdemo` suppress it).
@@ -203,8 +205,14 @@ fn run_tests(root: &Option<Handle>, dev: &Devices, filter: &str, mut mgr: Option
     // configuration (`net` tests) and use the secret store (`secrets`, `agent` tests) but not
     // power off.
     if let Some(r) = root.as_ref().and_then(|r| {
-        r.duplicate(rights::BASIC | rights::OPEN_PROCESS | rights::NET_ADMIN | rights::SECRETS)
-            .ok()
+        r.duplicate(
+            rights::BASIC
+                | rights::OPEN_PROCESS
+                | rights::NET_ADMIN
+                | rights::SECRETS
+                | rights::SET_USER,
+        )
+        .ok()
     }) {
         cmd = cmd.handle(r);
     }
@@ -288,10 +296,11 @@ impl Running {
             .args(self.args.iter().map(|s| s.as_str()))
             .args(again);
         cmd = dev.lend(cmd);
+        // Everything but starting programs as somebody else, which is init's alone.
         if let Some(r) = dev
             .root
             .as_ref()
-            .and_then(|r| r.duplicate(rights::SAME).ok())
+            .and_then(|r| r.duplicate(SESSION_ROOT_RIGHTS).ok())
         {
             cmd = cmd.handle(r);
         }

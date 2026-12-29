@@ -18,6 +18,15 @@ use crate::handle::{AsHandle, Handle};
 use crate::sys;
 use crate::time::Instant;
 
+/// Who connected, as the kernel says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Peer {
+    pub pid: u64,
+    pub uid: u16,
+    pub gid: u16,
+    pub session: u32,
+}
+
 /// A registered service name; closing it unregisters the name.
 #[derive(Debug)]
 pub struct Listener(Channel);
@@ -39,14 +48,44 @@ pub fn connect(name: &str) -> Result<Channel> {
 impl Listener {
     /// Next pending connection without blocking: `(channel, client pid)`.
     pub fn try_accept(&self) -> Result<(Channel, u64)> {
+        self.try_accept_peer().map(|(c, p)| (c, p.pid))
+    }
+
+    /// [`Listener::try_accept`] with the client's user and session.
+    pub fn try_accept_peer(&self) -> Result<(Channel, Peer)> {
         let mut buf = Vec::new();
         let mut hs = Vec::new();
         self.0.read(&mut buf, &mut hs)?;
-        let pid = buf
-            .get(..8)
-            .map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap_or([0; 8])));
+        let b: [u8; 16] = buf
+            .get(..16)
+            .and_then(|b| b.try_into().ok())
+            .ok_or(Error::BAD_STATE)?;
+        let [
+            p0,
+            p1,
+            p2,
+            p3,
+            p4,
+            p5,
+            p6,
+            p7,
+            u0,
+            u1,
+            g0,
+            g1,
+            s0,
+            s1,
+            s2,
+            s3,
+        ] = b;
+        let peer = Peer {
+            pid: u64::from_le_bytes([p0, p1, p2, p3, p4, p5, p6, p7]),
+            uid: u16::from_le_bytes([u0, u1]),
+            gid: u16::from_le_bytes([g0, g1]),
+            session: u32::from_le_bytes([s0, s1, s2, s3]),
+        };
         let h = hs.pop().ok_or(Error::BAD_STATE)?;
-        Ok((Channel::from_handle(h), pid))
+        Ok((Channel::from_handle(h), peer))
     }
 
     /// Waits for the next connection.

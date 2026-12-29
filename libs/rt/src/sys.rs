@@ -106,6 +106,27 @@ pub fn object_wait_many(
     ))
 }
 
+pub fn process_spawn_as(
+    res: u32,
+    args: &sora_abi::SpawnArgs,
+    user: &sora_abi::UserSpec,
+) -> Result<u32> {
+    ret(raw(
+        sys::PROCESS_SPAWN_AS,
+        res as u64,
+        args as *const _ as u64,
+        user as *const _ as u64,
+        0,
+        0,
+        0,
+    ))
+    .map(|v| v as u32)
+}
+
+pub fn process_cred(out: &mut sora_abi::UserSpec) -> Result<u64> {
+    ret(raw(sys::PROCESS_CRED, out as *mut _ as u64, 0, 0, 0, 0, 0))
+}
+
 pub fn process_spawn(args: &sora_abi::SpawnArgs) -> Result<u32> {
     ret(raw(
         sys::PROCESS_SPAWN,

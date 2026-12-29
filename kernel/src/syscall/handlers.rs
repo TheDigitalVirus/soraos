@@ -7,7 +7,7 @@ use core::mem::size_of;
 
 use sora_abi::{
     CPU_ANY, DEADLINE_INFINITE, DirEntry, EXIT_KILLED, FileInfo, HandleInfo, ReadResult, SpawnArgs,
-    SysInfo, VmoInfo, WaitItem, info, limits, rights, sys, vm as prot,
+    SysInfo, UserSpec, VmoInfo, WaitItem, info, limits, rights, sys, vm as prot,
 };
 
 use super::SysResult;
@@ -24,7 +24,7 @@ use crate::proc::usercopy::{
     check_range, copy_from_user, copy_to_user, copy_vec_from_user, load_user_u32, read_user,
     slice_bytes, slice_bytes_mut, write_user,
 };
-use crate::proc::{self, PROCESS_RIGHTS, Process, THREAD_RIGHTS, UserThread};
+use crate::proc::{self, Cred, Gid, PROCESS_RIGHTS, Process, THREAD_RIGHTS, Uid, UserThread};
 use crate::time::Instant;
 use crate::{mm, percpu, sched, time};
 
@@ -46,6 +46,8 @@ pub fn call(nr: u64, a: &[u64; 6]) -> SysResult {
         sys::OBJECT_INFO => object_info(hv(a[0])?, a[1], a[2], a[3]),
         sys::OBJECT_WAIT_MANY => object_wait_many(a[0], a[1], a[2]),
         sys::PROCESS_SPAWN => process_spawn(a[0]),
+        sys::PROCESS_SPAWN_AS => process_spawn_as(hv(a[0])?, a[1], a[2]),
+        sys::PROCESS_CRED => process_cred(a[0]),
         sys::PROCESS_EXIT => process_exit(a[0] as i64),
         sys::PROCESS_KILL => process_kill(hv(a[0])?),
         sys::PROCESS_OPEN => process_open(hv(a[0])?, a[1], a[2]),
@@ -302,6 +304,41 @@ fn read_u32s(addr: u64, n: usize) -> KResult<Vec<u32>> {
 }
 
 fn process_spawn(args_ptr: u64) -> SysResult {
+    let cred = proc::current().cred().clone();
+    spawn_from(args_ptr, cred)
+}
+
+/// `PROCESS_SPAWN_AS`: the authority is checked before anything else is looked at.
+fn process_spawn_as(res: u32, args_ptr: u64, user: u64) -> SysResult {
+    proc::current().get::<Resource>(res, rights::SET_USER)?;
+    let u: UserSpec = read_user(usize_arg(user))?;
+    let n = usize::from(u.count);
+    if u._reserved != 0 || n > limits::GROUPS_MAX {
+        return Err(Error::INVALID);
+    }
+    let groups = u.groups.map(Gid);
+    let cred = Cred::new(Uid(u.uid), Gid(u.gid), &groups[..n], u.session).ok_or(Error::INVALID)?;
+    spawn_from(args_ptr, Arc::new(cred))
+}
+
+fn process_cred(out: u64) -> SysResult {
+    let p = proc::current();
+    let c = p.cred();
+    let mut u = UserSpec {
+        uid: c.uid().0,
+        gid: c.gid().0,
+        count: c.groups().len() as u16,
+        session: c.session(),
+        ..UserSpec::default()
+    };
+    for (d, g) in u.groups.iter_mut().zip(c.groups()) {
+        *d = g.0;
+    }
+    write_user(usize_arg(out), &u)?;
+    Ok(0)
+}
+
+fn spawn_from(args_ptr: u64, cred: Arc<Cred>) -> SysResult {
     let a: SpawnArgs = read_user(usize_arg(args_ptr))?;
     if a.flags != 0 {
         return Err(Error::INVALID);
@@ -335,6 +372,7 @@ fn process_spawn(args_ptr: u64) -> SysResult {
         name: Some(&name),
         parent: p.pid(),
         cpu: (a.cpu != CPU_ANY).then_some(a.cpu as usize),
+        cred,
     })?;
     match p.add_handle(child.clone(), PROCESS_RIGHTS) {
         Ok(h) => Ok(h as u64),
@@ -374,6 +412,10 @@ fn process_open(res: u32, pid: u64, r: u64) -> SysResult {
     let target = proc::find(pid)
         .filter(|t| !t.is_terminated())
         .ok_or(Error::NOT_FOUND)?;
+    // Only one's own processes, but for root: the resource lets one look, not take over.
+    if !p.cred().is_root() && p.cred().uid() != target.cred().uid() {
+        return Err(Error::ACCESS);
+    }
     add(&p, target, r)
 }
 
@@ -592,7 +634,7 @@ fn service_connect(ptr: u64, len: u64) -> SysResult {
     if !p.with_handles(|t| t.has_room(1)) {
         return Err(Error::LIMIT);
     }
-    let c = service::connect(&name, p.pid())?;
+    let c = service::connect(&name, p.pid(), p.cred())?;
     add(&p, c, service::CHANNEL_RIGHTS)
 }
 
@@ -647,7 +689,7 @@ fn fs_open(ptr: u64, len: u64, flags: u64) -> SysResult {
     if !p.with_handles(|t| t.has_room(1)) {
         return Err(Error::LIMIT);
     }
-    let (f, r) = fs::ops::open(&path, flags)?;
+    let (f, r) = fs::ops::open(p.cred(), &path, flags)?;
     add(&p, f, r)
 }
 

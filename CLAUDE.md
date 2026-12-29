@@ -69,7 +69,7 @@ libs/crypto/   sora-crypto   cryptography (pure, no_std, no alloc): SHA-2 (and S
                              libs/crypto/tests/vectors
 libs/users/    sora-users    users and permissions (pure, no alloc; ADR-058): owners, modes without setuid, credentials that never
                              change, the rules (Linux's: tests/linux.txt is what a real one answered), stored passwords.
-                             Nothing uses it yet: the kernel still lets every program open every file
+                             The kernel checks files by it (see Users); everything still runs as root
 libs/tls/      sora-tls      TLS 1.3 client (pure library): the RFC 8446 state machine, record layer, key schedule,
                              X.509 path validation and host names, the root store format
 libs/ssh/      sora-ssh      SSH-2 server protocol (pure library): version exchange, binary packets, curve25519
@@ -243,6 +243,22 @@ userspace).
   reconfigures the network (`NET_ADMIN`, `NET_CONFIGURE`) and uses the secret store (`SECRETS`, never implied
   by `MANAGE`); duplicates carry a subset of those rights. init gives the session the root, the serial
   console shell the root minus `SECRETS`, `/bin/tests` everything but `MANAGE`.
+- **Users** (ADR-058; `sora-users`): every process has a `Cred` (uid, gid, up to 16 more groups, session),
+  set when it is made and never changed. A child inherits it; only `PROCESS_SPAWN_AS` with a resource carrying
+  `rights::SET_USER` makes another (init has it; the session, the console shell and programs they start do
+  not). `PROCESS_CRED` answers one's own. A service gets the client's uid, gid and session from the kernel with
+  the connection (`sora_rt::service::Peer`). `PROCESS_OPEN` reaches only one's own processes, but for root.
+  **Everything still runs as root** until there are accounts (US4).
+- **Permissions** are checked in the kernel on every path call: `x` on each directory of the way (a refusal
+  says nothing about what is in it), `r`/`w` on open as asked (a write-only open gets no read right), `w`+`x`
+  to make, remove or rename, the sticky bit, `FS_CHMOD` for the owner and root, `FS_CHOWN` for root (the owner
+  may give the group to one of its own). The check and the use are under one lock. After the open, the handle
+  counts. `FileSystem` methods take the `&Cred`, so a path that forgets it does not compile; `Node::lookup`
+  and `fs::lookup` ask nothing and are for the kernel's own use. A new file is made with its owner and mode in
+  one step (`fs::MODE` of the open flags). sora-fs keeps uid and gid in the inode and checks nothing; its
+  superblock bit `RO_OWNERS` makes an older SORAOS mount the volume read only. The system image is root's,
+  read-only for everybody; `/disks` is root's and the administrators' (750/640, `Gid::ADMIN`). Executing
+  still needs only `r` (`x` comes with US3).
 - **Syscalls**: `svc #0`, number in `x8`, arguments in `x0..x5`, result in `x0` (negative = `-errno`).
   Numbers and structs live in `libs/abi` and nowhere else.
 - **Filesystem**: read-only system image at `/` (loaded by QEMU `-initrd`, files mapped zero-copy) and the

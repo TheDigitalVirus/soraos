@@ -50,7 +50,10 @@ pub(crate) const VERSION: u32 = 1;
 /// Feature bits this implementation understands. Unknown `incompat` bits refuse the mount,
 /// unknown `ro_compat` bits force a read-only mount, unknown `compat` bits are ignored.
 pub(crate) const INCOMPAT_KNOWN: u32 = 0;
-pub(crate) const RO_COMPAT_KNOWN: u32 = 0;
+pub(crate) const RO_COMPAT_KNOWN: u32 = RO_OWNERS;
+/// Inodes hold an owner and a group. A sora-fs that does not know writes them as zero, so it
+/// may only read such a volume.
+pub(crate) const RO_OWNERS: u32 = 1;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Super {
@@ -205,6 +208,9 @@ pub(crate) struct Inode {
     /// Directories: number of entries.
     pub nentries: u64,
     pub flags: u32,
+    /// Zero (root) in volumes made before there were owners.
+    pub uid: u16,
+    pub gid: u16,
 }
 
 pub(crate) const KIND_FILE: u16 = 1;
@@ -223,6 +229,8 @@ impl Inode {
         put64(&mut b, 40, self.mtime);
         put64(&mut b, 48, self.nentries);
         put32(&mut b, 56, self.flags);
+        put16(&mut b, 60, self.uid);
+        put16(&mut b, 62, self.gid);
         b
     }
 
@@ -241,6 +249,8 @@ impl Inode {
             mtime: get64(b, 40),
             nentries: get64(b, 48),
             flags: get32(b, 56),
+            uid: get16(b, 60),
+            gid: get16(b, 62),
         };
         let ok = match i.kind {
             KIND_FILE => i.size <= MAX_FILE_SIZE && (i.flags & F_INLINE == 0 || i.size <= crate::INLINE_MAX as u64),

@@ -92,6 +92,12 @@ pub mod sys {
     /// are never reused, so a stale pid cannot reach another process. Errors: `ACCESS` (no
     /// `OPEN_PROCESS`), `WRONG_TYPE`, `NOT_FOUND` (no such live process), `INVALID`, `LIMIT`.
     pub const PROCESS_OPEN: u64 = 17;
+    /// `(res, *SpawnArgs, *UserSpec) -> handle`: [`PROCESS_SPAWN`] as another user. Needs a
+    /// resource handle with `rights::SET_USER`; without one a child is who its parent is.
+    /// `INVALID` with more than [`super::limits::GROUPS_MAX`] groups.
+    pub const PROCESS_SPAWN_AS: u64 = 16;
+    /// `(*UserSpec)`: who the calling process is. It never changes.
+    pub const PROCESS_CRED: u64 = 18;
 
     // ---- memory -----------------------------------------------------------------------------
     /// `vmo_create(size, flags) -> vmo_h`. Anonymous memory object of `size` bytes (rounded up
@@ -268,6 +274,12 @@ pub mod sys {
     pub const SECRET_REMOVE: u64 = 85;
 
     /// First and last numbers of the filesystem range (`NOSYS` for unassigned ones).
+    /// `(path, len, mode)`: sets the nine permissions and the sticky bit (`INVALID` with any
+    /// other bit). Only the owner and root (`ACCESS`).
+    pub const FS_CHMOD: u64 = 86;
+    /// `(path, len, uid, gid)`: sets owner and group, [`super::fs::KEEP`] leaving one as it
+    /// is. Only root gives a file away; an owner may choose among their own groups.
+    pub const FS_CHOWN: u64 = 87;
     pub const FS_FIRST: u64 = 70;
     pub const FS_LAST: u64 = 89;
 
@@ -720,6 +732,8 @@ pub mod rights {
     /// (`SECRET_READ`, `SECRET_WRITE`, `SECRET_REMOVE`), nothing else. Not implied by
     /// `MANAGE`.
     pub const SECRETS: u32 = 1 << 10;
+    /// On a resource: start a process as any user (`PROCESS_SPAWN_AS`), nothing else.
+    pub const SET_USER: u32 = 1 << 11;
     /// `HANDLE_DUPLICATE`: keep the same rights.
     pub const SAME: u32 = u32::MAX;
     pub const BASIC: u32 = DUPLICATE | TRANSFER | WAIT;
@@ -773,6 +787,17 @@ pub mod fs {
     pub const APPEND: u32 = 1 << 5;
     /// `FS_OPEN`: must be a directory.
     pub const DIRECTORY: u32 = 1 << 6;
+    /// `FS_OPEN`: a file made by this call gets the mode in bits 16..28 instead of 644, from
+    /// the first moment ([`create_mode`]).
+    pub const MODE: u32 = 1 << 7;
+
+    /// The `FS_OPEN` flags that make a new file with mode `mode`.
+    pub const fn create_mode(mode: u32) -> u32 {
+        MODE | (mode & 0o7777) << 16
+    }
+
+    /// `FS_CHOWN`: leave this one as it is.
+    pub const KEEP: u32 = u32::MAX;
     /// `FILE_SET_TIMES`: leave this time unchanged.
     pub const TIME_OMIT: u64 = u64::MAX;
     /// `FILE_SET_TIMES`: set this time to now.
@@ -1449,6 +1474,8 @@ pub mod limits {
     /// Longest file name (one path component, bytes of UTF-8).
     pub const NAME_MAX: usize = 255;
     pub const SERVICE_NAME_MAX: usize = 32;
+    /// Groups of a process besides its first one.
+    pub const GROUPS_MAX: usize = 16;
     /// Largest record of the secret store (`SECRET_WRITE`).
     pub const SECRET_MAX: usize = 4096;
     /// Longest record name of the secret store.
@@ -1508,6 +1535,23 @@ pub struct SpawnArgs {
     pub flags: u32,
 }
 
+/// Who a process is (`PROCESS_SPAWN_AS`, `PROCESS_CRED`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UserSpec {
+    pub uid: u16,
+    pub gid: u16,
+    /// How many of `groups` count.
+    pub count: u16,
+    /// Must be 0.
+    pub _reserved: u16,
+    /// One login: what ends when it ends.
+    pub session: u32,
+    pub groups: [u16; limits::GROUPS_MAX],
+}
+
+const _: () = assert!(core::mem::size_of::<UserSpec>() == 44);
+
 /// The block a new process's main thread receives a pointer to in `x0`. Lives at the top of
 /// its stack, together with the data it points to.
 #[repr(C)]
@@ -1566,7 +1610,8 @@ pub struct ProcInfo {
     /// Resident user memory (mapped pages), shared pages included in full.
     pub mem_bytes: u64,
     pub handles: u32,
-    pub _reserved: u32,
+    /// The user it runs as.
+    pub uid: u32,
     /// Monotonic time (ns since boot) the process was created.
     pub start_ns: u64,
     /// Part of `mem_bytes` mapped by this process only (anonymous memory).
@@ -1713,7 +1758,7 @@ impl DirEntry {
     }
 }
 
-/// `FS_STAT` / `FILE_STAT` (64 bytes).
+/// `FS_STAT` / `FILE_STAT` (72 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stat {
@@ -1729,7 +1774,7 @@ pub struct Stat {
     pub mtime: u64,
     /// `fs::KIND_*`.
     pub kind: u32,
-    /// Permission bits (informational: `0o644` files, `0o755` directories).
+    /// The nine permissions and the sticky bit, which the kernel enforces.
     pub mode: u32,
     /// Names pointing to it (0 once unlinked while open).
     pub nlink: u32,
@@ -1737,6 +1782,9 @@ pub struct Stat {
     pub flags: u32,
     /// Id of the mounted filesystem (equal ids = same filesystem; `FS_RENAME` works).
     pub fs_id: u64,
+    /// Owner and group.
+    pub uid: u32,
+    pub gid: u32,
 }
 
 /// `FS_STATFS` (72 bytes).
@@ -1757,7 +1805,7 @@ pub struct StatFs {
 
 const _: () = assert!(
     core::mem::size_of::<DirEntry>() == 280
-        && core::mem::size_of::<Stat>() == 64
+        && core::mem::size_of::<Stat>() == 72
         && core::mem::size_of::<StatFs>() == 72
 );
 

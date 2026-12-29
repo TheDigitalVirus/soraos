@@ -776,7 +776,12 @@ impl core::ops::Deref for UserProcess {
 /// A process with the programs, a data page and a stack, all committed on first touch.
 fn process(name: &str) -> UserProcess {
     use sora_abi::vm::{EXEC, READ, WRITE};
-    let p = Process::new(name.as_bytes(), 0).expect("process");
+    let p = Process::new(
+        name.as_bytes(),
+        0,
+        alloc::sync::Arc::new(crate::proc::Cred::ROOT),
+    )
+    .expect("process");
     let len = &raw const ring3_end as usize - &raw const ring3_start as usize;
     assert!(len <= PAGE_SIZE, "the programs do not fit in a page");
     // SAFETY: the assembly above, in `.rodata`.
@@ -832,7 +837,12 @@ fn float_probe() {
     static PROBE: &[u8] = include_bytes!(env!("SORA_USER_PROBE"));
     const PROBE_STACK: usize = 16 * PAGE_SIZE;
 
-    let p = Process::new(b"fpcheck", 0).expect("process");
+    let p = Process::new(
+        b"fpcheck",
+        0,
+        alloc::sync::Arc::new(crate::proc::Cred::ROOT),
+    )
+    .expect("process");
     let read = |offset: usize, buf: &mut [u8]| {
         let part = PROBE
             .get(offset..offset + buf.len())

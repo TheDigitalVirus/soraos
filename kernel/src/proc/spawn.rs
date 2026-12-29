@@ -13,9 +13,9 @@ use alloc::vec::Vec;
 
 use sora_abi::{STARTUP_MAGIC, STARTUP_VERSION, StartupInfo, fs as vfs, limits, vm as prot};
 
-use super::Process;
 use super::elf;
 use super::usercopy::{bytes_of, slice_bytes};
+use super::{Cred, Process};
 use crate::fs;
 use crate::object::vmo::Vmo;
 use crate::object::{Error, HandleEntry, KResult};
@@ -31,6 +31,8 @@ pub struct Request<'a> {
     pub name: Option<&'a [u8]>,
     pub parent: u64,
     pub cpu: Option<usize>,
+    /// Who the child is. The program is opened as them.
+    pub cred: Arc<Cred>,
 }
 
 pub fn spawn(req: Request) -> KResult<Arc<Process>> {
@@ -38,14 +40,14 @@ pub fn spawn(req: Request) -> KResult<Arc<Process>> {
         return Err(Error::INVALID);
     }
     // Kept open while loading: replacing or deleting the file meanwhile does not free it.
-    let node = fs::OpenNode::new(req.path)?;
+    let node = fs::OpenNode::new(&req.cred, req.path)?;
     if node.kind() != vfs::KIND_FILE {
         return Err(Error::BAD_ELF);
     }
     let size = node.size() as usize;
     let default_name = req.path.rsplit('/').next().unwrap_or(req.path).as_bytes();
     let name = req.name.filter(|n| !n.is_empty()).unwrap_or(default_name);
-    let p = Process::new(name, req.parent)?;
+    let p = Process::new(name, req.parent, req.cred)?;
 
     let read = |off: usize, buf: &mut [u8]| -> KResult<()> {
         match node.read_at(off as u64, buf)? {

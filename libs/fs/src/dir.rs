@@ -8,10 +8,10 @@
 
 use alloc::vec::Vec;
 
-use crate::fs::{Class, Fs};
+use crate::fs::{Class, Fs, stat_of};
 use crate::layout::*;
 use crate::node::Key;
-use crate::{BlockDevice, DirEntry, Error, Ino, Kind, NAME_MAX, ROOT_INO, Result};
+use crate::{Attr, BlockDevice, DirEntry, Error, Ino, Kind, NAME_MAX, ROOT_INO, Result, Stat};
 
 /// Checks a single path component.
 pub(crate) fn valid_name(name: &str) -> Result<&[u8]> {
@@ -88,6 +88,24 @@ impl<D: BlockDevice> Fs<D> {
         self.find_entry(dir, nm)?.map(|f| f.1).ok_or(Error::NotFound)
     }
 
+    /// [`Fs::lookup`] that first shows `allow` the directory; `None` if it says no, whether
+    /// or not the name is there.
+    pub fn lookup_if(
+        &mut self,
+        dir: Ino,
+        name: &str,
+        allow: impl FnOnce(&Stat) -> bool,
+    ) -> Result<Option<Ino>> {
+        let nm = valid_name(name)?;
+        let d = self.dir_inode(dir)?;
+        if !allow(&stat_of(dir, &d)) {
+            return Ok(None);
+        }
+        self.find_entry(dir, nm)?
+            .map(|f| Some(f.1))
+            .ok_or(Error::NotFound)
+    }
+
     /// Resolves a `/`-separated path from the root (`.`, `..` and repeated slashes allowed).
     pub fn resolve(&mut self, path: &str) -> Result<Ino> {
         let mut ino = ROOT_INO;
@@ -114,8 +132,27 @@ impl<D: BlockDevice> Fs<D> {
         Ok((d, name))
     }
 
-    /// Creates an empty file or directory `name` in `dir`.
+    /// Creates an empty file or directory `name` in `dir`, root's, of mode 644 or 755.
     pub fn create(&mut self, dir: Ino, name: &str, kind: Kind) -> Result<Ino> {
+        let mode = match kind {
+            Kind::File => 0o644,
+            Kind::Dir => 0o755,
+        };
+        self.create_as(
+            dir,
+            name,
+            kind,
+            Attr {
+                mode,
+                uid: 0,
+                gid: 0,
+            },
+        )
+    }
+
+    /// Creates an empty file or directory with its owner and mode: there is no moment, and no
+    /// commit, in which it has others.
+    pub fn create_as(&mut self, dir: Ino, name: &str, kind: Kind, attr: Attr) -> Result<Ino> {
         self.writable()?;
         let nm = valid_name(name)?;
         let mut d = self.dir_inode(dir)?;
@@ -131,11 +168,22 @@ impl<D: BlockDevice> Fs<D> {
             let key = fs.free_slot(dir, nm)?;
             let ino = fs.next_ino;
             fs.next_ino += 1;
-            let (k, mode) = match kind {
-                Kind::File => (KIND_FILE, 0o644),
-                Kind::Dir => (KIND_DIR, 0o755),
+            let k = match kind {
+                Kind::File => KIND_FILE,
+                Kind::Dir => KIND_DIR,
             };
-            let i = Inode { kind: k, mode, nlink: 1, parent: dir, crtime: now, mtime: now, ..Inode::default() };
+            let Attr { mode, uid, gid } = attr;
+            let i = Inode {
+                kind: k,
+                mode,
+                uid,
+                gid,
+                nlink: 1,
+                parent: dir,
+                crtime: now,
+                mtime: now,
+                ..Inode::default()
+            };
             fs.tree_put(k_inode(ino), &i.encode())?;
             fs.put_dirent(key, ino, k, nm)?;
             d.nentries = d.nentries.saturating_add(1);

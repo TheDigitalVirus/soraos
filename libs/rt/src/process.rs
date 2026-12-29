@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use sora_abi::{CPU_ANY, ProcInfo, SpawnArgs, info, signals};
+use sora_abi::{CPU_ANY, ProcInfo, SpawnArgs, UserSpec, info, signals};
 
 use crate::error::Result;
 use crate::handle::{AsHandle, Handle, object_info};
@@ -101,6 +101,7 @@ pub struct Command<'a> {
     path: &'a str,
     args: Vec<u8>,
     handles: Vec<Handle>,
+    user: Option<(&'a Handle, UserSpec)>,
     name: &'a str,
     cpu: u32,
     env: crate::env::Changes,
@@ -120,6 +121,7 @@ impl<'a> Command<'a> {
             path,
             args: Vec::from(base.as_bytes()),
             handles: Vec::new(),
+            user: None,
             name: "",
             cpu: CPU_ANY,
             env: crate::env::Changes::default(),
@@ -196,6 +198,13 @@ impl<'a> Command<'a> {
         self
     }
 
+    /// Starts the program as `user` instead of as the caller. `auth` is a resource handle with
+    /// `rights::SET_USER`.
+    pub fn user(mut self, auth: &'a Handle, user: UserSpec) -> Self {
+        self.user = Some((auth, user));
+        self
+    }
+
     /// Pins the main thread to `cpu`.
     pub fn cpu(mut self, cpu: u32) -> Self {
         self.cpu = cpu;
@@ -244,7 +253,10 @@ impl<'a> Command<'a> {
             cpu: self.cpu,
             flags: 0,
         };
-        let r = sys::process_spawn(&a);
+        let r = match &self.user {
+            None => sys::process_spawn(&a),
+            Some((auth, user)) => sys::process_spawn_as(auth.raw(), &a, user),
+        };
         if r.is_ok() {
             for h in self.handles {
                 let _ = h.into_raw();
@@ -255,6 +267,13 @@ impl<'a> Command<'a> {
         // SAFETY: fresh process handle owned by us.
         r.map(|h| Process(unsafe { Handle::from_raw(h) }))
     }
+}
+
+/// Who the calling process is.
+pub fn whoami() -> Result<UserSpec> {
+    let mut u = UserSpec::default();
+    sys::process_cred(&mut u)?;
+    Ok(u)
 }
 
 #[cfg(test)]

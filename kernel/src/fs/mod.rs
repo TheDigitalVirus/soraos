@@ -31,11 +31,48 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use sora_abi::{DirEntry, Stat, StatFs, fs as vfs, limits, obj};
+use sora_users::{Access, Cred, Gid, Kind, Mode, Perm, Uid};
 
 use crate::object::vmo::Vmo;
 use crate::object::{Error, KResult, KernelObject, new_koid};
 use crate::sync::{Mutex, SpinLock};
 use crate::{info, warn};
+
+/// `ACCESS` unless `ok`.
+pub fn require(ok: bool) -> KResult<()> {
+    if ok { Ok(()) } else { Err(Error::ACCESS) }
+}
+
+/// `ACCESS` unless `cred` may do all of `want` with a node of this kind and `perm`.
+pub fn check(cred: &Cred, perm: &Perm, kind: u32, want: Access) -> KResult<()> {
+    let kind = if kind == vfs::KIND_DIR {
+        Kind::Dir
+    } else {
+        Kind::File
+    };
+    require(cred.allowed(perm, kind, want))
+}
+
+/// Root's, with the nine permissions and sticky bit of `mode`.
+pub fn root_perm(mode: u16) -> Perm {
+    perm_of(0, 0, mode)
+}
+
+/// The owner, group and mode a filesystem holds (other bits of the mode word mean nothing).
+pub fn perm_of(uid: u16, gid: u16, mode: u16) -> Perm {
+    Perm {
+        owner: Uid(uid),
+        group: Gid(gid),
+        mode: Mode::new(mode & 0o1777).expect("masked"),
+    }
+}
+
+/// What `FS_CHMOD` and `FS_CHOWN` change.
+#[derive(Clone, Copy)]
+pub enum Change {
+    Mode(Mode),
+    Owner(Option<Uid>, Option<Gid>),
+}
 
 /// A file, directory or device inside a filesystem.
 pub trait Node: Send + Sync {
@@ -47,19 +84,31 @@ pub trait Node: Send + Sync {
     fn ino(&self) -> u64 {
         0
     }
+    /// Whose it is and its mode, as they were when the node was looked up. Without its own,
+    /// everybody may read it and nobody but root may change it.
+    fn perm(&self) -> Perm {
+        root_perm(if self.kind() == vfs::KIND_DIR {
+            0o555
+        } else {
+            0o444
+        })
+    }
     /// Attributes (`fs_id` and the read-only flag are filled in by the VFS).
     fn stat(&self) -> KResult<Stat> {
-        let dir = self.kind() == vfs::KIND_DIR;
+        let perm = self.perm();
         Ok(Stat {
             ino: self.ino(),
             size: self.size(),
             kind: self.kind(),
-            mode: if dir { 0o555 } else { 0o444 },
+            mode: perm.mode.bits() as u32,
+            uid: perm.owner.0 as u32,
+            gid: perm.group.0 as u32,
             nlink: 1,
             ..Stat::default()
         })
     }
-    /// Child named `name` (one path component).
+    /// Child named `name` (one path component). Asks nobody's leave: userspace gets here only
+    /// through [`FileSystem`].
     fn lookup(&self, _name: &str) -> KResult<Arc<dyn Node>> {
         Err(Error::NOT_DIR)
     }
@@ -80,8 +129,8 @@ pub trait Node: Send + Sync {
     fn truncate(&self, _size: u64) -> KResult<()> {
         Err(Error::READ_ONLY)
     }
-    /// `None` leaves a time unchanged.
-    fn set_times(&self, _crtime: Option<u64>, _mtime: Option<u64>) -> KResult<()> {
+    /// `None` leaves a time unchanged. The owner and root only.
+    fn set_times(&self, _cred: &Cred, _crtime: Option<u64>, _mtime: Option<u64>) -> KResult<()> {
         Err(Error::READ_ONLY)
     }
     /// Fills `out` with directory entries starting at `cookie` (0 = first); returns how many
@@ -114,45 +163,65 @@ pub trait FileSystem: Send + Sync {
     fn root(&self) -> Arc<dyn Node>;
     fn name(&self) -> &str;
     fn read_only(&self) -> bool;
-    /// Resolves `comps` (no `.`/`..`) below the root.
-    fn walk(&self, comps: &[&str]) -> KResult<Arc<dyn Node>> {
+    /// Resolves `comps` (no `.`/`..`) below the root; every directory on the way must let
+    /// `cred` through.
+    fn walk(&self, cred: &Cred, comps: &[&str]) -> KResult<Arc<dyn Node>> {
         let mut node = self.root();
         for c in comps {
+            if node.kind() == vfs::KIND_DIR {
+                check(cred, &node.perm(), node.kind(), Access::EXEC)?;
+            }
             node = node.lookup(c)?;
         }
         Ok(node)
     }
     /// Resolves `comps` and registers an open of the result ([`Node::open`]) in one step, so
     /// a concurrent rename or unlink cannot free the node in between. The caller pairs it
-    /// with [`Node::close`] (a [`File`] does).
-    fn walk_open(&self, comps: &[&str]) -> KResult<Arc<dyn Node>> {
-        let node = self.walk(comps)?;
+    /// with [`Node::close`] (a [`File`] does). What may be done with the node itself is the
+    /// caller's to check, by its [`Node::perm`].
+    fn walk_open(&self, cred: &Cred, comps: &[&str]) -> KResult<Arc<dyn Node>> {
+        let node = self.walk(cred, comps)?;
         node.open()?;
         Ok(node)
     }
     /// Attributes of the node at `comps`, in one step (no race with a rename replacing it).
-    fn stat_path(&self, comps: &[&str]) -> KResult<Stat> {
-        self.walk(comps)?.stat()
+    fn stat_path(&self, cred: &Cred, comps: &[&str]) -> KResult<Stat> {
+        self.walk(cred, comps)?.stat()
     }
     /// Creates `name` in `dir` (`kind`: `KIND_FILE` / `KIND_DIR`). An existing entry is
     /// returned as is unless `excl` (then `ALREADY_EXISTS`). A returned regular file is
-    /// registered as open, like [`FileSystem::walk_open`].
+    /// registered as open, like [`FileSystem::walk_open`]. A new one is `cred`'s, with `mode`
+    /// (without one, 644 or 755); `true` says it is new, and then nothing more is to be asked
+    /// about it.
     fn create(
         &self,
+        _cred: &Cred,
         _dir: &dyn Node,
         _name: &str,
         _kind: u32,
         _excl: bool,
-    ) -> KResult<Arc<dyn Node>> {
+        _mode: Option<Mode>,
+    ) -> KResult<(Arc<dyn Node>, bool)> {
         Err(Error::READ_ONLY)
     }
-    fn unlink(&self, _dir: &dyn Node, _name: &str) -> KResult<()> {
+    fn unlink(&self, _cred: &Cred, _dir: &dyn Node, _name: &str) -> KResult<()> {
         Err(Error::READ_ONLY)
     }
-    fn rmdir(&self, _dir: &dyn Node, _name: &str) -> KResult<()> {
+    fn rmdir(&self, _cred: &Cred, _dir: &dyn Node, _name: &str) -> KResult<()> {
         Err(Error::READ_ONLY)
     }
-    fn rename(&self, _sdir: &dyn Node, _sname: &str, _ddir: &dyn Node, _dname: &str) -> KResult<()> {
+    fn rename(
+        &self,
+        _cred: &Cred,
+        _sdir: &dyn Node,
+        _sname: &str,
+        _ddir: &dyn Node,
+        _dname: &str,
+    ) -> KResult<()> {
+        Err(Error::READ_ONLY)
+    }
+    /// Sets the mode, or the owner and group, of what is at `comps`.
+    fn change(&self, _cred: &Cred, _comps: &[&str], _change: Change) -> KResult<()> {
         Err(Error::READ_ONLY)
     }
     /// Makes every completed change durable.
@@ -343,23 +412,23 @@ fn is_protected_root(comps: &[&str]) -> bool {
 }
 
 /// Resolves normalised components.
-pub fn resolve_comps(comps: &[&str]) -> KResult<Resolved> {
+pub fn resolve_comps(cred: &Cred, comps: &[&str]) -> KResult<Resolved> {
     let (fs, fs_id, skip) = mount_for(comps)?;
-    let node = fs.walk(&comps[skip..])?;
+    let node = fs.walk(cred, &comps[skip..])?;
     Ok(Resolved { node, fs, fs_id })
 }
 
 /// Resolves normalised components and registers an open of the node
 /// ([`FileSystem::walk_open`]); hand the result to [`File::open`] or wrap it in [`OpenNode`].
-pub fn resolve_comps_open(comps: &[&str]) -> KResult<Resolved> {
+pub fn resolve_comps_open(cred: &Cred, comps: &[&str]) -> KResult<Resolved> {
     let (fs, fs_id, skip) = mount_for(comps)?;
-    let node = fs.walk_open(&comps[skip..])?;
+    let node = fs.walk_open(cred, &comps[skip..])?;
     Ok(Resolved { node, fs, fs_id })
 }
 
 /// Resolves an absolute path from userspace (refused inside the secret store).
-pub fn resolve(path: &str) -> KResult<Resolved> {
-    resolve_comps(UserPath::parse(path)?.comps())
+pub fn resolve(cred: &Cred, path: &str) -> KResult<Resolved> {
+    resolve_comps(cred, UserPath::parse(path)?.comps())
 }
 
 /// A node kept open (registered with its filesystem) for as long as this lives: an unlink
@@ -368,10 +437,10 @@ pub struct OpenNode(Arc<dyn Node>);
 
 impl OpenNode {
     /// Opens a path from userspace (refused inside the secret store).
-    pub fn new(path: &str) -> KResult<OpenNode> {
-        Ok(OpenNode(
-            resolve_comps_open(UserPath::parse(path)?.comps())?.node,
-        ))
+    pub fn new(cred: &Cred, path: &str) -> KResult<OpenNode> {
+        let node = OpenNode(resolve_comps_open(cred, UserPath::parse(path)?.comps())?.node);
+        check(cred, &node.perm(), node.kind(), Access::READ)?;
+        Ok(node)
     }
 
     /// Takes over a node whose open is already registered.
@@ -393,10 +462,10 @@ impl Drop for OpenNode {
     }
 }
 
-/// Resolves an absolute path from userspace to a node (refused inside the secret store). Also
-/// reports whether its filesystem is read-only.
+/// Resolves an absolute path to a node for the kernel's own use (firmware, settings), as root.
+/// Also reports whether its filesystem is read-only.
 pub fn lookup(path: &str) -> KResult<(Arc<dyn Node>, bool)> {
-    let r = resolve(path)?;
+    let r = resolve(&Cred::ROOT, path)?;
     let ro = r.fs.read_only();
     Ok((r.node, ro))
 }

@@ -17,6 +17,8 @@ impl Uid {
 
 impl Gid {
     pub const ROOT: Gid = Gid(0);
+    /// Who may use `sudo`, and read the disks of other systems.
+    pub const ADMIN: Gid = Gid(10);
 }
 
 /// What is wanted of a file: any of [`READ`](Access::READ), [`WRITE`](Access::WRITE) and

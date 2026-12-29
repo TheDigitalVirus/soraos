@@ -38,10 +38,11 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use sora_abi::{DirEntry, Stat, StatFs, fs as vfs, limits};
-use sora_fs::{FormatOptions, Fs, Ino, Kind, MountOptions, Probe, ROOT_INO};
+use sora_fs::{Attr, FormatOptions, Fs, Ino, Kind, MountOptions, Probe, ROOT_INO};
+use sora_users::{Access, Cred, Gid, Mode, Perm, Uid};
 
 use super::fairlock::{FairGuard, FairMutex};
-use super::{FileSystem, Node, dirent, put_name};
+use super::{Change, FileSystem, Node, check, dirent, perm_of, put_name, require};
 use crate::drivers::block::{self, BlockError};
 use crate::object::vmo::Vmo;
 use crate::object::{Error, KResult};
@@ -103,6 +104,30 @@ pub fn map_err(e: sora_fs::Error) -> Error {
         E::Unsupported => Error::UNSUPPORTED,
         E::Corrupt | E::Io | E::Poisoned => Error::IO,
     }
+}
+
+impl From<sora_fs::Error> for Error {
+    fn from(e: sora_fs::Error) -> Error {
+        map_err(e)
+    }
+}
+
+fn perm(s: &sora_fs::Stat) -> Perm {
+    perm_of(s.uid, s.gid, s.mode)
+}
+
+/// The inode `name` in the directory `dir`, if `cred` may go through that directory.
+fn enter(fs: &mut Fs<KDev>, cred: &Cred, dir: Ino, name: &str) -> KResult<Ino> {
+    let may = |d: &sora_fs::Stat| check(cred, &perm(d), vfs::KIND_DIR, Access::EXEC).is_ok();
+    fs.lookup_if(dir, name, may)?.ok_or(Error::ACCESS)
+}
+
+/// The inode `name` of `dir`, if `cred` may take that name away (or give it to another file).
+fn removable(fs: &mut Fs<KDev>, cred: &Cred, dir: Ino, name: &str) -> KResult<Ino> {
+    let target = enter(fs, cred, dir, name)?;
+    let owner = Uid(fs.stat(target)?.uid);
+    require(cred.may_remove(&perm(&fs.stat(dir)?), owner))?;
+    Ok(target)
 }
 
 fn kind_of(k: Kind) -> u32 {
@@ -202,11 +227,12 @@ impl DiskFs {
         self.me.upgrade().expect("DiskFs alive while used")
     }
 
-    fn node(&self, ino: Ino, kind: u32) -> Arc<dyn Node> {
+    fn node(&self, ino: Ino, kind: u32, perm: Perm) -> Arc<dyn Node> {
         Arc::new(DiskNode {
             fs: self.arc(),
             ino,
             kind,
+            perm,
         })
     }
 
@@ -228,18 +254,21 @@ impl DiskFs {
 
     /// Runs one filesystem operation under the lock; handles poisoning and schedules the
     /// background commit.
-    fn op<R>(&self, f: impl FnOnce(&mut Fs<KDev>) -> sora_fs::Result<R>) -> KResult<R> {
+    fn op<R, E: Into<Error>>(&self, f: impl FnOnce(&mut Fs<KDev>) -> Result<R, E>) -> KResult<R> {
         let mut g = self.lock();
         let Some(fs) = g.fs.as_mut() else {
             return Err(Error::IO);
         };
         let r = f(fs);
         self.after(&mut g);
-        r.map_err(map_err)
+        r.map_err(Into::into)
     }
 
     /// Like [`op`](Self::op) for modifications: refused up front on a read-only volume.
-    fn op_mut<R>(&self, f: impl FnOnce(&mut Fs<KDev>) -> sora_fs::Result<R>) -> KResult<R> {
+    fn op_mut<R, E: Into<Error>>(
+        &self,
+        f: impl FnOnce(&mut Fs<KDev>) -> Result<R, E>,
+    ) -> KResult<R> {
         if self.ro.load(Ordering::Acquire) {
             return Err(if self.errors.load(Ordering::Acquire) && self.dead() {
                 Error::IO
@@ -345,7 +374,13 @@ impl DiskFs {
 
 impl FileSystem for DiskFs {
     fn root(&self) -> Arc<dyn Node> {
-        self.node(ROOT_INO, vfs::KIND_DIR)
+        let p = self.op(|fs| fs.stat(ROOT_INO));
+        // A volume that cannot be read lets nobody in; the next call says why.
+        self.node(
+            ROOT_INO,
+            vfs::KIND_DIR,
+            p.map_or(perm_of(0, 0, 0), |s| perm(&s)),
+        )
     }
 
     fn name(&self) -> &str {
@@ -356,92 +391,144 @@ impl FileSystem for DiskFs {
         self.ro.load(Ordering::Acquire)
     }
 
-    fn walk(&self, comps: &[&str]) -> KResult<Arc<dyn Node>> {
-        let (ino, kind) = self.op(|fs| {
-            let ino = lookup_path(fs, comps)?;
-            Ok((ino, kind_of(fs.stat(ino)?.kind)))
+    fn walk(&self, cred: &Cred, comps: &[&str]) -> KResult<Arc<dyn Node>> {
+        let (ino, st) = self.op(|fs| {
+            let ino = lookup_path(fs, cred, comps)?;
+            KResult::Ok((ino, fs.stat(ino)?))
         })?;
-        Ok(self.node(ino, kind))
+        Ok(self.node(ino, kind_of(st.kind), perm(&st)))
     }
 
     /// Lookup and open registration under one lock acquisition.
-    fn walk_open(&self, comps: &[&str]) -> KResult<Arc<dyn Node>> {
-        let (ino, kind) = self.op(|fs| {
-            let ino = lookup_path(fs, comps)?;
-            let kind = fs.stat(ino)?.kind;
-            if kind == Kind::File {
+    fn walk_open(&self, cred: &Cred, comps: &[&str]) -> KResult<Arc<dyn Node>> {
+        let (ino, st) = self.op(|fs| {
+            let ino = lookup_path(fs, cred, comps)?;
+            let st = fs.stat(ino)?;
+            if st.kind == Kind::File {
                 fs.open(ino)?;
             }
-            Ok((ino, kind_of(kind)))
+            KResult::Ok((ino, st))
         })?;
-        Ok(self.node(ino, kind))
+        Ok(self.node(ino, kind_of(st.kind), perm(&st)))
     }
 
-    fn stat_path(&self, comps: &[&str]) -> KResult<Stat> {
+    fn stat_path(&self, cred: &Cred, comps: &[&str]) -> KResult<Stat> {
         self.op(|fs| {
-            let ino = lookup_path(fs, comps)?;
-            fs.stat(ino)
+            let ino = lookup_path(fs, cred, comps)?;
+            KResult::Ok(to_stat(&fs.stat(ino)?))
         })
-        .map(|s| to_stat(&s))
     }
 
-    fn create(&self, dir: &dyn Node, name: &str, kind: u32, excl: bool) -> KResult<Arc<dyn Node>> {
+    fn create(
+        &self,
+        cred: &Cred,
+        dir: &dyn Node,
+        name: &str,
+        kind: u32,
+        excl: bool,
+        mode: Option<Mode>,
+    ) -> KResult<(Arc<dyn Node>, bool)> {
         let d = Self::ino_of(dir);
         let k = if kind == vfs::KIND_DIR {
             Kind::Dir
         } else {
             Kind::File
         };
-        let lookup_first = |fs: &mut Fs<KDev>| match fs.lookup(d, name) {
-            Ok(i) if excl => {
-                let _ = i;
-                Err(sora_fs::Error::Exists)
+        // What is there already, registered open if it is a file (see `FileSystem::create`).
+        let existing = |fs: &mut Fs<KDev>| -> KResult<Option<(Ino, sora_fs::Stat)>> {
+            match enter(fs, cred, d, name) {
+                Ok(_) if excl => Err(Error::ALREADY_EXISTS),
+                Ok(i) => {
+                    let st = fs.stat(i)?;
+                    if st.kind == Kind::File {
+                        fs.open(i)?;
+                    }
+                    Ok(Some((i, st)))
+                }
+                Err(Error::NOT_FOUND) => Ok(None),
+                Err(e) => Err(e),
             }
-            Ok(i) => Ok(Some((i, kind_of(fs.stat(i)?.kind)))),
-            Err(sora_fs::Error::NotFound) => Ok(None),
-            Err(e) => Err(e),
         };
-        if self.read_only() {
+        let (ino, st, new) = if self.read_only() {
             // Opening an existing file with CREATE is still fine on a read-only volume.
-            let found = self.op(|fs| {
-                let r = lookup_first(fs)?;
-                if let Some((i, vfs::KIND_FILE)) = r {
+            let (i, st) = self.op(existing)?.ok_or(Error::READ_ONLY)?;
+            (i, st, false)
+        } else {
+            self.op_mut(|fs| {
+                if let Some((i, st)) = existing(fs)? {
+                    return Ok((i, st, false));
+                }
+                require(cred.may_create(&perm(&fs.stat(d)?)))?;
+                let default = if k == Kind::Dir { 0o755 } else { 0o644 };
+                let attr = Attr {
+                    mode: mode.map_or(default, Mode::bits),
+                    uid: cred.uid().0,
+                    gid: cred.gid().0,
+                };
+                let i = fs.create_as(d, name, k, attr)?;
+                if k == Kind::File {
                     fs.open(i)?;
                 }
-                Ok(r)
-            })?;
-            return match found {
-                Some((i, k)) => Ok(self.node(i, k)),
-                None => Err(Error::READ_ONLY),
-            };
-        }
-        let (ino, kind) = self.op_mut(|fs| {
-            let (ino, kind) = match lookup_first(fs)? {
-                Some(x) => x,
-                None => (fs.create(d, name, k)?, kind_of(k)),
-            };
-            // Registered open in the same step (see `FileSystem::create`).
-            if kind == vfs::KIND_FILE {
-                fs.open(ino)?;
-            }
-            Ok((ino, kind))
-        })?;
-        Ok(self.node(ino, kind))
+                KResult::Ok((i, fs.stat(i)?, true))
+            })?
+        };
+        Ok((self.node(ino, kind_of(st.kind), perm(&st)), new))
     }
 
-    fn unlink(&self, dir: &dyn Node, name: &str) -> KResult<()> {
+    fn unlink(&self, cred: &Cred, dir: &dyn Node, name: &str) -> KResult<()> {
         let d = Self::ino_of(dir);
-        self.op_mut(|fs| fs.unlink(d, name))
+        self.op_mut(|fs| {
+            removable(fs, cred, d, name)?;
+            KResult::Ok(fs.unlink(d, name)?)
+        })
     }
 
-    fn rmdir(&self, dir: &dyn Node, name: &str) -> KResult<()> {
+    fn rmdir(&self, cred: &Cred, dir: &dyn Node, name: &str) -> KResult<()> {
         let d = Self::ino_of(dir);
-        self.op_mut(|fs| fs.rmdir(d, name))
+        self.op_mut(|fs| {
+            removable(fs, cred, d, name)?;
+            KResult::Ok(fs.rmdir(d, name)?)
+        })
     }
 
-    fn rename(&self, sdir: &dyn Node, sname: &str, ddir: &dyn Node, dname: &str) -> KResult<()> {
+    fn rename(
+        &self,
+        cred: &Cred,
+        sdir: &dyn Node,
+        sname: &str,
+        ddir: &dyn Node,
+        dname: &str,
+    ) -> KResult<()> {
         let (s, d) = (Self::ino_of(sdir), Self::ino_of(ddir));
-        self.op_mut(|fs| fs.rename(s, sname, d, dname))
+        self.op_mut(|fs| {
+            removable(fs, cred, s, sname)?;
+            match removable(fs, cred, d, dname) {
+                Ok(_) => {}
+                Err(Error::NOT_FOUND) => require(cred.may_create(&perm(&fs.stat(d)?)))?,
+                Err(e) => return Err(e),
+            }
+            KResult::Ok(fs.rename(s, sname, d, dname)?)
+        })
+    }
+
+    fn change(&self, cred: &Cred, comps: &[&str], change: Change) -> KResult<()> {
+        self.op_mut(|fs| {
+            let ino = lookup_path(fs, cred, comps)?;
+            let st = fs.stat(ino)?;
+            match change {
+                Change::Mode(mode) => {
+                    require(cred.may_chmod(Uid(st.uid)))?;
+                    fs.set_mode(ino, mode.bits())?;
+                }
+                Change::Owner(uid, gid) => {
+                    let uid = uid.unwrap_or(Uid(st.uid));
+                    let gid = gid.unwrap_or(Gid(st.gid));
+                    require(cred.may_chown(&perm(&st), uid, gid))?;
+                    fs.set_owner(ino, uid.0, gid.0)?;
+                }
+            }
+            KResult::Ok(())
+        })
     }
 
     fn sync(&self) -> KResult<()> {
@@ -449,7 +536,7 @@ impl FileSystem for DiskFs {
     }
 
     fn statfs(&self) -> KResult<StatFs> {
-        let st = self.op(|fs| Ok(fs.statfs()))?;
+        let st = self.op(|fs| sora_fs::Result::Ok(fs.statfs()))?;
         let mut flags = 0;
         if self.read_only() {
             flags |= vfs::FLAG_READ_ONLY;
@@ -471,10 +558,10 @@ impl FileSystem for DiskFs {
     }
 }
 
-fn lookup_path(fs: &mut Fs<KDev>, comps: &[&str]) -> sora_fs::Result<Ino> {
+fn lookup_path(fs: &mut Fs<KDev>, cred: &Cred, comps: &[&str]) -> KResult<Ino> {
     let mut ino = ROOT_INO;
     for c in comps {
-        ino = fs.lookup(ino, c)?;
+        ino = enter(fs, cred, ino, c)?;
     }
     Ok(ino)
 }
@@ -485,6 +572,7 @@ pub struct DiskNode {
     fs: Arc<DiskFs>,
     ino: Ino,
     kind: u32,
+    perm: Perm,
 }
 
 impl DiskNode {
@@ -502,10 +590,12 @@ fn to_stat(s: &sora_fs::Stat) -> Stat {
         crtime: s.crtime,
         mtime: s.mtime,
         kind: kind_of(s.kind),
-        mode: s.mode as u32,
+        mode: perm(s).mode.bits() as u32,
         nlink: s.nlink,
         flags: 0,
         fs_id: 0,
+        uid: s.uid as u32,
+        gid: s.gid as u32,
     }
 }
 
@@ -522,6 +612,10 @@ impl Node for DiskNode {
         self.ino
     }
 
+    fn perm(&self) -> Perm {
+        self.perm
+    }
+
     fn stat(&self) -> KResult<Stat> {
         let ino = self.ino;
         self.fs.op(|fs| fs.stat(ino)).map(|s| to_stat(&s))
@@ -532,11 +626,11 @@ impl Node for DiskNode {
             return Err(Error::NOT_DIR);
         }
         let d = self.ino;
-        let (ino, kind) = self.fs.op(|fs| {
+        let (ino, st) = self.fs.op(|fs| {
             let i = fs.lookup(d, name)?;
-            Ok((i, kind_of(fs.stat(i)?.kind)))
+            KResult::Ok((i, fs.stat(i)?))
         })?;
-        Ok(self.fs.node(ino, kind))
+        Ok(self.fs.node(ino, kind_of(st.kind), perm(&st)))
     }
 
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> KResult<usize> {
@@ -554,7 +648,7 @@ impl Node for DiskNode {
         self.fs.op_mut(|fs| {
             let end = fs.stat(ino)?.size;
             let n = fs.write_at(ino, end, buf)?;
-            Ok((n, end + n as u64))
+            sora_fs::Result::Ok((n, end + n as u64))
         })
     }
 
@@ -563,9 +657,12 @@ impl Node for DiskNode {
         self.fs.op_mut(|fs| fs.truncate(ino, size))
     }
 
-    fn set_times(&self, crtime: Option<u64>, mtime: Option<u64>) -> KResult<()> {
+    fn set_times(&self, cred: &Cred, crtime: Option<u64>, mtime: Option<u64>) -> KResult<()> {
         let ino = self.ino;
-        self.fs.op_mut(|fs| fs.set_times(ino, crtime, mtime))
+        self.fs.op_mut(|fs| {
+            require(cred.may_chmod(Uid(fs.stat(ino)?.uid)))?;
+            KResult::Ok(fs.set_times(ino, crtime, mtime)?)
+        })
     }
 
     fn readdir(&self, cookie: u64, out: &mut [DirEntry]) -> KResult<(usize, u64)> {
@@ -589,7 +686,7 @@ impl Node for DiskNode {
                 n += 1;
                 c = next;
             }
-            Ok((n, c))
+            sora_fs::Result::Ok((n, c))
         })
     }
 

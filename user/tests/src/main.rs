@@ -47,6 +47,7 @@ mod t_stress;
 mod t_term;
 mod t_text;
 mod t_tls;
+mod t_users;
 mod t_video;
 mod t_web;
 
@@ -249,6 +250,7 @@ static TESTS: &[&[Test]] = &[
     t_initctl::TESTS,
     t_tls::TESTS,
     t_secrets::TESTS,
+    t_users::TESTS,
     t_archive::TESTS,
     t_text::TESTS,
     t_web::TESTS,

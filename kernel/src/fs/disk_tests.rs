@@ -9,6 +9,7 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use sora_abi::{DirEntry, fs as vfs};
+use sora_users::Cred;
 
 use super::disk::DiskFs;
 use super::{File, FileSystem, Node, ops};
@@ -116,22 +117,37 @@ ktest!(
         let (ram, fs) = fresh(8 << 20);
         let root = fs.root();
         assert_eq!(root.kind(), vfs::KIND_DIR);
-        let docs = fs.create(&*root, "docs", vfs::KIND_DIR, true).unwrap();
-        let f = fs.create(&*docs, "a.txt", vfs::KIND_FILE, true).unwrap();
+        let docs = fs
+            .create(&Cred::ROOT, &*root, "docs", vfs::KIND_DIR, true, None)
+            .unwrap()
+            .0;
+        let f = fs
+            .create(&Cred::ROOT, &*docs, "a.txt", vfs::KIND_FILE, true, None)
+            .unwrap()
+            .0;
         write_all(&*f, 0, b"hello");
         write_all(&*f, 5, b", world");
         assert_eq!(read_all(&*f), b"hello, world");
         assert_eq!(f.size(), 12);
         // Existing entry: returned as is, or ALREADY_EXISTS with excl.
-        let again = fs.create(&*docs, "a.txt", vfs::KIND_FILE, false).unwrap();
+        let again = fs
+            .create(&Cred::ROOT, &*docs, "a.txt", vfs::KIND_FILE, false, None)
+            .unwrap()
+            .0;
         assert_eq!(again.ino(), f.ino());
         assert_eq!(
-            fs.create(&*docs, "a.txt", vfs::KIND_FILE, true).err(),
+            fs.create(&Cred::ROOT, &*docs, "a.txt", vfs::KIND_FILE, true, None)
+                .err(),
             Some(Error::ALREADY_EXISTS)
         );
         // A big file through the direct-I/O path, with a hole.
-        let big = fs.create(&*root, "big", vfs::KIND_FILE, true).unwrap();
-        let data: Vec<u8> = (0..(3 << 20)).map(|i: u32| (i * 7 + (i >> 12)) as u8).collect();
+        let big = fs
+            .create(&Cred::ROOT, &*root, "big", vfs::KIND_FILE, true, None)
+            .unwrap()
+            .0;
+        let data: Vec<u8> = (0..(3 << 20))
+            .map(|i: u32| (i * 7 + (i >> 12)) as u8)
+            .collect();
         for (k, chunk) in data.chunks(256 * 1024).enumerate() {
             write_all(&*big, (k * 256 * 1024) as u64, chunk);
         }
@@ -145,42 +161,66 @@ ktest!(
         assert_eq!(f.append(b"!"), Ok((1, 13)));
         // Long names: 255 bytes fine, 256 refused.
         let long = "n".repeat(255);
-        fs.create(&*root, &long, vfs::KIND_FILE, true).unwrap();
+        fs.create(&Cred::ROOT, &*root, &long, vfs::KIND_FILE, true, None)
+            .unwrap();
         assert!(root.lookup(&long).is_ok());
         assert_eq!(
-            fs.create(&*root, &"n".repeat(256), vfs::KIND_FILE, true).err(),
+            fs.create(
+                &Cred::ROOT,
+                &*root,
+                &"n".repeat(256),
+                vfs::KIND_FILE,
+                true,
+                None
+            )
+            .err(),
             Some(Error::NAME_TOO_LONG)
         );
         assert_eq!(
-            fs.create(&*root, "a\0b", vfs::KIND_FILE, true).err(),
+            fs.create(&Cred::ROOT, &*root, "a\0b", vfs::KIND_FILE, true, None)
+                .err(),
             Some(Error::INVALID)
         );
         // Errors.
         assert_eq!(
-            fs.rmdir(&*root, "docs").err(),
+            fs.rmdir(&Cred::ROOT, &*root, "docs").err(),
             Some(Error::NOT_EMPTY)
         );
-        assert_eq!(fs.unlink(&*root, "docs").err(), Some(Error::IS_DIR));
-        assert_eq!(fs.rmdir(&*root, "big").err(), Some(Error::NOT_DIR));
+        assert_eq!(
+            fs.unlink(&Cred::ROOT, &*root, "docs").err(),
+            Some(Error::IS_DIR)
+        );
+        assert_eq!(
+            fs.rmdir(&Cred::ROOT, &*root, "big").err(),
+            Some(Error::NOT_DIR)
+        );
         assert_eq!(f.lookup("x").err(), Some(Error::NOT_DIR));
         assert_eq!(docs.read_at(0, &mut [0u8; 4]).err(), Some(Error::IS_DIR));
         // Rename (replace) and stat.
-        fs.rename(&*docs, "a.txt", &*root, "b.txt").unwrap();
+        fs.rename(&Cred::ROOT, &*docs, "a.txt", &*root, "b.txt")
+            .unwrap();
         assert_eq!(docs.lookup("a.txt").err(), Some(Error::NOT_FOUND));
         let st = root.lookup("b.txt").unwrap().stat().unwrap();
         assert_eq!((st.size, st.kind, st.nlink), (13, vfs::KIND_FILE, 1));
         assert!(st.mtime > 0 && st.crtime > 0);
-        assert_eq!(fs.walk(&["docs"]).unwrap().stat().unwrap().size, 0);
+        assert_eq!(
+            fs.walk(&Cred::ROOT, &["docs"])
+                .unwrap()
+                .stat()
+                .unwrap()
+                .size,
+            0
+        );
         // Commit, drop, remount from the same bytes.
         fs.sync().unwrap();
         assert!(!fs.dirty());
         assert!(fs.fsck_clean().unwrap());
         drop((f, again, big, docs, root, fs));
         let fs2 = DiskFs::mount(ram.clone(), false, false).expect("remount");
-        let b = fs2.walk(&["b.txt"]).unwrap();
+        let b = fs2.walk(&Cred::ROOT, &["b.txt"]).unwrap();
         assert_eq!(read_all(&*b), b"hello, world!");
-        assert_eq!(fs2.walk(&["big"]).unwrap().size(), 10_000);
-        assert!(fs2.walk(&[&long]).is_ok());
+        assert_eq!(fs2.walk(&Cred::ROOT, &["big"]).unwrap().size(), 10_000);
+        assert!(fs2.walk(&Cred::ROOT, &[&long]).is_ok());
         let st = fs2.statfs().unwrap();
         assert!(st.free_blocks > 0 && st.free_blocks < st.total_blocks);
         assert_eq!(st.flags, 0);
@@ -191,11 +231,22 @@ ktest!(
     fn diskfs_readdir_cookies() {
         let (_ram, fs) = fresh(8 << 20);
         let root = fs.root();
-        let d = fs.create(&*root, "many", vfs::KIND_DIR, true).unwrap();
+        let d = fs
+            .create(&Cred::ROOT, &*root, "many", vfs::KIND_DIR, true, None)
+            .unwrap()
+            .0;
         for i in 0..300 {
-            fs.create(&*d, &format!("f{i:03}"), vfs::KIND_FILE, true)
-                .unwrap()
-                .close();
+            fs.create(
+                &Cred::ROOT,
+                &*d,
+                &format!("f{i:03}"),
+                vfs::KIND_FILE,
+                true,
+                None,
+            )
+            .unwrap()
+            .0
+            .close();
         }
         assert_eq!(d.size(), 300);
         let mut all = names(&*d, 7);
@@ -214,7 +265,7 @@ ktest!(
             .map(|e| String::from_utf8(e.name().to_vec()).unwrap())
             .collect();
         for name in &first[..50] {
-            fs.unlink(&*d, name).unwrap();
+            fs.unlink(&Cred::ROOT, &*d, name).unwrap();
         }
         let mut rest = Vec::new();
         let mut c = cookie;
@@ -238,9 +289,12 @@ ktest!(
         let root = fs.root();
         let free0 = fs.statfs().unwrap().free_blocks;
         // `create` registers the open (as `File` creation does).
-        let f = fs.create(&*root, "victim", vfs::KIND_FILE, true).unwrap();
+        let f = fs
+            .create(&Cred::ROOT, &*root, "victim", vfs::KIND_FILE, true, None)
+            .unwrap()
+            .0;
         write_all(&*f, 0, &vec![0x5a; 1 << 20]);
-        fs.unlink(&*root, "victim").unwrap();
+        fs.unlink(&Cred::ROOT, &*root, "victim").unwrap();
         assert_eq!(root.lookup("victim").err(), Some(Error::NOT_FOUND));
         // Still readable and writable through the open node.
         write_all(&*f, 1 << 20, b"tail");
@@ -260,7 +314,10 @@ ktest!(
     fn diskfs_error_goes_read_only() {
         let (ram, fs) = fresh(4 << 20);
         let root = fs.root();
-        let f = fs.create(&*root, "kept", vfs::KIND_FILE, true).unwrap();
+        let f = fs
+            .create(&Cred::ROOT, &*root, "kept", vfs::KIND_FILE, true, None)
+            .unwrap()
+            .0;
         write_all(&*f, 0, b"committed");
         fs.sync().unwrap();
         write_all(&*f, 0, b"COMMITTED, then lost");
@@ -274,10 +331,14 @@ ktest!(
         assert_eq!(read_all(&*f), b"committed");
         assert_eq!(f.write_at(0, b"x").err(), Some(Error::READ_ONLY));
         assert_eq!(
-            fs.create(&*root, "new", vfs::KIND_FILE, true).err(),
+            fs.create(&Cred::ROOT, &*root, "new", vfs::KIND_FILE, true, None)
+                .err(),
             Some(Error::READ_ONLY)
         );
-        assert_eq!(fs.unlink(&*root, "kept").err(), Some(Error::READ_ONLY));
+        assert_eq!(
+            fs.unlink(&Cred::ROOT, &*root, "kept").err(),
+            Some(Error::READ_ONLY)
+        );
         assert!(fs.sync().is_ok());
         // Garbage instead of a volume: refused cleanly, never a panic.
         let junk = RamDisk::new(2 << 20);
@@ -308,28 +369,49 @@ ktest!(
     fn diskfs_concurrent_threads() {
         let (_ram, fs) = fresh(32 << 20);
         let root = fs.root();
-        let shared = fs.create(&*root, "shared", vfs::KIND_DIR, true).unwrap();
+        let shared = fs
+            .create(&Cred::ROOT, &*root, "shared", vfs::KIND_DIR, true, None)
+            .unwrap()
+            .0;
         let handles: Vec<_> = (0..4u8)
             .map(|t| {
                 let fs = fs.clone();
                 let shared = shared.clone();
                 sched::spawn("fs-test", move || {
                     let root = fs.root();
-                    let own = fs.create(&*root, &format!("t{t}"), vfs::KIND_DIR, true).unwrap();
+                    let own = fs
+                        .create(
+                            &Cred::ROOT,
+                            &*root,
+                            &format!("t{t}"),
+                            vfs::KIND_DIR,
+                            true,
+                            None,
+                        )
+                        .unwrap()
+                        .0;
                     for i in 0..40u32 {
                         let dir = if i % 2 == 0 { &own } else { &shared };
                         let name = format!("t{t}-{i}");
-                        let f = fs.create(&**dir, &name, vfs::KIND_FILE, true).unwrap();
+                        let f = fs
+                            .create(&Cred::ROOT, &**dir, &name, vfs::KIND_FILE, true, None)
+                            .unwrap()
+                            .0;
                         let data = vec![t ^ i as u8; 3000 + i as usize * 97];
                         write_all(&*f, 0, &data);
                         assert_eq!(read_all(&*f), data);
                         f.close();
                         if i % 3 == 0 {
-                            fs.rename(&**dir, &name, &**dir, &format!("{name}.r")).unwrap();
+                            fs.rename(&Cred::ROOT, &**dir, &name, &**dir, &format!("{name}.r"))
+                                .unwrap();
                         }
                         if i % 5 == 0 {
-                            let n = if i % 3 == 0 { format!("{name}.r") } else { name };
-                            fs.unlink(&**dir, &n).unwrap();
+                            let n = if i % 3 == 0 {
+                                format!("{name}.r")
+                            } else {
+                                name
+                            };
+                            fs.unlink(&Cred::ROOT, &**dir, &n).unwrap();
                         }
                     }
                 })
@@ -340,7 +422,9 @@ ktest!(
             assert_eq!(h.join(), 0);
         }
         // 4 threads x 40 files, 8 of each thread's deleted; half in `shared`.
-        let own: usize = (0..4).map(|t| names(&*fs.walk(&[&format!("t{t}")]).unwrap(), 16).len()).sum();
+        let own: usize = (0..4)
+            .map(|t| names(&*fs.walk(&Cred::ROOT, &[&format!("t{t}")]).unwrap(), 16).len())
+            .sum();
         assert_eq!(own + names(&*shared, 16).len(), 4 * 32);
         fs.sync().unwrap();
         assert!(fs.fsck_clean().unwrap());
@@ -353,11 +437,18 @@ ktest!(
         super::mount("/ktest-disk", fs.clone()).unwrap();
         // A failing assertion panics (and fails the run), so no cleanup path is needed.
         {
-            ops::mkdir("/ktest-disk/a").unwrap();
-            ops::mkdir("/ktest-disk/a/b").unwrap();
-            assert_eq!(ops::mkdir("/ktest-disk/a").err(), Some(Error::ALREADY_EXISTS));
-            assert_eq!(ops::mkdir("/ktest-disk/x/y").err(), Some(Error::NOT_FOUND));
+            ops::mkdir(&Cred::ROOT, "/ktest-disk/a").unwrap();
+            ops::mkdir(&Cred::ROOT, "/ktest-disk/a/b").unwrap();
+            assert_eq!(
+                ops::mkdir(&Cred::ROOT, "/ktest-disk/a").err(),
+                Some(Error::ALREADY_EXISTS)
+            );
+            assert_eq!(
+                ops::mkdir(&Cred::ROOT, "/ktest-disk/x/y").err(),
+                Some(Error::NOT_FOUND)
+            );
             let (f, rights) = ops::open(
+                &Cred::ROOT,
                 "/ktest-disk/a/b/../f.txt",
                 vfs::READ | vfs::WRITE | vfs::CREATE | vfs::EXCL,
             )
@@ -365,56 +456,88 @@ ktest!(
             assert!(rights & sora_abi::rights::WRITE != 0);
             assert_eq!(f.write(b"0123456789"), Ok(10));
             assert_eq!(
-                ops::open("/ktest-disk/a/f.txt", vfs::WRITE | vfs::CREATE | vfs::EXCL).err(),
+                ops::open(
+                    &Cred::ROOT,
+                    "/ktest-disk/a/f.txt",
+                    vfs::WRITE | vfs::CREATE | vfs::EXCL
+                )
+                .err(),
                 Some(Error::ALREADY_EXISTS)
             );
-            let (g, _) = ops::open("/ktest-disk/a/./f.txt", vfs::WRITE | vfs::APPEND).unwrap();
+            let (g, _) = ops::open(
+                &Cred::ROOT,
+                "/ktest-disk/a/./f.txt",
+                vfs::WRITE | vfs::APPEND,
+            )
+            .unwrap();
             assert_eq!(g.write(b"ab"), Ok(2));
             assert_eq!(f.write(b"X"), Ok(1)); // at its own position 10, overwriting 'a'
-            let (h, _) = ops::open("/ktest-disk/a/f.txt", vfs::READ).unwrap();
+            let (h, _) = ops::open(&Cred::ROOT, "/ktest-disk/a/f.txt", vfs::READ).unwrap();
             let mut buf = [0u8; 32];
             assert_eq!(h.read(&mut buf), Ok(12));
             assert_eq!(&buf[..12], b"0123456789Xb");
-            let (_t, _) = ops::open("/ktest-disk/a/f.txt", vfs::WRITE | vfs::TRUNC).unwrap();
-            assert_eq!(ops::stat("/ktest-disk/a/f.txt").unwrap().size, 0);
+            let (_t, _) =
+                ops::open(&Cred::ROOT, "/ktest-disk/a/f.txt", vfs::WRITE | vfs::TRUNC).unwrap();
+            assert_eq!(
+                ops::stat(&Cred::ROOT, "/ktest-disk/a/f.txt").unwrap().size,
+                0
+            );
             // Mount points and the read-only image.
             assert!(ops::list("/").unwrap().iter().any(|n| n == "ktest-disk"));
             assert_eq!(ops::list("/ktest-disk").unwrap(), ["a"]);
-            assert_eq!(ops::unlink("/ktest-disk").err(), Some(Error::BUSY));
-            assert_eq!(ops::rmdir("/").err(), Some(Error::BUSY));
             assert_eq!(
-                ops::rename("/ktest-disk/a/f.txt", "/f.txt").err(),
+                ops::unlink(&Cred::ROOT, "/ktest-disk").err(),
+                Some(Error::BUSY)
+            );
+            assert_eq!(ops::rmdir(&Cred::ROOT, "/").err(), Some(Error::BUSY));
+            assert_eq!(
+                ops::rename(&Cred::ROOT, "/ktest-disk/a/f.txt", "/f.txt").err(),
                 Some(Error::CROSS_DEVICE)
             );
-            if ops::stat("/bin").is_ok() {
-                assert_eq!(ops::mkdir("/bin/new").err(), Some(Error::READ_ONLY));
+            if ops::stat(&Cred::ROOT, "/bin").is_ok() {
                 assert_eq!(
-                    ops::open("/bin/new", vfs::WRITE | vfs::CREATE).err(),
+                    ops::mkdir(&Cred::ROOT, "/bin/new").err(),
                     Some(Error::READ_ONLY)
                 );
-                assert_eq!(ops::unlink("/bin/init").err(), Some(Error::READ_ONLY));
-                let s = ops::statfs("/bin").unwrap();
+                assert_eq!(
+                    ops::open(&Cred::ROOT, "/bin/new", vfs::WRITE | vfs::CREATE).err(),
+                    Some(Error::READ_ONLY)
+                );
+                assert_eq!(
+                    ops::unlink(&Cred::ROOT, "/bin/init").err(),
+                    Some(Error::READ_ONLY)
+                );
+                let s = ops::statfs(&Cred::ROOT, "/bin").unwrap();
                 assert!(s.flags & vfs::FLAG_READ_ONLY != 0);
-                assert_ne!(s.fs_id, ops::statfs("/ktest-disk").unwrap().fs_id);
+                assert_ne!(
+                    s.fs_id,
+                    ops::statfs(&Cred::ROOT, "/ktest-disk").unwrap().fs_id
+                );
             }
             assert_eq!(
-                ops::open("/ktest-disk/a", vfs::WRITE).err(),
+                ops::open(&Cred::ROOT, "/ktest-disk/a", vfs::WRITE).err(),
                 Some(Error::IS_DIR)
             );
             assert_eq!(
-                ops::open("/ktest-disk/a/f.txt", vfs::DIRECTORY).err(),
+                ops::open(&Cred::ROOT, "/ktest-disk/a/f.txt", vfs::DIRECTORY).err(),
                 Some(Error::NOT_DIR)
             );
-            assert_eq!(ops::open("/ktest-disk/a", vfs::TRUNC).err(), Some(Error::INVALID));
-            ops::rename("/ktest-disk/a/f.txt", "/ktest-disk/a/b/g.txt").unwrap();
             assert_eq!(
-                ops::rename("/ktest-disk/a", "/ktest-disk/a/b/c").err(),
+                ops::open(&Cred::ROOT, "/ktest-disk/a", vfs::TRUNC).err(),
                 Some(Error::INVALID)
             );
-            assert_eq!(ops::rmdir("/ktest-disk/a").err(), Some(Error::NOT_EMPTY));
-            ops::unlink("/ktest-disk/a/b/g.txt").unwrap();
-            ops::rmdir("/ktest-disk/a/b").unwrap();
-            ops::rmdir("/ktest-disk/a").unwrap();
+            ops::rename(&Cred::ROOT, "/ktest-disk/a/f.txt", "/ktest-disk/a/b/g.txt").unwrap();
+            assert_eq!(
+                ops::rename(&Cred::ROOT, "/ktest-disk/a", "/ktest-disk/a/b/c").err(),
+                Some(Error::INVALID)
+            );
+            assert_eq!(
+                ops::rmdir(&Cred::ROOT, "/ktest-disk/a").err(),
+                Some(Error::NOT_EMPTY)
+            );
+            ops::unlink(&Cred::ROOT, "/ktest-disk/a/b/g.txt").unwrap();
+            ops::rmdir(&Cred::ROOT, "/ktest-disk/a/b").unwrap();
+            ops::rmdir(&Cred::ROOT, "/ktest-disk/a").unwrap();
             drop((f, g, h));
         }
         super::unmount("/ktest-disk").unwrap();
@@ -423,19 +546,24 @@ ktest!(
 
 ktest!(
     fn diskfs_data_mount() {
-        let Ok(r) = super::resolve("/data") else {
+        let Ok(r) = super::resolve(&Cred::ROOT, "/data") else {
             kprint!("  no /data, skipped\n");
             return;
         };
-        let st = ops::statfs("/data").unwrap();
+        let st = ops::statfs(&Cred::ROOT, "/data").unwrap();
         assert!(st.total_blocks > 0);
         assert_eq!(r.node.kind(), vfs::KIND_DIR);
         // A file through the File object, then a sync.
-        let (f, _) = ops::open("/data/.ktest", vfs::READ | vfs::WRITE | vfs::CREATE).unwrap();
+        let (f, _) = ops::open(
+            &Cred::ROOT,
+            "/data/.ktest",
+            vfs::READ | vfs::WRITE | vfs::CREATE,
+        )
+        .unwrap();
         assert_eq!(f.write(b"kernel self-test"), Ok(16));
         drop::<Arc<File>>(f);
         super::sync_all().unwrap();
-        ops::unlink("/data/.ktest").unwrap();
+        ops::unlink(&Cred::ROOT, "/data/.ktest").unwrap();
         super::sync_all().unwrap();
     }
 );
@@ -452,31 +580,43 @@ fn assert_all_refused(p: &str) {
         vfs::WRITE | vfs::APPEND,
         vfs::READ | vfs::DIRECTORY,
     ] {
-        assert_eq!(ops::open(p, flags).err(), a, "open {p} {flags:#x}");
+        assert_eq!(
+            ops::open(&Cred::ROOT, p, flags).err(),
+            a,
+            "open {p} {flags:#x}"
+        );
     }
-    assert_eq!(ops::mkdir(p).err(), a, "mkdir {p}");
-    assert_eq!(ops::unlink(p).err(), a, "unlink {p}");
-    assert_eq!(ops::rmdir(p).err(), a, "rmdir {p}");
-    assert_eq!(ops::stat(p).err(), a, "stat {p}");
-    assert_eq!(ops::statfs(p).err(), a, "statfs {p}");
+    assert_eq!(ops::mkdir(&Cred::ROOT, p).err(), a, "mkdir {p}");
+    assert_eq!(ops::unlink(&Cred::ROOT, p).err(), a, "unlink {p}");
+    assert_eq!(ops::rmdir(&Cred::ROOT, p).err(), a, "rmdir {p}");
+    assert_eq!(ops::stat(&Cred::ROOT, p).err(), a, "stat {p}");
+    assert_eq!(ops::statfs(&Cred::ROOT, p).err(), a, "statfs {p}");
     assert_eq!(ops::list(p).err(), a, "list {p}");
     // Out of the store, into it (onto a record, a missing name, the store itself).
-    assert_eq!(ops::rename(p, "/ktest-sec/out").err(), a, "rename from {p}");
-    assert_eq!(ops::rename("/ktest-sec/plain", p).err(), a, "rename to {p}");
     assert_eq!(
-        ops::rename("/ktest-sec/dir", p).err(),
+        ops::rename(&Cred::ROOT, p, "/ktest-sec/out").err(),
+        a,
+        "rename from {p}"
+    );
+    assert_eq!(
+        ops::rename(&Cred::ROOT, "/ktest-sec/plain", p).err(),
+        a,
+        "rename to {p}"
+    );
+    assert_eq!(
+        ops::rename(&Cred::ROOT, "/ktest-sec/dir", p).err(),
         a,
         "rename dir to {p}"
     );
     // Program loading (PROCESS_SPAWN) and the other resolvers.
-    assert_eq!(super::OpenNode::new(p).err(), a, "spawn {p}");
-    assert_eq!(super::resolve(p).err(), a, "resolve {p}");
+    assert_eq!(super::OpenNode::new(&Cred::ROOT, p).err(), a, "spawn {p}");
+    assert_eq!(super::resolve(&Cred::ROOT, p).err(), a, "resolve {p}");
     assert_eq!(super::lookup(p).err(), a, "lookup {p}");
 }
 
 /// Names in the directory at `path` through a `File`, reading `batch` entries at a time.
 fn listing(path: &str, batch: usize) -> Vec<String> {
-    let (f, _) = ops::open(path, vfs::READ | vfs::DIRECTORY).unwrap();
+    let (f, _) = ops::open(&Cred::ROOT, path, vfs::READ | vfs::DIRECTORY).unwrap();
     let mut out = Vec::new();
     let mut ents = vec![DirEntry::empty(); batch];
     loop {
@@ -499,8 +639,8 @@ ktest!(
         // nothing can be planted under its name, and nothing is revealed).
         let (_r0, empty) = fresh(4 << 20);
         super::mount_with("/ktest-sec", empty.clone(), true).unwrap();
-        ops::open("/ktest-sec/plain", vfs::WRITE | vfs::CREATE).unwrap();
-        ops::mkdir("/ktest-sec/dir").unwrap();
+        ops::open(&Cred::ROOT, "/ktest-sec/plain", vfs::WRITE | vfs::CREATE).unwrap();
+        ops::mkdir(&Cred::ROOT, "/ktest-sec/dir").unwrap();
         for p in [
             "/ktest-sec/.secrets",
             "/ktest-sec/.secrets/x",
@@ -513,8 +653,8 @@ ktest!(
             Some(Error::NOT_FOUND)
         );
         // A store holding only its own entry in the root: the listing is not cut short.
-        ops::unlink("/ktest-sec/plain").unwrap();
-        ops::rmdir("/ktest-sec/dir").unwrap();
+        ops::unlink(&Cred::ROOT, "/ktest-sec/plain").unwrap();
+        ops::rmdir(&Cred::ROOT, "/ktest-sec/dir").unwrap();
         secrets::write(&*empty, "only", b"r").unwrap();
         for batch in [1, 2, 64] {
             assert_eq!(
@@ -532,12 +672,17 @@ ktest!(
         let mut want: Vec<String> = Vec::new();
         for i in 0..24 {
             let n = format!("f{i:02}");
-            ops::open(&format!("/ktest-sec/{n}"), vfs::WRITE | vfs::CREATE).unwrap();
+            ops::open(
+                &Cred::ROOT,
+                &format!("/ktest-sec/{n}"),
+                vfs::WRITE | vfs::CREATE,
+            )
+            .unwrap();
             want.push(n);
         }
-        ops::open("/ktest-sec/plain", vfs::WRITE | vfs::CREATE).unwrap();
-        ops::mkdir("/ktest-sec/dir").unwrap();
-        ops::mkdir("/ktest-sec/x").unwrap();
+        ops::open(&Cred::ROOT, "/ktest-sec/plain", vfs::WRITE | vfs::CREATE).unwrap();
+        ops::mkdir(&Cred::ROOT, "/ktest-sec/dir").unwrap();
+        ops::mkdir(&Cred::ROOT, "/ktest-sec/x").unwrap();
         want.extend(["plain".into(), "dir".into(), "x".into()]);
         want.sort();
         // The raw listing has the store somewhere in the middle (entries before and after).
@@ -579,18 +724,28 @@ ktest!(
             assert_all_refused(p);
         }
         // Names that only look like the store are ordinary.
-        ops::mkdir("/ktest-sec/.secretsX").unwrap();
-        ops::mkdir("/ktest-sec/.SECRETS").unwrap();
-        ops::mkdir("/ktest-sec/x/.secrets").unwrap();
-        ops::open("/ktest-sec/x/.secrets/f", vfs::WRITE | vfs::CREATE).unwrap();
-        assert_eq!(ops::stat("/ktest-sec/x/.secrets/f").unwrap().size, 0);
+        ops::mkdir(&Cred::ROOT, "/ktest-sec/.secretsX").unwrap();
+        ops::mkdir(&Cred::ROOT, "/ktest-sec/.SECRETS").unwrap();
+        ops::mkdir(&Cred::ROOT, "/ktest-sec/x/.secrets").unwrap();
+        ops::open(
+            &Cred::ROOT,
+            "/ktest-sec/x/.secrets/f",
+            vfs::WRITE | vfs::CREATE,
+        )
+        .unwrap();
+        assert_eq!(
+            ops::stat(&Cred::ROOT, "/ktest-sec/x/.secrets/f")
+                .unwrap()
+                .size,
+            0
+        );
         // ... but none of them can be moved into its place.
         assert_eq!(
-            ops::rename("/ktest-sec/x/.secrets", "/ktest-sec/.secrets").err(),
+            ops::rename(&Cred::ROOT, "/ktest-sec/x/.secrets", "/ktest-sec/.secrets").err(),
             Some(Error::ACCESS)
         );
         // `..` out of a nested `.secrets` reaches the parent, not the store.
-        assert!(ops::stat("/ktest-sec/x/.secrets/..").is_ok());
+        assert!(ops::stat(&Cred::ROOT, "/ktest-sec/x/.secrets/..").is_ok());
         // The record is intact, readable through the store only.
         assert_eq!(
             secrets::read(&*fs, "anthropic").unwrap().as_slice(),
@@ -601,8 +756,13 @@ ktest!(
         // The same name on an unprotected volume is an ordinary directory.
         let (_r2, plain) = fresh(4 << 20);
         super::mount("/ktest-plain", plain.clone()).unwrap();
-        ops::mkdir("/ktest-plain/.secrets").unwrap();
-        ops::open("/ktest-plain/.secrets/a", vfs::WRITE | vfs::CREATE).unwrap();
+        ops::mkdir(&Cred::ROOT, "/ktest-plain/.secrets").unwrap();
+        ops::open(
+            &Cred::ROOT,
+            "/ktest-plain/.secrets/a",
+            vfs::WRITE | vfs::CREATE,
+        )
+        .unwrap();
         assert_eq!(listing("/ktest-plain", 1), [".secrets"]);
         assert_eq!(listing("/ktest-plain/.secrets", 1), ["a"]);
         super::unmount("/ktest-plain").unwrap();
@@ -678,8 +838,16 @@ ktest!(
                 secrets::write(fs, "deepseek", b"record").unwrap();
             }
             let tmp = fs
-                .create(&*store_dir(fs), ".tmp-deepseek", vfs::KIND_FILE, true)
-                .unwrap();
+                .create(
+                    &Cred::ROOT,
+                    &*store_dir(fs),
+                    ".tmp-deepseek",
+                    vfs::KIND_FILE,
+                    true,
+                    None,
+                )
+                .unwrap()
+                .0;
             assert_eq!(tmp.write_at(0, b"crashed write"), Ok(13));
             tmp.close();
             secrets::remove(fs, "deepseek").unwrap();

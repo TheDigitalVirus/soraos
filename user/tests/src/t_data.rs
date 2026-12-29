@@ -425,16 +425,25 @@ fn hostile() {
             raw(nr::FS_RENAME, [ok.as_ptr() as u64, 5, p, 8, 0, 0]),
             err(E::FAULT)
         );
-        check_eq!(raw(nr::FS_STAT, [ok.as_ptr() as u64, 5, p, 64, 0, 0]), err(E::FAULT));
-        check_eq!(raw(nr::FS_STATFS, [ok.as_ptr() as u64, 5, p, 72, 0, 0]), err(E::FAULT));
-        check_eq!(raw(nr::FILE_STAT, [h, p, 64, 0, 0, 0]), err(E::FAULT));
+        check_eq!(
+            raw(nr::FS_STAT, [ok.as_ptr() as u64, 5, p, 72, 0, 0]),
+            err(E::FAULT)
+        );
+        check_eq!(
+            raw(nr::FS_STATFS, [ok.as_ptr() as u64, 5, p, 72, 0, 0]),
+            err(E::FAULT)
+        );
+        check_eq!(raw(nr::FILE_STAT, [h, p, 72, 0, 0, 0]), err(E::FAULT));
         check_eq!(raw(nr::FILE_READ_AT, [h, p, 64, 0, 0, 0]), err(E::FAULT));
         check_eq!(raw(nr::FILE_WRITE_AT, [h, p, 64, 0, 0, 0]), err(E::FAULT));
         check_eq!(raw(nr::FILE_WRITE, [h, p, 64, 0, 0, 0]), err(E::FAULT));
     }
     // Output into our own read-only text: refused, nothing corrupted.
     let ok = "/data";
-    check_eq!(raw(nr::FS_STAT, [ok.as_ptr() as u64, 5, text, 64, 0, 0]), err(E::FAULT));
+    check_eq!(
+        raw(nr::FS_STAT, [ok.as_ptr() as u64, 5, text, 72, 0, 0]),
+        err(E::FAULT)
+    );
     check_eq!(raw(nr::FILE_READ_AT, [h, text, 64, 0, 0, 0]), err(E::FAULT));
     // Huge lengths.
     for n in [nr::FS_MKDIR, nr::FS_UNLINK, nr::FS_STAT, nr::FS_OPEN] {
@@ -488,7 +497,7 @@ fn hostile() {
     check_eq!(raw(nr::FILE_SET_TIMES, [rh, 0, 0, 0, 0, 0]), err(E::ACCESS));
     // Unused numbers of the range (the secret store's calls follow FILE_SET_TIMES).
     check_eq!(nr::SECRET_READ, nr::FILE_SET_TIMES + 1);
-    for n in [nr::SECRET_REMOVE + 1, nr::FS_LAST] {
+    for n in [nr::FS_CHOWN + 1, nr::FS_LAST] {
         check_eq!(raw(n, [0; 6]), err(E::NOSYS));
     }
     for n in [nr::SECRET_READ, nr::SECRET_WRITE, nr::SECRET_REMOVE] {

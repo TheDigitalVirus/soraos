@@ -306,7 +306,7 @@ ktest!(
             service::register(b"ktest.svc").err(),
             Some(Error::ALREADY_EXISTS)
         );
-        let c = service::connect(b"ktest.svc", 77).unwrap();
+        let c = service::connect(b"ktest.svc", 77, &sora_users::Cred::ROOT).unwrap();
         let m = l.read_if(|_, _| Ok(())).unwrap();
         assert_eq!(u64::from_le_bytes(m.data[..8].try_into().unwrap()), 77);
         assert_eq!(m.handles.len(), 1);
@@ -317,7 +317,7 @@ ktest!(
         assert!(c.peer_closed());
         drop(l);
         assert_eq!(
-            service::connect(b"ktest.svc", 1).err(),
+            service::connect(b"ktest.svc", 1, &sora_users::Cred::ROOT).err(),
             Some(Error::NOT_FOUND)
         );
         assert!(service::register(b"ktest.svc").is_ok());

@@ -112,6 +112,8 @@ unsafe impl Pod for sora_abi::WaitItem {}
 unsafe impl Pod for sora_abi::ReadResult {}
 // SAFETY: as above.
 unsafe impl Pod for sora_abi::SpawnArgs {}
+// SAFETY: integers only, and no padding (44 bytes of 2- and 4-byte fields, asserted in sora-abi).
+unsafe impl Pod for sora_abi::UserSpec {}
 // SAFETY: as above.
 unsafe impl Pod for sora_abi::StartupInfo {}
 // SAFETY: as above.

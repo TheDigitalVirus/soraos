@@ -41,6 +41,7 @@ use crate::sched::{self, State, Thread};
 use crate::sync::SpinLock;
 use crate::{info, warn};
 
+pub use sora_users::{Cred, Gid, Uid};
 pub use vm::Vm;
 
 /// Processes alive (not yet terminated).
@@ -78,6 +79,8 @@ struct ExitState {
 
 pub struct Process {
     pid: u64,
+    /// Who it is: set when the process is made and never changed, so read without a lock.
+    cred: Arc<Cred>,
     parent: u64,
     name: [u8; limits::PROCESS_NAME_MAX],
     name_len: usize,
@@ -97,7 +100,7 @@ pub struct Process {
 }
 
 impl Process {
-    pub fn new(name: &[u8], parent: u64) -> KResult<Arc<Self>> {
+    pub fn new(name: &[u8], parent: u64, cred: Arc<Cred>) -> KResult<Arc<Self>> {
         if crate::mm::frame::stats().free_pages < crate::object::vmo::RESERVE_PAGES + 64 {
             return Err(Error::NO_MEMORY);
         }
@@ -116,6 +119,7 @@ impl Process {
         let len = name.len().min(n.len());
         n[..len].copy_from_slice(&name[..len]);
         let p = Arc::new(Self {
+            cred,
             pid: new_koid(),
             parent,
             name: n,
@@ -140,6 +144,10 @@ impl Process {
 
     pub fn pid(&self) -> u64 {
         self.pid
+    }
+
+    pub fn cred(&self) -> &Arc<Cred> {
+        &self.cred
     }
 
     pub fn name(&self) -> &str {
@@ -384,7 +392,7 @@ impl Process {
             cpu_ns: cpu,
             mem_bytes: (self.vm.resident_pages() * crate::mm::PAGE_SIZE) as u64,
             handles: self.handle_count() as u32,
-            _reserved: 0,
+            uid: self.cred.uid().0 as u32,
             start_ns: self.start_ns,
             private_bytes: mem.private,
             shared_bytes: mem.shared,
@@ -743,7 +751,12 @@ pub fn start_init() {
     }
     let mut handles = alloc::vec![HandleEntry::new(
         crate::object::Resource::new_root(),
-        rights::BASIC | rights::MANAGE | rights::OPEN_PROCESS | rights::NET_ADMIN | rights::SECRETS
+        rights::BASIC
+            | rights::MANAGE
+            | rights::OPEN_PROCESS
+            | rights::NET_ADMIN
+            | rights::SECRETS
+            | rights::SET_USER
     )];
     if let Some(c) = crate::fs::console::get() {
         handles.push(HandleEntry::new(c, crate::fs::console::RIGHTS));
@@ -763,6 +776,7 @@ pub fn start_init() {
         name: None,
         parent: 0,
         cpu: None,
+        cred: Arc::new(Cred::ROOT),
     }) {
         Ok(p) => info!("proc: started /bin/init (pid {})", p.pid()),
         Err(e) => warn!(

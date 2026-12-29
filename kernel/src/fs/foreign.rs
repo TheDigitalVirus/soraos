@@ -26,8 +26,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
+use super::{check, perm_of};
 use sora_abi::{DirEntry, Stat, StatFs, fs as vfs};
 use sora_foreign::{Error as E, Hint, Kind, Object, Options, Source, Volume, identify, part};
+use sora_users::{Access, Cred, Gid, Perm};
 
 use super::{FileSystem, Node, dirent, put_name};
 use crate::drivers::block::{self, BlockDevice};
@@ -227,8 +229,12 @@ impl FileSystem for ForeignFs {
         true
     }
 
-    /// Follows symbolic links, within the volume.
-    fn walk(&self, comps: &[&str]) -> KResult<Arc<dyn Node>> {
+    /// Follows symbolic links, within the volume. The owners written on the disk mean nothing
+    /// here: all of it is root's and the administrators'.
+    fn walk(&self, cred: &Cred, comps: &[&str]) -> KResult<Arc<dyn Node>> {
+        if !comps.is_empty() {
+            check(cred, &perm_for(Kind::Dir), vfs::KIND_DIR, Access::EXEC)?;
+        }
         let object = self.volume.resolve(comps).map_err(|e| self.error(e))?;
         Ok(self.node(object))
     }
@@ -246,6 +252,12 @@ impl FileSystem for ForeignFs {
         put_name(&mut s.name, &self.name);
         Ok(s)
     }
+}
+
+/// Who may read what is below `/disks`.
+fn perm_for(kind: Kind) -> Perm {
+    let mode = if kind == Kind::Dir { 0o750 } else { 0o640 };
+    perm_of(0, Gid::ADMIN.0, mode)
 }
 
 /// The size of an object as the system calls give it.
@@ -287,6 +299,10 @@ impl Node for ForeignNode {
         self.object.id
     }
 
+    fn perm(&self) -> Perm {
+        perm_for(self.object.kind)
+    }
+
     fn stat(&self) -> KResult<Stat> {
         let o = &self.object;
         Ok(Stat {
@@ -296,7 +312,8 @@ impl Node for ForeignNode {
             crtime: o.created,
             mtime: o.modified,
             kind: self.kind(),
-            mode: if o.kind == Kind::Dir { 0o555 } else { 0o444 },
+            mode: self.perm().mode.bits() as u32,
+            gid: self.perm().group.0 as u32,
             nlink: o.links,
             ..Stat::default()
         })
@@ -365,6 +382,9 @@ impl Node for Root {
     fn kind(&self) -> u32 {
         vfs::KIND_DIR
     }
+    fn perm(&self) -> Perm {
+        perm_for(Kind::Dir)
+    }
     fn size(&self) -> u64 {
         vfs::UNCOUNTED
     }
@@ -393,6 +413,9 @@ impl Node for Root {
 impl Node for List {
     fn kind(&self) -> u32 {
         vfs::KIND_FILE
+    }
+    fn perm(&self) -> Perm {
+        perm_for(Kind::File)
     }
     fn size(&self) -> u64 {
         self.0.len() as u64

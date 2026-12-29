@@ -87,6 +87,15 @@ fn persist_write() {
     fs::write("/data/persist/deleted", "gone").unwrap();
     fs::remove_file("/data/persist/deleted").unwrap();
     fs::create_dir("/data/persist/empty-dir").unwrap();
+    fs::chown("/data/persist/empty-dir", Some(1000), Some(100)).unwrap();
+    fs::chmod("/data/persist/empty-dir", 0o1750).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open("/data/persist/owned")
+        .unwrap();
+    fs::chown("/data/persist/owned", Some(65535), Some(7)).unwrap();
     let f = File::create("/data/persist/times").unwrap();
     f.set_modified(1_234_567_890_000_000_000).unwrap();
     drop(f);
@@ -106,6 +115,8 @@ fn persist_verify() {
     check!(!fs::exists("/data/persist/deleted"));
     check!(!fs::exists("/data/persist/renamed-from"));
     check!(fs::metadata("/data/persist/empty-dir").unwrap().is_dir());
+    check_eq!(owner("/data/persist/empty-dir"), (1000, 100, 0o1750));
+    check_eq!(owner("/data/persist/owned"), (65535, 7, 0o600));
     check_eq!(
         fs::metadata("/data/persist/times").unwrap().mtime,
         1_234_567_890_000_000_000
@@ -117,6 +128,16 @@ fn persist_verify() {
     let st = fs::statfs("/data").unwrap();
     check!(!st.has_errors() && !st.read_only());
     println!("PERSIST-OK");
+}
+
+fn owner(p: &str) -> (u32, u32, u32) {
+    let m = fs::metadata(p).unwrap();
+    (m.uid, m.gid, m.mode)
+}
+
+/// Whose the file of round `r` is.
+fn round_uid(r: u64) -> u32 {
+    1000 + (r % 500) as u32
 }
 
 fn round_size(r: u64) -> usize {
@@ -175,6 +196,10 @@ fn powercut() {
         let mut data = vec![0u8; size];
         fill(&mut data, r, 0);
         write_chunked(&format!("/data/pc/r{r}"), &data).unwrap();
+        // Given away before the round counts as done: a power cut must not undo it.
+        let p = format!("/data/pc/r{r}");
+        fs::chown(&p, Some(round_uid(r)), Some(100)).unwrap();
+        fs::chmod(&p, 0o640).unwrap();
         write_chunked("/data/pc/cur.tmp", &record(r)).unwrap();
         fs::rename("/data/pc/cur.tmp", "/data/pc/cur").unwrap();
         if r > 8 {
@@ -210,7 +235,10 @@ fn pcverify() {
     for k in low..=r {
         let p = format!("/data/pc/r{k}");
         match fs::read(&p) {
-            Ok(d) => check!(d == pattern(round_size(k), k), "{} differs", p),
+            Ok(d) => {
+                check!(d == pattern(round_size(k), k), "{} differs", p);
+                check_eq!(owner(&p), (round_uid(k), 100, 0o640), "{}", p);
+            }
             // Round r+1 deletes r-7 after writing its own file completely.
             Err(Error::NOT_FOUND) if k + 8 == r + 1 && next_complete => {}
             Err(e) => crate::fail(file!(), line!(), format_args!("{p}: {e:?}")),

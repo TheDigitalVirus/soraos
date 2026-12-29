@@ -116,6 +116,16 @@ pub mod raw {
     pub fn sync() -> Result<()> {
         call(nr::FS_SYNC, [0; 6]).map(drop)
     }
+    pub fn chmod(path: &str, mode: u32) -> Result<()> {
+        let path = abs(path);
+        let (a, l) = p(&path);
+        call(nr::FS_CHMOD, [a, l, mode as u64, 0, 0, 0]).map(drop)
+    }
+    pub fn chown(path: &str, uid: u32, gid: u32) -> Result<()> {
+        let path = abs(path);
+        let (a, l) = p(&path);
+        call(nr::FS_CHOWN, [a, l, uid as u64, gid as u64, 0, 0]).map(drop)
+    }
     pub fn file_stat(h: u32) -> Result<Stat> {
         let mut s = Stat::default();
         let out = &mut s as *mut Stat as u64;
@@ -160,6 +170,16 @@ pub enum SeekFrom {
     Current(i64),
 }
 
+/// Sets the permissions and the sticky bit of `path`: the owner and root only.
+pub fn chmod(path: &str, mode: u32) -> Result<()> {
+    raw::chmod(path, mode)
+}
+
+/// Sets the owner and the group of `path` (`None`: as it is).
+pub fn chown(path: &str, uid: Option<u32>, gid: Option<u32>) -> Result<()> {
+    raw::chown(path, uid.unwrap_or(vfs::KEEP), gid.unwrap_or(vfs::KEEP))
+}
+
 /// File attributes ([`metadata`], [`File::metadata`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Metadata {
@@ -173,6 +193,8 @@ pub struct Metadata {
     pub crtime: u64,
     pub mtime: u64,
     pub mode: u32,
+    pub uid: u32,
+    pub gid: u32,
     pub ino: u64,
     pub nlink: u32,
     /// Filesystem id: equal ids are on the same filesystem (so [`rename`] works).
@@ -189,6 +211,8 @@ impl Metadata {
             crtime: s.crtime,
             mtime: s.mtime,
             mode: s.mode,
+            uid: s.uid,
+            gid: s.gid,
             ino: s.ino,
             nlink: s.nlink,
             fs_id: s.fs_id,
@@ -262,6 +286,7 @@ pub struct OpenOptions {
     truncate: bool,
     create: bool,
     create_new: bool,
+    mode: Option<u32>,
 }
 
 impl OpenOptions {
@@ -296,6 +321,11 @@ impl OpenOptions {
         self.create_new = v;
         self
     }
+    /// A file made by this open gets this mode from the first moment (else 644).
+    pub fn mode(&mut self, mode: u32) -> &mut Self {
+        self.mode = Some(mode);
+        self
+    }
     /// The `FS_OPEN` flags these options stand for.
     pub fn flags(&self) -> u32 {
         let mut f = 0;
@@ -316,6 +346,9 @@ impl OpenOptions {
         }
         if self.create_new {
             f |= vfs::EXCL;
+        }
+        if let Some(m) = self.mode {
+            f |= vfs::create_mode(m);
         }
         f
     }

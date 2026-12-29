@@ -611,21 +611,7 @@ fn poweroff_denied() {
 }
 
 fn unknown_syscalls() {
-    for n in [
-        7u64,
-        9,
-        16,
-        21,
-        25,
-        99,
-        108,
-        113,
-        121,
-        127,
-        128,
-        1000,
-        u64::MAX,
-    ] {
+    for n in [7u64, 9, 21, 25, 99, 108, 113, 121, 127, 128, 1000, u64::MAX] {
         check_eq!(raw(n, [1, 2, 3, 4, 5, 6]), err(E::NOSYS));
     }
 }

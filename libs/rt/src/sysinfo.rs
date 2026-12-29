@@ -48,7 +48,7 @@ pub fn processes() -> Result<Vec<ProcInfo>> {
             cpu_ns: 0,
             mem_bytes: 0,
             handles: 0,
-            _reserved: 0,
+            uid: 0,
             start_ns: 0,
             private_bytes: 0,
             shared_bytes: 0,
