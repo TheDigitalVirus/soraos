@@ -27,7 +27,7 @@ use sora_ui::*;
 use crate::errors;
 use crate::jobs::{self, Job, LoadState, SizeState, Waker};
 use crate::ops::{self, OpKind, OpState};
-use crate::places::{HOME, Places};
+use crate::places::{Places, home};
 use crate::view::{self, SIDEBAR_W, W};
 
 /// The text editor and the player of video and sound, by convention: `/bin/editor <path>`.
@@ -212,7 +212,7 @@ fn display_name(path: &str) -> &str {
         "/" => "System",
         "/data" => "Data disk",
         fs::DISKS => "Other disks",
-        HOME => "Home",
+        p if p == home() => "Home",
         p => file_name(p),
     }
 }
@@ -290,7 +290,7 @@ impl Files {
             Some(p) => {
                 // A relative path is taken from the working directory, like every
                 // command-line program does (`files home` typed in `/data`).
-                let p = resolve(&sora_rt::env::current_dir(), HOME, &p);
+                let p = resolve(&sora_rt::env::current_dir(), &crate::places::home(), &p);
                 match fs::metadata(&p) {
                     Ok(m) if m.is_dir() => p,
                     Ok(_) => {
@@ -307,14 +307,14 @@ impl Files {
                             errors::reason(e)
                         ));
                         if home {
-                            String::from(HOME)
+                            crate::places::home()
                         } else {
                             String::from("/")
                         }
                     }
                 }
             }
-            None if home => String::from(HOME),
+            None if home => crate::places::home(),
             None => String::from("/"),
         };
         f.go(ui, target, false, Vec::new());
@@ -1924,7 +1924,7 @@ impl Files {
 
     fn path_submit(&mut self, ui: &mut Ui<Msg>) {
         let input = String::from(ui.text(self.w.path));
-        let p = resolve(&self.cwd, HOME, &input);
+        let p = resolve(&self.cwd, &home(), &input);
         match fs::metadata(&p) {
             Ok(m) if m.is_dir() => {
                 self.go(ui, p, true, Vec::new());

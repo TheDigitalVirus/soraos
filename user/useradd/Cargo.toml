@@ -1,0 +1,15 @@
+[package]
+name = "useradd"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "useradd"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+authd = { workspace = true }
+sora-rt = { workspace = true }
+sora-users = { workspace = true }

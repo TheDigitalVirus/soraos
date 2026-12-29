@@ -48,6 +48,7 @@ sora-r8168 = { path = "libs/r8168" }
 sora-mt7601u = { path = "libs/mt7601u" }
 sora-wifi = { path = "libs/wifi" }
 sora-users = { path = "libs/users" }
+authd = { path = "user/authd" }
 sora-intro = { path = "libs/intro" }
 
 [profile.dev]

@@ -5,6 +5,10 @@
 //! the `SECRET_*` syscalls, which require a resource handle with `rights::SECRETS`. Records
 //! are opaque bytes (the agent's format lives in `sora_agent::keystore`).
 //!
+//! Each user has a store of their own: root's records are in that directory, another user's
+//! in `.u<uid>` below it (no record name starts with `.`). The user is the calling
+//! process's, never something the caller passes, so one person cannot name another's record.
+//!
 //! A write goes to a temporary file in the store, is renamed over the record and committed
 //! before the call returns, so a power cut leaves the old record or the new one. One lock
 //! serialises every operation (they are rare). Kernel copies of record bytes are erased
@@ -64,25 +68,36 @@ fn check_name(name: &str) -> KResult<()> {
     }
 }
 
-/// The store directory of `fs`, created when `create` (`NOT_FOUND` otherwise).
-fn store(fs: &dyn FileSystem, create: bool) -> KResult<Arc<dyn Node>> {
-    let root = fs.root();
-    let dir = match root.lookup(vfs::SECRETS_DIR) {
+/// The directory of `uid`'s store below [`vfs::SECRETS_DIR`]; root has none of its own.
+fn own_dir(uid: u16) -> Option<alloc::string::String> {
+    (uid != 0).then(|| format!(".u{uid}"))
+}
+
+/// The store directory of `uid` on `fs`, created when `create` (`NOT_FOUND` otherwise).
+fn store(fs: &dyn FileSystem, uid: u16, create: bool) -> KResult<Arc<dyn Node>> {
+    let all = directory(fs, &*fs.root(), vfs::SECRETS_DIR, create)?;
+    match own_dir(uid) {
+        Some(name) => directory(fs, &*all, &name, create),
+        None => Ok(all),
+    }
+}
+
+/// The directory `name` in `parent`, created when `create`.
+fn directory(
+    fs: &dyn FileSystem,
+    parent: &dyn Node,
+    name: &str,
+    create: bool,
+) -> KResult<Arc<dyn Node>> {
+    let dir = match parent.lookup(name) {
         Ok(d) => d,
         Err(Error::NOT_FOUND) if create => {
             if fs.read_only() {
                 return Err(Error::READ_ONLY);
             }
             let mode = Mode::new(0o700);
-            fs.create(
-                &Cred::ROOT,
-                &*root,
-                vfs::SECRETS_DIR,
-                vfs::KIND_DIR,
-                false,
-                mode,
-            )?
-            .0
+            fs.create(&Cred::ROOT, parent, name, vfs::KIND_DIR, false, mode)?
+                .0
         }
         Err(e) => return Err(e),
     };
@@ -92,11 +107,15 @@ fn store(fs: &dyn FileSystem, create: bool) -> KResult<Arc<dyn Node>> {
     Ok(dir)
 }
 
-/// The record `name` of the store on `fs`.
-pub fn read(fs: &dyn FileSystem, name: &str) -> KResult<SecretBuf> {
+/// The record `name` of `uid`'s store on `fs`.
+pub fn read(fs: &dyn FileSystem, uid: u16, name: &str) -> KResult<SecretBuf> {
     check_name(name)?;
     let _g = LOCK.lock();
-    let node = OpenNode::from_registered(fs.walk_open(&Cred::ROOT, &[vfs::SECRETS_DIR, name])?);
+    let own = own_dir(uid);
+    let mut path: Vec<&str> = alloc::vec![vfs::SECRETS_DIR];
+    path.extend(own.as_deref());
+    path.push(name);
+    let node = OpenNode::from_registered(fs.walk_open(&Cred::ROOT, &path)?);
     if node.kind() != vfs::KIND_FILE {
         return Err(Error::NOT_FOUND);
     }
@@ -117,8 +136,8 @@ pub fn read(fs: &dyn FileSystem, name: &str) -> KResult<SecretBuf> {
     Ok(buf)
 }
 
-/// Creates or replaces the record `name` with `data` and commits the volume.
-pub fn write(fs: &dyn FileSystem, name: &str, data: &[u8]) -> KResult<()> {
+/// Creates or replaces the record `name` of `uid` with `data` and commits the volume.
+pub fn write(fs: &dyn FileSystem, uid: u16, name: &str, data: &[u8]) -> KResult<()> {
     check_name(name)?;
     if data.is_empty() || data.len() > limits::SECRET_MAX {
         return Err(Error::INVALID);
@@ -127,7 +146,7 @@ pub fn write(fs: &dyn FileSystem, name: &str, data: &[u8]) -> KResult<()> {
     if fs.read_only() {
         return Err(Error::READ_ONLY);
     }
-    let dir = store(fs, true)?;
+    let dir = store(fs, uid, true)?;
     // `name` never starts with '.', so the temporary file cannot collide with a record.
     let tmp = format!(".tmp-{name}");
     let _ = fs.unlink(&Cred::ROOT, &*dir, &tmp);
@@ -154,14 +173,14 @@ pub fn write(fs: &dyn FileSystem, name: &str, data: &[u8]) -> KResult<()> {
     fs.sync()
 }
 
-/// Removes the record `name` and commits the volume.
-pub fn remove(fs: &dyn FileSystem, name: &str) -> KResult<()> {
+/// Removes the record `name` of `uid` and commits the volume.
+pub fn remove(fs: &dyn FileSystem, uid: u16, name: &str) -> KResult<()> {
     check_name(name)?;
     let _g = LOCK.lock();
     if fs.read_only() {
         return Err(Error::READ_ONLY);
     }
-    let dir = store(fs, false)?;
+    let dir = store(fs, uid, false)?;
     // A write that a crash cut between creating the temporary file and renaming it leaves
     // the record's bytes there: they go with the record.
     let tmp_gone = fs

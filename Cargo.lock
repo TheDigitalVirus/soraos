@@ -23,6 +23,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "authd"
+version = "0.1.0"
+dependencies = [
+ "sora-rt",
+ "sora-users",
+]
+
+[[package]]
 name = "aws-lc-rs"
 version = "1.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -332,6 +340,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "groups"
+version = "0.1.0"
+dependencies = [
+ "authd",
+ "sora-rt",
+ "sora-users",
+]
+
+[[package]]
 name = "gunzip"
 version = "0.1.0"
 dependencies = [
@@ -397,6 +414,7 @@ dependencies = [
 name = "init"
 version = "0.1.0"
 dependencies = [
+ "authd",
  "sora-rt",
 ]
 
@@ -479,6 +497,15 @@ dependencies = [
  "sha2",
  "tar 0.4.47",
  "ureq",
+]
+
+[[package]]
+name = "passwd"
+version = "0.1.0"
+dependencies = [
+ "authd",
+ "sora-rt",
+ "sora-users",
 ]
 
 [[package]]
@@ -1008,6 +1035,7 @@ dependencies = [
 name = "tests"
 version = "0.1.0"
 dependencies = [
+ "authd",
  "sora-agent",
  "sora-app",
  "sora-audio",
@@ -1099,6 +1127,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "useradd"
+version = "0.1.0"
+dependencies = [
+ "authd",
+ "sora-rt",
+ "sora-users",
+]
+
+[[package]]
+name = "userdel"
+version = "0.1.0"
+dependencies = [
+ "authd",
+ "sora-rt",
+ "sora-users",
+]
+
+[[package]]
 name = "utf8-zero"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1142,6 +1188,15 @@ version = "0.1.0"
 dependencies = [
  "sora-http",
  "sora-rt",
+]
+
+[[package]]
+name = "whoami"
+version = "0.1.0"
+dependencies = [
+ "authd",
+ "sora-rt",
+ "sora-users",
 ]
 
 [[package]]

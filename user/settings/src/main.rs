@@ -422,21 +422,21 @@ impl SettingsApp {
                 "Writable"
             },
         );
-        let saved = fs::exists(PREFS);
+        let prefs = sora_rt::env::settings_file("desktop.conf");
+        let saved = fs::exists(&prefs);
+        let verb = if saved && ro {
+            "were last saved"
+        } else if saved {
+            "are saved"
+        } else {
+            "will be saved"
+        };
         ui.set_text(
             ids.prefs_text,
-            if saved && ro {
-                "Your settings were last saved in /data/etc/desktop.conf."
-            } else if saved {
-                "Your settings are saved in /data/etc/desktop.conf."
-            } else {
-                "Your settings will be saved in /data/etc/desktop.conf."
-            },
+            &alloc::format!("Your settings {verb} in {prefs}."),
         );
     }
 }
-
-const PREFS: &str = "/data/etc/desktop.conf";
 
 fn theme_caption(dark: bool) -> &'static str {
     if dark {

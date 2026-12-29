@@ -108,7 +108,8 @@ libs/media/    sora-media    playing files: `Track` (a sound file on its way to 
                              the clock of what is heard), `chime`
 libs/app/      sora-app      GUI app glue: compositor connection, window buffers, event loop (`run`),
                              shared dialogs (file chooser, message box), desktop settings
-user/*/                      userspace programs: init, sh, compositor, the apps (about, widgets, terminal,
+user/*/                      userspace programs: init, sh, compositor, accounts (authd: the one that checks
+                             passwords, started by init; useradd, userdel, passwd, groups, whoami), the apps (about, widgets, terminal,
                              files, editor, calc, monitor, settings), network tools (ping, curl, wget, nc,
                              ifconfig, host, cksum, web: a page as text, whose lib half is the agent's fetch),
                              text tools (grep, head, tail, wc, find, env, true, false, sort, uniq, cut, tr, sed,
@@ -239,10 +240,10 @@ userspace).
   framebuffer are shared), `Channel` (message pipe carrying bytes + handles), `File`, `Display`, `InputQueue`,
   `Socket`, `NetWatch`.
   One blocking primitive: wait on a set of handles for signals. Authority is a `Resource` handle: the root
-  one (init) powers off (`MANAGE`), opens any process by pid (`OPEN_PROCESS`, `PROCESS_OPEN`),
+  one (init) powers off (`POWER`), sets the machine's sound volume (`MANAGE`), opens any process by pid (`OPEN_PROCESS`, `PROCESS_OPEN`),
   reconfigures the network (`NET_ADMIN`, `NET_CONFIGURE`) and uses the secret store (`SECRETS`, never implied
   by `MANAGE`); duplicates carry a subset of those rights. init gives the session the root, the serial
-  console shell the root minus `SECRETS`, `/bin/tests` everything but `MANAGE`.
+  console shell the root minus `SECRETS`, `/bin/tests` everything but `POWER`.
 - **Users** (ADR-058; `sora-users`): every process has a `Cred` (uid, gid, up to 16 more groups, session),
   set when it is made and never changed. A child inherits it; only `PROCESS_SPAWN_AS` with a resource carrying
   `rights::SET_USER` makes another (init has it; the session, the console shell and programs they start do
@@ -292,7 +293,9 @@ userspace).
   unlink, rmdir, rename from or to, stat, statfs, spawn); listings of the volume's root leave it out. Record names
   and contents are protected; that a store exists, and that it changed, is visible (`stat("/data").size` counts its
   entry, the root's mtime and `statfs` move). Only
-  `SECRET_READ`/`SECRET_WRITE`/`SECRET_REMOVE` (83..=85) reach it, with a resource carrying `rights::SECRETS`;
+  `SECRET_READ`/`SECRET_WRITE`/`SECRET_REMOVE` (83..=85) reach it, with a resource carrying `rights::SECRETS`,
+  and each only the calling process's user's records (root's in the store itself, another user's in `.u<uid>`
+  below it);
   names `[a-z0-9_-]{1,32}`, records up to 4 KiB of opaque bytes, written to a temporary file, renamed and
   committed before the call returns (a temporary file a crash left behind is removed with the record).
   `SecretKeeper::from_startup` keeps the handle reduced to exactly
@@ -363,6 +366,26 @@ userspace).
   `--connect-timeout`). Redirects follow curl/wget: https -> http is followed (credential headers — `Authorization`,
   `Proxy-Authorization`, `Cookie`, `X-Api-Key` — dropped whenever the scheme, host or port changes), 307/308 resend
   the body. Programs that only use `net::HttpConnector` do not link TLS (`tls::HttpsConnector` does both schemes).
+
+## Accounts
+
+`/data/etc/users` and `groups` (text, no passwords; `sora_users::accounts`) and `shadow` (Argon2id,
+root only). root is 0, people start at 1000, a number is never reused; group `admin`; the first account is
+an administrator. `useradd`, `userdel`, `passwd`, `groups`, `whoami`; only root writes the files. `/bin/authd`
+(started by init when there is a `/data`) alone checks passwords (`sora_users::auth`: caller named by the
+kernel, wait doubling 1..30 s per caller and name, an unknown name costs and answers the same). Each account
+has `/data/home/NAME` (700); the first one takes what was in `/data/home` (`authd::homes`, finished after a
+power cut at boot; scripts and programs in `/data` gain `x`).
+
+With `/data/etc/autologin` naming an account, init starts the desktop as that person (`HOME`, `USER`, cwd;
+without it, or without accounts, as root, as before). Their session's resource is `MANAGE | OPEN_PROCESS |
+SECRETS | POWER`: no `NET_ADMIN` and no service control, so Settings -> Network and Remote Login only show
+(until there is a way to ask for a password). The compositor accepts clients of its own user only. A
+person's settings are in `$HOME/.config/` (`sora_rt::env::settings_file`; `/data/etc` is read while they
+have none), agent sessions in `$HOME/.agent`, thumbnails in `$HOME/.cache`.
+
+Not done yet: a login screen; `userdel` leaves the user's secret store on the disk; secrets stored before
+the first account stay root's; without `/data` nobody holds the name `auth`.
 
 ## Graphics and UI
 

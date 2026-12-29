@@ -102,3 +102,4 @@ Houve ainda uma rodada do cético de 17 min, interrompida antes do veredito.
 - Estrague arquivos ao acaso com a memória limitada (`ulimit -v`). O teste que só procurava pânico não via um arquivo de 5 KB pedir 4 GB (26/12, revisão do som).
 - Erro ignorado com `unwrap_or` esconde um estado sem saída: o som que falhava no meio parava o relógio, e o vídeo congelava sem explicação (26/12, revisão do vídeo).
 - Interrupção que chega atrasada pode vir de novo, sem nada novo: "pelo menos um" fazia o driver de som escrever para sempre no trecho que estava tocando (26/12, revisão do som).
+- Prazo que só mata sistema travado precisa de folga sobre a suíte inteira, e a suíte cresce. Com 240 s, a aarch64 em TCG (2 CPUs) levava de 217 a 224 s; numa máquina 10% mais lenta passou do prazo sem nenhum teste falhar, e o US3 já commitado também levou 243 s. O dono do projeto aprovou 360 s (29/12).

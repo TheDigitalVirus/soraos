@@ -1,0 +1,15 @@
+[package]
+name = "whoami"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "whoami"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+authd = { workspace = true }
+sora-rt = { workspace = true }
+sora-users = { workspace = true }

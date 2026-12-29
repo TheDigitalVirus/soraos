@@ -5,6 +5,7 @@ mod bootx86;
 mod consolecheck;
 mod disk;
 mod e2e;
+mod e2e_account;
 mod e2e_agent;
 mod e2e_apps;
 mod e2e_boot;
@@ -178,7 +179,7 @@ options:
                         The disk image FILE then holds the key in clear (run only)
   --agent-origin URL    run, with --agent-key: send that key only to this https://host[:port]
                         instead of the provider's own API
-  --timeout SECS        kill QEMU after SECS (test default 120, 240 with software emulation)
+  --timeout SECS        kill QEMU after SECS (test default 120, 360 with software emulation)
   --qemu-log FILE       TCG: log interrupts and guest errors to FILE
   -- ARGS...            extra raw QEMU arguments
 ";
@@ -978,12 +979,13 @@ fn test(o: &Opts, arch: Arch) -> Result<bool, String> {
         ),
     };
     let arch_name = if x86.is_some() { "x86_64" } else { "aarch64" };
-    // The limit only bounds a hung guest: generous, since the suite alone takes about 60 s under
-    // software emulation (and several times its usual time with tens of GiB of RAM to set up).
+    // The limit only bounds a hung guest, it measures nothing: generous, since the suite takes about
+    // 4 minutes under software emulation on a two-CPU host (and several times its usual time with
+    // tens of GiB of RAM to set up).
     // x86_64 adds the firmware's start and the loader reading the system image.
     let default_secs = match (accel, &x86) {
         (Accel::Tcg, Some(_)) => 420,
-        (Accel::Tcg, None) => 240,
+        (Accel::Tcg, None) => 360,
         (_, Some(_)) => 180,
         (_, None) => 120,
     };

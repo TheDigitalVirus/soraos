@@ -749,10 +749,16 @@ impl Compositor {
 
     fn accept(&mut self) {
         for _ in 0..8 {
-            let (ch, pid) = match self.listener.try_accept() {
+            let (ch, peer) = match self.listener.try_accept_peer() {
                 Ok(x) => x,
                 Err(_) => return,
             };
+            let pid = peer.pid;
+            // What one person types and copies is not for another's programs, root's included.
+            if process::whoami().is_ok_and(|me| me.uid != peer.uid) {
+                println!("compositor: refused a client of another user (pid {pid})");
+                continue;
+            }
             if self.clients.len() >= MAX_CLIENTS {
                 println!("compositor: too many clients, refusing pid {}", pid);
                 continue;
@@ -1093,6 +1099,12 @@ impl Compositor {
         let Some(g) = self.grants.iter().find(|g| g.command == command) else {
             return out;
         };
+        // Only what the session itself was given: a person's has no say over the network.
+        let have = self
+            .root
+            .as_ref()
+            .and_then(|root| root.info().ok())
+            .map_or(0, |i| i.rights);
         let mut r = 0;
         if g.caps & options::caps::PROCESS != 0 {
             r |= rights::OPEN_PROCESS;
@@ -1100,6 +1112,7 @@ impl Compositor {
         if g.caps & options::caps::NETWORK != 0 {
             r |= rights::NET_ADMIN;
         }
+        r &= have;
         if r != 0
             && let Some(h) = self
                 .root

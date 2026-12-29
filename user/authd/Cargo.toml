@@ -1,0 +1,20 @@
+[package]
+name = "authd"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+path = "src/lib.rs"
+test = false
+bench = false
+doctest = false
+
+[[bin]]
+name = "authd"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+sora-rt = { workspace = true }
+sora-users = { workspace = true }

@@ -333,9 +333,15 @@ fn run_arch(args: &[String]) -> Result<ExitCode, String> {
     let quiet = own.iter().any(|(k, _)| k == "--quiet");
     // The desktop scenarios look at the light theme, so they ask for it; the dark default is
     // the settings scenario's to check.
-    let phases: [(&str, &str, &str, Phase); 9] = [
+    let phases: [(&str, &str, &str, Phase); 10] = [
         ("kernel", "gfxdemo", "gfxdemo: ready", run),
         ("user", "ugfx", "ugfx: ready", crate::e2e_user::run),
+        (
+            "account",
+            "wmlog theme=light",
+            "compositor: ready",
+            crate::e2e_account::run,
+        ),
         (
             "desktop",
             "wmlog debugkeys theme=light",
@@ -391,7 +397,7 @@ fn run_arch(args: &[String]) -> Result<ExitCode, String> {
         && o != "ssh"
     {
         return Err(format!(
-            "--only takes kernel, user, desktop, terminal, apps, files, editor, settings, boot, wallpaper, sound, video, display, net, netui, agent or ssh, not '{o}'"
+            "--only takes kernel, user, account, desktop, terminal, apps, files, editor, settings, boot, wallpaper, sound, video, display, net, netui, agent or ssh, not '{o}'"
         ));
     }
     // One directory per architecture: the screenshots of one stay beside the other's.
@@ -406,6 +412,9 @@ fn run_arch(args: &[String]) -> Result<ExitCode, String> {
             continue;
         }
         let mut common = crate::parse(&rest)?;
+        if name == "account" {
+            common.disk = Some(crate::e2e_account::prepare_disk(&out)?);
+        }
         if name == "terminal" {
             // The shell's working directory and the files its programs write there.
             common.disk = Some(crate::e2e_terminal::prepare_disk(&out)?);

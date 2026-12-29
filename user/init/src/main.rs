@@ -54,7 +54,7 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 
-use sora_rt::abi::{obj, rights, signals};
+use sora_rt::abi::{UserSpec, obj, rights, signals};
 use sora_rt::handle::{self, wait_item};
 use sora_rt::initctl::manager::{Manager, Program};
 use sora_rt::process::{self, Command, Process};
@@ -83,10 +83,55 @@ static SESSIONS: &[Session] = &[
 
 /// The serial console shell's resource: the root's rights except the secret store.
 const CONSOLE_ROOT_RIGHTS: u32 =
-    rights::BASIC | rights::MANAGE | rights::OPEN_PROCESS | rights::NET_ADMIN;
+    rights::BASIC | rights::MANAGE | rights::OPEN_PROCESS | rights::NET_ADMIN | rights::POWER;
 const _: () = assert!(CONSOLE_ROOT_RIGHTS & rights::SECRETS == 0);
 const SESSION_ROOT_RIGHTS: u32 = CONSOLE_ROOT_RIGHTS | rights::SECRETS;
 const _: () = assert!(SESSION_ROOT_RIGHTS & rights::SET_USER == 0);
+
+/// The resource of a person's session (the desktop entered without asking, as one account):
+/// the machine's volume, turning it off, seeing its own processes and the secret store, which
+/// the kernel keeps apart for each user. Not the network, and no service control: until there
+/// is a way to ask for a password, those pages only show.
+const PERSON_ROOT_RIGHTS: u32 =
+    rights::BASIC | rights::MANAGE | rights::OPEN_PROCESS | rights::SECRETS | rights::POWER;
+const _: () = assert!(PERSON_ROOT_RIGHTS & (rights::SET_USER | rights::NET_ADMIN) == 0);
+
+/// The account the desktop enters as without asking: its name in `/data/etc/autologin`,
+/// which only root writes. `None` (the desktop is root's, as before there were accounts)
+/// without the file; also when it names no account, which is said.
+fn person() -> Option<Person> {
+    let name = sora_rt::fs::read_to_string("/data/etc/autologin").ok()?;
+    let name = name.trim();
+    let cred = authd::accounts(authd::DIR)
+        .inspect_err(|e| println!("init: {e}"))
+        .ok()?
+        .cred(name, 1);
+    let Some(cred) = cred else {
+        println!("init: autologin names '{name}', which is no account");
+        return None;
+    };
+    let mut user = UserSpec {
+        uid: cred.uid().0,
+        gid: cred.gid().0,
+        count: 0,
+        _reserved: 0,
+        session: cred.session(),
+        groups: [0; 16],
+    };
+    for (to, from) in user.groups.iter_mut().zip(cred.groups()) {
+        *to = from.0;
+        user.count += 1;
+    }
+    Some(Person {
+        name: name.into(),
+        user,
+    })
+}
+
+struct Person {
+    name: alloc::string::String,
+    user: UserSpec,
+}
 
 /// Session started when no flag of [`SESSIONS`] is given (`nogui` and the kernel's own
 /// `gfxdemo` suppress it).
@@ -202,11 +247,12 @@ fn run_tests(root: &Option<Handle>, dev: &Devices, filter: &str, mut mgr: Option
         cmd = cmd.arg(filter);
     }
     // The suite may open processes by pid (`process_open` tests), change the network
-    // configuration (`net` tests) and use the secret store (`secrets`, `agent` tests) but not
-    // power off.
+    // configuration (`net` tests), use the secret store (`secrets`, `agent` tests) and have
+    // `MANAGE` (to show that it does not power off) but not `POWER`.
     if let Some(r) = root.as_ref().and_then(|r| {
         r.duplicate(
             rights::BASIC
+                | rights::MANAGE
                 | rights::OPEN_PROCESS
                 | rights::NET_ADMIN
                 | rights::SECRETS
@@ -282,6 +328,8 @@ fn pick_session<'a>(args: &[&'a str]) -> Option<(&'static str, Vec<&'a str>)> {
 }
 
 struct Running {
+    /// Whose it is; `None`: root's.
+    person: Option<Person>,
     program: &'static str,
     args: Vec<alloc::string::String>,
     proc: Option<Process>,
@@ -297,19 +345,34 @@ impl Running {
             .args(again);
         cmd = dev.lend(cmd);
         // Everything but starting programs as somebody else, which is init's alone.
-        if let Some(r) = dev
-            .root
-            .as_ref()
-            .and_then(|r| r.duplicate(SESSION_ROOT_RIGHTS).ok())
-        {
+        let grant = match self.person {
+            Some(_) => PERSON_ROOT_RIGHTS,
+            None => SESSION_ROOT_RIGHTS,
+        };
+        if let Some(r) = dev.root.as_ref().and_then(|r| r.duplicate(grant).ok()) {
             cmd = cmd.handle(r);
         }
-        // Service control, which the session may hand on (the launcher, to `services` apps).
-        if let Some(c) = mgr
-            .as_ref()
-            .and_then(|m| m.capability(rights::DUPLICATE).ok())
-        {
-            cmd = cmd.handle(c);
+        match (&self.person, dev.root.as_ref()) {
+            (Some(p), Some(root)) => {
+                let home = alloc::format!("/data/home/{}", p.name);
+                cmd = cmd
+                    .user(root, p.user)
+                    .env("HOME", &home)
+                    .env("USER", &p.name)
+                    .current_dir(&home);
+            }
+            // Never root's desktop for want of the right to start a person's.
+            (Some(_), None) => return,
+            // Service control, which the session may hand on (the launcher, to `services`
+            // apps).
+            (None, _) => {
+                if let Some(c) = mgr
+                    .as_ref()
+                    .and_then(|m| m.capability(rights::DUPLICATE).ok())
+                {
+                    cmd = cmd.handle(c);
+                }
+            }
         }
         match cmd.spawn() {
             Ok(p) => self.proc = Some(p),
@@ -380,9 +443,26 @@ fn main() {
         poweroff(root);
     }
 
+    // What a power cut may have left of giving the accounts their folders.
+    if sora_rt::fs::exists("/data/etc/moving") {
+        let finish = Command::new("/bin/useradd").arg("--finish").spawn();
+        if let Err(e) = finish.and_then(|p| p.wait()) {
+            println!("init: cannot finish the folders: {:?}", e);
+        }
+    }
+    // The password checker, before anything that may ask it. Held, not watched: it only ends
+    // if it cannot run, and then passwords cannot be set until the next boot.
+    let _authd = sora_rt::fs::stat("/data")
+        .is_ok_and(|m| m.is_dir())
+        .then(|| Command::new("/bin/authd").spawn())
+        .and_then(|r| {
+            r.inspect_err(|e| println!("init: cannot start authd: {:?}", e))
+                .ok()
+        });
     let mut session = pick_session(&args)
         .filter(|_| dev.display.is_some())
         .map(|(program, a)| Running {
+            person: (program == "/bin/compositor").then(person).flatten(),
             program,
             // The flag's values, then the kernel command line (boot options).
             args: a
@@ -395,6 +475,9 @@ fn main() {
         });
     let mut sshd = sshd_manager(&args);
     if let Some(s) = session.as_mut() {
+        if let Some(p) = &s.person {
+            println!("init: session of {} (uid {})", p.name, p.user.uid);
+        }
         s.start(&dev, &sshd);
     }
     // After the desktop: sshd if it may have something to do (see the module docs).

@@ -53,7 +53,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use sora_agent::config::{
-    CONF_PATH, Config, DEFAULT_MAX_TOKENS, Route, StoredKeys, choose_provider, choose_route,
+    Config, DEFAULT_MAX_TOKENS, Route, StoredKeys, choose_provider, choose_route,
 };
 use sora_agent::keystore;
 use sora_agent::tool::{Approvals, Decision, Permission, Registry, ToolOutput, ToolSpec, refused};
@@ -256,17 +256,18 @@ fn main() -> i32 {
 
     // Configuration: the file, then the command line.
     let mut conf = Config::default();
-    if let Ok(text) = fs::read_to_string(CONF_PATH) {
+    let conf_path = sora_rt::env::settings_to_read("agent.conf");
+    if let Ok(text) = fs::read_to_string(&conf_path) {
         let (c, errs) = Config::parse(&text);
         for e in errs {
-            ui.warn(&format!("{CONF_PATH}: {e}"));
+            ui.warn(&format!("{conf_path}: {e}"));
         }
         conf = c;
     }
     let endpoint_from = if args.cli.endpoint.is_some() {
         "the command line"
     } else {
-        CONF_PATH
+        conf_path.as_str()
     };
     conf.overlay(&args.cli);
     // An endpoint is always the relay (http://): check it before anything else.
@@ -382,12 +383,12 @@ fn main() -> i32 {
     // The session log.
     if fs::exists("/data") {
         let (file_stamp, started) = stamp();
-        let _ = fs::create_dir_all(session::DIR);
+        let _ = fs::create_dir_all(&sessions_dir());
         let (path, new) = match log_path {
             Some(p) => (p, false),
             None => (
                 fs::path::join(
-                    session::DIR,
+                    &sessions_dir(),
                     &session::file_name(&file_stamp, process::pid()),
                 ),
                 true,
@@ -568,11 +569,20 @@ fn relay_addrs(endpoint: &str) -> Vec<(Ipv4Addr, u16)> {
     addrs.into_iter().map(|a| (a, u.port)).collect()
 }
 
+/// Where this user's sessions are kept.
+fn sessions_dir() -> String {
+    match sora_rt::env::person_home() {
+        Some(home) => format!("{home}/.agent/sessions"),
+        None => String::from(session::DIR),
+    }
+}
+
 fn latest_session() -> Result<(String, session::Loaded), String> {
-    let rd = fs::read_dir(session::DIR).map_err(|e| format!("{}: {e}", session::DIR))?;
+    let dir = sessions_dir();
+    let rd = fs::read_dir(&dir).map_err(|e| format!("{dir}: {e}"))?;
     let names: Vec<String> = rd.flatten().map(|e| e.name).collect();
     let name = session::latest(names.iter().map(String::as_str)).ok_or("no saved session")?;
-    let path = fs::path::join(session::DIR, name);
+    let path = fs::path::join(&dir, name);
     let text = fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
     let l = session::load(&text).map_err(|e| format!("{path}: {e}"))?;
     Ok((path, l))

@@ -19,15 +19,17 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use sora_proto::{Setting, Settings};
-use sora_rt::fs;
 use sora_rt::sync::{Condvar, Mutex};
 use sora_rt::time::Instant;
 use sora_rt::{Error, println};
+use sora_rt::{env, fs};
 use sora_wm::prefs::{self, Overrides, Prefs};
 
 /// Quiet time after the last change before the file is written (a slider being dragged
 /// writes once, when it stops).
 pub const DEBOUNCE_MS: u64 = 400;
+/// `/data/etc/desktop.conf` ([`prefs::PATH`]) for root; a person has their own.
+const FILE: &str = "desktop.conf";
 
 /// Startup settings: defaults < `hosttz=` < the file < the command line.
 pub fn load<'a>(args: impl Iterator<Item = &'a str>) -> (Settings, Store) {
@@ -37,7 +39,8 @@ pub fn load<'a>(args: impl Iterator<Item = &'a str>) -> (Settings, Store) {
     for w in &cmd_warnings {
         println!("compositor: boot option: {}", w);
     }
-    let (bytes, note) = match fs::read(prefs::PATH) {
+    let from = env::settings_to_read(FILE);
+    let (bytes, note) = match fs::read(&from) {
         Ok(b) => (Some(b), None),
         Err(Error::NOT_FOUND) => (None, None),
         Err(e) => (None, Some(e)),
@@ -47,13 +50,12 @@ pub fn load<'a>(args: impl Iterator<Item = &'a str>) -> (Settings, Store) {
     if let Some(e) = note {
         println!(
             "compositor: warning: cannot read {}: {:?}, using defaults",
-            prefs::PATH,
-            e
+            from, e
         );
     } else if !r.file_warnings.is_empty() {
         println!(
             "compositor: warning: {}: {} problem(s) ignored, defaults used for them (first: {})",
-            prefs::PATH,
+            from,
             r.file_warnings.len(),
             r.file_warnings[0]
         );
@@ -186,7 +188,7 @@ fn write_logged(text: &str, last: &mut Option<Error>) -> Result<(), Error> {
             *last = None;
             println!(
                 "compositor: settings saved to {} ({} bytes, {} us)",
-                prefs::PATH,
+                env::settings_file(FILE),
                 text.len(),
                 (Instant::now().as_nanos() - t0) / 1000
             );
@@ -215,5 +217,5 @@ fn write_atomic(text: &str) -> Result<(), Error> {
     }
     // Durable now rather than at the next background commit: we are off the frame loop, and
     // a setting the user just changed should survive a power cut.
-    fs::write_atomic(prefs::PATH, text)
+    fs::write_atomic(&env::settings_file(FILE), text)
 }

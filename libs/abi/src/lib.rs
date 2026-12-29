@@ -288,7 +288,7 @@ pub mod sys {
     /// `info::PROCESSES` / `info::THREADS`: fills as many `ProcInfo` / `ThreadInfo` records as
     /// fit and returns the **total** number available.
     pub const SYS_INFO: u64 = 60;
-    /// `sys_poweroff(resource_h, mode) -> !`. Needs a root `RESOURCE` handle with `MANAGE`
+    /// `sys_poweroff(resource_h, mode) -> !`. Needs a root `RESOURCE` handle with `POWER`
     /// (only init receives one). `mode`: 0 power off, 1 reboot. Commits every filesystem
     /// first (**blocks** for that).
     pub const SYS_POWEROFF: u64 = 61;
@@ -431,7 +431,7 @@ pub mod sys {
     /// `BUFFER_TOO_SMALL`.
     pub const NET_INFO: u64 = 151;
     /// `net_configure(resource_h, cfg: *const NetConfig, len) -> 0`. Needs a resource handle
-    /// with `MANAGE` (the root resource) or `NET_ADMIN` (the reduced handle the launcher gives
+    /// with `NET_ADMIN` (the root resource, or the reduced handle the launcher gives
     /// apps flagged `network` in `apps.conf`). `cfg.op`: `net::CONFIG_DHCP` (start DHCP),
     /// `CONFIG_STATIC` (address/prefix, gateway, DNS from `cfg`; stops DHCP),
     /// `CONFIG_LINK_DOWN` / `CONFIG_LINK_UP` (administratively). Errors: `ACCESS`,
@@ -722,7 +722,8 @@ pub mod rights {
     pub const EXECUTE: u32 = 1 << 4;
     pub const MAP: u32 = 1 << 5;
     pub const WAIT: u32 = 1 << 6;
-    /// Control the object: kill a process, power off with a resource, change a display mode.
+    /// Control the object: kill a process, change a display mode; on a resource, the machine's
+    /// sound volume (`AUDIO_MASTER`).
     pub const MANAGE: u32 = 1 << 7;
     /// On a resource: open any process by pid (`PROCESS_OPEN`).
     pub const OPEN_PROCESS: u32 = 1 << 8;
@@ -734,6 +735,8 @@ pub mod rights {
     pub const SECRETS: u32 = 1 << 10;
     /// On a resource: start a process as any user (`PROCESS_SPAWN_AS`), nothing else.
     pub const SET_USER: u32 = 1 << 11;
+    /// On a resource: turn the machine off or restart it (`SYS_POWEROFF`), nothing else.
+    pub const POWER: u32 = 1 << 12;
     /// `HANDLE_DUPLICATE`: keep the same rights.
     pub const SAME: u32 = u32::MAX;
     pub const BASIC: u32 = DUPLICATE | TRANSFER | WAIT;
@@ -1118,7 +1121,7 @@ const _: () = assert!(
 /// as a [`SockAddr`] with a `family` field and 16 address bytes, so IPv6 needs no new calls.
 /// Configured by DHCP at boot unless the kernel command line says `ip=ADDR/PREFIX,GATEWAY[,DNS]`
 /// (static) or `net=off`. The kernel does not resolve names: `sora_rt::net` reads the DNS
-/// servers from `NET_INFO` and resolves in userspace. `NET_CONFIGURE` needs `MANAGE` or
+/// servers from `NET_INFO` and resolves in userspace. `NET_CONFIGURE` needs
 /// `rights::NET_ADMIN` on a resource; whoever shows the interface follows it with a net watch
 /// (`sys::NET_WATCH`, signalled on link and configuration changes) rather than polling.
 ///

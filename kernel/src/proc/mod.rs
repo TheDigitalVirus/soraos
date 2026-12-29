@@ -757,6 +757,7 @@ pub fn start_init() {
             | rights::NET_ADMIN
             | rights::SECRETS
             | rights::SET_USER
+            | rights::POWER
     )];
     if let Some(c) = crate::fs::console::get() {
         handles.push(HandleEntry::new(c, crate::fs::console::RIGHTS));

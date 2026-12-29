@@ -655,7 +655,7 @@ ktest!(
         // A store holding only its own entry in the root: the listing is not cut short.
         ops::unlink(&Cred::ROOT, "/ktest-sec/plain").unwrap();
         ops::rmdir(&Cred::ROOT, "/ktest-sec/dir").unwrap();
-        secrets::write(&*empty, "only", b"r").unwrap();
+        secrets::write(&*empty, 0, "only", b"r").unwrap();
         for batch in [1, 2, 64] {
             assert_eq!(
                 listing("/ktest-sec", batch),
@@ -668,7 +668,7 @@ ktest!(
         // A volume with records and neighbours on both sides of the store's entry.
         let (_r1, fs) = fresh(8 << 20);
         super::mount_with("/ktest-sec", fs.clone(), true).unwrap();
-        secrets::write(&*fs, "anthropic", b"record one").unwrap();
+        secrets::write(&*fs, 0, "anthropic", b"record one").unwrap();
         let mut want: Vec<String> = Vec::new();
         for i in 0..24 {
             let n = format!("f{i:02}");
@@ -748,7 +748,7 @@ ktest!(
         assert!(ops::stat(&Cred::ROOT, "/ktest-sec/x/.secrets/..").is_ok());
         // The record is intact, readable through the store only.
         assert_eq!(
-            secrets::read(&*fs, "anthropic").unwrap().as_slice(),
+            secrets::read(&*fs, 0, "anthropic").unwrap().as_slice(),
             b"record one"
         );
         super::unmount("/ktest-sec").unwrap();
@@ -774,9 +774,12 @@ ktest!(
         use super::secrets;
         let (_r, fs) = fresh(4 << 20);
         let fs: &dyn FileSystem = &*fs;
-        assert_eq!(secrets::read(fs, "anthropic").err(), Some(Error::NOT_FOUND));
         assert_eq!(
-            secrets::remove(fs, "anthropic").err(),
+            secrets::read(fs, 0, "anthropic").err(),
+            Some(Error::NOT_FOUND)
+        );
+        assert_eq!(
+            secrets::remove(fs, 0, "anthropic").err(),
             Some(Error::NOT_FOUND)
         );
         for bad in [
@@ -792,50 +795,56 @@ ktest!(
             &"a".repeat(33),
         ] {
             assert_eq!(
-                secrets::write(fs, bad, b"r").err(),
+                secrets::write(fs, 0, bad, b"r").err(),
                 Some(Error::INVALID),
                 "{bad:?}"
             );
             assert_eq!(
-                secrets::read(fs, bad).err(),
+                secrets::read(fs, 0, bad).err(),
                 Some(Error::INVALID),
                 "{bad:?}"
             );
             assert_eq!(
-                secrets::remove(fs, bad).err(),
+                secrets::remove(fs, 0, bad).err(),
                 Some(Error::INVALID),
                 "{bad:?}"
             );
         }
-        assert!(secrets::write(fs, &"a".repeat(32), b"r").is_ok());
-        assert_eq!(secrets::write(fs, "a", b"").err(), Some(Error::INVALID));
+        assert!(secrets::write(fs, 0, &"a".repeat(32), b"r").is_ok());
+        assert_eq!(secrets::write(fs, 0, "a", b"").err(), Some(Error::INVALID));
         let max = vec![7u8; sora_abi::limits::SECRET_MAX];
-        secrets::write(fs, "big", &max).unwrap();
-        assert_eq!(secrets::read(fs, "big").unwrap().as_slice(), &max[..]);
+        secrets::write(fs, 0, "big", &max).unwrap();
+        assert_eq!(secrets::read(fs, 0, "big").unwrap().as_slice(), &max[..]);
         let over = vec![7u8; sora_abi::limits::SECRET_MAX + 1];
-        assert_eq!(secrets::write(fs, "big", &over).err(), Some(Error::INVALID));
-        // Replace (shorter, then longer), then remove; no temporary file stays behind.
-        secrets::write(fs, "anthropic", b"first record, long").unwrap();
-        secrets::write(fs, "anthropic", b"second").unwrap();
         assert_eq!(
-            secrets::read(fs, "anthropic").unwrap().as_slice(),
+            secrets::write(fs, 0, "big", &over).err(),
+            Some(Error::INVALID)
+        );
+        // Replace (shorter, then longer), then remove; no temporary file stays behind.
+        secrets::write(fs, 0, "anthropic", b"first record, long").unwrap();
+        secrets::write(fs, 0, "anthropic", b"second").unwrap();
+        assert_eq!(
+            secrets::read(fs, 0, "anthropic").unwrap().as_slice(),
             b"second"
         );
-        secrets::write(fs, "deepseek-1_x", b"third, longer than before").unwrap();
+        secrets::write(fs, 0, "deepseek-1_x", b"third, longer than before").unwrap();
         assert_eq!(
-            secrets::read(fs, "deepseek-1_x").unwrap().as_slice(),
+            secrets::read(fs, 0, "deepseek-1_x").unwrap().as_slice(),
             b"third, longer than before"
         );
         let store = fs.root().lookup(".secrets").unwrap();
         let mut n = names(&*store, 8);
         n.sort();
         assert_eq!(n, [&"a".repeat(32)[..], "anthropic", "big", "deepseek-1_x"]);
-        secrets::remove(fs, "anthropic").unwrap();
-        assert_eq!(secrets::read(fs, "anthropic").err(), Some(Error::NOT_FOUND));
+        secrets::remove(fs, 0, "anthropic").unwrap();
+        assert_eq!(
+            secrets::read(fs, 0, "anthropic").err(),
+            Some(Error::NOT_FOUND)
+        );
         // A temporary file a crash left behind goes with the record, or alone.
         for with_record in [true, false] {
             if with_record {
-                secrets::write(fs, "deepseek", b"record").unwrap();
+                secrets::write(fs, 0, "deepseek", b"record").unwrap();
             }
             let tmp = fs
                 .create(
@@ -850,13 +859,13 @@ ktest!(
                 .0;
             assert_eq!(tmp.write_at(0, b"crashed write"), Ok(13));
             tmp.close();
-            secrets::remove(fs, "deepseek").unwrap();
+            secrets::remove(fs, 0, "deepseek").unwrap();
             let mut left = names(&*store_dir(fs), 8);
             left.retain(|n| n == "deepseek" || n == ".tmp-deepseek");
             assert!(left.is_empty(), "{left:?}");
         }
         assert_eq!(
-            secrets::remove(fs, "deepseek").err(),
+            secrets::remove(fs, 0, "deepseek").err(),
             Some(Error::NOT_FOUND)
         );
         // Committed: a remount sees the same records.

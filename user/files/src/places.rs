@@ -9,7 +9,9 @@ use sora_rt::fs;
 use sora_ui::{Icon, ListModel, Row, Tone};
 
 /// Where the user's files live (on the persistent disk).
-pub const HOME: &str = "/data/home";
+pub fn home() -> String {
+    sora_rt::env::home_folder()
+}
 
 /// Folders created in a new home folder (and shown as favourites).
 pub const STANDARD: [(&str, Icon); 4] = [
@@ -22,19 +24,21 @@ pub const STANDARD: [(&str, Icon); 4] = [
 /// Creates `/data/home` and its standard folders if the data disk is there and they are
 /// missing. Returns whether the home folder exists afterwards.
 pub fn ensure_home() -> bool {
-    if fs::metadata(HOME).is_ok_and(|m| m.is_dir()) {
+    let home = home();
+    let home = home.as_str();
+    if fs::metadata(home).is_ok_and(|m| m.is_dir()) {
         return true;
     }
     if !fs::metadata("/data").is_ok_and(|m| m.is_dir() && !m.read_only()) {
         return false;
     }
-    if fs::create_dir_all(HOME).is_err() {
+    if fs::create_dir_all(home).is_err() {
         return false;
     }
     for (name, _) in STANDARD {
-        let _ = fs::create_dir(&join(HOME, name));
+        let _ = fs::create_dir(&join(home, name));
     }
-    sora_rt::println!("files: created the home folder {}", HOME);
+    sora_rt::println!("files: created the home folder {}", home);
     true
 }
 
@@ -50,19 +54,20 @@ pub struct Places(pub Vec<Place>);
 
 impl Places {
     pub fn favourites(home: bool) -> Places {
+        let folder = self::home();
         let mut v = Vec::new();
         v.push(Place {
             name: "Home",
             icon: Icon::Home,
-            path: String::from(HOME),
+            path: folder.clone(),
             available: home,
         });
         for (name, icon) in STANDARD {
             v.push(Place {
                 name,
                 icon,
-                path: join(HOME, name),
-                available: home && fs::exists(&join(HOME, name)),
+                path: join(&folder, name),
+                available: home && fs::exists(&join(&folder, name)),
             });
         }
         Places(v)

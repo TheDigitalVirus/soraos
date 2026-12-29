@@ -613,7 +613,7 @@ fn require_net_admin(res: u32) -> KResult<()> {
     if !is_resource {
         return Err(Error::WRONG_TYPE);
     }
-    if r & (rights::MANAGE | rights::NET_ADMIN) == 0 {
+    if r & rights::NET_ADMIN == 0 {
         return Err(Error::ACCESS);
     }
     Ok(())

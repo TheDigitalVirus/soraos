@@ -167,6 +167,36 @@ pub fn current_dir() -> String {
     with(|e| e.cwd.clone())
 }
 
+/// The home folder of the person this runs for: `HOME`, unless this is root, whose files are
+/// the system's.
+pub fn person_home() -> Option<String> {
+    let person = crate::process::whoami().is_ok_and(|me| me.uid != 0);
+    var("HOME").filter(|home| person && home.starts_with('/'))
+}
+
+/// Where the settings file `name` of whoever this runs for is written: in their own folder,
+/// or for root in `/data/etc`, which also says what a person who has none of their own gets.
+pub fn settings_file(name: &str) -> String {
+    match person_home() {
+        Some(home) => alloc::format!("{home}/.config/{name}"),
+        None => alloc::format!("/data/etc/{name}"),
+    }
+}
+
+/// The settings file `name` to read: the person's, or the system's while they have none.
+pub fn settings_to_read(name: &str) -> String {
+    let own = settings_file(name);
+    match fs::metadata(&own) {
+        Err(crate::Error::NOT_FOUND) => alloc::format!("/data/etc/{name}"),
+        _ => own,
+    }
+}
+
+/// Where the user's files are: the person's folder, or `/data/home` for root.
+pub fn home_folder() -> String {
+    person_home().unwrap_or_else(|| String::from("/data/home"))
+}
+
 /// Changes the working directory (relative paths resolve against the current one). Fails
 /// if `path` is not a directory.
 pub fn set_current_dir(path: &str) -> Result<()> {

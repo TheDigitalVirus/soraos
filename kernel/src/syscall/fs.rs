@@ -84,7 +84,7 @@ pub fn call(nr: u64, a: &[u64; 6]) -> SysResult {
         sys::SECRET_WRITE => secret_write(a[0], a[1], a[2], a[3], a[4]),
         sys::SECRET_REMOVE => {
             let (vol, name) = secret_target(a[0], a[1], a[2])?;
-            secrets::remove(&*vol, &name)?;
+            secrets::remove(&*vol, secret_owner(), &name)?;
             secrets::note("removed", &name, proc::current().pid());
             Ok(0)
         }
@@ -179,6 +179,11 @@ fn write_at(h: u64, buf: u64, len: u64, off: u64) -> SysResult {
 
 /// Checks the authority (a resource with `SECRETS`: handle, type, then rights), copies and
 /// validates the record name, and finds the volume holding the store.
+/// Whose store the `SECRET_*` calls reach: the caller's own.
+fn secret_owner() -> u16 {
+    proc::current().cred().uid().0
+}
+
 fn secret_target(
     res: u64,
     name: u64,
@@ -203,7 +208,7 @@ fn secret_read(res: u64, name: u64, len: u64, buf: u64, cap: u64) -> SysResult {
     let (buf, cap) = (buf as usize, cap as usize);
     let (vol, name) = secret_target(res, name, len)?;
     check_range(buf, cap)?;
-    let rec = secrets::read(&*vol, &name)?;
+    let rec = secrets::read(&*vol, secret_owner(), &name)?;
     let data = rec.as_slice();
     if cap < data.len() {
         return Err(Error::BUFFER_TOO_SMALL);
@@ -221,7 +226,7 @@ fn secret_write(res: u64, name: u64, len: u64, buf: u64, n: u64) -> SysResult {
     check_range(buf, n)?;
     let mut data = secrets::SecretBuf::zeroed(n);
     copy_from_user(data.as_mut_slice(), buf)?;
-    secrets::write(&*vol, &name, data.as_slice())?;
+    secrets::write(&*vol, secret_owner(), &name, data.as_slice())?;
     secrets::note("replaced", &name, proc::current().pid());
     Ok(0)
 }

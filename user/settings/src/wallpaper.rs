@@ -34,7 +34,15 @@ const TILE_H: i32 = 76;
 const TILE_MAX_W: i32 = 160;
 /// Thumbnails are made at this size and scaled to the tile when drawn.
 const THUMB: Size = Size { w: 320, h: 180 };
+/// Where root keeps the thumbnails; a person keeps them in their own folder.
 const THUMBS_DIR: &str = "/data/wallpapers/.thumbs";
+
+fn thumbs_dir() -> String {
+    match sora_rt::env::person_home() {
+        Some(home) => format!("{home}/.cache/thumbs"),
+        None => String::from(THUMBS_DIR),
+    }
+}
 /// Shown through a picture's transparent parts, as on the desktop.
 const GROUND: u32 = 0xff07_0b1c;
 
@@ -217,7 +225,7 @@ pub struct WallPage {
 
 /// The kept thumbnail of picture `file`.
 fn thumb_path(file: &str) -> String {
-    format!("{THUMBS_DIR}/{file}.thumb")
+    format!("{}/{file}.thumb", thumbs_dir())
 }
 
 const THUMB_MAGIC: &[u8; 4] = b"SWT1";
@@ -247,7 +255,7 @@ fn write_thumb(file: &str, size: u64, mtime: u64, s: &Surface<'_>) {
     for p in s.pixels() {
         b.extend_from_slice(&p.to_le_bytes());
     }
-    let _ = fs::create_dir(THUMBS_DIR);
+    let _ = fs::create_dir_all(&thumbs_dir());
     let _ = replace(&thumb_path(file), &b);
 }
 

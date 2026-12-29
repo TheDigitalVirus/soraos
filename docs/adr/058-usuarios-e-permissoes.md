@@ -39,3 +39,11 @@ O SORAOS não tem usuários: qualquer programa lê e troca qualquer arquivo de `
 ## Consequências
 - Conferir uma senha leva cerca de 25 ms num Xeon de 2,3 GHz e usa 19 MiB durante a conta, apagados antes de devolver.
 - O Argon2id lê a memória numa ordem que depende da senha depois da primeira metade da primeira passada. É da definição dele, e a única exceção à regra de tempo constante de `libs/crypto` para dados secretos.
+
+## Contas (US4)
+
+- Um só programa confere senha (`authd`), e o kernel diz quem chamou. As regras são puras, em `libs/users`.
+- O cofre de segredos é um por usuário, escolhido pelo kernel pelo processo que chama.
+- `POWER` é o direito de desligar; `MANAGE` num recurso ficou só com o volume da máquina.
+- A sessão de uma pessoa não recebe `NET_ADMIN` nem o controle de serviços: até haver `sudo`, Rede e Acesso remoto são só leitura para ela (decisão do dono do projeto, 29/12).
+- O compositor aceita só programas do próprio usuário.
