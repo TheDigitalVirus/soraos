@@ -265,6 +265,17 @@ impl Temp {
         Err(Error::ALREADY_EXISTS)
     }
 
+    /// Gives the file the mode and owner of `like` ([`sora_rt::fs::keep`]); before anything is
+    /// written, so no one it shuts out reads any of it.
+    pub fn keep(&self, like: &sora_rt::fs::Metadata) -> Result<(), Error> {
+        sora_rt::fs::keep(&self.path, like)
+    }
+
+    /// Sets the file's permission bits (before anything is written, as for [`Temp::keep`]).
+    pub fn set_mode(&self, mode: u32) -> Result<(), Error> {
+        sora_rt::fs::chmod(&self.path, mode)
+    }
+
     pub fn file(&mut self) -> &mut File {
         self.file.as_mut().expect("temp file open until commit")
     }

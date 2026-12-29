@@ -624,6 +624,7 @@ name = "sh"
 version = "0.1.0"
 dependencies = [
  "sora-rt",
+ "sora-users",
 ]
 
 [[package]]

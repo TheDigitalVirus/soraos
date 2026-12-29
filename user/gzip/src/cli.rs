@@ -222,6 +222,11 @@ impl Run {
             Ok(t) => t,
             Err(e) => return self.error(&target, &Fail::Sys(e)),
         };
+        if let Ok(like) = fs::metadata(name)
+            && let Err(e) = tmp.keep(&like)
+        {
+            return self.error(&target, &Fail::Sys(e));
+        }
         self.ui.catch_interrupts();
         let r = if self.o.decompress {
             self.decompress(&mut src, Dst::File(tmp.file()))

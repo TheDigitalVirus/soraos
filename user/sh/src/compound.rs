@@ -698,7 +698,7 @@ impl cond::Double for DoubleEnv<'_> {
         r.map_err(|e| self.failed = Some(e)).ok()
     }
 
-    fn stat(&mut self, path: &str) -> Option<(bool, u64)> {
+    fn stat(&mut self, path: &str) -> Option<(bool, u64, u8)> {
         crate::lang::stat(path)
     }
 

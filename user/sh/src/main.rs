@@ -91,6 +91,7 @@ mod input;
 mod lang;
 #[cfg(target_os = "none")]
 mod out;
+mod perms;
 #[cfg(target_os = "none")]
 mod shell;
 #[cfg(target_os = "none")]

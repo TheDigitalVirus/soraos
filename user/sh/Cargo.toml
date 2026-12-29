@@ -18,3 +18,4 @@ bench = false
 
 [target.'cfg(target_os = "none")'.dependencies]
 sora-rt = { workspace = true }
+sora-users = { workspace = true }

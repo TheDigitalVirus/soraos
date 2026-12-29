@@ -9,7 +9,7 @@
 //!   POSIX shells do for a file `execve` refuses. An empty file is an empty script (status 0).
 //! * Anything else is not a program.
 //!
-//! sora-fs has no permission bits: any text file can be run this way when named with a path.
+//! The kernel starts nothing without `x`, so only a file with it comes this far.
 
 /// Bytes of the file the shell reads to decide (one bounded read).
 pub const PROBE: usize = 512;

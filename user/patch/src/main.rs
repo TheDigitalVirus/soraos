@@ -322,7 +322,7 @@ fn write_atomic(target: &str, data: &[u8]) -> sora_rt::Result<()> {
     let mut n = 0;
     let (tmp, f) = loop {
         let t = format!("{target}.patch{n}~");
-        match File::create_new(&t) {
+        match fs::create_replacement(&t, target) {
             Ok(f) => break (t, f),
             Err(sora_rt::Error::ALREADY_EXISTS) if n < 100 => n += 1,
             Err(e) => return Err(e),

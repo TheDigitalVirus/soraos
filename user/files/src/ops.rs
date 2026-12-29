@@ -209,9 +209,11 @@ fn copy_file(cx: &mut Ctx<'_>, src: &str, dst: &str) -> Result<()> {
             return cx.leave_out(e, src);
         }
     };
-    let (size, mtime) = s.metadata().map_or((u64::MAX, 0), |m| (m.size, m.mtime));
+    let (size, mtime, mode) = s.metadata().map_or((u64::MAX, 0, 0o644), |m| {
+        (m.size, m.mtime, m.mode_for_copy())
+    });
     // Never clobber: what a copy replaces is removed after it.
-    let d = match File::create_new(dst) {
+    let d = match fs::create_as(dst, mode) {
         Err(e @ Error::ALREADY_EXISTS) => {
             cx.update(|st| st.items_done += 1);
             return cx.leave_out(e, src);
@@ -268,6 +270,8 @@ fn copy_tree(cx: &mut Ctx<'_>, src: &str, dst: &str, is_dir: bool) -> Result<()>
         return copy_file(cx, src, dst);
     }
     let mut stack = vec![(String::from(src), String::from(dst))];
+    // The modes of the folders made, given at the end: one may not let anything be made in it.
+    let mut modes = Vec::new();
     while let Some((s, d)) = stack.pop() {
         cx.check()?;
         let made = fs::create_dir(&d);
@@ -278,6 +282,9 @@ fn copy_tree(cx: &mut Ctx<'_>, src: &str, dst: &str, is_dir: bool) -> Result<()>
                 continue;
             }
             r => r.map_err(|e| cx.fail(e, &d))?,
+        }
+        if let Ok(m) = fs::metadata(&s) {
+            modes.push((d.clone(), m.mode_for_copy()));
         }
         let mut entries: Vec<fs::DirEntry> = Vec::new();
         match fs::read_dir(&s) {
@@ -301,6 +308,9 @@ fn copy_tree(cx: &mut Ctx<'_>, src: &str, dst: &str, is_dir: bool) -> Result<()>
                 copy_file(cx, &sp, &dp)?;
             }
         }
+    }
+    for (d, mode) in modes.iter().rev() {
+        fs::chmod(d, *mode).map_err(|e| cx.fail(e, d))?;
     }
     Ok(())
 }
@@ -362,6 +372,15 @@ fn copy_step(cx: &mut Ctx<'_>, s: &Step) -> Result<(Option<String>, bool)> {
     }
     let before = flaws(cx);
     copy_tree(cx, &s.src, &to, s.is_dir)?;
+    // A file that takes the place of another keeps that one's mode and owner.
+    if !s.is_dir
+        && s.replace
+        && let Ok(m) = fs::metadata(&s.dst)
+        && !m.is_dir()
+        && fs::exists(&to)
+    {
+        fs::keep(&to, &m).map_err(|e| cx.fail(e, &to))?;
+    }
     let after = flaws(cx);
     if !s.is_dir && after.0 > before.0 {
         return Ok((None, false)); // a file that could not be read

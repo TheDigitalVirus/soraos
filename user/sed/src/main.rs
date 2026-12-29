@@ -356,7 +356,7 @@ fn edit_in_place(script: &Script, quiet: bool, suffix: &str, files: &[&str], io:
 fn temp_beside(path: &str) -> Option<(String, File)> {
     for n in 0..100 {
         let t = format!("{path}.sed{n}~");
-        match File::create_new(&t) {
+        match fs::create_replacement(&t, path) {
             Ok(f) => return Some((t, f)),
             Err(sora_rt::Error::ALREADY_EXISTS) => continue,
             Err(_) => return None,

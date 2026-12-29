@@ -1,5 +1,6 @@
 //! File commands: `ls [-l]`, `cat`, `cd`, `pwd`, `mkdir [-p]`, `rm [-r] [-f]`, `rmdir`,
-//! `mv`, `cp [-r]`, `touch`, `write`, `echo`, `df`, `stat`, `sync`. Relative paths resolve
+//! `mv`, `cp [-r]`, `touch`, `write`, `echo`, `df`, `stat`, `sync` (and, in `perms`, `chmod`,
+//! `chown`, `chgrp`, `id`). Relative paths resolve
 //! against the working directory (`sora_rt::env`, which children inherit).
 
 use alloc::format;
@@ -13,9 +14,11 @@ use sora_rt::time::DateTime;
 use sora_rt::{Error, env};
 
 use crate::Shell;
+use crate::perms::{group_name, user_name};
+use sora_users::Mode;
 
 /// Separates `-x` flags (single letters, combinable: `-rf`) from operands.
-fn flags<'a>(args: &'a [&'a str]) -> (Vec<char>, Vec<&'a str>) {
+pub fn flags<'a>(args: &'a [&'a str]) -> (Vec<char>, Vec<&'a str>) {
     let mut f = Vec::new();
     let mut ops = Vec::new();
     let mut only_ops = false;
@@ -129,6 +132,9 @@ impl Shell {
             "echo" => self.echo(args),
             "df" => self.df(args),
             "stat" => self.stat(args),
+            "chmod" => self.chmod(args),
+            "chown" | "chgrp" => self.chown(cmd, args),
+            "id" => self.id(args),
             "sync" => {
                 if let Err(e) = fs::sync() {
                     err!(self, "sync: {}\n", msg(e));
@@ -188,9 +194,10 @@ impl Shell {
                 }
             };
             if !m.is_dir() {
-                let name = self.ls_name(t, m.kind, false);
+                let name = self.ls_name(t, m.kind, m.mode & 0o111 != 0);
                 if long {
-                    self.ls_long(&name, m.kind, m.size, m.mtime);
+                    let who = (m.uid, m.gid, m.mode);
+                    self.ls_long(&name, m.kind, who, m.size, m.mtime);
                 } else {
                     out!(self, "{:<28} {:>8}\n", name, m.size);
                 }
@@ -207,14 +214,13 @@ impl Shell {
                 }
             };
             ents.sort_unstable_by(|a, b| a.name.cmp(&b.name));
-            let exec = p == "/bin";
             let names: Vec<String> = ents
                 .iter()
-                .map(|e| self.ls_name(&e.name, e.kind, exec))
+                .map(|e| self.ls_name(&e.name, e.kind, e.mode & 0o111 != 0))
                 .collect();
             if long {
                 for (e, n) in ents.iter().zip(&names) {
-                    self.ls_long(n, e.kind, e.size, e.mtime);
+                    self.ls_long(n, e.kind, (e.uid, e.gid, e.mode), e.size, e.mtime);
                 }
             } else {
                 // Columns that fit the terminal, filled column by column.
@@ -245,7 +251,8 @@ impl Shell {
         }
     }
 
-    fn ls_long(&mut self, name: &str, kind: u32, size: u64, mtime: u64) {
+    /// `who`: owner, group and mode.
+    fn ls_long(&mut self, name: &str, kind: u32, who: (u32, u32, u32), size: u64, mtime: u64) {
         let sz = match kind {
             fs::KIND_DIR if size == fs::UNCOUNTED => String::from("-"),
             fs::KIND_DIR => format!("{size} ent"),
@@ -253,8 +260,11 @@ impl Shell {
         };
         out!(
             self,
-            "{} {:>10} {} {}\n",
+            "{}{} {:<5} {:<5} {:>10} {} {}\n",
             kind_char(kind),
+            Mode::new(who.2 as u16 & 0o1777).expect("masked"),
+            user_name(who.0),
+            group_name(who.1),
             sz,
             time_str(mtime),
             name
@@ -512,7 +522,7 @@ impl Shell {
             match fs::metadata(&self.abs(a)) {
                 Ok(m) => out!(
                     self,
-                    "{}: {}, {}, {} allocated, inode {}, mode {:o}, links {}{}\n  \
+                    "{}: {}, {}, {} allocated, inode {}, mode {:04o}, owner {}:{}, links {}{}\n  \
                      modified {}  created {}  filesystem {}\n",
                     a,
                     if m.is_dir() { "directory" } else { "file" },
@@ -524,6 +534,8 @@ impl Shell {
                     human(m.alloc_bytes),
                     m.ino,
                     m.mode,
+                    user_name(m.uid),
+                    group_name(m.gid),
                     m.nlink,
                     if m.read_only() { ", read-only" } else { "" },
                     time_str(m.mtime).trim_end(),
@@ -581,9 +593,25 @@ fn copy_file(from: &str, to: &str) -> Result<(), (Error, u64, String)> {
     let src = File::open(from).map_err(nothing)?;
     let mut buf = vec![0u8; 256 * 1024];
     let mut n = src.read(&mut buf).map_err(nothing)?;
-    let old = fs::metadata(to).is_ok_and(|m| m.is_file());
+    // The file that is there keeps its mode and owner; a new one takes the source's mode.
+    let there = fs::metadata(to).ok().filter(|m| m.is_file());
+    let old = there.is_some();
     let at = if old { beside(to) } else { String::from(to) };
-    let dst = File::create(&at).map_err(nothing)?;
+    let dst = match &there {
+        Some(m) => {
+            let f = fs::create_as(&at, 0o600).map_err(nothing)?;
+            fs::keep(&at, m).map_err(nothing)?;
+            f
+        }
+        None => {
+            let mode = src.metadata().map_err(nothing)?.mode_for_copy();
+            match fs::create_as(&at, mode) {
+                Err(Error::ALREADY_EXISTS) => File::create(&at),
+                r => r,
+            }
+            .map_err(nothing)?
+        }
+    };
     let mut done = 0;
     let r = loop {
         if n == 0 {
@@ -634,10 +662,11 @@ fn copy_tree(from: &str, to: &str, left: &mut dyn FnMut(&str, &str)) -> sora_rt:
     if to.starts_with(from) && to.as_bytes().get(from.len()) == Some(&b'/') {
         return Err(Error::INVALID); // into itself
     }
-    match fs::create_dir(to) {
-        Ok(()) | Err(Error::ALREADY_EXISTS) => {}
+    let made = match fs::create_dir(to) {
+        Ok(()) => true,
+        Err(Error::ALREADY_EXISTS) => false,
         Err(e) => return Err(e),
-    }
+    };
     let (ents, broken) = entries(from)?;
     // A damaged folder may have a name twice, and only one of them can be opened by it: the
     // others must not take the place of its copy.
@@ -668,6 +697,10 @@ fn copy_tree(from: &str, to: &str, left: &mut dyn FnMut(&str, &str)) -> sora_rt:
     }
     if let Some(e) = broken {
         left(from, &format!("some of it is missing: {}", msg(e)));
+    }
+    // Last, as the mode may not let anything be made in it.
+    if made && let Err(e) = fs::chmod(to, meta.mode_for_copy()) {
+        left(from, msg(e));
     }
     Ok(())
 }

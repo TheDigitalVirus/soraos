@@ -1139,7 +1139,7 @@ fn write_atomic(path: &str, bytes: &[u8]) -> sora_rt::Result<()> {
     let mut n = 0;
     let (tmp, f) = loop {
         let tmp = save::temp_path(path, n);
-        match fs::File::create_new(&tmp) {
+        match fs::create_replacement(&tmp, path) {
             Ok(f) => break (tmp, f),
             Err(sora_rt::Error::ALREADY_EXISTS) if n < 16 => {
                 // A leftover of a crash mid-save: replace it.

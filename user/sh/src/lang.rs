@@ -15,7 +15,9 @@ use sora_rt::{env, fs};
 
 use crate::Shell;
 use crate::exec::{Flow, status_of};
+use crate::perms::allowed;
 use crate::shell::Mode;
+use sora_users::Access;
 
 impl Shell {
     /// Runs `w[0]` if it is one of these; `None` if not.
@@ -369,13 +371,17 @@ impl Shell {
 }
 
 /// What `test -e/-f/-d/-s` need about a path.
-pub fn stat(p: &str) -> Option<(bool, u64)> {
+pub fn stat(p: &str) -> Option<(bool, u64, u8)> {
     if p.is_empty() {
         return None;
     }
-    fs::metadata(&env::absolute(p))
-        .ok()
-        .map(|m| (m.is_dir(), m.size))
+    fs::metadata(&env::absolute(p)).ok().map(|m| {
+        let may = [(Access::READ, 4), (Access::WRITE, 2), (Access::EXEC, 1)]
+            .iter()
+            .filter(|(a, _)| allowed(&m, *a))
+            .fold(0, |may, (_, bit)| may | bit);
+        (m.is_dir(), m.size, may)
+    })
 }
 
 /// An optional numeric argument: `Some(None)` if absent, `None` if not a number.

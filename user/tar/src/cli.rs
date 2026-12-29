@@ -9,10 +9,11 @@
 //! FIFOs and other entry types are skipped with a message (vibeOS has no links: they are never
 //! followed nor emulated). Any refusal or skip makes the status 1; the rest is still
 //! extracted. Permissions and owners in the archive are ignored. A full disk stops the
-//! extraction. Directory times are not restored (a directory cannot be opened for writing).
+//! extraction. Modes are restored (not owners; a folder that was there keeps its own). Directory
+//! times are not (a directory cannot be opened for writing).
 //!
 //! **Creating** stores files and directories (recursively, sorted) as ustar, with pax headers
-//! for long names and huge sizes; mode 0644/0755, owner 0, no user names. A leading `/` or
+//! for long names and huge sizes; each with its mode, owner 0, no user names. A leading `/` or
 //! `../` is removed from names (with a notice). The archive file itself is never stored. With
 //! `-f FILE` the archive is written under a temporary name and renamed into place at the end.
 //! `-v` lists names, except when the archive goes to the output stream (the one stream carries
@@ -58,6 +59,7 @@ pub fn main() -> i32 {
         o,
         status: 0,
         buf: vec![0; BUF],
+        dirs: Vec::new(),
     };
     let r = match t.o.op {
         Op::Create => t.create(),
@@ -85,6 +87,9 @@ struct Tar {
     found: Vec<bool>,
     status: i32,
     buf: Vec<u8>,
+    /// The modes of the folders made, set when all is extracted: one may not let anything be
+    /// made in it.
+    dirs: Vec<(String, u32)>,
 }
 
 /// The archive's bytes when reading: the file or stream, through gzip when it starts with
@@ -220,6 +225,12 @@ impl Tar {
         self.buf = buf;
         // A member cut short: its temporary file goes with `target`.
         drop(target);
+        for (d, mode) in core::mem::take(&mut self.dirs).into_iter().rev() {
+            if let Err(e) = fs::chmod(&d, mode) {
+                let show = path::printable(d.as_bytes(), SHOW);
+                self.refuse(format_args!("{show}: {}", describe(e)));
+            }
+        }
         r?;
         reader.finish().map_err(|e| Fail::Msg(format!("{e}")))?;
         if feed.trailing {
@@ -368,8 +379,13 @@ impl Tar {
                     self.ui
                         .printf(format_args!("{}/\n", path::printable(rel.as_bytes(), SHOW)));
                 }
-                if let Err(err) = fs::create_dir_all(&self.dest(&rel)) {
+                let dir = self.dest(&rel);
+                let there = fs::exists(&dir);
+                if let Err(err) = fs::create_dir_all(&dir) {
                     self.refuse(format_args!("{show}: {}", describe(err)));
+                } else if !there && e.mode & 0o777 != 0 {
+                    // A folder that was there keeps its mode.
+                    self.dirs.push((dir, e.mode & 0o1777));
                 }
                 return Ok(());
             }
@@ -417,6 +433,13 @@ impl Tar {
                 return Ok(());
             }
         };
+        // The mode, not the owner, comes from the archive (0: the header has none).
+        if e.mode & 0o777 != 0
+            && let Err(err) = tmp.set_mode(e.mode & 0o777)
+        {
+            self.refuse(format_args!("{show}: {}", describe(err)));
+            return Ok(());
+        }
         *target = Target::File {
             tmp,
             path: dest,
@@ -555,7 +578,7 @@ impl Tar {
                         ));
                     }
                     let mut h = Vec::new();
-                    tar::write_header(&name, WriteKind::Dir, mtime, &mut h)
+                    tar::write_header(&name, WriteKind::Dir, meta.mode, mtime, &mut h)
                         .map_err(|e| Fail::Msg(format!("{show}: {e}")))?;
                     sink.push(&h);
                 }
@@ -619,7 +642,7 @@ impl Tar {
                     .printf(format_args!("{}\n", path::printable(name.as_bytes(), SHOW)));
             }
             let mut h = Vec::new();
-            tar::write_header(&name, WriteKind::File(size), mtime, &mut h)
+            tar::write_header(&name, WriteKind::File(size), meta.mode, mtime, &mut h)
                 .map_err(|e| Fail::Msg(format!("{show}: {e}")))?;
             sink.push(&h);
             let mut left = size;

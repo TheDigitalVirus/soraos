@@ -28,11 +28,12 @@ fn sample_tar() -> Vec<u8> {
         (long.as_str(), &[7u8; 700][..]),
         ("d/e/f", &b""[..]),
     ] {
-        tar::write_header(name, WriteKind::File(data.len() as u64), 123, &mut out).unwrap();
+        let kind = WriteKind::File(data.len() as u64);
+        tar::write_header(name, kind, 0o644, 123, &mut out).unwrap();
         out.extend_from_slice(data);
         out.resize(out.len() + tar::padding(data.len() as u64), 0);
     }
-    tar::write_header("dir", WriteKind::Dir, 0, &mut out).unwrap();
+    tar::write_header("dir", WriteKind::Dir, 0o755, 0, &mut out).unwrap();
     out.extend_from_slice(&tar::END);
     out
 }

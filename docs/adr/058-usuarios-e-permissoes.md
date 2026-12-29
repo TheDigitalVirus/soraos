@@ -21,8 +21,15 @@ O SORAOS não tem usuários: qualquer programa lê e troca qualquer arquivo de `
 - **O `sora-fs` guarda, o kernel confere.** A biblioteca não conhece política; o kernel confere e usa sob o mesmo lock do volume. As operações do `FileSystem` recebem `&Cred`, para que esquecer não compile.
 - **Formato:** uid e gid nos 4 bytes livres do registro; o bit `RO_OWNERS` em `ro_compat` faz um SORAOS antigo abrir o volume só para leitura, em vez de apagar os donos ao regravar.
 - **Recusa não informa:** sem `x` na pasta, a resposta é `ACCESS` exista o nome ou não.
-- **`x` para executar fica para o US3**, junto do `chmod` de linha de comando.
+- **`x` para executar** entrou no US3, junto do `chmod` de linha de comando.
 - Medido em TCG, release: o kernel cresceu 8 KiB (arm64) e 12,5 KiB (x86_64); `stat`, `open` e listagem não mudaram acima do ruído.
+
+## Nos programas (US3)
+- **`x` vale para iniciar qualquer programa**, inclusive para root (basta um dos três). Na imagem do sistema, pastas e programas são 555 e o resto 444.
+- **A listagem traz dono, grupo e modo** (`DirEntry` passou a 288 bytes), para o `ls -l` não fazer um `stat` por nome.
+- **`chmod`, `chown`, `chgrp` e `id` são do shell.** A regra simbólica fica em `libs/users`, comparada com o `chmod` do GNU.
+- **Salvar não troca o dono.** Quem grava um arquivo novo e renomeia por cima cria o novo já com o modo certo, antes de escrever. O `tar` guarda e devolve o modo, não o dono.
+- **Scripts que o usuário já tinha** em `/data` ficam sem `x` até a migração do US4; `sh script.sh` continua rodando.
 
 ## Como foi conferido
 - A regra contra um Linux em execução (`libs/users/tests/linux.py`): os 512 modos, arquivo e pasta, seis identidades, os sete acessos; e `unlink` com *sticky bit*, `chown` e `chmod` de verdade.

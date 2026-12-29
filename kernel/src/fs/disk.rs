@@ -682,7 +682,7 @@ impl Node for DiskNode {
                     st.size
                 };
                 debug_assert!(e.name().len() <= limits::NAME_MAX);
-                out[n] = dirent(e.name(), kind_of(e.kind), size, st.mtime);
+                out[n] = dirent(e.name(), kind_of(e.kind), size, st.mtime, perm(&st));
                 n += 1;
                 c = next;
             }

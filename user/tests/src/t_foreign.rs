@@ -749,8 +749,10 @@ fn shell() {
         let mut w = want.split(' ');
         let (kind, size, name) = (w.next(), w.next(), w.next());
         let row = out.lines().map(|l| l.split_whitespace());
+        // Kind and mode, owner, group, size, date, time, name.
         let hit = |mut l: core::str::SplitWhitespace| {
-            (l.next(), l.next(), l.next_back()) == (kind, size, name)
+            let first = l.next().and_then(|m| m.get(..1));
+            (first, l.nth(2), l.next_back()) == (kind, size, name)
         };
         check!(row.into_iter().any(hit), "{want}: {out}");
     }

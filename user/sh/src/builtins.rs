@@ -17,7 +17,7 @@ pub const NAMES: &[&str] = &[
     "shift", "stat", "sync", "threads", "touch", "uname", "unset", "uptime", "write", ":", ".",
     "[", "break", "continue", "false", "local", "printf", "read", "return", "set", "source",
     "test", "true", "wait", "basename", "command", "dirname", "mktemp", "seq", "sleep", "tee",
-    "type", "which",
+    "type", "which", "chmod", "chown", "chgrp", "id",
 ];
 
 /// `name` runs inside the shell rather than as `/bin/<name>` (the bash builtins the shell
@@ -31,8 +31,19 @@ const HELP: &[(&str, &str, &str)] = &[
     (
         "Files",
         "ls [-l] [path...]",
-        "list directories (-l: kind, size, time)",
+        "list directories (-l: mode, owner, size, time)",
     ),
+    (
+        "",
+        "chmod [-R] [-v] <mode> <file>...",
+        "set who may read, write and run (755, u+x, go=)",
+    ),
+    (
+        "",
+        "chown [-R] <user[:group]>, chgrp [-R]",
+        "give files away (root; owners: their groups)",
+    ),
+    ("", "id", "who this shell is"),
     ("", "cat [file...]", "print files (none: copy the input)"),
     ("", "cd [dir], pwd", "change / print the working directory"),
     (

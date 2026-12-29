@@ -703,6 +703,7 @@ fn script_with_functions() {
         "greet() { echo \"hi $1\"; }\nLIBVAR=yes\nreturn 4\necho never\n",
     )
     .unwrap();
+    fs::chmod(&format!("{d}/count.sh"), 0o755).unwrap();
     let c = sh(&format!("cd {d}; ./count.sh x y"));
     check_eq!(text(&c), "a.rs: 2\nb.rs: 1\ntotal 3 in 2 args: x y\n");
     check_eq!(c.code, 0);
@@ -1331,6 +1332,7 @@ fn review_fixes() {
     let d = scratch("review");
     let big = format!("{d}/big.sh");
     fs::write(&big, alloc::vec![b'#'; (1 << 20) + 1]).unwrap();
+    fs::chmod(&big, 0o755).unwrap();
     let c = sh(&format!("{big}; echo st=$?; sh {big}; echo st=$?"));
     check!(
         text(&c).matches("larger than 1 MiB").count() == 2 && text(&c).ends_with("st=126\n"),
@@ -1493,6 +1495,7 @@ fn long_inputs() {
     ] {
         let f = format!("{d}/{name}.sh");
         fs::write(&f, format!("echo $(({body}1)); echo after\n").as_bytes()).unwrap();
+        fs::chmod(&f, 0o755).unwrap();
         let want = format!("{want}\nafter\n");
         let c = sh(&f);
         check_eq!(text(&c), want.as_str(), "{name}");
@@ -1506,6 +1509,7 @@ fn long_inputs() {
         format!("true{}; echo st=$?\n", " && true".repeat(50_000)).as_bytes(),
     )
     .unwrap();
+    fs::chmod(&f, 0o755).unwrap();
     let c = sh(&f);
     check_eq!(text(&c), "st=0\n");
     let _ = fs::remove_dir_all(&d);

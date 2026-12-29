@@ -196,11 +196,14 @@ fn write_tar(t: &Tree) -> Vec<u8> {
     let mut out = Vec::new();
     for (name, data) in t {
         match data {
-            None => tar::write_header(name, WriteKind::Dir, 1_700_000_000, &mut out).unwrap(),
+            None => {
+                tar::write_header(name, WriteKind::Dir, 0o755, 1_700_000_000, &mut out).unwrap()
+            }
             Some(d) => {
                 tar::write_header(
                     name,
                     WriteKind::File(d.len() as u64),
+                    0o644,
                     1_700_000_000,
                     &mut out,
                 )

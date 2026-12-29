@@ -69,7 +69,7 @@ pub const UNSUPPORTED: &[(&str, &str)] = &[
         "not supported: background jobs are independent already",
     ),
     ("ulimit", "not supported (no resource limits)"),
-    ("umask", "not supported (no permission bits)"),
+    ("umask", "not supported: set a file's mode with chmod"),
 ];
 
 pub fn unsupported(name: &str) -> Option<&'static str> {

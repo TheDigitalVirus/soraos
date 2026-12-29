@@ -1728,7 +1728,7 @@ pub struct FileInfo {
     pub _reserved: u32,
 }
 
-/// `FILE_READDIR` record (280 bytes).
+/// `FILE_READDIR` record (288 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct DirEntry {
@@ -1739,6 +1739,10 @@ pub struct DirEntry {
     /// `fs::KIND_*`.
     pub kind: u32,
     pub name_len: u32,
+    /// Owner and group, and the nine permissions with the sticky bit, as in [`Stat`].
+    pub uid: u16,
+    pub gid: u16,
+    pub mode: u32,
     /// UTF-8 name, `name_len <= limits::NAME_MAX` bytes, NUL padded.
     pub name: [u8; limits::NAME_MAX + 1],
 }
@@ -1750,6 +1754,9 @@ impl DirEntry {
             mtime: 0,
             kind: 0,
             name_len: 0,
+            uid: 0,
+            gid: 0,
+            mode: 0,
             name: [0; limits::NAME_MAX + 1],
         }
     }
@@ -1804,7 +1811,7 @@ pub struct StatFs {
 }
 
 const _: () = assert!(
-    core::mem::size_of::<DirEntry>() == 280
+    core::mem::size_of::<DirEntry>() == 288
         && core::mem::size_of::<Stat>() == 72
         && core::mem::size_of::<StatFs>() == 72
 );

@@ -7,6 +7,7 @@ use sora_rt::abi::{
     EXIT_FAULT, EXIT_KILLED, SpawnArgs, err as E, limits, rights, signals, sys as nr,
 };
 use sora_rt::channel::Channel;
+use sora_rt::fs;
 use sora_rt::process::{Command, Process};
 use sora_rt::time::{Duration, Instant};
 use sora_rt::{AsHandle, Error, sys, sysinfo};
@@ -101,10 +102,18 @@ fn spawn_errors() {
         Some(Error::NOT_FOUND)
     );
     check_eq!(Command::new("/bin").spawn().err(), Some(Error::BAD_ELF));
+    // A file without `x` is not looked into; one with it that is no program is.
     check_eq!(
         Command::new("/fonts/Lato-Regular.ttf").spawn().err(),
-        Some(Error::BAD_ELF)
+        Some(Error::ACCESS)
     );
+    if fs::metadata("/data").is_ok_and(|m| m.is_dir()) {
+        let text = "/data/utest-not-a-program";
+        check_eq!(fs::write(text, "text\n"), Ok(()));
+        check_eq!(fs::chmod(text, 0o755), Ok(()));
+        check_eq!(Command::new(text).spawn().err(), Some(Error::BAD_ELF));
+        check_eq!(fs::remove_file(text), Ok(()));
+    }
     check_eq!(
         Command::new("relative/path").spawn().err(),
         Some(Error::INVALID)

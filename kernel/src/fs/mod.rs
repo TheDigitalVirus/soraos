@@ -436,10 +436,11 @@ pub fn resolve(cred: &Cred, path: &str) -> KResult<Resolved> {
 pub struct OpenNode(Arc<dyn Node>);
 
 impl OpenNode {
-    /// Opens a path from userspace (refused inside the secret store).
+    /// Opens a program from userspace to run it: `x` is what it takes (refused inside the
+    /// secret store).
     pub fn new(cred: &Cred, path: &str) -> KResult<OpenNode> {
         let node = OpenNode(resolve_comps_open(cred, UserPath::parse(path)?.comps())?.node);
-        check(cred, &node.perm(), node.kind(), Access::READ)?;
+        check(cred, &node.perm(), node.kind(), Access::EXEC)?;
         Ok(node)
     }
 
@@ -666,7 +667,7 @@ impl File {
             if self.node.lookup(name).is_ok() {
                 continue; // the directory has its own entry of that name
             }
-            out[n] = dirent(name, vfs::KIND_DIR, vfs::UNCOUNTED, 0);
+            out[n] = dirent(name, vfs::KIND_DIR, vfs::UNCOUNTED, 0, root_perm(0o555));
             n += 1;
         }
         Ok(n)
@@ -714,8 +715,11 @@ fn remove_secret_store(ents: &mut [DirEntry]) -> usize {
 
 /// Builds a `DirEntry` (names longer than `NAME_MAX` are truncated; filesystems never
 /// produce them).
-pub fn dirent(name: &str, kind: u32, size: u64, mtime: u64) -> DirEntry {
+pub fn dirent(name: &str, kind: u32, size: u64, mtime: u64, perm: Perm) -> DirEntry {
     let mut e = DirEntry::empty();
+    e.uid = perm.owner.0;
+    e.gid = perm.group.0;
+    e.mode = u32::from(perm.mode.bits());
     let n = name.len().min(limits::NAME_MAX);
     e.name[..n].copy_from_slice(&name.as_bytes()[..n]);
     e.name_len = n as u32;

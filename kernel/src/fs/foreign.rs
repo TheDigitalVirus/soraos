@@ -339,7 +339,8 @@ impl Node for ForeignNode {
             .read_dir(&self.object, cookie, &mut |e, after| {
                 if n < out.len() {
                     let size = size_of(e.kind, e.size);
-                    out[n] = dirent(&e.name, kind_of(e.kind), size, e.modified);
+                    let perm = perm_for(e.kind);
+                    out[n] = dirent(&e.name, kind_of(e.kind), size, e.modified, perm);
                     (n, next) = (n + 1, after);
                 }
                 n < out.len()
@@ -397,7 +398,8 @@ impl Node for Root {
     fn readdir(&self, cookie: u64, out: &mut [DirEntry]) -> KResult<(usize, u64)> {
         match out.first_mut() {
             Some(e) if cookie == 0 => {
-                *e = dirent(LIST, vfs::KIND_FILE, look().len() as u64, 0);
+                let size = look().len() as u64;
+                *e = dirent(LIST, vfs::KIND_FILE, size, 0, perm_for(Kind::File));
                 Ok((1, 1))
             }
             _ => Ok((0, cookie)),

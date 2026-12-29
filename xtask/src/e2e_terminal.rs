@@ -13,7 +13,7 @@
 //!   prompt is back afterwards;
 //! * a pipeline of builtins prints through; after `cd`, a child process writes a file by a
 //!   relative path into the new working directory (the environment is inherited); a script
-//!   written there runs by its name with an argument (`./hello.sh world`: `$1`);
+//!   written there runs by its name with an argument (`chmod +x`, then `./hello.sh world`: `$1`);
 //! * `exit` closes the window and the program exits with 0;
 //! * on the serial console, Ctrl-C (the byte 0x03) follows the terminal's rule: delivered
 //!   to a program that catches it, the end of one that does not (status 130);
@@ -278,6 +278,7 @@ pub fn run(s: &mut Session, out: &Path) -> Result<Report, String> {
         "cat ../e2e-cwd/rel.txt; echo",
         "pwd | cat",
         "write hello.sh echo hello-from-script '$1'",
+        "chmod +x hello.sh",
         "./hello.sh world",
     ] {
         type_line(s, l)?;

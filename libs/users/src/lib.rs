@@ -15,7 +15,9 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+mod chmod;
 pub mod password;
 mod perm;
 
+pub use chmod::{ChmodError, chmod};
 pub use perm::{Access, Cred, Gid, Kind, MAX_GROUPS, Mode, Perm, Uid};

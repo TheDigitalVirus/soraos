@@ -10,8 +10,9 @@ use alloc::vec::Vec;
 
 use sora_abi::image::{ALIGN, ENTRY_SIZE, Entry, HEADER_SIZE, Header, MAGIC, VERSION};
 use sora_abi::{DirEntry, fs as vfs, limits};
+use sora_users::Perm;
 
-use super::{FileSystem, Node, dirent};
+use super::{FileSystem, Node, dirent, root_perm};
 use crate::arch::mmu::{MapFlags, PAGE_SIZE};
 use crate::mm::PhysAddr;
 use crate::object::vmo::Vmo;
@@ -23,6 +24,8 @@ struct INode {
     dir: bool,
     data_off: usize,
     size: usize,
+    /// A program: an ELF image or a `#!` script.
+    program: bool,
     children: Vec<usize>,
     vmo: SpinLock<Option<Arc<Vmo>>>,
 }
@@ -61,6 +64,7 @@ fn new_node(name: &str, dir: bool) -> INode {
         dir,
         data_off: 0,
         size: 0,
+        program: false,
         children: Vec::new(),
         vmo: SpinLock::new(None),
     }
@@ -134,6 +138,8 @@ fn parse(b: &[u8]) -> Result<Vec<INode>, &'static str> {
                     if last {
                         n.data_off = e.data_off as usize;
                         n.size = e.size as usize;
+                        let data = b.get(n.data_off..n.data_off + n.size).unwrap_or(&[]);
+                        n.program = data.starts_with(b"\x7fELF") || data.starts_with(b"#!");
                     }
                     nodes.push(n);
                     let id = nodes.len() - 1;
@@ -150,6 +156,17 @@ fn parse(b: &[u8]) -> Result<Vec<INode>, &'static str> {
         nodes[i].children = ch;
     }
     Ok(nodes)
+}
+
+impl INode {
+    /// Everything is root's and read-only; folders and programs may be entered and run.
+    fn perm(&self) -> Perm {
+        root_perm(if self.dir || self.program {
+            0o555
+        } else {
+            0o444
+        })
+    }
 }
 
 impl InitrdFs {
@@ -249,6 +266,10 @@ impl Node for InitrdNode {
         }
     }
 
+    fn perm(&self) -> Perm {
+        self.n().perm()
+    }
+
     fn lookup(&self, name: &str) -> KResult<Arc<dyn Node>> {
         let n = self.n();
         if !n.dir {
@@ -296,9 +317,10 @@ impl Node for InitrdNode {
         for &c in n.children[start..].iter().take(out.len()) {
             let ch = &self.img.nodes[c];
             out[k] = if ch.dir {
-                dirent(&ch.name, vfs::KIND_DIR, ch.children.len() as u64, 0)
+                let size = ch.children.len() as u64;
+                dirent(&ch.name, vfs::KIND_DIR, size, 0, ch.perm())
             } else {
-                dirent(&ch.name, vfs::KIND_FILE, ch.size as u64, 0)
+                dirent(&ch.name, vfs::KIND_FILE, ch.size as u64, 0, ch.perm())
             };
             k += 1;
         }

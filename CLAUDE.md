@@ -257,8 +257,12 @@ userspace).
   and `fs::lookup` ask nothing and are for the kernel's own use. A new file is made with its owner and mode in
   one step (`fs::MODE` of the open flags). sora-fs keeps uid and gid in the inode and checks nothing; its
   superblock bit `RO_OWNERS` makes an older SORAOS mount the volume read only. The system image is root's,
-  read-only for everybody; `/disks` is root's and the administrators' (750/640, `Gid::ADMIN`). Executing
-  still needs only `r` (`x` comes with US3).
+  read-only for everybody (555 on folders and programs, 444 on the rest); `/disks` is root's and the
+  administrators' (750/640, `Gid::ADMIN`). Starting a program takes `x` (root too needs one `x` bit). A
+  listing carries each name's owner, group and mode (`DirEntry`). The shell has `chmod`, `chown`, `chgrp`,
+  `id` and `ls -l` (names only for `root` and group `admin` until there are accounts); `test -r -w -x`
+  answer by the mode. A program that saves by writing a new file and renaming it keeps the old one's mode,
+  owner and group (`sora_rt::fs::create_replacement`, `keep`); a new copy takes the source's mode.
 - **Syscalls**: `svc #0`, number in `x8`, arguments in `x0..x5`, result in `x0` (negative = `-errno`).
   Numbers and structs live in `libs/abi` and nowhere else.
 - **Filesystem**: read-only system image at `/` (loaded by QEMU `-initrd`, files mapped zero-copy) and the
@@ -432,8 +436,8 @@ userspace).
   path; `run NAME` skips functions and builtins, `command NAME` functions). A file the kernel refuses as not a
   program runs as a script (`user/sh/src/script.rs`): `#!/abs/interpreter [one-arg]` → `interpreter [arg]
   <path> <args>` (`<path>` as named; an interpreter that is not a program is an error, 126); text without
-  `#!` → `/bin/sh <path> <args>`; binary → 126. No permission bits: any text file named with a path runs this
-  way (`./hello.sh`). Positional parameters are the shell's own (never inherited: `./b.sh "$@"`), a
+  `#!` → `/bin/sh <path> <args>`; binary → 126. Running a file by its path takes `x` (`chmod +x hello.sh`, then
+  `./hello.sh`; without it: permission denied, 126); `sh hello.sh` only reads it. Positional parameters are the shell's own (never inherited: `./b.sh "$@"`), a
   function's or a `. FILE args` its own: `$0` (the script as named; `sh -c`: the name after the commands,
   else `sh`), `$1`..`$9` (`$10` is `$1` then `0`), `${10}`.., `$#`, `$@`, `$*`, `shift [n]` (past `$#`:
   error, status 1).
@@ -556,7 +560,8 @@ userspace).
   corrupt or truncated archive, a full disk, Ctrl-C: no partial file); names that are absolute, contain `..`,
   are empty, not UTF-8 or longer than 4096 bytes are refused; links, devices, FIFOs and unknown types are
   skipped (never followed or emulated); each refusal is a message and status 1, the rest is extracted;
-  permissions and owners are ignored, file times kept (directory times not: a directory cannot be opened
+  `tar` stores each file's and folder's mode and gives it back (not the owner; a folder that was there keeps
+  its own); `unzip` ignores permissions; file times kept (directory times not: a directory cannot be opened
   for writing). Bounds: pax/GNU extended headers 256 KiB, gzip name/comment 64 KiB (1 KiB kept), zip
   central directory 16 MiB (read whole; entry count checked against it), zip entries inflated to at most
   their declared size + 1 byte; overlapping zip entries refuse the archive. No compression output to a
@@ -611,7 +616,7 @@ userspace).
   errors) or wait on it. Finding the handle: a CHANNEL startup handle with exactly those
   rights; indices 0/1 are skipped when they are READ-capable channels (streams). No snapshot within 2 s, or
   PEER_CLOSED: not managed here. Not protected by the capability: any program can write `sshd.conf` and
-  `authorized_keys` (no permission bits), which applies at the next boot (keys: next connection); the
+  `authorized_keys` (everything still runs as root), which applies at the next boot (keys: next connection); the
   capability only gates applying settings now. Removing a key does not end sessions already open with it.
   From the host: `cargo xtask run --ssh --ssh-key FILE.pub`, then `ssh -p 2222 sora@127.0.0.1` (OpenSSH 10
   prints a post-quantum warning: `-o WarnWeakCrypto=no`).

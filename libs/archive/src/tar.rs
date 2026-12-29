@@ -12,7 +12,7 @@
 //! Extended header data is bounded by [`MAX_EXTENDED`]. After the first zero block the rest
 //! of the input is ignored (tar pads archives to a record size).
 //!
-//! **Writing** ([`write_header`], [`END`]): ustar headers with mode 0644/0755, owner 0, no
+//! **Writing** ([`write_header`], [`END`]): ustar headers with the mode given, owner 0, no
 //! user or group names; a pax `x` header first when the name does not fit ustar's 100 + 155
 //! bytes or the size does not fit 11 octal digits (8 GiB).
 
@@ -53,6 +53,8 @@ pub struct Entry {
     pub mtime: Option<u64>,
     /// Link target (links only).
     pub link: Vec<u8>,
+    /// Permission bits as the header has them (`0o7777` at most; 0 if it cannot be read).
+    pub mode: u32,
 }
 
 /// What one block was.
@@ -274,6 +276,7 @@ impl Reader {
             size,
             mtime,
             link,
+            mode: (number(&b[100..108]).unwrap_or(0) & 0o7777) as u32,
         }))
     }
 }
@@ -389,6 +392,7 @@ const OCTAL11_MAX: u64 = 0o77777777777;
 pub fn write_header(
     name: &str,
     kind: WriteKind,
+    mode: u32,
     mtime: u64,
     out: &mut Vec<u8>,
 ) -> Result<(), Error> {
@@ -434,11 +438,17 @@ pub fn write_header(
         out.resize(out.len() + padding(pax.len() as u64), 0);
     }
     let (prefix, short) = split.unwrap_or((b"", truncate_name(full.as_bytes())));
-    let (flag, mode) = match kind {
-        WriteKind::File(_) => (b'0', 0o644),
-        WriteKind::Dir => (b'5', 0o755),
+    let flag = match kind {
+        WriteKind::File(_) => b'0',
+        WriteKind::Dir => b'5',
     };
-    out.extend_from_slice(&ustar_block((prefix, short), flag, size, mtime, mode));
+    out.extend_from_slice(&ustar_block(
+        (prefix, short),
+        flag,
+        size,
+        mtime,
+        mode & 0o7777,
+    ));
     Ok(())
 }
 
@@ -578,6 +588,7 @@ mod tests {
                     write_header(
                         name,
                         WriteKind::File(d.len() as u64),
+                        0o640,
                         1_700_000_000,
                         &mut out,
                     )
@@ -585,7 +596,7 @@ mod tests {
                     out.extend_from_slice(d);
                     out.resize(out.len() + padding(d.len() as u64), 0);
                 }
-                None => write_header(name, WriteKind::Dir, 1_700_000_000, &mut out).unwrap(),
+                None => write_header(name, WriteKind::Dir, 0o700, 1_700_000_000, &mut out).unwrap(),
             }
         }
         out.extend_from_slice(&END);
@@ -625,6 +636,7 @@ mod tests {
         assert_eq!(got[3].1, vec![7u8; 1000]);
         assert_eq!(got[4].1, b"v");
         assert!(got.iter().all(|(e, _)| e.mtime == Some(1_700_000_000)));
+        assert_eq!((got[0].0.mode, got[1].0.mode), (0o640, 0o700));
         // The long-but-splittable name used the prefix field, not pax.
         assert!(long.len() > 100 && long.len() <= 255);
         assert_eq!(a.len() % BLOCK, 0);
@@ -634,7 +646,7 @@ mod tests {
     fn huge_size_uses_pax_and_base256() {
         let mut out = vec![];
         let size = 9u64 << 30;
-        write_header("big", WriteKind::File(size), 0, &mut out).unwrap();
+        write_header("big", WriteKind::File(size), 0o644, 0, &mut out).unwrap();
         let mut r = Reader::new();
         let mut entry = None;
         for b in out.chunks(BLOCK) {

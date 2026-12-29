@@ -203,6 +203,14 @@ pub struct Metadata {
 }
 
 impl Metadata {
+    /// The mode a copy of this file starts with: the same; from a read-only volume, one its
+    /// owner can write too.
+    pub fn mode_for_copy(&self) -> u32 {
+        match self.read_only() {
+            true => (self.mode & 0o777) | 0o200,
+            false => self.mode,
+        }
+    }
     fn from_raw(s: &Stat) -> Self {
         Self {
             kind: s.kind,
@@ -578,6 +586,48 @@ pub fn read_to_string(path: &str) -> Result<String> {
     Ok(s)
 }
 
+/// A new file (`ALREADY_EXISTS` if there is one) of `mode`. Nobody else can open it before it
+/// has that mode.
+pub fn create_as(path: &str, mode: u32) -> Result<File> {
+    let f = File::options()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    if let Err(e) = chmod(path, mode) {
+        let _ = remove_file(path);
+        return Err(e);
+    }
+    Ok(f)
+}
+
+/// Gives the file at `path` the mode, owner and group of `like`: for a file that takes the
+/// place of another. Only root can give a file away; anyone else keeps it, with the group if it
+/// is one of theirs.
+pub fn keep(path: &str, like: &Metadata) -> Result<()> {
+    chmod(path, like.mode)?;
+    if chown(path, Some(like.uid), Some(like.gid)).is_err() {
+        let _ = chown(path, None, Some(like.gid));
+    }
+    Ok(())
+}
+
+/// A new file at `tmp`, to be written and renamed over `target`: it has the mode, owner and
+/// group of the file there ([`keep`]), or those of any new file if there is none.
+pub fn create_replacement(tmp: &str, target: &str) -> Result<File> {
+    match metadata(target) {
+        Ok(m) if !m.is_dir() => {
+            let f = create_as(tmp, 0o600)?;
+            if let Err(e) = keep(tmp, &m) {
+                let _ = remove_file(tmp);
+                return Err(e);
+            }
+            Ok(f)
+        }
+        _ => File::create_new(tmp),
+    }
+}
+
 /// Creates or replaces a file with `data`.
 pub fn write(path: &str, data: impl AsRef<[u8]>) -> Result<()> {
     File::create(path)?.write_all(data.as_ref())
@@ -593,7 +643,9 @@ pub fn write_atomic(path: &str, data: impl AsRef<[u8]>) -> Result<()> {
         create_dir_all(dir)?;
     }
     let tmp = alloc::format!("{path}.tmp");
-    let f = File::create(&tmp)?;
+    // One left by a power cut: its mode need not be the right one.
+    let _ = remove_file(&tmp);
+    let f = create_replacement(&tmp, path)?;
     f.write_all(data.as_ref())?;
     drop(f);
     rename(&tmp, path)?;
@@ -609,13 +661,18 @@ pub fn append(path: &str, data: impl AsRef<[u8]>) -> Result<()> {
         .write_all(data.as_ref())
 }
 
-/// Copies a file's contents (creating or replacing `to`); returns the bytes copied.
+/// Copies a file's contents (creating or replacing `to`); returns the bytes copied. A new file
+/// takes the mode of `from` ([`Metadata::mode_for_copy`]); one that is there keeps its own.
 pub fn copy(from: &str, to: &str) -> Result<u64> {
     let src = File::open(from)?;
-    if src.metadata()?.is_dir() {
+    let like = src.metadata()?;
+    if like.is_dir() {
         return Err(Error::IS_DIR);
     }
-    let dst = File::create(to)?;
+    let dst = match create_as(to, like.mode_for_copy()) {
+        Err(Error::ALREADY_EXISTS) => File::create(to)?,
+        r => r?,
+    };
     let mut buf = alloc::vec![0u8; 256 * 1024];
     let mut total = 0u64;
     loop {
@@ -740,6 +797,10 @@ pub struct DirEntry {
     pub size: u64,
     /// ns since the Unix epoch (0 = unknown).
     pub mtime: u64,
+    pub uid: u32,
+    pub gid: u32,
+    /// The nine permissions and the sticky bit.
+    pub mode: u32,
 }
 
 impl DirEntry {
@@ -809,6 +870,9 @@ impl Iterator for ReadDir {
             kind: e.kind,
             size: e.size,
             mtime: e.mtime,
+            uid: u32::from(e.uid),
+            gid: u32::from(e.gid),
+            mode: e.mode,
         }))
     }
 }

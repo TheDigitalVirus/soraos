@@ -656,9 +656,9 @@ fn arithmetic() {
 #[test]
 fn test_expressions() {
     let mut stat = |p: &str| match p {
-        "/d" => Some((true, 3)),
-        "/f" => Some((false, 10)),
-        "/empty" => Some((false, 0)),
+        "/d" => Some((true, 3, 7)),
+        "/f" => Some((false, 10, 4)),
+        "/empty" => Some((false, 0, 6)),
         _ => None,
     };
     for (a, want) in [
@@ -687,6 +687,12 @@ fn test_expressions() {
         (&["-e", "/nope"], Ok(false)),
         (&["-s", "/f"], Ok(true)),
         (&["-s", "/empty"], Ok(false)),
+        (&["-r", "/f"], Ok(true)),
+        (&["-w", "/f"], Ok(false)),
+        (&["-x", "/f"], Ok(false)),
+        (&["-w", "/empty"], Ok(true)),
+        (&["-x", "/d"], Ok(true)),
+        (&["-r", "/nope"], Ok(false)),
         (
             &[
                 "!", "-e", "/nope", "-a", "(", "-d", "/d", "-o", "-f", "/d", ")",
@@ -1194,10 +1200,10 @@ impl cond::Double for Dbl {
         Some((String::from(t), pattern.then(|| String::from(t))))
     }
 
-    fn stat(&mut self, p: &str) -> Option<(bool, u64)> {
+    fn stat(&mut self, p: &str) -> Option<(bool, u64, u8)> {
         match p {
-            "/d" => Some((true, 0)),
-            "/f" => Some((false, 3)),
+            "/d" => Some((true, 0, 7)),
+            "/f" => Some((false, 3, 6)),
             _ => None,
         }
     }
