@@ -1,0 +1,184 @@
+name: ci
+
+# Dois resultados agregados:
+#   ci-ok    crates de terceiros, formatação e clippy do que mudou, testes no host, build. Obrigatório.
+#   qemu-ok  cargo xtask test; em PR para release e main também em release, e2e e fstest.
+#            Ainda não é obrigatório: ver .github/CONTRIBUTING.md.
+# Sem filtro de caminhos no gatilho: um check obrigatório que não roda trava a PR para sempre.
+on:
+  pull_request:
+    branches: [main, develop, release]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+      full: ${{ steps.diff.outputs.full }}
+      profiles: ${{ steps.diff.outputs.profiles }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          TARGET: ${{ github.base_ref || github.ref_name }}
+        run: |
+          code=true
+          # Em PR o checkout é o merge: HEAD^1 é a base. Só documentação não exige compilar nada
+          # (a mesma lista de "ignorar" da mesa, mais a licença).
+          if [[ $EVENT == pull_request ]]; then
+            files=$(git diff --name-only HEAD^1 HEAD)
+            if ! grep -qvE '^(docs/|\.claude/|CLAUDE\.md$|AGENTS\.md$|README\.md$|CHANGELOG\.md$|LICENSE$)' <<<"$files"; then
+              code=false
+            fi
+          fi
+          full=false profiles='["debug"]'
+          if [[ $TARGET == main || $TARGET == release ]]; then
+            full=true profiles='["debug","release"]'
+          fi
+          printf 'code=%s\nfull=%s\nprofiles=%s\n' "$code" "$full" "$profiles" >>"$GITHUB_OUTPUT"
+
+  policy:
+    name: third-party-crates
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install
+      - run: python3 -I .github/scripts/third-party.py
+
+  lint:
+    name: lint
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - run: rustup toolchain install
+      # A árvore ainda não passa inteira em rustfmt nem em clippy: cobra-se o que a PR mexe.
+      - name: rustfmt nos arquivos alterados
+        run: bash .github/scripts/lint-changed.sh fmt HEAD^1
+      - name: clippy nos arquivos alterados
+        if: '!cancelled()'
+        run: bash .github/scripts/lint-changed.sh clippy HEAD^1
+
+  host-tests:
+    name: host-tests
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - run: bash .github/scripts/host-tests.sh
+
+  build:
+    name: build (${{ matrix.arch }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [aarch64, x86_64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install
+      - run: cargo xtask build --arch ${{ matrix.arch }}
+
+  qemu:
+    name: qemu (${{ matrix.arch }}, ${{ matrix.profile }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [aarch64, x86_64]
+        profile: ${{ fromJSON(needs.changes.outputs.profiles) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - name: cargo xtask test
+        env:
+          RELEASE: ${{ matrix.profile == 'release' && '--release' || '' }}
+        # Máquina compartilhada é mais lenta que a de quem desenvolve: prazo do QEMU maior.
+        run: cargo xtask test --arch ${{ matrix.arch }} --timeout 600 $RELEASE
+
+  e2e:
+    name: e2e (${{ matrix.arch }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [aarch64, x86_64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - run: cargo xtask e2e --arch ${{ matrix.arch }}
+
+  fstest:
+    name: fstest (${{ matrix.arch }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [aarch64, x86_64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - run: cargo xtask fstest --arch ${{ matrix.arch }}
+
+  # Um job pulado conta como certo; falha ou cancelamento, não. Se "changes" falhar, os outros são
+  # pulados, e é por isso que ele também está na lista.
+  ci-ok:
+    name: ci-ok
+    needs: [changes, policy, lint, host-tests, build]
+    if: always()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: '[[ $FAILED == false ]]'
+
+  qemu-ok:
+    name: qemu-ok
+    needs: [changes, qemu, e2e, fstest]
+    if: always()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: '[[ $FAILED == false ]]'

@@ -1,0 +1,41 @@
+name: promote
+
+# Abre a PR de promoção a cada push: develop -> release e release -> main
+# (POL-TI-ARQ-REF-001, seções 5.1 a 5.3). Quem mescla é gente, com merge commit.
+on:
+  push:
+    branches: [develop, release]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: promote-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: promote
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Abrir PR de promoção
+        env:
+          # Com o GITHUB_TOKEN, os checks da PR nova ficam esperando "Approve workflows to run".
+          # Um token próprio no segredo AUTOMATION_TOKEN faz eles rodarem sozinhos.
+          GH_TOKEN: ${{ secrets.AUTOMATION_TOKEN || github.token }}
+        run: |
+          base=release
+          [[ $GITHUB_REF_NAME == release ]] && base=main
+          cat > "$RUNNER_TEMP/body.md" <<EOF
+          Promoção automática de \`$GITHUB_REF_NAME\` para \`$base\`.
+
+          Mesclar com **merge commit** (nunca squash): o histórico das duas branches precisa continuar o mesmo.
+          EOF
+          bash .github/scripts/sync-pr.sh "$GITHUB_REF_NAME" "$base" commits \
+            "chore(promote): $GITHUB_REF_NAME -> $base" "$RUNNER_TEMP/body.md"

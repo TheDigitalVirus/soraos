@@ -1,0 +1,57 @@
+# Atualizações automáticas de dependências (uma vez por mês, agrupadas para não abrir uma PR por pacote).
+# As PRs entram em develop, como qualquer feature do Gitflow.
+#
+# O GitHub lê este arquivo só da branch padrão (main). As correções de segurança ignoram
+# target-branch e abrem contra main; o título delas precisa ser ajustado à mão para
+# "fix(deps): ..." para passar no pr-title e sair numa versão.
+version: 2
+updates:
+  # A única crate de terceiros é a ovmf-prebuilt do xtask (ADR-047 e ADR-049): subir a versão
+  # pede o ADR atualizado na mesma PR.
+  - package-ecosystem: cargo
+    directory: /
+    target-branch: develop
+    schedule:
+      interval: monthly
+    groups:
+      cargo:
+        patterns: ["*"]
+    commit-message:
+      prefix: build
+      include: scope
+
+  - package-ecosystem: rust-toolchain
+    directory: /
+    target-branch: develop
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: build
+      include: scope
+
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/*
+    target-branch: develop
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+      include: scope
+
+  # Só o semantic-release, usado pelo workflow de release.
+  - package-ecosystem: npm
+    directory: /.github/release
+    target-branch: develop
+    schedule:
+      interval: monthly
+    groups:
+      release-tools:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+      include: scope

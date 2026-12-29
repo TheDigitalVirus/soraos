@@ -1,0 +1,59 @@
+name: pr-title
+
+# O título da PR tem de ser um Conventional Commit: no squash em develop ele vira a mensagem do
+# commit, e é dela que o release tira a versão e as notas. Em hotfix e bugfix, que entram por merge
+# commit, quem conta são os commits da própria branch, então eles também são conferidos.
+on:
+  pull_request:
+    branches: [main, develop, release]
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-title:
+    name: pr-title
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    env:
+      # Texto de fora entra só por variável de ambiente, nunca colado no script.
+      TITLE: ${{ github.event.pull_request.title }}
+      BASE: ${{ github.base_ref }}
+      HEAD: ${{ github.head_ref }}
+      NUMBER: ${{ github.event.pull_request.number }}
+      REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Conferir título e commits
+        run: |
+          pattern='^(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)(\([a-z0-9._/-]+\))?!?: [^ ].*'
+          help='Use "tipo(escopo): descrição", por exemplo "fix(net): descarta frame curto". Tipos: feat, fix, perf, refactor, docs, test, build, ci, chore, style, revert. Quebra de compatibilidade: "!" antes dos dois pontos.'
+          failed=0
+
+          if ! printf '%s' "$TITLE" | grep -Eq "$pattern"; then
+            echo "::error::Título fora do padrão. $help"
+            failed=1
+          fi
+
+          if [[ "$BASE" != develop && "$HEAD" =~ ^(hotfix|bugfix)/ ]]; then
+            subjects=$(gh api --paginate "repos/$REPO/pulls/$NUMBER/commits" \
+              --jq '.[] | select((.parents | length) < 2) | .commit.message | split("\n")[0]')
+            while IFS= read -r subject; do
+              [[ -z "$subject" ]] && continue
+              if ! printf '%s' "$subject" | grep -Eq "$pattern"; then
+                printf 'Commit fora do padrão: %s\n' "$subject"
+                failed=1
+              fi
+            done <<<"$subjects"
+            if (( failed )); then
+              echo "::error::Há título ou commit fora do padrão (lista acima). $help"
+            fi
+          fi
+
+          exit "$failed"

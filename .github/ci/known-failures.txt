@@ -1,0 +1,16 @@
+# Falhas que já existiam no commit 1ca4690, medidas em 29/12/2026 no WSL2 (Ubuntu 26.04, x86_64).
+# Cada linha é uma dívida: conserte e apague. Formato: "pacote nome_do_teste" ou "pacote *".
+
+# Não linka: "duplicate symbol: _start".
+sora-rt *
+sora-app *
+files *
+web *
+
+# Os dados de teste foram commitados com CRLF e o que se confere são os bytes.
+sora-ssh full_transcript_known_answers
+sora-tls fetched_data_matches_the_manifest
+
+# "ed25519 key from seed uses 65536 bytes: raise STACK_SCRUB_BYTES". É um achado de segurança a
+# investigar (o que sobra na pilha depois de usar a chave), não um teste frouxo.
+sora-crypto stack_depth

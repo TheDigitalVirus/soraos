@@ -1,0 +1,66 @@
+name: pr-source-check
+
+# De onde cada branch protegida aceita PR (Gitflow):
+#   develop <- branches de trabalho, dependabot, e o retorno de release ou main
+#   release <- develop (promoção), bugfix/*, e o retorno de main
+#   main    <- release (promoção), hotfix/*, e correções de segurança do dependabot
+#              (o GitHub sempre as abre contra a branch padrão)
+on:
+  pull_request:
+    branches: [main, develop, release]
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+concurrency:
+  group: pr-source-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-source-check:
+    name: pr-source-check
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    env:
+      BASE: ${{ github.base_ref }}
+      HEAD: ${{ github.head_ref }}
+      HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+      REPO: ${{ github.repository }}
+      AUTHOR: ${{ github.event.pull_request.user.login }}
+    steps:
+      - name: Conferir origem da PR
+        run: |
+          same_repo=false
+          [[ "$HEAD_REPO" == "$REPO" ]] && same_repo=true
+
+          # Um fork não passa por dependabot, nem por main, release ou hotfix só por usar o nome.
+          bot=false
+          [[ "$HEAD" == dependabot/* && "$AUTHOR" == 'dependabot[bot]' && $same_repo == true ]] && bot=true
+
+          ok=false
+          case "$BASE" in
+            develop)
+              if [[ "$HEAD" =~ ^(feature|feat|bugfix|fix|docs|chore|refactor|test|ci|build|perf|claude)/ ]]; then ok=true; fi
+              if [[ "$HEAD" =~ ^(main|release)$ && $same_repo == true ]]; then ok=true; fi
+              if [[ $bot == true ]]; then ok=true; fi
+              allowed='feature/*, feat/*, bugfix/*, fix/*, docs/*, chore/*, refactor/*, test/*, ci/*, build/*, perf/*, claude/*, dependabot/*, release, main'
+              ;;
+            release)
+              if [[ "$HEAD" =~ ^(develop|main|bugfix/.+)$ && $same_repo == true ]]; then ok=true; fi
+              allowed='develop, bugfix/*, main'
+              ;;
+            main)
+              if [[ "$HEAD" =~ ^(release|hotfix/.+)$ && $same_repo == true ]]; then ok=true; fi
+              if [[ $bot == true ]]; then ok=true; fi
+              allowed='release, hotfix/*, dependabot/*'
+              ;;
+            *)
+              allowed='(branch base desconhecida)'
+              ;;
+          esac
+
+          if [[ $ok != true ]]; then
+            printf 'Origem: %s (%s)\n' "$HEAD" "$HEAD_REPO"
+            echo "::error::Esta origem não pode abrir PR para $BASE. Permitidas: $allowed."
+            exit 1
+          fi

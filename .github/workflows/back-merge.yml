@@ -1,0 +1,40 @@
+name: back-merge
+
+# Abre a PR de retorno quando main ou release recebem algo que a branch de baixo não tem
+# (hotfix e bugfix; e, de main para release, o commit que recebeu a tag de versão).
+on:
+  push:
+    branches: [main, release]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: back-merge-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  back-merge:
+    name: back-merge
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Abrir PR de retorno
+        env:
+          GH_TOKEN: ${{ secrets.AUTOMATION_TOKEN || github.token }}
+        run: |
+          base=develop mode=commits
+          if [[ $GITHUB_REF_NAME == main ]]; then base=release mode=tags; fi
+          cat > "$RUNNER_TEMP/body.md" <<EOF
+          Retorno automático de \`$GITHUB_REF_NAME\` para \`$base\`.
+
+          Mesclar com **merge commit** (nunca squash). Se houver conflito, crie
+          \`bugfix/back-merge-$base\` a partir de \`$base\`, mescle \`$GITHUB_REF_NAME\` nela e abra a PR de lá.
+          EOF
+          bash .github/scripts/sync-pr.sh "$GITHUB_REF_NAME" "$base" "$mode" \
+            "chore(back-merge): $GITHUB_REF_NAME -> $base" "$RUNNER_TEMP/body.md"

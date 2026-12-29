@@ -1,0 +1,82 @@
+name: release
+
+# Versão, tag e notas a partir dos Conventional Commits (semantic-release).
+# main gera versão final; release gera pré-versão (-rc.N). Depois da tag, as imagens de disco
+# UEFI das duas arquiteturas são geradas em release e anexadas à GitHub Release.
+on:
+  push:
+    branches: [main, release]
+
+permissions:
+  contents: read
+
+# Duas versões ao mesmo tempo disputariam a mesma tag.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: release
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+
+      - name: semantic-release
+        working-directory: .github/release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx --no-install semantic-release
+
+      # Só vale a tag que tem GitHub Release: a tag inicial (v0.1.0) não tem, e não ganha imagens.
+      - name: Ver qual versão saiu
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --tags --quiet origin
+          tag=$(git tag --points-at HEAD --list 'v*' --sort=-v:refname | head -1)
+          if [[ -n $tag ]] && ! gh release view "$tag" >/dev/null 2>&1; then tag=; fi
+          echo "tag=$tag" >>"$GITHUB_OUTPUT"
+
+  images:
+    name: release-images
+    needs: release
+    if: needs.release.outputs.tag != ''
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/setup
+
+      - name: Gerar e conferir as imagens
+        run: |
+          cargo xtask image --check --release
+          cargo xtask image --arch x86_64 --check --release
+          mkdir dist
+          xz -T0 -c target/vibeos/release/vibeos.img >"dist/soraos-$TAG-aarch64.img.xz"
+          xz -T0 -c target/x86_64/soraos.img >"dist/soraos-$TAG-x86_64.img.xz"
+          (cd dist && sha256sum -- *.img.xz >SHA256SUMS)
+
+      - name: Anexar à release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" dist/* --clobber
