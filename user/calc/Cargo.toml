@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 # The arithmetic (decimal numbers, expression evaluation) is a `no_std` library tested on the
-# host with `cargo test -p calc`; the window is the binary, built for vibeOS only.
+# host with `cargo test -p calc`; the window is the binary, built for SORAOS only.
 [lib]
 path = "src/lib.rs"
 bench = false

@@ -4,7 +4,7 @@
 //! # File format (`/etc/ssl/roots.bin`), version 1, little-endian
 //!
 //! ```text
-//! 0   magic    "vibeROOT"
+//! 0   magic    "soraROOT"
 //! 8   version  u32 = 1
 //! 12  count    u32 (at most MAX_ROOTS)
 //! 16  index    count x { subject_off u32, subject_len u32, cert_off u32, cert_len u32 }
@@ -50,7 +50,7 @@
 //!   and that CA then validates every name it signs.
 //!
 //! Anything able to write `/data/etc/ssl/certs` controls HTTPS trust: a CA certificate
-//! dropped there makes every name it signs trusted. vibeOS has no file permissions yet, so
+//! dropped there makes every name it signs trusted. SORAOS has no file permissions yet, so
 //! that is any program.
 
 use alloc::vec::Vec;
@@ -62,7 +62,7 @@ use crate::pem;
 use crate::x509::cert::{Cert, KU_KEY_CERT_SIGN, MAX_CERT_LEN};
 use crate::x509::{CertError, TrustAnchors, alg};
 
-const MAGIC: &[u8; 8] = b"vibeROOT";
+const MAGIC: &[u8; 8] = b"soraROOT";
 const VERSION: u32 = 1;
 const HEADER: usize = 16;
 const ENTRY: usize = 16;

@@ -33,7 +33,7 @@
 //! | Enter (CR or LF) | [`Event::Line`] |
 //!
 //! Output assumes a VT terminal with auto-wrap whose `\n` also returns the carriage (the
-//! serial console and the vibeOS terminal both translate `\n` to `\r\n`). Lines that wrap are
+//! serial console and the SORAOS terminal both translate `\n` to `\r\n`). Lines that wrap are
 //! redrawn correctly; after a resize call [`Editor::set_cols`], which redraws for the new
 //! width (the terminal re-wraps the logical line).
 

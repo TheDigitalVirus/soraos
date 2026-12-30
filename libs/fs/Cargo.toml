@@ -4,12 +4,12 @@ version.workspace = true
 edition.workspace = true
 
 [features]
-# Host-side helpers (file-backed block device, host directory import/export, the `vibefs`
+# Host-side helpers (file-backed block device, host directory import/export, the `sorafs`
 # CLI logic). Never enabled in the kernel.
 std = []
 
 [dependencies]
 
 [[example]]
-name = "vibefs"
+name = "sorafs"
 required-features = ["std"]

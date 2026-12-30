@@ -1,6 +1,6 @@
 //! `cargo xtask relay`: the guest's way to the model providers.
 //!
-//! vibeOS has no TLS, so the agent speaks plain HTTP to this relay on the host's loopback
+//! SORAOS has no TLS, so the agent speaks plain HTTP to this relay on the host's loopback
 //! (the guest reaches it as `10.0.2.2:PORT`); the relay adds the API key and forwards over
 //! HTTPS by running the host's `curl` (xtask has no TLS either: zero crates), streaming the
 //! response back as it arrives.
@@ -9,7 +9,7 @@
 //! |---|---|---|
 //! | `POST /v1/messages` | `https://api.anthropic.com/v1/messages` | `ANTHROPIC_API_KEY` → `x-api-key` (+ `anthropic-version`) |
 //! | `POST /deepseek/chat/completions` | `https://api.deepseek.com/chat/completions` | `DEEPSEEK_API_KEY` → `Authorization: Bearer` |
-//! | `GET /status` | — | says which providers have a key: `{"relay":"vibeos","providers":{"anthropic":true,"deepseek":false}}` |
+//! | `GET /status` | — | says which providers have a key: `{"relay":"soraos","providers":{"anthropic":true,"deepseek":false}}` |
 //!
 //! Rules: it listens on 127.0.0.1 only; anything else is 404/405; bodies over 32 MiB are
 //! 413. A key never appears on a command line (curl gets it through its own environment,
@@ -35,7 +35,7 @@ pub const DEEPSEEK_URL: &str = "https://api.deepseek.com/chat/completions";
 pub use sora_agent::provider::anthropic::ANTHROPIC_VERSION;
 const BODY_MAX: usize = 32 << 20;
 /// The name of the variable curl reads the key from (its own environment only).
-const CURL_KEY_VAR: &str = "VIBE_RELAY_KEY";
+const CURL_KEY_VAR: &str = "SORA_RELAY_KEY";
 
 /// Where a route's key comes from.
 #[derive(Clone, Debug)]
@@ -241,7 +241,7 @@ fn handle(mut c: TcpStream, cfg: &Config) {
         ("GET", "/status") => {
             let b = |r: &Option<Route>| r.as_ref().is_some_and(Route::available);
             let body = format!(
-                r#"{{"relay":"vibeos","providers":{{"anthropic":{},"deepseek":{}}}}}"#,
+                r#"{{"relay":"soraos","providers":{{"anthropic":{},"deepseek":{}}}}}"#,
                 b(&cfg.anthropic),
                 b(&cfg.deepseek)
             );
@@ -626,7 +626,7 @@ mod tests {
         assert_eq!(st, 200);
         assert_eq!(
             String::from_utf8(body).unwrap(),
-            r#"{"relay":"vibeos","providers":{"anthropic":true,"deepseek":true}}"#
+            r#"{"relay":"soraos","providers":{"anthropic":true,"deepseek":true}}"#
         );
     }
 
@@ -639,7 +639,7 @@ mod tests {
         };
         let args = curl_args(&r, true, None);
         assert!(!args.iter().any(|a| a.contains(fake_key)), "{args:?}");
-        assert!(args.contains(&"Authorization: Bearer {{VIBE_RELAY_KEY}}".to_string()));
+        assert!(args.contains(&"Authorization: Bearer {{SORA_RELAY_KEY}}".to_string()));
         let up = FakeModel::start().unwrap();
         let port = relay(&up, Key::Fixed(fake_key.into()), BODY_MAX);
         let (st, ..) = call(
@@ -698,7 +698,7 @@ mod tests {
         );
         // A route whose key variable is unset: 401 naming the variable, status false.
         let a = Route {
-            key: Key::Env("VIBE_RELAY_TEST_UNSET_VARIABLE"),
+            key: Key::Env("SORA_RELAY_TEST_UNSET_VARIABLE"),
             ..Route::anthropic(Some("http://127.0.0.1:1"))
         };
         let port = start(
@@ -719,12 +719,12 @@ mod tests {
         assert!(
             String::from_utf8(body)
                 .unwrap()
-                .contains("VIBE_RELAY_TEST_UNSET_VARIABLE is not set")
+                .contains("SORA_RELAY_TEST_UNSET_VARIABLE is not set")
         );
         let (_, _, body, ..) = call(port, b"GET /status HTTP/1.1\r\nHost: x\r\n\r\n");
         assert_eq!(
             String::from_utf8(body).unwrap(),
-            r#"{"relay":"vibeos","providers":{"anthropic":false,"deepseek":false}}"#
+            r#"{"relay":"soraos","providers":{"anthropic":false,"deepseek":false}}"#
         );
         let (st, ..) = call(port, &post("/deepseek/chat/completions", "{}", ""));
         assert_eq!(st, 404);

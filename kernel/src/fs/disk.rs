@@ -186,7 +186,7 @@ impl DiskFs {
         read_only: bool,
         background: bool,
     ) -> Result<Arc<DiskFs>, sora_fs::Error> {
-        let label = format!("vibefs {}", dev.name());
+        let label = format!("sorafs {}", dev.name());
         let fs = Fs::mount(KDev(dev), mount_options(read_only))?;
         let ro = fs.is_read_only();
         let d = Arc::new_cyclic(|me| DiskFs {
@@ -713,7 +713,7 @@ impl Node for DiskNode {
 
 /// Whether block device `name` holds a sora-fs volume.
 pub fn is_volume(name: &str) -> bool {
-    block::find(name).is_some_and(|d| matches!(sora_fs::probe(&KDev(d)), Ok(Probe::VibeFs)))
+    block::find(name).is_some_and(|d| matches!(sora_fs::probe(&KDev(d)), Ok(Probe::SoraFs)))
 }
 
 /// Boot: finds the data disk and mounts it at `/data` (see the module docs).
@@ -748,7 +748,7 @@ pub fn mount_data() {
             continue;
         }
         let fresh = match probe {
-            Ok(Probe::VibeFs) => false,
+            Ok(Probe::SoraFs) => false,
             Ok(Probe::Blank) if !dev.read_only() && (dev.may_format() || want.is_some()) => {
                 if let Err(e) = DiskFs::format(&dev) {
                     warn!("fs: {}: format failed: {}", name, e);

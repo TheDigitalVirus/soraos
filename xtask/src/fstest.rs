@@ -1,5 +1,5 @@
 //! `cargo xtask fstest`: host-driven tests of the persistent filesystem, on scratch images
-//! under `target/vibeos/` (never the user's `disk.img`). The guest side is the `manual::*`
+//! under `target/soraos/` (never the user's `disk.img`). The guest side is the `manual::*`
 //! phases of `/bin/tests` (`user/tests/src/t_persist.rs`), started with `utest=<phase>`.
 //!
 //! * **persist**: boot 1 writes a known tree, syncs, writes one more file and powers off
@@ -130,9 +130,9 @@ impl Ctx {
                     if self.verbose {
                         eprintln!("  | {line}");
                     }
-                    if line.contains("VIBEOS-TEST: PASS") {
+                    if line.contains("SORAOS-TEST: PASS") {
                         run.verdict.get_or_insert(true);
-                    } else if line.contains("VIBEOS-TEST: FAIL") || line.contains("VIBEOS-PANIC") {
+                    } else if line.contains("SORAOS-TEST: FAIL") || line.contains("SORAOS-PANIC") {
                         run.verdict = Some(false);
                     }
                     if let Act::KillIn(d) = on_line(&line) {
@@ -494,7 +494,7 @@ pub fn main(args: &[String]) -> Result<ExitCode, String> {
     }
     let o = crate::parse(&common)?;
     let target = crate::Target::build(&o)?;
-    let dir = crate::root().join("target").join("vibeos");
+    let dir = crate::root().join("target").join("soraos");
     let c = Ctx {
         o,
         target,

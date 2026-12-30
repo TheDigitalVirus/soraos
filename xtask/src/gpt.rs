@@ -49,13 +49,13 @@ pub const ESP_TYPE: Guid = Guid(
     [0xba, 0x4b, 0x00, 0xa0, 0xc9, 0x3e, 0xc9, 0x3b],
 );
 
-/// vibeOS persistent data volume (sora-fs). The kernel mounts a partition of this type at
+/// SORAOS persistent data volume (sora-fs). The kernel mounts a partition of this type at
 /// `/data` when no other data disk is given (`kernel/src/drivers/partition.rs`).
-pub const VIBE_DATA_TYPE: Guid = Guid(
+pub const SORA_DATA_TYPE: Guid = Guid(
     0x6f8c_3a52,
     0x9d4e,
     0x4b17,
-    [0xa3, 0xf0, 0x76, 0x69, 0x62, 0x65, 0x66, 0x73],
+    [0xa3, 0xf0, 0x73, 0x6f, 0x72, 0x61, 0x66, 0x73],
 );
 
 pub const SECTOR: u64 = 512;
@@ -273,7 +273,7 @@ mod tests {
                 name: "EFI System".into(),
             },
             Partition {
-                type_guid: VIBE_DATA_TYPE,
+                type_guid: SORA_DATA_TYPE,
                 guid: Guid::derived("data"),
                 first_lba: 4096,
                 last_lba: 8191,

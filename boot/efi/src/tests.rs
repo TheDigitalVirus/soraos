@@ -120,7 +120,7 @@ fn kernel_placement() {
 #[test]
 fn cmdline_file() {
     assert_eq!(
-        cmdline(b"# vibeOS boot arguments\nscale=150  res=1920x1200\n\n kbd=fr # layout\r\n"),
+        cmdline(b"# SORAOS boot arguments\nscale=150  res=1920x1200\n\n kbd=fr # layout\r\n"),
         "scale=150 res=1920x1200 kbd=fr"
     );
     assert_eq!(cmdline(b""), "");
@@ -174,7 +174,7 @@ fn patched_qemu_tree_reads_back() {
     assert_eq!(f.bootargs(), "scale=150 kbd=fr");
     assert_eq!(f.initrd(), Some((0x5000_0000, 0x5054_5000)));
     assert_eq!(
-        f.chosen().unwrap().prop_u64("vibeos,loader-ticks"),
+        f.chosen().unwrap().prop_u64("soraos,loader-ticks"),
         Some(123_456)
     );
     let fb = f.find_compatible("simple-framebuffer").next().unwrap();

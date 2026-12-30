@@ -1,4 +1,4 @@
-//! The pure half of the vibeOS UEFI loader: everything that can be decided without calling the
+//! The pure half of the SORAOS UEFI loader: everything that can be decided without calling the
 //! firmware, so it is tested on the host.
 //!
 //! * [`ImageHeader`] — the arm64 Linux `Image` header of `kernel.bin` (size with `.bss`,
@@ -7,7 +7,7 @@
 //!   (runtime services, ACPI, reserved, ...), merged;
 //! * [`place_kernel`] — a 2 MiB aligned address for the kernel plus room for its early
 //!   allocator, inside one 1 GiB block (what the kernel's boot page tables can map);
-//! * [`cmdline`] — the ESP's `vibeos/cmdline.txt` → `bootargs`;
+//! * [`cmdline`] — the ESP's `soraos/cmdline.txt` → `bootargs`;
 //! * [`patch`] — the firmware's device tree + what the loader knows → the tree handed to the
 //!   kernel (`/chosen` bootargs and initrd, `simple-framebuffer` from GOP, `/memreserve/`).
 
@@ -314,7 +314,7 @@ pub struct BootInfo {
     pub reserved: Vec<(u64, u64)>,
     /// RAM from the memory map, used only if the tree has no memory node.
     pub ram: Vec<(u64, u64)>,
-    /// Counter value (`CNTVCT_EL0`) when the loader started (`/chosen/vibeos,loader-ticks`).
+    /// Counter value (`CNTVCT_EL0`) when the loader started (`/chosen/soraos,loader-ticks`).
     pub loader_ticks: u64,
 }
 
@@ -352,7 +352,7 @@ pub fn patch(tree: &mut Tree, info: &BootInfo) {
             ch.remove_prop("linux,initrd-end");
         }
     }
-    ch.set_u64("vibeos,loader-ticks", info.loader_ticks);
+    ch.set_u64("soraos,loader-ticks", info.loader_ticks);
     if let Some(fb) = info.framebuffer {
         let mut name = String::from("framebuffer@");
         push_hex(&mut name, fb.base);

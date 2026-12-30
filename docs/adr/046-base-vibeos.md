@@ -15,3 +15,5 @@ O SORAOS tinha kernel x86_64 próprio, apps WASM e Linux Edition. O usuário dec
 ## Consequências
 - Código do SORAOS anterior que interessa (fat32, ext4, ntfs, parts, install, pkg, sysimg, splash, tema, kernel x86_64) é resgatado da tag por `git checkout legacy-wasm-x86 -- <caminho>` quando a fase correspondente pedir.
 - A suíte herdada roda só em aarch64 até a P1/P2.
+
+**Atualização (30/12/2026):** a fase de renomeação foi feita, a pedido do dono do projeto. O nome antigo saiu do código, das saídas de teste e dos caminhos (`target/soraos/`). Mudaram também as assinaturas em disco (`soraFS`, tipo de partição GPT, imagem de sistema): discos de dados criados antes não abrem mais e precisam ser recriados.

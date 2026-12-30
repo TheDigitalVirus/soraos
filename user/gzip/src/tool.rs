@@ -1,4 +1,4 @@
-//! What `gzip`, `tar` and `unzip` share on vibeOS: the streams and messages, Ctrl-C, files
+//! What `gzip`, `tar` and `unzip` share on SORAOS: the streams and messages, Ctrl-C, files
 //! written under a temporary name and renamed into place, error text.
 //!
 //! **Output**: data (`gzip -c`) and text go to startup handle 1, in order; text is buffered

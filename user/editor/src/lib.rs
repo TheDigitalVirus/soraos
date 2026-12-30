@@ -1,4 +1,4 @@
-//! The pure part of the vibeOS text editor (no syscalls, host-tested): how bytes on disk
+//! The pure part of the SORAOS text editor (no syscalls, host-tested): how bytes on disk
 //! become editable text and back ([`doc`]), searching ([`find`]), and the atomic-save plan
 //! and window texts ([`save`]).
 

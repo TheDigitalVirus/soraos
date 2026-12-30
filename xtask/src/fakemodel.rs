@@ -221,7 +221,7 @@ pub fn plan(req: &HttpRequest, attempts: &mut Attempts) -> Plan {
             return Plan::Json {
                 status: 200,
                 body: String::from(
-                    r#"{"relay":"vibeos-fake","providers":{"anthropic":true,"deepseek":true}}"#,
+                    r#"{"relay":"soraos-fake","providers":{"anthropic":true,"deepseek":true}}"#,
                 ),
             };
         }

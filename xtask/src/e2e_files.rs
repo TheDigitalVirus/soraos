@@ -383,7 +383,7 @@ pub fn check_disk(out: &Path, r: &mut Report) -> Result<(), String> {
     r.check(fs.resolve("/e2e/about (2)").is_err(), || {
         "the copy of about is beside it".into()
     });
-    let same = crate::disk::check_other_disks(&crate::root().join("target").join("vibeos"));
+    let same = crate::disk::check_other_disks(&crate::root().join("target").join("soraos"));
     r.check(same.is_ok(), || format!("other disks: {same:?}"));
     let f = fs.fsck().map_err(|e| e.to_string())?;
     r.check(f.errors.is_empty(), || format!("fsck: {:?}", f.errors));

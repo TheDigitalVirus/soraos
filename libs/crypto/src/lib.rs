@@ -1,4 +1,4 @@
-//! # sora-crypto — the vibeOS cryptography library
+//! # sora-crypto — the SORAOS cryptography library
 //!
 //! A pure library (`no_std`, no `alloc`, no globals, no syscalls, no floating point) linked
 //! into userspace programs and, for the CSPRNG, into the kernel. Original code, but every

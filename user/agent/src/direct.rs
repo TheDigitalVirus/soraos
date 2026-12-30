@@ -32,7 +32,7 @@ use sora_rt::{Error, random, time};
 use crate::term::{In, Wake};
 use crate::ui::Ui;
 
-const USER_AGENT: &str = "vibeos-agent/0.1";
+const USER_AGENT: &str = "soraos-agent/0.1";
 const IDLE_TIMEOUT: Duration = Duration::from_secs(600);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);

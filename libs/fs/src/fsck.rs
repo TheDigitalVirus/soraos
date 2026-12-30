@@ -1,4 +1,4 @@
-//! Full consistency check (tests, `vibefs fsck`). Walks the whole tree; memory grows with
+//! Full consistency check (tests, `sorafs fsck`). Walks the whole tree; memory grows with
 //! the amount of metadata. Not needed at mount: the copy-on-write commit protocol keeps the
 //! on-disk state consistent by construction.
 

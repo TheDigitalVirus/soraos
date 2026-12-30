@@ -1,5 +1,5 @@
 /*
- * vibeOS kernel layout. Linked at the top 2 GiB of the TTBR1 half; the boot code maps this
+ * SORAOS kernel layout. Linked at the top 2 GiB of the TTBR1 half; the boot code maps this
  * range onto wherever QEMU loaded the image (any 2 MiB aligned physical address).
  * Section boundaries are page aligned so the final page tables can apply W^X per section.
  */

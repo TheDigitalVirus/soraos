@@ -7,7 +7,7 @@
 //!   Backed by virtio-input (keyboard, tablet, mouse), [`usb`] (keyboard, mouse) and, on a PC,
 //!   PS/2.
 //! * [`block`] — [`block::BlockDevice`] trait + registry. Backed by virtio-blk, by [`nvme`]
-//!   and [`ahci`] (SATA), and by [`partition`] for vibeOS GPT partitions (the data volume of a UEFI boot disk).
+//!   and [`ahci`] (SATA), and by [`partition`] for SORAOS GPT partitions (the data volume of a UEFI boot disk).
 //! * [`audio`] — sound out: the streams of programs mixed for one device. Backed by
 //!   virtio-sound and [`hda`] (PCs).
 //! * [`entropy`] — random bytes from the host (virtio-rng), when present.

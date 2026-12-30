@@ -8,7 +8,7 @@
 //!
 //! * `utest[=filter]`: run `/bin/tests` (the userspace test suite, with display + input and
 //!   the service-control capability, served by init's loop while it runs), print the final
-//!   `VIBEOS-TEST: PASS/FAIL` verdict, power off. sshd is not started at boot then.
+//!   `SORAOS-TEST: PASS/FAIL` verdict, power off. sshd is not started at boot then.
 //! * `run=/bin/prog`: run that program (with display + input), wait for it, power off.
 //! * otherwise: start the graphical **session** chosen by [`SESSIONS`] (first flag present on
 //!   the command line wins, else [`DEFAULT_SESSION`] — the desktop — unless `nogui`, or
@@ -280,10 +280,10 @@ fn run_tests(root: &Option<Handle>, dev: &Devices, filter: &str, mut mgr: Option
     };
     match verdict {
         None => println!(
-            "VIBEOS-TEST: PASS (userspace suite) in {} ms",
+            "SORAOS-TEST: PASS (userspace suite) in {} ms",
             t0.elapsed().as_millis()
         ),
-        Some(code) => println!("VIBEOS-TEST: FAIL (userspace suite exited with {})", code),
+        Some(code) => println!("SORAOS-TEST: FAIL (userspace suite exited with {})", code),
     }
     poweroff(root)
 }

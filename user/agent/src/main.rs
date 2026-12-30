@@ -1,4 +1,4 @@
-//! agent: the vibeOS coding/operations agent — a small loop around a model and seven tools.
+//! agent: the SORAOS coding/operations agent — a small loop around a model and seven tools.
 //!
 //! ```text
 //! agent [options]              interactive: a prompt, streamed answers, tool calls shown

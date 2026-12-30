@@ -1,4 +1,4 @@
-//! vibeOS kernel.
+//! SORAOS kernel.
 //!
 //! Boot path (boot CPU): `arch` entry (asm, then Rust: clock, per-CPU, machine description,
 //! early console) -> [`start`]: memory, interrupts, timer, PSCI, scheduler; then the `init` thread runs the ordered late-init

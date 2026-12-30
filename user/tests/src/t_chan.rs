@@ -378,7 +378,7 @@ fn typed() {
     let (a, b) = Channel::create().unwrap();
     let m1 = Req::Hello {
         version: 3,
-        name: "vibe".into(),
+        name: "sora".into(),
     };
     a.send(&m1).unwrap();
     a.send(&Req::Point(-5, 7, 1.5)).unwrap();

@@ -1,4 +1,4 @@
-//! # sora-app — writing a vibeOS GUI app
+//! # sora-app — writing a SORAOS GUI app
 //!
 //! The glue between a program and the desktop: it connects to the compositor, creates the
 //! window and its shared pixel buffer, translates the compositor protocol ([`sora_proto`])
@@ -46,7 +46,7 @@
 //!            let mut h = Hello { count: 0, label: WidgetId::NONE, clock: WidgetId::NONE, cx: cx.clone() };
 //!            ui.build(|b| {
 //!                b.column().fill().padding(20).spacing(12).children(|b| {
-//!                    b.title("Hello, vibeOS");
+//!                    b.title("Hello, SORAOS");
 //!                    b.label("Clicked 0 times").bind(&mut h.label);
 //!                    b.caption("up 0 s").bind(&mut h.clock);
 //!                    b.row().spacing(8).children(|b| {

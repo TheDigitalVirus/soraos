@@ -25,7 +25,7 @@ use sora_crypto::hash::{Hash, Sha256};
 use sora_crypto::x25519::{PublicKey, SecretKey};
 
 const SSHD: &str = "/usr/sbin/sshd";
-const V_C: &[u8] = b"SSH-2.0-vibeos_crypto_test";
+const V_C: &[u8] = b"SSH-2.0-soraos_crypto_test";
 
 fn put_u32(o: &mut Vec<u8>, v: u32) {
     o.extend(v.to_be_bytes());

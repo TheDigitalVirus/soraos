@@ -1,4 +1,4 @@
-//! Renders a mock vibeOS desktop frame (1280×800) to a PNG.
+//! Renders a mock SORAOS desktop frame (1280×800) to a PNG.
 //!
 //! `cargo run -p sora-gfx --example demo --release -- out.png [crops-dir]`
 //!
@@ -82,7 +82,7 @@ fn top_bar(c: &mut Canvas<'_>, ctx: &mut Ctx<'_>) {
     let white = Color::rgba(255, 255, 255, 240);
     ctx.icon(c, &icons::star(), 14.0, 7.0, 16.0, Color::hex(0xFFD36E));
     let mut x = 38;
-    x += ctx.text(c, lato, 14.0, x, 20, "vibeOS", white) as i32 + 22;
+    x += ctx.text(c, lato, 14.0, x, 20, "SORAOS", white) as i32 + 22;
     for item in ["File", "Edit", "View", "Window", "Help"] {
         x += ctx.text(c, lato, 13.0, x, 20, item, Color::rgba(255, 255, 255, 210)) as i32 + 18;
     }
@@ -123,7 +123,7 @@ fn window_frame(ctx: &mut Ctx<'_>, w: i32, h: i32, title: &str, dark: bool) -> S
 
 fn notes_window(ctx: &mut Ctx<'_>) -> Surface<'static> {
     let (w, h) = (640, 520);
-    let mut s = window_frame(ctx, w, h, "Welcome to vibeOS — Notes", false);
+    let mut s = window_frame(ctx, w, h, "Welcome to SORAOS — Notes", false);
     let mut c = s.canvas();
     let (lato, light) = (ctx.lato, ctx.light);
     let ink = Color::hex(0x23242B);
@@ -261,9 +261,9 @@ fn terminal_window(ctx: &mut Ctx<'_>) -> Surface<'static> {
     let mut y = lm.baseline();
     let prompt = |ctx: &mut Ctx<'_>, t: &mut Canvas<'_>, y: i32, cmd: &str| {
         let mut x = 0.0;
-        x += ctx.text(t, bold, 13.0, 0, y, "df0@vibe", green);
+        x += ctx.text(t, bold, 13.0, 0, y, "df0@sora", green);
         x += ctx.text(t, mono, 13.0, x as i32, y, ":", fg);
-        x += ctx.text(t, bold, 13.0, x as i32, y, "~/vibeOS", blue);
+        x += ctx.text(t, bold, 13.0, x as i32, y, "~/SORAOS", blue);
         x += ctx.text(t, mono, 13.0, x as i32, y, "$ ", fg);
         ctx.text(t, mono, 13.0, x as i32, y, cmd, fg);
     };
@@ -299,7 +299,7 @@ fn terminal_window(ctx: &mut Ctx<'_>) -> Surface<'static> {
     prompt(ctx, &mut t, y, "");
     // Block cursor.
     let cw = mono.advance(mono.glyph_index('m').unwrap_or(0)) as f32 * mono.scale(13.0);
-    let x = measure(&TextStyle::new(mono, 13.0, fg), "df0@vibe:~/vibeOS$ ");
+    let x = measure(&TextStyle::new(mono, 13.0, fg), "df0@sora:~/SORAOS$ ");
     t.fill_rect(Rect::new(x as i32, y - lm.baseline() + 1, cw as i32 + 1, lh - 2), Color::rgba(214, 216, 224, 200));
     s
 }

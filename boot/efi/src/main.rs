@@ -1,10 +1,10 @@
-//! vibeOS UEFI loader (`EFI/BOOT/BOOTAA64.EFI`): loads the kernel and the system image from
+//! SORAOS UEFI loader (`EFI/BOOT/BOOTAA64.EFI`): loads the kernel and the system image from
 //! the EFI System Partition, hands the firmware's device tree over with what it learnt patched
 //! in, and enters the kernel exactly as QEMU's `-kernel` does (arm64 Linux boot protocol: MMU
 //! and D-cache off, `x0` = device tree, at whatever exception level the firmware runs us).
 //!
-//! Files on the ESP: `\vibeos\kernel` (the flat `kernel.bin` with its `Image` header),
-//! `\vibeos\system.img` (the read-only root, passed as the initrd), `\vibeos\cmdline.txt`
+//! Files on the ESP: `\soraos\kernel` (the flat `kernel.bin` with its `Image` header),
+//! `\soraos\system.img` (the read-only root, passed as the initrd), `\soraos\cmdline.txt`
 //! (optional kernel command line). Everything the firmware knows goes into the device tree
 //! (see `sora_efi::patch`): `bootargs`, the initrd range, a `simple-framebuffer` from GOP, and
 //! the UEFI memory map's non-free ranges as `/memreserve/` entries.
@@ -569,12 +569,12 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
         return Err(fail("cannot open the boot volume", s));
     }
 
-    let bootargs = match File::open(root, "\\vibeos\\cmdline.txt") {
+    let bootargs = match File::open(root, "\\soraos\\cmdline.txt") {
         Ok(f) => {
             let n = f.size().unwrap_or(0).min(4096) as usize;
             let mut b = vec![0u8; n];
             f.read(b.as_mut_ptr(), n)
-                .map_err(|s| fail("cannot read \\vibeos\\cmdline.txt", s))?;
+                .map_err(|s| fail("cannot read \\soraos\\cmdline.txt", s))?;
             sora_efi::cmdline(&b)
         }
         Err(_) => String::new(),
@@ -584,7 +584,7 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
 
     // Kernel: header first (it says how much memory the image needs with .bss), then the rest
     // straight into place.
-    let kf = File::open(root, "\\vibeos\\kernel").map_err(|s| fail("no \\vibeos\\kernel", s))?;
+    let kf = File::open(root, "\\soraos\\kernel").map_err(|s| fail("no \\soraos\\kernel", s))?;
     let ksize = kf.size().map_err(|s| fail("kernel size", s))?;
     let mut hdr = [0u8; 64];
     kf.read(hdr.as_mut_ptr(), 64)
@@ -592,7 +592,7 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
     let mut probe = vec![0u8; (ksize as usize).max(64)];
     probe[..64].copy_from_slice(&hdr);
     let h = ImageHeader::parse(&probe[..])
-        .map_err(|_| fail("\\vibeos\\kernel is not an arm64 Image", 0))?;
+        .map_err(|_| fail("\\soraos\\kernel is not an arm64 Image", 0))?;
     drop(probe);
     let mut mapbuf: Vec<u8> = Vec::new();
     let map = memory_map(&mut mapbuf).map_err(|s| fail("memory map", s))?;
@@ -612,7 +612,7 @@ fn boot(image: Handle, t0: u64) -> Result<Never, Status> {
 
     // System image, page aligned (the kernel maps its files zero-copy).
     let sf =
-        File::open(root, "\\vibeos\\system.img").map_err(|s| fail("no \\vibeos\\system.img", s))?;
+        File::open(root, "\\soraos\\system.img").map_err(|s| fail("no \\soraos\\system.img", s))?;
     let isize = sf.size().map_err(|s| fail("system image size", s))?;
     let ipa =
         alloc_pages(isize.max(1), None).map_err(|s| fail("no memory for the system image", s))?;

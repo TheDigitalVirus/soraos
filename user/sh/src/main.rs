@@ -1,4 +1,4 @@
-//! sh: the vibeOS shell.
+//! sh: the SORAOS shell.
 //!
 //! ```text
 //! sh                     interactive (prompt, line editor, history, Tab completion)

@@ -138,8 +138,8 @@ def kexinit(cookie, kex):
 
 SERVER_KEX = "curve25519-sha256,curve25519-sha256@libssh.org,kex-strict-s-v00@openssh.com"
 CLIENT_KEX = "curve25519-sha256,ext-info-c,kex-strict-c-v00@openssh.com"
-V_C = b"SSH-2.0-vibeOS_testclient"
-V_S = b"SSH-2.0-vibeOS_sshd_1"
+V_C = b"SSH-2.0-SORAOS_testclient"
+V_S = b"SSH-2.0-SORAOS_sshd_1"
 
 host = ed25519_public(bytes([0x11] * 32))
 k_s = s(b"ssh-ed25519") + s(host)

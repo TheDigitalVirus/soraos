@@ -144,12 +144,12 @@ fn crate_value_opt(a: &str) -> bool {
 impl Session {
     pub fn start(so: &SessionOpts) -> Result<Session, String> {
         let o = &so.common;
-        let dir = crate::root().join("target").join("vibeos");
+        let dir = crate::root().join("target").join("soraos");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let mut sock = dir.join(format!("qmp-{}.sock", std::process::id()));
         if sock.as_os_str().len() > 100 {
             // sun_path is 104 bytes on macOS.
-            sock = std::env::temp_dir().join(format!("vibeos-qmp-{}.sock", std::process::id()));
+            sock = std::env::temp_dir().join(format!("soraos-qmp-{}.sock", std::process::id()));
         }
         let _ = std::fs::remove_file(&sock);
         let qmp = [

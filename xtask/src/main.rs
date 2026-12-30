@@ -1,4 +1,4 @@
-//! vibeOS build tool: `cargo xtask <build|run|test> [options]`.
+//! SORAOS build tool: `cargo xtask <build|run|test> [options]`.
 
 mod agentkey;
 mod bootx86;
@@ -69,9 +69,9 @@ const USAGE: &str = "\
 usage: cargo xtask <command> [options]
 
 commands:
-  build                 build the kernel image (target/vibeos/<profile>/kernel.bin) and the
+  build                 build the kernel image (target/soraos/<profile>/kernel.bin) and the
                         system image (system.img)
-  image                 build the UEFI-bootable disk image target/vibeos/<profile>/vibeos.img
+  image                 build the UEFI-bootable disk image target/soraos/<profile>/soraos.img
                         (GPT: FAT32 ESP with EFI/BOOT/BOOTAA64.EFI, the kernel, system.img and
                         cmdline.txt from --append and the desktop options; a blank SORAOS
                         data partition); `--check` re-reads it and runs the host's tools,
@@ -102,7 +102,7 @@ commands:
                         check the serial log (gate `BOOT x86_64`); `--run` runs the x86_64
                         system instead, with a window and the serial shell (`--help` for
                         options)
-  disk <cmd> [args]     inspect/modify the persistent disk image from the host (`vibefs`
+  disk <cmd> [args]     inspect/modify the persistent disk image from the host (`sorafs`
                         tool: ls, cat, put, get, fsck, mkfs, ...; `cargo xtask disk help`)
 
 options:
@@ -143,7 +143,7 @@ options:
                         passes the host's offset as `hosttz=`, a default the zone saved
                         in /data/etc/desktop.conf overrides)
   --disk FILE           attach FILE as a virtio-blk disk (created, 64 MiB, if missing);
-                        `run` attaches target/vibeos/disk.img (256 MiB, mounted at /data)
+                        `run` attaches target/soraos/disk.img (256 MiB, mounted at /data)
                         by default
   --disk-bus virtio|nvme|sata|usb
                         where that disk is attached (default virtio): `nvme` makes it the
@@ -421,7 +421,7 @@ fn build(o: &Opts) -> Result<PathBuf, String> {
         .join("sora-kernel");
     let elf = std::fs::read(&elf_path).map_err(|e| format!("{}: {e}", elf_path.display()))?;
     let flat = image::elf_to_flat(&elf)?;
-    let out_dir = root.join("target").join("vibeos").join(profile(o));
+    let out_dir = root.join("target").join("soraos").join(profile(o));
     std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
     let out = out_dir.join(if selftest() {
         "kernel-selftest.bin"
@@ -534,9 +534,9 @@ fn image_cmd(args: &[String]) -> Result<ExitCode, String> {
     }
     let kernel = build(&o)?;
     let out = kernel.with_file_name(if selftest() {
-        "vibeos-selftest.img"
+        "soraos-selftest.img"
     } else {
-        "vibeos.img"
+        "soraos.img"
     });
     let cmd = cmdline(&o, "");
     write_uefi_image(&o, &kernel, &cmd, &out, data_mib)?;
@@ -591,7 +591,7 @@ fn qemu_config(o: &Opts, kernel: PathBuf, display: Display, append: &str) -> Qem
         }
     };
     if o.other_disks {
-        match disk::other_disks(&root().join("target").join("vibeos")) {
+        match disk::other_disks(&root().join("target").join("soraos")) {
             Ok(d) => pc_disks.extend(d),
             Err(e) => eprintln!("xtask: --other-disks: {e}"),
         }
@@ -961,7 +961,7 @@ fn test(o: &Opts, arch: Arch) -> Result<bool, String> {
         fs.sync().map_err(|e| e.to_string())?;
     }
     cfg.drives.splice(0..0, drives);
-    let dir = root().join("target").join("vibeos");
+    let dir = root().join("target").join("soraos");
     cfg.pc_disks = disk::test_pc_disks(&dir)?;
     cfg.pc_disks.extend(disk::other_disks(&dir)?);
     cfg.usb_extra = true;
@@ -1042,10 +1042,10 @@ fn test(o: &Opts, arch: Arch) -> Result<bool, String> {
                 };
                 let _ = writeln!(out, "{line}");
                 lines.push(line.clone());
-                if line.contains("VIBEOS-TEST: PASS") && verdict.is_none() {
+                if line.contains("SORAOS-TEST: PASS") && verdict.is_none() {
                     verdict = Some(true);
-                } else if line.contains("VIBEOS-TEST: FAIL")
-                    || line.contains("VIBEOS-PANIC")
+                } else if line.contains("SORAOS-TEST: FAIL")
+                    || line.contains("SORAOS-PANIC")
                     || line.starts_with("boot: FAILED")
                 {
                     verdict = Some(false);

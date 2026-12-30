@@ -1,4 +1,4 @@
-//! # sora-proto — the client ⇄ compositor wire protocol of vibeOS
+//! # sora-proto — the client ⇄ compositor wire protocol of SORAOS
 //!
 //! Applications talk to the compositor over a kernel `Channel`: every message is a small byte
 //! string plus up to [`MAX_HANDLES`] kernel handles travelling out-of-band. This crate defines

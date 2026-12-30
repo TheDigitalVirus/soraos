@@ -1009,7 +1009,7 @@ fn config_and_provider_choice() {
     );
     assert_eq!(
         RelayStatus::parse(
-            br#"{"relay":"vibeos","providers":{"anthropic":false,"deepseek":true}}"#
+            br#"{"relay":"soraos","providers":{"anthropic":false,"deepseek":true}}"#
         ),
         st(false, true)
     );

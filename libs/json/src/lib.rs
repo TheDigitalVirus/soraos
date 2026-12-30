@@ -1,4 +1,4 @@
-//! # sora-json — strict JSON (RFC 8259) for vibeOS
+//! # sora-json — strict JSON (RFC 8259) for SORAOS
 //!
 //! A pure library (`no_std` + `alloc`, no syscalls): a parser that accepts exactly the RFC 8259
 //! grammar and a compact serializer.

@@ -277,7 +277,7 @@ impl Session {
             1 => {
                 l.c.service_request(b"ssh-userauth")?;
                 l.pump()?;
-                l.c.userauth_request("vibe", &self.user, true)?;
+                l.c.userauth_request("sora", &self.user, true)?;
                 l.pump()?;
                 if !l.s.is_authenticated() {
                     return Err(Error::proto("not authenticated"));

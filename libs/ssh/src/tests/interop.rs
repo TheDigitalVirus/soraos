@@ -401,7 +401,7 @@ impl Fixture {
             .arg(d.join(key))
             .args(["-p", &self.port.to_string()])
             .args(extra)
-            .arg("vibe@127.0.0.1");
+            .arg("sora@127.0.0.1");
         if let Some(cmd) = cmd {
             c.arg(cmd);
         }
@@ -725,7 +725,7 @@ fn fingerprints_match_ssh_keygen() {
     let pub_path = d.join("hostkey.pub");
     std::fs::write(
         &pub_path,
-        crate::keys::openssh_line(hk.public(), "vibeOS host key") + "\n",
+        crate::keys::openssh_line(hk.public(), "SORAOS host key") + "\n",
     )
     .unwrap();
     assert_eq!(hk.fingerprint(), keygen_fp(&pub_path));

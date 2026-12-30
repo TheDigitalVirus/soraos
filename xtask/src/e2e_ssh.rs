@@ -54,7 +54,7 @@ fn keygen(path: &Path) -> Result<(), String> {
     let _ = std::fs::remove_file(path);
     let _ = std::fs::remove_file(path.with_extension("pub"));
     let st = Command::new("ssh-keygen")
-        .args(["-q", "-t", "ed25519", "-N", "", "-C", "vibeos-e2e", "-f"])
+        .args(["-q", "-t", "ed25519", "-N", "", "-C", "soraos-e2e", "-f"])
         .arg(path)
         .stdin(Stdio::null())
         .status()

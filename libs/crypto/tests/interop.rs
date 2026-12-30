@@ -278,7 +278,7 @@ fn openssh_verifies_our_signatures() {
         let pk = *sk.verifying_key().as_bytes();
         let n = rng.below(3000) as usize;
         let msg = rng.vec(n);
-        let ns = "vibeos-test";
+        let ns = "soraos-test";
         let sig = sk.sign(&sshsig_signed_data(ns, &msg));
         std::fs::write(dir.join("msg.sig"), sshsig_armor(&pk, ns, &sig.to_bytes())).unwrap();
         std::fs::write(

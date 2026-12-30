@@ -1,4 +1,4 @@
-//! files: the vibeOS file manager.
+//! files: the SORAOS file manager.
 //!
 //! Browse the system image (`/`) and the data disk (`/data`, home folder `/data/home`),
 //! open programs and text files, create, rename, copy, move and delete — with directory

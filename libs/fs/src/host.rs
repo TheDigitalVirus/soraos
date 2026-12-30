@@ -1,5 +1,5 @@
 //! Host-side helpers (feature `std`): a file-backed block device, copying host directory
-//! trees in and out, and the `vibefs` command-line tool. The build system uses
+//! trees in and out, and the `sorafs` command-line tool. The build system uses
 //! [`create_image`] + [`import_dir`] to produce pre-populated disk images.
 
 use std::boxed::Box;
@@ -189,26 +189,26 @@ fn tree<D: BlockDevice>(fs: &mut Fs<D>, dir: Ino, prefix: &str) -> Result<()> {
 }
 
 const USAGE: &str = "usage:
-  vibefs mkfs <image> [--size N]        create a formatted image (default 64M; K/M/G/T suffixes)
-  vibefs ls <image> [path]              list a directory
-  vibefs tree <image> [path]            show the tree
-  vibefs cat <image> <path>             print a file
-  vibefs put <image> <host-file> <path> copy a host file in
-  vibefs import <image> <host-dir> <path> copy a host directory tree in
-  vibefs get <image> <path> <host-file> copy a file out
-  vibefs mkdir <image> <path>           create a directory (and parents)
-  vibefs rm <image> <path>              remove a file or empty directory
-  vibefs mv <image> <from> <to>         rename
-  vibefs stat <image> <path>            show attributes
-  vibefs df <image>                     show usage
-  vibefs fsck <image>                   full consistency check";
+  sorafs mkfs <image> [--size N]        create a formatted image (default 64M; K/M/G/T suffixes)
+  sorafs ls <image> [path]              list a directory
+  sorafs tree <image> [path]            show the tree
+  sorafs cat <image> <path>             print a file
+  sorafs put <image> <host-file> <path> copy a host file in
+  sorafs import <image> <host-dir> <path> copy a host directory tree in
+  sorafs get <image> <path> <host-file> copy a file out
+  sorafs mkdir <image> <path>           create a directory (and parents)
+  sorafs rm <image> <path>              remove a file or empty directory
+  sorafs mv <image> <from> <to>         rename
+  sorafs stat <image> <path>            show attributes
+  sorafs df <image>                     show usage
+  sorafs fsck <image>                   full consistency check";
 
-/// Runs the `vibefs` tool with `args` (without the program name). Returns the exit code.
+/// Runs the `sorafs` tool with `args` (without the program name). Returns the exit code.
 pub fn cli(args: &[String]) -> i32 {
     match cli_inner(args) {
         Ok(code) => code,
         Err(e) => {
-            std::eprintln!("vibefs: {e}");
+            std::eprintln!("sorafs: {e}");
             1
         }
     }

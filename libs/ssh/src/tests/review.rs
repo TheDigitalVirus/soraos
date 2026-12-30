@@ -23,12 +23,12 @@ fn key64(s: &str) -> [u8; 64] {
 
 // Produced by `python3 -I libs/ssh/src/tests/kat_gen.py` (an independent computation: its
 // own splitmix64, X25519, Ed25519 public key, hashlib SHA-256, RFC 4253/8731 encodings).
-const H1: &str = "4a8403cfd43b9f2255c288343ede24fe717d2eed7c1ba669727eba4d3b8781ee";
-const C1: &str = "67dd59165b51591262fc3f0a29b857beeef916183ec72a08c74b36a18fe41a6baa20321a9b39c20b2f040413618e5e27ddf0f8c56584bc13f47c50dd2e4b753a";
-const D1: &str = "52ad260e69288864a4cf1e17f2304014519e7a01bda9510c0cfa8f4bed05fac98a34f2bc4d7a04cf6da79226e63e57fd75b924e782087e87d601a404010683ce";
-const H2: &str = "433cacea8b4c2f96ba631190fd2ffc56568e0a9a04baab8c58091f890ad4d238";
-const C2: &str = "9f09baa59be06ac62fa636db200fe3cc9b37c955a29903deb9d3a822976d6074a397d37a30e6dac672d162eab09f7d12c17bd5b9e1445bf803934514cbcd0cb4";
-const D2: &str = "210d41aa61604787f89099ca9a204565c21475c5075af360ee8443059f6d8b11bf7cb6657f518e87a1c220dcd9a4ba971aab2cdf58f57bb3985277243ec10732";
+const H1: &str = "ffe48662c2c575d1a6de9fb8a54e703ad938eb7f1b76ef9491d26c488f8a5f98";
+const C1: &str = "c0332cbb991d19d7aadffc0612fa77ddef00778f571c679a3cc53dd09a699e8bbd7a30979f483276abccf78d152449423d355b5282292df4deab2e6e8d8b6502";
+const D1: &str = "c1297b6c6298f5399df5eef33b27177841e7811050ca614f7022bf9c4a18be91f913b24c37770bb91e2ce4a6e2cc0d3a51fdbd23d0dd7f9ff0209a0cc53ee17e";
+const H2: &str = "601ba8686557117aae5a025c3a1913149f36613fad8281499979f03dc0f1d4ac";
+const C2: &str = "aec1225aaff0a9cd53243aac18b7785d03d69d73b352f5ba6d08fb2e2500d8ed10f589e8023d8bda1107bbf42982fb615b80f671fcc9d458ec00ae749d5284de";
+const D2: &str = "c71805da8262b7679b5691a7c9fa317b6a07aff997278d78d0f5f4431917f3c40e40abd0cfbd7cf01f8270d81ff0eeb686d1cf79905bcbdad7c9e6d9156a9ff8";
 
 /// Opens one packet of `wire` with `key` at sequence number `seq`; returns its payload.
 fn open(key: &str, seq: u32, wire: &[u8]) -> Vec<u8> {
@@ -135,7 +135,7 @@ fn silent_peers_end_at_each_phase_deadline() {
     // A trickle of auth failures does not extend it either.
     for t in [5_000, 15_000, 25_000] {
         p.now = t;
-        p.c.userauth_method("vibe", "none", &[]).unwrap();
+        p.c.userauth_method("sora", "none", &[]).unwrap();
         assert!(p.pump());
     }
     p.now = l.login_grace_ms;
@@ -303,13 +303,13 @@ fn authorized_keys_load_once_and_only_when_authentication_starts() {
     // Key exchange, service, a "none" probe: nothing loaded yet.
     assert!(p.pump());
     p.c.service_request(b"ssh-userauth").unwrap();
-    p.c.userauth_method("vibe", "none", &[]).unwrap();
+    p.c.userauth_method("sora", "none", &[]).unwrap();
     assert!(p.pump());
     assert_eq!(loads.get(), 0);
     // The first public key attempt loads them; later ones reuse them.
-    p.c.userauth_request("vibe", &stranger_key(), true).unwrap();
-    p.c.userauth_request("vibe", &user_key(), false).unwrap();
-    p.c.userauth_request("vibe", &user_key(), true).unwrap();
+    p.c.userauth_request("sora", &stranger_key(), true).unwrap();
+    p.c.userauth_request("sora", &user_key(), false).unwrap();
+    p.c.userauth_request("sora", &user_key(), true).unwrap();
     assert!(p.pump());
     assert_eq!(loads.get(), 1);
     assert!(p.s.is_authenticated());

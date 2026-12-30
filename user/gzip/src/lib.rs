@@ -1,7 +1,7 @@
 //! The compression tools' shared crate.
 //!
 //! Pure, tested on the host with `cargo test -p gzip`: [`args`] (gzip's options) and [`names`]
-//! (the `.gz` naming rules). Built for vibeOS only: [`cli`] (the `gzip`/`gunzip`/`zcat`
+//! (the `.gz` naming rules). Built for SORAOS only: [`cli`] (the `gzip`/`gunzip`/`zcat`
 //! program) and [`tool`] (the glue `tar` and `unzip` share: streams, messages, Ctrl-C,
 //! temporary files renamed into place, errors).
 

@@ -1,4 +1,4 @@
-//! monitor: the vibeOS System Monitor (window glue in `app`; sampling arithmetic, history
+//! monitor: the SORAOS System Monitor (window glue in `app`; sampling arithmetic, history
 //! and the process table model in the library).
 
 #![cfg_attr(target_os = "none", no_std)]

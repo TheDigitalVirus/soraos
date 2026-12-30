@@ -284,7 +284,7 @@ fn dirs_and_mounts() {
     let root = fs::statfs("/").unwrap();
     check!(root.read_only() && !root.has_errors());
     let data = fs::statfs(&d).unwrap();
-    check!(!data.read_only() && data.name.starts_with("vibefs"));
+    check!(!data.read_only() && data.name.starts_with("sorafs"));
     check!(data.avail_blocks <= data.free_blocks && data.free_blocks < data.total_blocks);
     check_eq!(data.block_size, 4096);
     check!(data.fs_id != root.fs_id);

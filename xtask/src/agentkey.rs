@@ -57,7 +57,7 @@ fn ensure_formatted(image: &Path, size: u64) -> Result<(), String> {
             eprintln!("xtask: formatted blank disk {}", image.display());
             Ok(())
         }
-        Ok(sora_fs::Probe::VibeFs) => Ok(()),
+        Ok(sora_fs::Probe::SoraFs) => Ok(()),
         Ok(sora_fs::Probe::Other) => Err(format!("{}: not a sora-fs image", image.display())),
         Err(e) => Err(format!("{}: {e}", image.display())),
     }
@@ -187,7 +187,7 @@ mod tests {
         let img = dir.join("disk.img");
         let _ = std::fs::remove_file(&img);
         let fake = "sk-ant-fake-xtask-0123456789";
-        let var = "VIBE_TEST_FAKE_AGENT_KEY";
+        let var = "SORA_TEST_FAKE_AGENT_KEY";
         let lookup = |v: &str| (v == var).then(|| std::ffi::OsString::from(format!("  {fake}\n")));
         let line =
             store_from_env(&img, 16 << 20, ProviderId::Anthropic, None, var, &lookup).unwrap();

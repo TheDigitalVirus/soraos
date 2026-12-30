@@ -205,7 +205,7 @@ crate::ktest!(
             };
             assert_eq!(f.find(name), Some(want), "{}", name);
         }
-        assert_eq!(f.find("vibeos/no-such-file"), None);
+        assert_eq!(f.find("soraos/no-such-file"), None);
         // Writing a read-only item is refused by the device, not ignored.
         assert_eq!(f.write(SEL_SIGNATURE, b"XXXX"), Err(FwCfgError::Device));
     }

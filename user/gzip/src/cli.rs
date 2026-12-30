@@ -18,7 +18,7 @@
 //! was written and verified. A corrupt or truncated file is an error and its output removed.
 //! Status: 0 ok, 1 error, 2 warning (nothing else went wrong).
 //!
-//! The output stream is not checked for being a terminal: on vibeOS a pipe and the terminal
+//! The output stream is not checked for being a terminal: on SORAOS a pipe and the terminal
 //! are both channels, so there is no reliable test.
 
 use alloc::string::String;

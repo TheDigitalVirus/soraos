@@ -1,4 +1,4 @@
-//! # sora-gfx — the 2D graphics library of vibeOS
+//! # sora-gfx — the 2D graphics library of SORAOS
 //!
 //! Pure computation (no syscalls, no globals, no I/O), `no_std` + `alloc`, zero dependencies.
 //! Used by the compositor, the widget toolkit and every GUI application.

@@ -241,7 +241,7 @@ fn soup_and_types() {
     );
     let (code, out) = sh(&format!("web --allow-private {base}/web/json"));
     check!(
-        code == 0 && out == "{\"name\": \"vibe\", \"list\": [1, 2]}\n",
+        code == 0 && out == "{\"name\": \"sora\", \"list\": [1, 2]}\n",
         "{code} {out:?}"
     );
     let (code, out) = sh(&format!("web --allow-private {base}/big"));

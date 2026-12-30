@@ -1,4 +1,4 @@
-//! Colour schemes: the 16 ANSI colours plus the terminal's own colours, with the vibeOS
+//! Colour schemes: the 16 ANSI colours plus the terminal's own colours, with the SORAOS
 //! "Lagoon" dark and light presets. Palette entries 16–255 are the standard xterm cube and
 //! grey ramp.
 

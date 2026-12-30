@@ -1,5 +1,5 @@
 //! The `tar` program. Pure, tested on the host with `cargo test -p tar`: [`args`]. Built for
-//! vibeOS only: [`cli`].
+//! SORAOS only: [`cli`].
 
 #![no_std]
 

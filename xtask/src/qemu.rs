@@ -501,7 +501,7 @@ impl QemuConfig {
         c.env_remove("ANTHROPIC_API_KEY")
             .env_remove("DEEPSEEK_API_KEY");
         // EDK2 hands the OS either ACPI or the device tree, not both: acpi=off makes it
-        // install QEMU's device tree (vibeOS does not parse ACPI).
+        // install QEMU's device tree (SORAOS does not parse ACPI).
         let acpi = if self.uefi.is_some() { ",acpi=off" } else { "" };
         c.arg("-machine")
             .arg(format!("virt,gic-version={}{acpi}", self.gic));

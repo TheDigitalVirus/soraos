@@ -649,7 +649,7 @@ fn fetch(url: &str) -> Result<(u16, Vec<u8>), HErr<HttpNetError>> {
         &mut k,
         req,
         &Options::default(),
-        "vibeos-tests",
+        "soraos-tests",
         &mut |_| {},
     )?;
     let body = r.read_to_end(16 << 20)?;

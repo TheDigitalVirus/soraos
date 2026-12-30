@@ -162,7 +162,7 @@ impl Drop for Server {
     }
 }
 
-/// A client over a TCP stream, driven the way the vibeOS glue drives it.
+/// A client over a TCP stream, driven the way the SORAOS glue drives it.
 #[derive(Debug)]
 struct Conn {
     c: Client,

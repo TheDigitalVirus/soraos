@@ -317,7 +317,7 @@ fn messages_before_authentication_are_refused() {
     // USERAUTH_REQUEST without SERVICE_REQUEST.
     let mut p = Pair::new(limits());
     assert!(p.pump());
-    p.c.userauth_request("vibe", &user_key(), true).unwrap();
+    p.c.userauth_request("sora", &user_key(), true).unwrap();
     assert!(!p.pump());
     assert!(!p.s.is_authenticated());
     // Another service.
@@ -341,18 +341,18 @@ fn after_service() -> Pair {
 fn authentication_paths() {
     // "none", password, keyboard-interactive: failure, only publickey offered.
     let mut p = after_service();
-    p.c.userauth_method("vibe", "none", &[]).unwrap();
+    p.c.userauth_method("sora", "none", &[]).unwrap();
     let mut pw = vec![0];
     put_string(&mut pw, b"hunter2");
-    p.c.userauth_method("vibe", "password", &pw).unwrap();
-    p.c.userauth_method("vibe", "keyboard-interactive", &[0, 0, 0, 0, 0, 0, 0, 0])
+    p.c.userauth_method("sora", "password", &pw).unwrap();
+    p.c.userauth_method("sora", "keyboard-interactive", &[0, 0, 0, 0, 0, 0, 0, 0])
         .unwrap();
     assert!(p.pump());
     assert_eq!(p.c.take_events(), vec![ClientEvent::AuthFailure; 3]);
     // A stranger's key: query and signed attempt both refused, no PK_OK.
-    p.c.userauth_request("vibe", &stranger_key(), false)
+    p.c.userauth_request("sora", &stranger_key(), false)
         .unwrap();
-    p.c.userauth_request("vibe", &stranger_key(), true).unwrap();
+    p.c.userauth_request("sora", &stranger_key(), true).unwrap();
     assert!(p.pump());
     assert_eq!(p.c.take_events(), vec![ClientEvent::AuthFailure; 2]);
     assert!(!p.s.is_authenticated());
@@ -366,7 +366,7 @@ fn authentication_paths() {
     assert_eq!(p.c.take_events(), [ClientEvent::AuthSuccess]);
     assert!(p.s.is_authenticated());
     // Further requests are ignored.
-    p.c.userauth_request("vibe", &stranger_key(), true).unwrap();
+    p.c.userauth_request("sora", &stranger_key(), true).unwrap();
     assert!(p.pump());
     assert!(p.c.take_events().is_empty());
 }
@@ -420,7 +420,7 @@ fn signature_must_cover_this_session_with_the_offered_key() {
             Box::new(|p: &Pair| {
                 forged(
                     p,
-                    "vibe",
+                    "sora",
                     b"ssh-ed25519",
                     &blob,
                     &string(&[0u8; 32]),
@@ -435,7 +435,7 @@ fn signature_must_cover_this_session_with_the_offered_key() {
                 let sid = *p.s.session_id().unwrap();
                 forged(
                     p,
-                    "vibe",
+                    "sora",
                     b"ssh-ed25519",
                     &blob,
                     &string(&sid),
@@ -450,7 +450,7 @@ fn signature_must_cover_this_session_with_the_offered_key() {
                 let sid = *p.s.session_id().unwrap();
                 forged(
                     p,
-                    "vibe",
+                    "sora",
                     b"rsa-sha2-512",
                     &blob,
                     &string(&sid),
@@ -465,7 +465,7 @@ fn signature_must_cover_this_session_with_the_offered_key() {
                 let sid = *p.s.session_id().unwrap();
                 forged(
                     p,
-                    "vibe",
+                    "sora",
                     b"ssh-ed25519",
                     &blob,
                     &string(&sid),
@@ -481,7 +481,7 @@ fn signature_must_cover_this_session_with_the_offered_key() {
                 let sid = *p.s.session_id().unwrap();
                 forged(
                     p,
-                    "vibe",
+                    "sora",
                     b"ssh-ed25519",
                     &blob,
                     &sid,
@@ -495,7 +495,7 @@ fn signature_must_cover_this_session_with_the_offered_key() {
             Box::new(|p: &Pair| {
                 forged(
                     p,
-                    "vibe",
+                    "sora",
                     b"ssh-ed25519",
                     &blob,
                     &[],
@@ -510,7 +510,7 @@ fn signature_must_cover_this_session_with_the_offered_key() {
                 let sid = *p.s.session_id().unwrap();
                 let mut m = forged(
                     p,
-                    "vibe",
+                    "sora",
                     b"ssh-ed25519",
                     &blob,
                     &string(&sid),
@@ -537,7 +537,7 @@ fn signature_must_cover_this_session_with_the_offered_key() {
     let sid = *p.s.session_id().unwrap();
     let m = forged(
         &p,
-        "vibe",
+        "sora",
         b"ssh-ed25519",
         &blob,
         &string(&sid),
@@ -553,10 +553,10 @@ fn signature_must_cover_this_session_with_the_offered_key() {
 fn too_many_failures_disconnect() {
     let mut p = after_service();
     for _ in 0..5 {
-        p.c.userauth_request("vibe", &stranger_key(), true).unwrap();
+        p.c.userauth_request("sora", &stranger_key(), true).unwrap();
     }
     assert!(p.pump());
-    p.c.userauth_request("vibe", &stranger_key(), true).unwrap();
+    p.c.userauth_request("sora", &stranger_key(), true).unwrap();
     assert!(!p.pump());
     assert_eq!(
         protocol_reason(p.err),

@@ -41,9 +41,9 @@ fn record() -> (Vec<u8>, usize) {
     };
     step(&mut p, &mut log);
     p.c.service_request(b"ssh-userauth").unwrap();
-    p.c.userauth_request("vibe", &stranger_key(), true).unwrap();
-    p.c.userauth_request("vibe", &user_key(), false).unwrap();
-    p.c.userauth_request("vibe", &user_key(), true).unwrap();
+    p.c.userauth_request("sora", &stranger_key(), true).unwrap();
+    p.c.userauth_request("sora", &user_key(), false).unwrap();
+    p.c.userauth_request("sora", &user_key(), true).unwrap();
     let auth_end = log.len() + p.c.output_len();
     step(&mut p, &mut log);
     assert!(p.s.is_authenticated());

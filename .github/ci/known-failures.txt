@@ -8,7 +8,6 @@ files *
 web *
 
 # Os dados de teste foram commitados com CRLF e o que se confere são os bytes.
-sora-ssh full_transcript_known_answers
 sora-tls fetched_data_matches_the_manifest
 
 # "ed25519 key from seed uses 65536 bytes: raise STACK_SCRUB_BYTES". É um achado de segurança a

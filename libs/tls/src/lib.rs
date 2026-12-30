@@ -52,7 +52,7 @@
 //!   for any name (a user certificate has no store trust bits: its EKU is its only statement
 //!   of purpose); any other is **pinned**: accepted only as the exact certificate a server
 //!   presents, after the host name, validity and the other leaf checks, never as an issuer.
-//!   Anything able to write `/data/etc/ssl/certs` controls HTTPS trust (vibeOS has no file
+//!   Anything able to write `/data/etc/ssl/certs` controls HTTPS trust (SORAOS has no file
 //!   permissions yet); `sora_rt::tls` logs every certificate it loads (escaped subject and
 //!   file name, CA or pinned and why, SHA-256) and every one it refuses, capped, with a
 //!   summary of the counts.

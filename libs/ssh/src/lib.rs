@@ -29,7 +29,7 @@
 //!
 //! Authentication is `publickey` with `ssh-ed25519` keys from `authorized_keys` only (no
 //! passwords, keyboard-interactive, host-based or `none`); the signature covers the session
-//! identifier as RFC 4252 section 7 says. Any user name is accepted: vibeOS has one user and
+//! identifier as RFC 4252 section 7 says. Any user name is accepted: SORAOS has one user and
 //! the key is the credential.
 //!
 //! Channels: `session` only (at most [`Limits::max_channels`]), with `pty-req`, `env`
@@ -74,7 +74,7 @@
 //!
 //! After authentication the client is the owner: it runs programs with the rights `sshd`
 //! gives them. What this does not protect against: an attacker who can read the host key
-//! file or write `authorized_keys` (vibeOS has no file permissions yet: any local program
+//! file or write `authorized_keys` (SORAOS has no file permissions yet: any local program
 //! can); traffic analysis (packet sizes and timing are visible); denial of service by
 //! someone who can open many TCP connections quickly (bounded by `sshd`, not prevented:
 //! evicting a real login takes several connections during its sub-second handshake);
@@ -84,7 +84,7 @@
 //! (`ssh -i KEY -o IdentitiesOnly=yes`).
 //!
 //! Ending a session kills the program `sshd` started (`/bin/sh`), not the programs *it*
-//! started: those keep running after a disconnect until they exit (vibeOS has no process
+//! started: those keep running after a disconnect until they exit (SORAOS has no process
 //! groups or jobs to kill a tree; the GUI terminal has the same property).
 //!
 //! Deliberately absent: every other algorithm, certificates, passwords, port/agent/X11

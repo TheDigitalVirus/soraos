@@ -1,8 +1,8 @@
-//! vibeOS userspace test suite.
+//! SORAOS userspace test suite.
 //!
 //! `tests [filter]` runs every test whose name contains `filter`, printing one
-//! `utest <name> ... ok (<us> us)` line each and finally `VIBEOS-UTEST: PASS (n/n)`; a failed
-//! check prints `utest FAIL ...` and exits 1 (init turns that into `VIBEOS-TEST: FAIL`).
+//! `utest <name> ... ok (<us> us)` line each and finally `SORAOS-UTEST: PASS (n/n)`; a failed
+//! check prints `utest FAIL ...` and exits 1 (init turns that into `SORAOS-TEST: FAIL`).
 //!
 //! The same binary doubles as the helper child processes the tests spawn
 //! (`tests child:<mode> ...`, see `child.rs`). Tests named `manual::*` are phases of
@@ -274,7 +274,7 @@ fn main() -> i32 {
         .filter(|t| t.name.contains(filter) && t.name.starts_with("manual::") == manual)
         .collect();
     println!(
-        "VIBEOS-UTEST: BEGIN {} tests on {} CPUs",
+        "SORAOS-UTEST: BEGIN {} tests on {} CPUs",
         selected.len(),
         cpus()
     );
@@ -286,7 +286,7 @@ fn main() -> i32 {
     }
     mem_line("after the suite");
     println!(
-        "VIBEOS-UTEST: PASS ({}/{}) in {} ms",
+        "SORAOS-UTEST: PASS ({}/{}) in {} ms",
         selected.len(),
         selected.len(),
         t0.elapsed().as_millis()

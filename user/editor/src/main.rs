@@ -1,4 +1,4 @@
-//! editor: the vibeOS plain-text editor.
+//! editor: the SORAOS plain-text editor.
 //!
 //! `/bin/editor [path]` opens `path` (a missing file becomes a new document saved there);
 //! without an argument it starts with an untitled document. `--bench` additionally logs

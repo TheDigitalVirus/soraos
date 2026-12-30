@@ -1,4 +1,4 @@
-//! compositor: the vibeOS desktop. A thin, single-threaded glue around [`sora_wm::Engine`]
+//! compositor: the SORAOS desktop. A thin, single-threaded glue around [`sora_wm::Engine`]
 //! (window management, decorations, shell, compositing — all pure library code): it owns the
 //! display, the input queue and the client connections, and feeds the engine events and time.
 //!

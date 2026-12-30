@@ -1,4 +1,4 @@
-//! about: the "About vibeOS" window — OS version, CPUs, memory, live uptime (a periodic
+//! about: the "About SORAOS" window — OS version, CPUs, memory, live uptime (a periodic
 //! source of the event loop), process count, display, kernel command line; copy it all to the
 //! clipboard or close.
 

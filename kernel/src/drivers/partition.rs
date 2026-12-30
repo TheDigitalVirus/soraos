@@ -1,7 +1,7 @@
 //! GPT partitions as block devices (late-init stage `partitions`, after `virtio`).
 //!
-//! Only partitions of vibeOS's own types are exposed — today the sora-fs data volume
-//! ([`VIBE_DATA_TYPE`], what `cargo xtask image` creates next to the ESP) — so firmware and
+//! Only partitions of SORAOS's own types are exposed — today the sora-fs data volume
+//! ([`SORA_DATA_TYPE`], what `cargo xtask image` creates next to the ESP) — so firmware and
 //! foreign partitions are never touched (`fs::foreign` shows those, and can only read). Each
 //! one is registered as a block device named after its disk and index (`vdd2`, `nvme0n1p2`);
 //! `fs::disk::mount_data` then finds it like any data disk (a blank one is formatted on first
@@ -18,9 +18,9 @@ use sora_foreign::part::{self, Copy, Type};
 use super::block::{self, BlockDevice, BlockError};
 use crate::info;
 
-/// `6F8C3A52-9D4E-4B17-A3F0-766962656673` (vibeOS data), in on-disk byte order.
-pub const VIBE_DATA_TYPE: [u8; 16] = [
-    0x52, 0x3a, 0x8c, 0x6f, 0x4e, 0x9d, 0x17, 0x4b, 0xa3, 0xf0, 0x76, 0x69, 0x62, 0x65, 0x66, 0x73,
+/// `6F8C3A52-9D4E-4B17-A3F0-736F72616673` (SORAOS data), in on-disk byte order.
+pub const SORA_DATA_TYPE: [u8; 16] = [
+    0x52, 0x3a, 0x8c, 0x6f, 0x4e, 0x9d, 0x17, 0x4b, 0xa3, 0xf0, 0x73, 0x6f, 0x72, 0x61, 0x66, 0x73,
 ];
 
 /// A slice of a disk.
@@ -97,10 +97,10 @@ pub fn name(disk: &str, number: usize) -> String {
     format!("{disk}{p}{number}")
 }
 
-/// Late-init stage: registers the vibeOS partitions of every disk.
+/// Late-init stage: registers the SORAOS partitions of every disk.
 pub fn init() {
     for disk in block::devices() {
-        let Some(parts) = find(&*disk, &VIBE_DATA_TYPE) else {
+        let Some(parts) = find(&*disk, &SORA_DATA_TYPE) else {
             continue;
         };
         for (idx, start, blocks) in parts {
@@ -164,7 +164,7 @@ mod tests {
         }
     }
 
-    /// A 1 MiB disk: partition 1 (another type) at 34..=99, partition 2 (vibeOS data) at
+    /// A 1 MiB disk: partition 1 (another type) at 34..=99, partition 2 (SORAOS data) at
     /// 100..=1999.
     fn disk() -> Vec<u8> {
         let mut d = vec![0u8; 2048 * 512];
@@ -172,7 +172,7 @@ mod tests {
         arr[0] = 0x28; // some other type
         arr[32..40].copy_from_slice(&34u64.to_le_bytes());
         arr[40..48].copy_from_slice(&99u64.to_le_bytes());
-        arr[128..144].copy_from_slice(&VIBE_DATA_TYPE);
+        arr[128..144].copy_from_slice(&SORA_DATA_TYPE);
         arr[160..168].copy_from_slice(&100u64.to_le_bytes());
         arr[168..176].copy_from_slice(&1999u64.to_le_bytes());
         let h = &mut d[512..1024];
@@ -197,7 +197,7 @@ mod tests {
         fn gpt_partition_reader() {
             assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
             let r = Ram(SpinLock::new(disk()));
-            assert_eq!(find(&r, &VIBE_DATA_TYPE), Some(alloc::vec![(2, 100, 1900)]));
+            assert_eq!(find(&r, &SORA_DATA_TYPE), Some(alloc::vec![(2, 100, 1900)]));
             // The partition device is a window: block 0 is disk block 100, and it ends there.
             let r: Arc<dyn BlockDevice> = Arc::new(r);
             let p = Partition {
@@ -220,7 +220,7 @@ mod tests {
                 let mut d = disk();
                 d[off] ^= v | 1;
                 let r = Ram(SpinLock::new(d));
-                let got = find(&r, &VIBE_DATA_TYPE);
+                let got = find(&r, &SORA_DATA_TYPE);
                 assert!(
                     got.is_none() || off == 0,
                     "damage at {} accepted: {:?}",
@@ -229,7 +229,7 @@ mod tests {
                 );
             }
             assert_eq!(
-                find(&Ram(SpinLock::new(vec![0; 4096])), &VIBE_DATA_TYPE),
+                find(&Ram(SpinLock::new(vec![0; 4096])), &SORA_DATA_TYPE),
                 None
             );
         }

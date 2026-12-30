@@ -261,7 +261,7 @@ pub struct FsStats {
     /// Blocks usable for new data (a small reserve is kept so deletions always work).
     pub avail_blocks: u64,
     pub fs_id: u64,
-    /// e.g. `vibefs vda`, `system image`.
+    /// e.g. `sorafs vda`, `system image`.
     pub name: String,
     flags: u32,
 }

@@ -1,4 +1,4 @@
-//! terminal: the vibeOS terminal window — a [`sora_term::Terminal`] in a `sora_ui` canvas,
+//! terminal: the SORAOS terminal window — a [`sora_term::Terminal`] in a `sora_ui` canvas,
 //! connected to `/bin/sh` (or `terminal <program> [args]`) through channels.
 //!
 //! * **Output** is read in bounded batches ([`sora_rt::session`]) and fed to the terminal; the grid

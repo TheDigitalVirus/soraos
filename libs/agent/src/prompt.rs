@@ -1,4 +1,4 @@
-//! The system prompt: short, specific to vibeOS, and clear that tool results are data.
+//! The system prompt: short, specific to SORAOS, and clear that tool results are data.
 
 use alloc::string::String;
 

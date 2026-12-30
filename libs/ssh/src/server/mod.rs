@@ -130,7 +130,7 @@ impl From<AuthorizedKeys> for KeySource {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Event<'a> {
     /// The client proved possession of an authorized key. `user` is the name it gave
-    /// (untrusted text, for the log; vibeOS has one user).
+    /// (untrusted text, for the log; SORAOS has one user).
     Authenticated {
         user: &'a str,
         key: [u8; 32],

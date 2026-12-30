@@ -1,4 +1,4 @@
-//! # sora-wm — the compositor engine and desktop shell of vibeOS
+//! # sora-wm — the compositor engine and desktop shell of SORAOS
 //!
 //! Everything the compositor process does except talking to the kernel: the scene (windows,
 //! stacking, focus, move/resize/maximize/minimize/fullscreen, snapping), server-side window
@@ -74,7 +74,7 @@
 //! do no work and allocate nothing.
 //!
 //! ```ignore
-//! // The glue loop (pseudo-Rust; `sys` is the vibeOS syscall layer).
+//! // The glue loop (pseudo-Rust; `sys` is the SORAOS syscall layer).
 //! let mut eng = Engine::new(config, fonts);
 //! loop {
 //!     let deadline = eng.next_deadline();               // None: sleep until an event

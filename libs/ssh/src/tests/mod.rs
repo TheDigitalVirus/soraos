@@ -204,7 +204,7 @@ impl Pair {
         self.c.service_request(b"ssh-userauth").unwrap();
         assert!(self.pump());
         assert_eq!(self.c.take_events(), [ClientEvent::ServiceAccept]);
-        self.c.userauth_request("vibe", &user_key(), true).unwrap();
+        self.c.userauth_request("sora", &user_key(), true).unwrap();
         assert!(self.pump());
         assert_eq!(self.c.take_events(), [ClientEvent::AuthSuccess]);
         assert_eq!(self.take(), [Got::Authenticated(*user_key().public())]);

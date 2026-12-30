@@ -409,7 +409,7 @@ impl Client {
         }
         b.extend_from_slice(&[OPT_MAX_SIZE, 2, 0x05, 0xdc]);
         b.extend_from_slice(&[OPT_HOSTNAME, 6]);
-        b.extend_from_slice(b"vibeos");
+        b.extend_from_slice(b"soraos");
         b.extend_from_slice(&[
             OPT_PARAMS, 5, OPT_SUBNET, OPT_ROUTER, OPT_DNS, OPT_LEASE, OPT_T1,
         ]);

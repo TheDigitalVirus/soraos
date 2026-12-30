@@ -184,7 +184,7 @@ fn web_route(p: &str) -> Option<(String, String, Vec<u8>)> {
         ),
         "/web/json" => ok(
             "Content-Type: application/json\r\n".to_string(),
-            b"{\"name\": \"vibe\", \"list\": [1, 2]}\n".to_vec(),
+            b"{\"name\": \"sora\", \"list\": [1, 2]}\n".to_vec(),
         ),
         "/web/notfound" => Some((
             "404 Not Found".to_string(),

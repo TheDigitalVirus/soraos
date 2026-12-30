@@ -341,7 +341,7 @@ fn corrupted_store_files() {
         );
     }
     // A certificate longer than any certificate may be, inside the file.
-    let mut big = b"vibeROOT".to_vec();
+    let mut big = b"soraROOT".to_vec();
     big.extend_from_slice(&1u32.to_le_bytes());
     big.extend_from_slice(&1u32.to_le_bytes());
     for v in [36u32, 4, 32, 20_000] {

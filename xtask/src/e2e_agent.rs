@@ -179,7 +179,7 @@ pub fn run(s: &mut Session, out: &Path) -> Result<Report, String> {
     let log = s.serial_lines();
     let bad: Vec<&String> = log
         .iter()
-        .filter(|l| l.contains("panic in pid") || l.contains("VIBEOS-PANIC"))
+        .filter(|l| l.contains("panic in pid") || l.contains("SORAOS-PANIC"))
         .collect();
     r.check(bad.is_empty(), || format!("bad log lines: {bad:?}"));
     Ok(r)

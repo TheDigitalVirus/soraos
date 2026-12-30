@@ -1,4 +1,4 @@
-//! # sora-agent — the core of the vibeOS agent
+//! # sora-agent — the core of the SORAOS agent
 //!
 //! A pure library (`no_std` + `alloc`, no syscalls): bytes in, events out. The program
 //! (`user/agent`) does the I/O — sockets, files, processes, the terminal — and drives

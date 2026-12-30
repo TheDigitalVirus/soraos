@@ -75,7 +75,7 @@ pub fn sample_notes() -> Vec<Note> {
             date: "09:41",
         },
         Note {
-            title: "vibeOS ideas".into(),
+            title: "SORAOS ideas".into(),
             body: "Compositor: damage-tracked, one blit per window.\n\nToolkit: retained tree, messages, no rebuilds. Keep the idle path at zero work and zero wake-ups — a window that does nothing should cost nothing.\n\nNext: virtio-sound, a terminal, a tiny file manager.".into(),
             date: "Yesterday",
         },

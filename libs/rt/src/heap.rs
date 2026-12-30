@@ -131,12 +131,12 @@ fn alloc_large(layout: Layout) -> *mut u8 {
     start as *mut u8
 }
 
-pub struct vibeAlloc;
+pub struct soraAlloc;
 
 // SAFETY: blocks handed out are disjoint (free lists and arena carving happen under the lock;
 // large blocks are private mappings), sized and aligned per the layout; `dealloc` recomputes
 // the same class or size.
-unsafe impl GlobalAlloc for vibeAlloc {
+unsafe impl GlobalAlloc for soraAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         if layout.size() > MAX_SMALL || layout.align() > PAGE {
             return alloc_large(layout);
@@ -202,4 +202,4 @@ unsafe impl GlobalAlloc for vibeAlloc {
 // Only on the real target: host builds (unit tests of dependent crates) keep the system allocator.
 #[cfg(target_os = "none")]
 #[global_allocator]
-static GLOBAL: vibeAlloc = vibeAlloc;
+static GLOBAL: soraAlloc = soraAlloc;

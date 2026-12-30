@@ -16,7 +16,7 @@ pub enum Opener {
     Media,
     /// Decide by looking at the first bytes (ELF -> run, UTF-8 text -> editor).
     Sniff,
-    /// Nothing on vibeOS opens it.
+    /// Nothing on SORAOS opens it.
     Nothing,
 }
 

@@ -1,9 +1,9 @@
-//! # sora-fs — the persistent filesystem of vibeOS
+//! # sora-fs — the persistent filesystem of SORAOS
 //!
 //! A small copy-on-write filesystem for a virtio-blk disk, as a pure library: `no_std` +
 //! `alloc`, no globals, no clock (timestamps come from a caller-supplied [`Clock`]), generic
 //! over a [`BlockDevice`] that mirrors the kernel's. The same code builds and checks disk
-//! images on the host ([`host`], feature `std`, and the `vibefs` example).
+//! images on the host ([`host`], feature `std`, and the `sorafs` example).
 //!
 //! ```
 //! use sora_fs::{format, FormatOptions, Fs, Kind, MemDevice, MountOptions, ROOT_INO};
@@ -41,7 +41,7 @@
 //!   B = ceil(blocks / 32704): one bit per block, 4088 payload bytes + index + CRC per block
 //! ```
 //!
-//! - **Superblock** (one block, CRC-32C): magic `vibeFS\0\x01`, version, `incompat` /
+//! - **Superblock** (one block, CRC-32C): magic `soraFS\0\x01`, version, `incompat` /
 //!   `ro_compat` / `compat` feature words, block size, volume size, commit sequence number,
 //!   tree root and height, node count, next inode number, used-block count, uuid, times.
 //!   Commit `seq` is written to slot `seq % 2`; mount takes the valid slot with the highest

@@ -53,7 +53,7 @@ extern "C" fn kmain(dtb_pa: usize, kernel_pa: usize, entry_ticks: u64, entry_el:
     // are times since power-on; the UEFI loader records when it started.
     if let Some(t) = fdt
         .chosen()
-        .and_then(|c| c.prop_u64("vibeos,loader-ticks"))
+        .and_then(|c| c.prop_u64("soraos,loader-ticks"))
         .filter(|&t| t <= entry_ticks)
     {
         let ms = |ticks: u64| ticks * 1000 / time::frequency().max(1);

@@ -1,6 +1,6 @@
-# SORAOS (base: vibeOS)
+# SORAOS
 
-> **Estado (P0, dez/2026):** esta árvore é o seed do vibeOS (MIT, DimitriFourny) com os crates renomeados `vibe-*` → `sora-*`. A direção do projeto é o plano v5 (`claude/SORAOS_plano_v5.md` no Projeto; ADR-046 a 048 em `docs/adr/`): nativo, x86_64 + aarch64. Os nomes `vibeOS`/`vibefs` em textos e strings ainda são do vibeOS; a troca de nome do produto vem numa fase própria. As regras 1 e 2 abaixo foram relaxadas pelo ADR-047. O estado anterior (x86_64 + WASM) está na tag `legacy-wasm-x86`.
+> **Origem:** o SORAOS partiu de um sistema arm64 sob licença MIT, de DimitriFourny (`LICENSE`, ADR-046), e segue por conta própria. A direção do projeto é o plano v5 (`claude/SORAOS_plano_v5.md` no Projeto; ADR-046 a 048 em `docs/adr/`): nativo, x86_64 + aarch64. As regras 1 e 2 abaixo foram relaxadas pelo ADR-047. O estado anterior (x86_64 + WASM) está na tag `legacy-wasm-x86`. O nome antigo só fica no histórico: `docs/legacy/`, os ADRs, os registros da mesa e certificados de teste já gerados.
 
 A from-scratch operating system for **arm64**, written in **Rust**, booted with **QEMU** (`virt` machine).
 It has a graphical UI. It must stay **light and fast**: today it is a fun project, tomorrow it may be the
@@ -208,9 +208,9 @@ only on context switch between user threads.
   firmware one has a fixed mode.
 - Two boot paths, one kernel entry (arm64 `Image` protocol: MMU off, `x0` = DTB, EL1 or EL2): QEMU
   `-kernel`/`-initrd` (default), or UEFI (`--uefi`): EDK2 runs `EFI/BOOT/BOOTAA64.EFI` from the GPT disk
-  image, which loads `vibeos/kernel` + `vibeos/system.img` from the ESP and passes everything (bootargs from
-  `vibeos/cmdline.txt`, initrd, GOP framebuffer, UEFI reservations) in the device tree. EDK2 must expose
-  the DT (`-machine virt,acpi=off`); the kernel never parses ACPI. A GPT partition of type vibeOS data
+  image, which loads `soraos/kernel` + `soraos/system.img` from the ESP and passes everything (bootargs from
+  `soraos/cmdline.txt`, initrd, GOP framebuffer, UEFI reservations) in the device tree. EDK2 must expose
+  the DT (`-machine virt,acpi=off`); the kernel never parses ACPI. A GPT partition of type SORAOS data
   (`kernel/src/drivers/partition.rs`) is a data disk like any other.
 
 ## Kernel architecture
@@ -355,7 +355,7 @@ userspace).
   switch. Trust store: `/etc/ssl/roots.bin`, built by xtask at image-build time from the build host's CA bundle
   (`--ca-bundle FILE`; no bundle = no roots, HTTPS fails closed; never committed or downloaded), indexed by subject,
   mapped zero-copy; the image inherits whatever the build host's bundle trusts (locally added corporate or development
-  roots too: the list is in `target/vibeos/<profile>/roots*.txt`). Plus the user's `/data/etc/ssl/certs/*.pem`, each
+  roots too: the list is in `target/soraos/<profile>/roots*.txt`). Plus the user's `/data/etc/ssl/certs/*.pem`, each
   certificate classified on its own (a file holding a device's leaf and its private CA trusts that CA for every name):
   one with basicConstraints cA=TRUE, keyCertSign if keyUsage is present and serverAuth or anyExtendedKeyUsage if
   extKeyUsage is present is a CA for every name; any other is pinned (accepted only as the exact server certificate,
@@ -494,7 +494,7 @@ the first account stay root's; without `/data` nobody holds the name `auth`.
   kind unquoted, and after `=`/`:` in an assignment or an argument that looks like one, `export P=~/b:~/c`,
   as bash outside POSIX mode). `$NAME`, `${NAME}`, `$?` (also right after a `$(...)` in the same
   command), `$$`, `$!`, `$RANDOM`, `$LINENO`; unless set or inherited, `$HOME` (`/data`, else `/`), `$PWD`
-  (the working directory), `$SHELL` (`/bin/sh`), `$USER` (`vibe`), `$TMPDIR` (`/data/tmp`, made when first
+  (the working directory), `$SHELL` (`/bin/sh`), `$USER` (`sora`), `$TMPDIR` (`/data/tmp`, made when first
   read) read as defaults (not exported: `export HOME` exports it; `HOME+=x` appends to the default; `unset`
   removes it until assigned, `unset HOME; cd` is `HOME not set`); `cd` sets `OLDPWD` (and `PWD` once set),
   `cd -` goes back. No `FUNCNAME`. `${N:-w}`, `${N:=w}`, `${N:+w}`, `${N:?msg}` and the same without the colon (unset only),
@@ -656,8 +656,8 @@ cargo xtask run --headless   # serial console only
 cargo xtask run --other-disks   # + copies of the tests' disks of other systems (FAT, ext2, ext4, NTFS): see /disks
 cargo xtask test             # boot headless, run kernel self-tests then the userspace suite; exit code = pass/fail
 cargo xtask fstest           # persistence across reboot + power-cut tests on scratch disk images
-cargo xtask disk ls /        # inspect the persistent disk image (target/vibeos/disk.img) from the host
-cargo xtask image --check    # UEFI-bootable GPT disk image target/vibeos/<profile>/vibeos.img, re-read + host tools
+cargo xtask disk ls /        # inspect the persistent disk image (target/soraos/disk.img) from the host
+cargo xtask image --check    # UEFI-bootable GPT disk image target/soraos/<profile>/soraos.img, re-read + host tools
 cargo xtask image --arch x86_64 --check   # UEFI x86_64 disk image target/x86_64/soraos.img (formatted data partition)
 cargo xtask e2e              # boot headless, check screen pixels and injected input end to end
 cargo xtask e2e --only wallpaper   # the wallpapers on the screen against the same made on the host (three boots)
@@ -671,7 +671,7 @@ cargo xtask run --agent-key anthropic   # store the key from the host's ANTHROPI
                              # store (the image then holds it in clear); the launcher's Agent calls the API directly
 cargo xtask screenshot F.png # boot headless, optionally inject input (--script "move 10 20; click; type hi"), dump a PNG
 cargo xtask run --ssh [PORT] --ssh-key FILE.pub   # + sshd, 127.0.0.1:PORT (2222) forwarded; authorizes FILE.pub
-                             # in the data disk (target/vibeos/disk.img unless --disk)
+                             # in the data disk (target/soraos/disk.img unless --disk)
 cargo xtask e2e --only ssh   # the host's OpenSSH client against the guest's sshd (two boots; skipped without ssh)
 cargo test -p sora-gfx       # host unit tests for pure libraries (same for sora-ui, sora-wm, sora-term, sora-proto,
                              # sora-fs, sora-foreign, sora-net, sora-http, sora-json, sora-html, sora-agent, sora-crypto, sora-ssh,

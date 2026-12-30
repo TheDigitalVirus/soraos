@@ -19,7 +19,7 @@ use sora_rt::{AsHandle, Error, sys};
 use crate::term::{In, Wake};
 use crate::ui::Ui;
 
-const USER_AGENT: &str = "vibeos-agent/0.1";
+const USER_AGENT: &str = "soraos-agent/0.1";
 /// No byte from the server for this long: the transfer is considered dead.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(600);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);

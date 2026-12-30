@@ -1,4 +1,4 @@
-//! # sora-term — the terminal emulator core of vibeOS
+//! # sora-term — the terminal emulator core of SORAOS
 //!
 //! A complete terminal as a pure library (`no_std` + `alloc`, no syscalls, no globals, no
 //! clock): an xterm-compatible escape-sequence parser and screen model with scrollback,
@@ -45,7 +45,7 @@
 //! let mut to_shell = Vec::new();
 //!
 //! // Bytes from the shell (here: a prompt and a cursor position request).
-//! term.feed(b"\x1b]0;~\x07\x1b[1;32muser@vibe\x1b[0m:~$ \x1b[6n");
+//! term.feed(b"\x1b]0;~\x07\x1b[1;32muser@sora\x1b[0m:~$ \x1b[6n");
 //! to_shell.extend(term.take_replies()); // "\x1b[1;20R": write it to the shell
 //! assert_eq!(term.title(), "~");
 //!
@@ -68,7 +68,7 @@
 //!
 //! // Double-click selects a word; copy it.
 //! term.select_start(2, 0, SelectionKind::Word);
-//! assert_eq!(term.selection_text().as_deref(), Some("user@vibe:~"));
+//! assert_eq!(term.selection_text().as_deref(), Some("user@sora:~"));
 //!
 //! // Window resized by the user.
 //! if term.resize_to_fit(sora_gfx::Size::new(500, 300)) {

@@ -790,14 +790,14 @@ fn ping_gateway() {
     let mut rtts = Vec::new();
     for seq in 1..=5u16 {
         let t = Instant::now();
-        p.send_echo(HOST, seq, b"vibeos ping payload").unwrap();
+        p.send_echo(HOST, seq, b"soraos ping payload").unwrap();
         let r = p
             .recv_echo(Some(Instant::after(Duration::from_secs(2))))
             .unwrap();
         rtts.push(t.elapsed().as_micros());
         check_eq!(r.seq, seq);
         check_eq!(r.from, HOST);
-        check_eq!(r.payload, b"vibeos ping payload");
+        check_eq!(r.payload, b"soraos ping payload");
     }
     rtts.sort_unstable();
     println!(
@@ -855,7 +855,7 @@ fn fetch(url: &str, deadline: Option<Instant>) -> Result<(u16, Vec<u8>), HErr<Ht
         &mut k,
         Request::get(Url::parse(url).unwrap()),
         &Options::default(),
-        "vibeos-tests",
+        "soraos-tests",
         &mut |_| {},
     )?;
     let body = r.read_to_end(1 << 20)?;

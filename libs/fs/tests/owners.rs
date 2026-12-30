@@ -106,7 +106,7 @@ fn the_volume_says_it_holds_owners() {
         dev.with_image(|v| {
             for slot in 0..2 {
                 let b = &v[slot * 4096..(slot + 1) * 4096];
-                if b[..4] == *b"vibe" {
+                if b[..4] == *b"sora" {
                     let seq = u64::from_le_bytes(b[40..48].try_into().unwrap());
                     let ro = u32::from_le_bytes(b[16..20].try_into().unwrap());
                     if seq > last.0 {

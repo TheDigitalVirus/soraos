@@ -251,7 +251,7 @@ pub struct RelayStatus {
 }
 
 impl RelayStatus {
-    /// `{"relay":"vibeos","providers":{"anthropic":true,"deepseek":false}}`
+    /// `{"relay":"soraos","providers":{"anthropic":true,"deepseek":false}}`
     pub fn parse(body: &[u8]) -> Option<RelayStatus> {
         let v = sora_json::parse(body).ok()?;
         let p = v.get("providers")?;

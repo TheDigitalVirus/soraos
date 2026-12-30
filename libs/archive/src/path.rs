@@ -3,9 +3,9 @@
 //! Archives come from the network, so a name is a claim, not a path: [`sanitize`] accepts only
 //! names that stay below the destination. Refused: a leading `/` (absolute), any `..`
 //! component, names that are empty once `.` components and repeated slashes are dropped, a NUL
-//! byte, and names that are not UTF-8 (vibeOS paths are UTF-8). Backslashes are ordinary
-//! characters here (vibeOS has one separator), so `..\x` is one harmless name. There are no
-//! symbolic links on vibeOS, so a sanitized path cannot be redirected by an earlier entry.
+//! byte, and names that are not UTF-8 (SORAOS paths are UTF-8). Backslashes are ordinary
+//! characters here (SORAOS has one separator), so `..\x` is one harmless name. There are no
+//! symbolic links on SORAOS, so a sanitized path cannot be redirected by an earlier entry.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -22,7 +22,7 @@ pub enum Refusal {
     TooLong,
 }
 
-/// Longest member path extracted (vibeOS's `PATH_MAX`).
+/// Longest member path extracted (SORAOS's `PATH_MAX`).
 pub const MAX_PATH: usize = 4096;
 
 impl core::fmt::Display for Refusal {

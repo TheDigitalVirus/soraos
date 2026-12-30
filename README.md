@@ -4,12 +4,13 @@ An operating system for x86_64 and arm64, written from scratch in Rust — by la
 
 ![The desktop: terminal, system monitor and calculator](docs/screenshots/desktop.png)
 
-SORAOS builds on [vibeOS](docs/adr/046-base-vibeos.md) (MIT, by DimitriFourny), an experiment in
-whether today's LLMs can build a complete operating system, with a graphical desktop, and keep it
-small and fast. The vibeOS code was written by **Claude Opus 5.5** agents, organised and checked by
-**Claude Fable 5.2** acting as coordinator, with no code written by hand, between 30 November and
-3 December 2026. SORAOS takes it from there: x86_64, drivers for PC hardware, sound and video,
-reading other systems' disks, users and permissions.
+SORAOS is a complete operating system with a graphical desktop, kept small and fast. It runs on
+x86_64 and arm64, with drivers for PC hardware, sound and video, read-only access to other systems'
+disks, and users with file permissions.
+
+It started from an MIT-licensed arm64 system by DimitriFourny (see [Licence](#licence)), written by
+**Claude Opus 5.5** agents under a **Claude Fable 5.2** coordinator, with no code written by hand,
+between 30 November and 3 December 2026. SORAOS has been developed on its own since then.
 
 It boots in QEMU and depends on no third-party code: the kernel, the libraries and the programs
 use only Rust's `core` and `alloc`. The build tool uses `std`, and has one optional crate that
@@ -126,13 +127,17 @@ build tool starts on the host's loopback address, and nothing reaches the Intern
 
 ## How it was made
 
-This describes vibeOS, the base. Its coordinator model never wrote features itself. For each
+This describes the base SORAOS started from. Its coordinator model never wrote features itself. For each
 piece of work it wrote a brief, started one or more Opus agents in their own git worktree, read
 their diff, and ran the full matrix in QEMU before merging: HVF and software emulation, debug and
 release builds, 1 to 8 CPUs, both boot paths, both virtio buses. Security-sensitive and core
 changes (scheduler, memory, cryptography, TLS, SSH, the secret store) went to a second,
 independent agent whose job was to break them with tests, and its findings went back to the
 author.
+
+In SORAOS, a main session writes each change with its test, a second agent (the *cético*) tries to
+break it in a copy and accepts or rejects it, and scripts run the test gates and record every run in
+[`docs/mesa/`](docs/mesa). The project's owner approves commits and pushes.
 
 [`CLAUDE.md`](CLAUDE.md) is the contract every agent works from: the hard rules (third-party
 crates only by a written decision, stable Rust, no busy-waiting, `unsafe` confined and justified), the
@@ -154,5 +159,6 @@ This is a demonstration, not a product.
 
 ## Licence
 
-The code is under the [MIT licence](LICENSE). The fonts baked into the image, Lato and Source
+The code is under the [MIT licence](LICENSE), which keeps the copyright notice of the system it
+started from. The fonts baked into the image, Lato and Source
 Code Pro, are under the SIL Open Font License 1.1 (see `assets/fonts`).

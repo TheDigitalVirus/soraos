@@ -1,4 +1,4 @@
-//! vibeOS kernel <-> userspace ABI. The single source of truth for syscall numbers, error codes,
+//! SORAOS kernel <-> userspace ABI. The single source of truth for syscall numbers, error codes,
 //! signal bits, rights, shared `#[repr(C)]` structs, limits and the system-image format.
 //!
 //! # Calling convention
@@ -1575,7 +1575,7 @@ pub struct StartupInfo {
     pub stack_size: u64,
 }
 
-pub const STARTUP_MAGIC: u32 = 0x5649_4245; // "vibe"
+pub const STARTUP_MAGIC: u32 = 0x534f_5241; // "sora"
 pub const STARTUP_VERSION: u32 = 1;
 
 /// `info::HANDLE`.
@@ -1809,7 +1809,7 @@ pub struct StatFs {
     /// Blocks available for new data (free minus a small reserve kept for deletions).
     pub avail_blocks: u64,
     pub fs_id: u64,
-    /// Filesystem type and device, UTF-8, NUL padded (e.g. `vibefs vda`).
+    /// Filesystem type and device, UTF-8, NUL padded (e.g. `sorafs vda`).
     pub name: [u8; 32],
 }
 
@@ -1819,7 +1819,7 @@ const _: () = assert!(
         && core::mem::size_of::<StatFs>() == 72
 );
 
-/// The system image ("vibe image"): a read-only archive loaded with QEMU `-initrd`, packed by
+/// The system image ("sora image"): a read-only archive loaded with QEMU `-initrd`, packed by
 /// `xtask` and mounted at `/` by the kernel.
 ///
 /// ```text
@@ -1831,7 +1831,7 @@ const _: () = assert!(
 /// Directories are implicit (every path prefix). All integers little-endian. Page-aligned file
 /// data lets the kernel hand a file out as a VMO of the image's own physical pages (zero-copy).
 pub mod image {
-    pub const MAGIC: [u8; 8] = *b"vibeIMG1";
+    pub const MAGIC: [u8; 8] = *b"soraIMG1";
     pub const VERSION: u32 = 1;
     pub const ALIGN: u64 = 4096;
 

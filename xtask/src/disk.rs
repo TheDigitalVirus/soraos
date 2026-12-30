@@ -1,6 +1,6 @@
 //! Disk images: scratch disks for tests, the persistent disk `cargo xtask run` attaches by
-//! default, and the `cargo xtask disk` passthrough to the `vibefs` host tool (all under
-//! `target/vibeos/`).
+//! default, and the `cargo xtask disk` passthrough to the `sorafs` host tool (all under
+//! `target/soraos/`).
 
 use std::path::{Path, PathBuf};
 
@@ -23,7 +23,7 @@ pub const TEST_FS_DISK_MIB: u64 = 64;
 /// Fresh scratch disks for `cargo xtask test`: a zeroed writable one, a read-only one with
 /// a known pattern, and a blank one the kernel formats and mounts at `/data` (`data=vdc`).
 pub fn test_drives() -> Result<Vec<Drive>, String> {
-    let dir = crate::root().join("target").join("vibeos");
+    let dir = crate::root().join("target").join("soraos");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let rw = dir.join("test-disk.img");
     let f = std::fs::File::create(&rw).map_err(|e| format!("{}: {e}", rw.display()))?;
@@ -319,9 +319,9 @@ pub fn user_drive(path: &str) -> Result<Drive, String> {
 /// Size of the default persistent disk (sparse on the host).
 pub const DEFAULT_DISK_MIB: u64 = 256;
 
-/// `target/vibeos/disk.img`: the persistent disk `run` attaches unless `--disk`/`--no-disk`.
+/// `target/soraos/disk.img`: the persistent disk `run` attaches unless `--disk`/`--no-disk`.
 pub fn default_disk_path() -> PathBuf {
-    crate::root().join("target").join("vibeos").join("disk.img")
+    crate::root().join("target").join("soraos").join("disk.img")
 }
 
 /// The default persistent disk, created blank (the kernel formats it on first boot) if
@@ -347,7 +347,7 @@ pub fn default_drive() -> Result<Drive, String> {
 const DISK_USAGE: &str = "\
 usage: cargo xtask disk [--image FILE] <command> [args]
 
-Inspects or changes a sora-fs disk image from the host (default: target/vibeos/disk.img,
+Inspects or changes a sora-fs disk image from the host (default: target/soraos/disk.img,
 the disk `cargo xtask run` attaches). Paths inside the image are absolute (`/` = /data in
 the guest). Do not modify an image while QEMU is using it.
 

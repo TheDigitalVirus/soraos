@@ -1,4 +1,4 @@
-//! # sora-ui — the widget toolkit of vibeOS
+//! # sora-ui — the widget toolkit of SORAOS
 //!
 //! A retained-mode toolkit for the content area of a window. It is a pure library (no
 //! syscalls, no globals, no clock): the host feeds it events with a timestamp, lets the app

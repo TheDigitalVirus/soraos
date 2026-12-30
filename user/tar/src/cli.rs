@@ -6,7 +6,7 @@
 //! file is replaced; a truncated or corrupt archive, a full disk or Ctrl-C leaves no partial
 //! file), with the member's modification time. A name that would leave the destination
 //! (absolute, `..`), is empty, not UTF-8 or too long is refused with a message; links, devices,
-//! FIFOs and other entry types are skipped with a message (vibeOS has no links: they are never
+//! FIFOs and other entry types are skipped with a message (SORAOS has no links: they are never
 //! followed nor emulated). Any refusal or skip makes the status 1; the rest is still
 //! extracted. Permissions and owners in the archive are ignored. A full disk stops the
 //! extraction. Modes are restored (not owners; a folder that was there keeps its own). Directory

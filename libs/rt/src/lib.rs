@@ -1,4 +1,4 @@
-//! `sora-rt`: the vibeOS userspace runtime (`#![no_std]` + `alloc`, target
+//! `sora-rt`: the SORAOS userspace runtime (`#![no_std]` + `alloc`, target
 //! `aarch64-unknown-none`).
 //!
 //! Provides the process entry point, a global allocator, `print!`/`println!`, a panic handler

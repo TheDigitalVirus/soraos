@@ -1,6 +1,6 @@
 //! Premultiplied `0xAARRGGBB` colors and per-pixel blending.
 //!
-//! Every pixel in vibeOS is a `u32` laid out as `0xAARRGGBB` with **premultiplied alpha**: each
+//! Every pixel in SORAOS is a `u32` laid out as `0xAARRGGBB` with **premultiplied alpha**: each
 //! color channel is already multiplied by alpha, so `r, g, b <= a` always holds. Fully
 //! transparent is `0`. Source-over is then `dst = src + dst * (255 - src.a) / 255`.
 

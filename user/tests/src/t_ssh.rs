@@ -246,14 +246,14 @@ fn sshd_loopback() {
     let host = c.handshake();
     let pub_line = fs::read_to_string("/data/etc/ssh/host_ed25519_key.pub").unwrap();
     check_eq!(parse_public_line(pub_line.trim()), Ok(host));
-    c.c.userauth_request("vibe", &stranger(), true).unwrap();
+    c.c.userauth_request("sora", &stranger(), true).unwrap();
     check!(c.drive(|e| e.contains(&ClientEvent::AuthFailure)));
     check!(!c.take().contains(&ClientEvent::AuthSuccess));
 
     // The authorized key: a command with output and an exit status.
     let mut c = Conn::open();
     check_eq!(c.handshake(), host);
-    c.c.userauth_request("vibe", &user_key(), true).unwrap();
+    c.c.userauth_request("sora", &user_key(), true).unwrap();
     check!(c.drive(|e| e.contains(&ClientEvent::AuthSuccess)));
     let (l, r) = c.session();
     c.c.exec(r, "echo guest-$TERM; echo two | wc -l; exit 3")

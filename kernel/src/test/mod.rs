@@ -1,8 +1,8 @@
 //! In-kernel self-tests, run at boot with the `test` boot argument (`test=<substring>` filters
 //! by name). Output is machine-parsable: one `test <name> ... ok` line per test, then
-//! `VIBEOS-TEST: PASS (n/n)`; a failing test panics and the panic handler prints
-//! `VIBEOS-TEST: FAIL ...`. The machine powers off afterwards — unless `utest` is given too:
-//! then the line reads `VIBEOS-KTEST: PASS` and boot continues into the userspace suite.
+//! `SORAOS-TEST: PASS (n/n)`; a failing test panics and the panic handler prints
+//! `SORAOS-TEST: FAIL ...`. The machine powers off afterwards — unless `utest` is given too:
+//! then the line reads `SORAOS-KTEST: PASS` and boot continues into the userspace suite.
 //!
 //! Adding a test anywhere in the kernel:
 //! ```ignore
@@ -101,14 +101,14 @@ fn short(name: &str) -> &str {
 
 /// Runs the selected tests and prints the verdict. Then powers off, unless the `utest` boot
 /// argument asks for the userspace suite to follow (init runs it and prints the final
-/// `VIBEOS-TEST:` verdict; the kernel's own line is then `VIBEOS-KTEST:`).
+/// `SORAOS-TEST:` verdict; the kernel's own line is then `SORAOS-KTEST:`).
 #[cfg(feature = "selftest")]
 pub fn run_all() {
     let filter = bootargs::value("test");
     let user = bootargs::has("utest");
     run(
         |name| filter.is_none_or(|f| name.contains(f)),
-        if user { "VIBEOS-KTEST" } else { "VIBEOS-TEST" },
+        if user { "SORAOS-KTEST" } else { "SORAOS-TEST" },
     );
     if !user {
         power::system_off()
@@ -124,7 +124,7 @@ pub fn run_groups(groups: &[&str], skip: &[&str]) -> usize {
             let name = short(name);
             groups.iter().any(|g| name.starts_with(g)) && !skip.contains(&name)
         },
-        "VIBEOS-KTEST",
+        "SORAOS-KTEST",
     )
 }
 
@@ -133,7 +133,7 @@ fn run(select: impl Fn(&str) -> bool, verdict: &str) -> usize {
     RUNNING.store(true, Ordering::Release);
     let tests = all();
     let selected = tests.iter().filter(|t| select(t.name)).count();
-    kprint!("VIBEOS-TEST: BEGIN {} tests\n", selected);
+    kprint!("SORAOS-TEST: BEGIN {} tests\n", selected);
     let bound = irq_off_bound_ns();
     irqwatch::arm(bound);
     let start = Instant::now();
@@ -306,9 +306,9 @@ pub fn on_panic() {
     }
     match all().get(CURRENT.load(Ordering::Acquire)) {
         Some(t) => panic_write(format_args!(
-            "VIBEOS-TEST: FAIL (panic in {})\n",
+            "SORAOS-TEST: FAIL (panic in {})\n",
             short(t.name)
         )),
-        None => panic_write(format_args!("VIBEOS-TEST: FAIL (panic)\n")),
+        None => panic_write(format_args!("SORAOS-TEST: FAIL (panic)\n")),
     }
 }

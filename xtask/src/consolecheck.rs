@@ -52,7 +52,7 @@ fn fill(lines: &[String], whole_suite: bool, p: &mut Vec<String>) {
     }
     match end {
         None if next == 0 => {
-            if whole_suite && lines.iter().any(|l| l.starts_with("VIBEOS-UTEST: PASS")) {
+            if whole_suite && lines.iter().any(|l| l.starts_with("SORAOS-UTEST: PASS")) {
                 p.push("console fill: the userspace suite passed without its lines".into());
             }
         }
@@ -245,7 +245,7 @@ mod tests {
         let lost = ok[..200].to_vec();
         assert!(!problems_all(&lost).is_empty());
         // All of it lost, the suite's verdict through.
-        let none = s(&["VIBEOS-UTEST: PASS (99/99) in 1000 ms"]);
+        let none = s(&["SORAOS-UTEST: PASS (99/99) in 1000 ms"]);
         assert!(!problems_all(&none).is_empty());
         assert!(problems(&none, false).is_empty());
         assert!(problems_all(&[]).is_empty());

@@ -260,7 +260,7 @@ const TEST_PROGRAM: &str = "tests";
 /// Path of the packed image for a profile and configuration (whether or not it exists).
 pub fn image_path(root: &Path, release: bool) -> PathBuf {
     root.join("target")
-        .join("vibeos")
+        .join("soraos")
         .join(if release { "release" } else { "debug" })
         .join(if crate::selftest() {
             "system-selftest.img"

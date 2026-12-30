@@ -154,7 +154,7 @@ impl Settings {
                             b.row().spacing(14).children(|b| {
                                 b.icon(Icon::Cpu, 32).tone(Tone::Accent);
                                 b.column().spacing(2).children(|b| {
-                                    b.heading("vibeOS 0.1");
+                                    b.heading("SORAOS 0.1");
                                     b.caption("arm64 · QEMU virt · 4 CPUs · 2 GiB");
                                 });
                             });
@@ -272,7 +272,7 @@ pub fn script(h: &mut crate::harness::Harness<Settings>) {
     h.settle();
     let email = h.app.email;
     h.click_id(email);
-    h.type_text("ada@vibe.os");
+    h.type_text("ada@sora.os");
     h.key_mods(Key::Left, Modifiers::CTRL_SHIFT);
     h.frame("account-typing");
     // Tooltip on the Reset button.

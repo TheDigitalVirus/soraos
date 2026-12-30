@@ -278,14 +278,14 @@ impl Term {
     pub fn new() -> Term {
         let mut lines = Vec::new();
         let l = |s: &str, k: u8| (s.to_string(), k);
-        lines.push(l("vibeOS 0.1 (aarch64) — tty1", 2));
+        lines.push(l("SORAOS 0.1 (aarch64) — tty1", 2));
         lines.push(l("", 0));
-        lines.push(l("ada@vibe:~$ ls", 1));
+        lines.push(l("ada@sora:~$ ls", 1));
         lines.push(l("Documents  Music  Pictures  Projects  notes.txt", 0));
-        lines.push(l("ada@vibe:~$ cat /proc/meminfo | head -2", 1));
+        lines.push(l("ada@sora:~$ cat /proc/meminfo | head -2", 1));
         lines.push(l("MemTotal:      1048576 kB", 0));
         lines.push(l("MemFree:        871204 kB", 0));
-        lines.push(l("ada@vibe:~$ uptime", 1));
+        lines.push(l("ada@sora:~$ uptime", 1));
         lines.push(l(" 14:32  up 0:07,  1 user,  load: 0.08 0.03 0.01", 0));
         Term { lines, input: String::new(), size: (640, 400), full: true, dirty_line: false, title: "Terminal".into() }
     }
@@ -324,7 +324,7 @@ impl ClientApp for Term {
             }
             UEvent::KeyDown { key: UKey::Enter, .. } => {
                 let cmd = std::mem::take(&mut self.input);
-                self.lines.push((format!("ada@vibe:~$ {cmd}"), 1));
+                self.lines.push((format!("ada@sora:~$ {cmd}"), 1));
                 if !cmd.is_empty() {
                     self.lines.push((format!("vsh: {cmd}: command not found"), 0));
                 }
@@ -373,7 +373,7 @@ impl ClientApp for Term {
         let r = sora_gfx::Rect::new(0, y0, w, lh);
         c.fill_rect(r, bg);
         let st = TextStyle::new(mono, 13.0, Color::hex(0x5FD3C3));
-        let x = sora_gfx::draw_text(c, &mut g, &st, sora_gfx::Point::new(12, y0 + 14), "ada@vibe:~$ ");
+        let x = sora_gfx::draw_text(c, &mut g, &st, sora_gfx::Point::new(12, y0 + 14), "ada@sora:~$ ");
         let st2 = TextStyle::new(mono, 13.0, Color::hex(0xEDF2F2));
         let x2 = sora_gfx::draw_text(c, &mut g, &st2, sora_gfx::Point::new(12 + x as i32, y0 + 14), &self.input);
         c.fill_rect(sora_gfx::Rect::new(12 + (x + x2) as i32, y0 + 2, 8, 16), Color::hex(0x5FD3C3));

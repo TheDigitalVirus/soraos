@@ -1,4 +1,4 @@
-//! # sora-net — the vibeOS network stack
+//! # sora-net — the SORAOS network stack
 //!
 //! A pure library (`no_std` + `alloc`, no globals, no clock, no randomness of its own, no
 //! floating point) linked into the kernel and tested on the host. The caller feeds it time

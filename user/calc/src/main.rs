@@ -1,4 +1,4 @@
-//! calc: the vibeOS calculator (window glue in `app`; arithmetic in the library).
+//! calc: the SORAOS calculator (window glue in `app`; arithmetic in the library).
 
 #![cfg_attr(target_os = "none", no_std)]
 #![cfg_attr(target_os = "none", no_main)]

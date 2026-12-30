@@ -1,4 +1,4 @@
-//! settings: the vibeOS Settings app — appearance, display, sound, network, keyboard, date & time,
+//! settings: the SORAOS Settings app — appearance, display, sound, network, keyboard, date & time,
 //! storage, about.
 //!
 //! Every control talks to the compositor through `sora_app`'s settings API: a change is a

@@ -5,7 +5,7 @@ edition.workspace = true
 
 # The pure half (options, `.gz` naming) is tested on the host with `cargo test -p gzip`; the
 # program and the glue shared with `gunzip`, `zcat`, `tar` and `unzip` (`gzip::tool`) are built
-# for vibeOS only.
+# for SORAOS only.
 [lib]
 path = "src/lib.rs"
 bench = false

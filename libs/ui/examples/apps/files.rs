@@ -244,7 +244,7 @@ pub fn script(h: &mut crate::harness::Harness<Files>) {
     let path = h.app.path;
     h.click_id(path);
     h.key_mods(Key::Char('a'), Modifiers::CTRL);
-    h.type_text("/home/ada/Projects/vibeOS");
+    h.type_text("/home/ada/Projects/SORAOS");
     h.frame("path-typed");
     // Double-click the "Projects" folder at the top.
     h.key(Key::Escape);

@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 # The language (tokenizer, parser, expansion) and filename patterns are a `no_std` library
-# tested on the host with `cargo test -p sh`; the shell is the binary, built for vibeOS only.
+# tested on the host with `cargo test -p sh`; the shell is the binary, built for SORAOS only.
 [lib]
 path = "src/lib.rs"
 bench = false

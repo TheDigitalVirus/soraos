@@ -54,7 +54,7 @@ pub enum Key {
 pub struct Modifiers {
     /// Shift.
     pub shift: bool,
-    /// Control — the shortcut modifier on vibeOS (Ctrl+C, Ctrl+A, ...).
+    /// Control — the shortcut modifier on SORAOS (Ctrl+C, Ctrl+A, ...).
     pub ctrl: bool,
     /// Alt / Option.
     pub alt: bool,
