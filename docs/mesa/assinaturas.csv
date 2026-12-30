@@ -14,3 +14,4 @@ quando,commit,arvore,motivo
 2026-12-29T10:18:14-03:00,cd06f89,14dc5c7905cd75d3f34663884681826e0f75866e,"US4: sem cetico, portoes verdes"
 2026-12-29T18:01:32-03:00,d25424e,b7cde17e422a8b921d40fd9de13efe4494bd5037,so CI; portao x86_64 falha em teste intermitente conhecido
 2026-12-29T18:10:42-03:00,c709fd0,a2ff1aebd6f1925af23c99a4373b5d3669690dfa,so CI: instala o nightly do userspace x86_64
+2026-12-30T15:34:59-03:00,b62ecb4,3216ad70298f00da0bb9bd77080f74eeca8085eb,"so testes, dados de teste e config do CI; sora-crypto e sora-tls passam no host; sem cetico e sem portoes"
