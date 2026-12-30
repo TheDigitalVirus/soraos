@@ -301,9 +301,9 @@ ktest!(
 
 ktest!(
     fn service_registry() {
-        let l = service::register(b"ktest.svc").unwrap();
+        let l = service::register(b"ktest.svc", &sora_users::Cred::ROOT).unwrap();
         assert_eq!(
-            service::register(b"ktest.svc").err(),
+            service::register(b"ktest.svc", &sora_users::Cred::ROOT).err(),
             Some(Error::ALREADY_EXISTS)
         );
         let c = service::connect(b"ktest.svc", 77, &sora_users::Cred::ROOT).unwrap();
@@ -320,9 +320,17 @@ ktest!(
             service::connect(b"ktest.svc", 1, &sora_users::Cred::ROOT).err(),
             Some(Error::NOT_FOUND)
         );
-        assert!(service::register(b"ktest.svc").is_ok());
+        assert!(service::register(b"ktest.svc", &sora_users::Cred::ROOT).is_ok());
         for bad in [&b""[..], b"a b", b"x/y", &[b'a'; 33]] {
-            assert_eq!(service::register(bad).err(), Some(Error::INVALID));
+            assert_eq!(
+                service::register(bad, &sora_users::Cred::ROOT).err(),
+                Some(Error::INVALID)
+            );
         }
+        // The name of the program that checks passwords is root's to take.
+        let ana = sora_users::Cred::new(sora_users::Uid(1000), sora_users::Gid(1000), &[], 1);
+        let ana = ana.unwrap();
+        assert_eq!(service::register(b"auth", &ana).err(), Some(Error::ACCESS));
+        assert!(service::register(b"ktest.ana", &ana).is_ok());
     }
 );

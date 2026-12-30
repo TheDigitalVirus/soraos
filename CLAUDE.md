@@ -249,7 +249,8 @@ userspace).
   `rights::SET_USER` makes another (init has it; the session, the console shell and programs they start do
   not). `PROCESS_CRED` answers one's own. A service gets the client's uid, gid and session from the kernel with
   the connection (`sora_rt::service::Peer`). `PROCESS_OPEN` reaches only one's own processes, but for root.
-  **Everything still runs as root** until there are accounts (US4).
+  A person's desktop and all it starts run as that person; init, `authd`, sshd, the greeter and the serial
+  console's shell run as root (see Accounts).
 - **Permissions** are checked in the kernel on every path call: `x` on each directory of the way (a refusal
   says nothing about what is in it), `r`/`w` on open as asked (a write-only open gets no read right), `w`+`x`
   to make, remove or rename, the sticky bit, `FS_CHMOD` for the owner and root, `FS_CHOWN` for root (the owner
@@ -372,20 +373,35 @@ userspace).
 `/data/etc/users` and `groups` (text, no passwords; `sora_users::accounts`) and `shadow` (Argon2id,
 root only). root is 0, people start at 1000, a number is never reused; group `admin`; the first account is
 an administrator. `useradd`, `userdel`, `passwd`, `groups`, `whoami`; only root writes the files. `/bin/authd`
-(started by init when there is a `/data`) alone checks passwords (`sora_users::auth`: caller named by the
-kernel, wait doubling 1..30 s per caller and name, an unknown name costs and answers the same). Each account
+(started by init when there is a `/data`, and again after 1, 2, 4, 8, then every 16 s whenever it ends) alone checks
+passwords (`sora_users::auth`: caller named by the kernel, wait doubling 1..30 s per caller and name, an unknown name
+costs and answers the same). The kernel lets only root register the service name `auth` (`kernel/src/object/service.rs`),
+so nobody answers in its place while it is not running. Each account
 has `/data/home/NAME` (700); the first one takes what was in `/data/home` (`authd::homes`, finished after a
 power cut at boot; scripts and programs in `/data` gain `x`).
 
-With `/data/etc/autologin` naming an account, init starts the desktop as that person (`HOME`, `USER`, cwd;
-without it, or without accounts, as root, as before). Their session's resource is `MANAGE | OPEN_PROCESS |
-SECRETS | POWER`: no `NET_ADMIN` and no service control, so Settings -> Network and Remote Login only show
+**Who enters** (`user/init/src/main.rs`, `entry`): without `/data`, or with `nologin` on the command line (`screenshot`
+and `e2e` add it, but for the phases that say `login`), the desktop is root's, with no password. Else the account
+in `/data/etc/autologin` enters without being asked. Else the compositor runs first as the **greeter** (as root, with
+`MANAGE | POWER` only, taking no programs): the first-account screen while no account has a password, the login after.
+It tells init who got in through a channel only it has, and ends; init starts the desktop as that person (`HOME`,
+`USER`, cwd). Files that cannot be read lead to the login and are not written over.
+
+**Lock and sign out** (quick menu; Logo+L locks), for accounts with a password only: without one nobody could get back
+in, so the menu has neither. The screens are `sora-wm`'s (`gate.rs`: pure, it asks the host and is told the answer);
+while one is up nothing of the session is painted and no key, click or motion reaches it, keys held across the unlock
+included. `user/compositor/src/gate.rs` asks `authd` without blocking the frame loop and gives up after 60 s; only
+"right" opens, anything else (no `authd`, no answer) does not. Restart and Shut down work meanwhile on the login; the
+lock has neither button. When a person's desktop ends, signed out or crashed, init kills every process of theirs and
+the login comes back; an account without a password (`autologin`) gets its desktop back instead, as at boot.
+
+A person's session's resource is `MANAGE | OPEN_PROCESS | SECRETS | POWER`: no `NET_ADMIN` and no service control, so Settings -> Network and Remote Login only show
 (until there is a way to ask for a password). The compositor accepts clients of its own user only. A
 person's settings are in `$HOME/.config/` (`sora_rt::env::settings_file`; `/data/etc` is read while they
 have none), agent sessions in `$HOME/.agent`, thumbnails in `$HOME/.cache`.
 
-Not done yet: a login screen; `userdel` leaves the user's secret store on the disk; secrets stored before
-the first account stay root's; without `/data` nobody holds the name `auth`.
+Not done yet: `sudo`; `userdel` leaves the user's secret store on the disk; secrets stored before the first account
+stay root's.
 
 ## Graphics and UI
 
@@ -663,6 +679,7 @@ cargo xtask e2e              # boot headless, check screen pixels and injected i
 cargo xtask e2e --only wallpaper   # the wallpapers on the screen against the same made on the host (three boots)
 cargo xtask e2e --only boot   # the boot animation to its end, against the same drawn on the host; what skips it (four boots)
 cargo xtask e2e --only sound   # what the guest plays, recorded by QEMU and measured: tones, volume, gaps (two boots)
+cargo xtask e2e --only login   # the first account, lock, unlock, sign out, a killed authd, a crashed desktop
 cargo xtask e2e --only video   # a film from Files to its end: its pictures on the screen against the host's, its sound
 cargo xtask run --sound virtio|hda|none --audio pa   # the sound device, and what plays it on this computer
 cargo xtask relay            # the agent's relay on 127.0.0.1:8787 (guest: http://10.0.2.2:8787); keys from the

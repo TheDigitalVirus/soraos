@@ -30,6 +30,7 @@
 extern crate alloc;
 
 mod clients;
+mod gate;
 mod input;
 mod intro;
 mod net;
@@ -64,8 +65,9 @@ const STATUS_PERIOD_MS: u64 = 2000;
 /// Fixed wait items before the client channels: input, listener, timer, display.
 const FIXED_ITEMS: usize = 4;
 /// Clients the glue serves: one wait slot each, within the kernel's `wait_many` limit (the last
-/// three are the threads of the wallpaper and of the sound, and the net watch).
-const MAX_CLIENTS: usize = limits::WAIT_MANY_MAX - FIXED_ITEMS - 3;
+/// four are the threads of the wallpaper and of the sound, the net watch, and what a password
+/// screen is waiting for).
+const MAX_CLIENTS: usize = limits::WAIT_MANY_MAX - FIXED_ITEMS - 4;
 /// The settings app, as `apps.conf` names it (its grants go by this).
 const SETTINGS: &str = "/bin/settings";
 /// How long the first frame waits for a wallpaper that is not ready (the boot animation, or its
@@ -162,6 +164,10 @@ struct Compositor {
     sound_item: Option<usize>,
     net: net::Network,
     net_item: Option<usize>,
+    gate: gate::Gatekeeper,
+    gate_item: Option<usize>,
+    /// The session or the greeter is over: what `main` returns.
+    exit: Option<i32>,
     /// Present in flight: (start ns, includes a commit made after a key press).
     in_flight: Option<(u64, bool)>,
     late_ema: u64,
@@ -193,6 +199,9 @@ fn main() -> i32 {
         return 1;
     };
     let root = process::take_startup_handle_of_type(obj::RESOURCE);
+    if let Some(i) = root.as_ref().and_then(|r| r.info().ok()) {
+        println!("compositor: resource rights {:#x}", i.rights);
+    }
     // init's service control (`sora_rt::initctl`), handed on to `services` apps only.
     let services = sora_rt::initctl::take_startup_for_launcher();
     let info = match display.info() {
@@ -244,7 +253,12 @@ fn main() -> i32 {
             );
         }
     }
-    let listener = match service::register("compositor") {
+    // A greeter takes no programs, and is not where they look for a desktop.
+    let service = match sora_rt::env::var("GREETER") {
+        Some(_) => "greeter",
+        None => "compositor",
+    };
+    let listener = match service::register(service) {
         Ok(l) => l,
         Err(e) => {
             println!("compositor: cannot register the service: {:?}", e);
@@ -275,6 +289,7 @@ fn main() -> i32 {
     };
     let napps = cfg.apps.len();
     let mut eng = Engine::new(cfg, fonts);
+    let gate = gate::Gatekeeper::start(&mut eng);
     // The wallpaper is made while the rest starts.
     let mut wall = wallload::Loader::default();
     let mut made = None;
@@ -350,6 +365,9 @@ fn main() -> i32 {
         sound_item: None,
         net: net::Network::watch(),
         net_item: None,
+        gate,
+        gate_item: None,
+        exit: None,
         in_flight: None,
         late_ema: 0,
         sampler: Sampler::default(),
@@ -413,6 +431,9 @@ impl Compositor {
             self.eng.tick(now);
             self.frame(now);
             self.flush_outputs(now);
+            if let Some(code) = self.exit {
+                return code;
+            }
             let requested = self.arm_timer(now_ns);
             if let Err(e) = self.wait() {
                 println!("compositor: wait failed: {:?}", e);
@@ -536,6 +557,9 @@ impl Compositor {
             let s = self.perf.window_start + 2_000_000_000;
             deadline = Some(deadline.map_or(s, |d| d.min(s)));
         }
+        if let Some(s) = self.gate.deadline() {
+            deadline = Some(deadline.map_or(s, |d| d.min(s)));
+        }
         let d = deadline.map(|d| d.saturating_sub(self.late_ema).max(now_ns));
         let _ = self.timer.set(d.map(Instant::from_nanos));
         d
@@ -574,6 +598,10 @@ impl Compositor {
         });
         self.net_item = self.net.handle().map(|h| {
             self.items.push(wait_item(h, sora_rt::net::Watch::SIGNAL));
+            self.items.len() - 1
+        });
+        self.gate_item = self.gate.waiting().map(|(h, s)| {
+            self.items.push(wait_item(h, s));
             self.items.len() - 1
         });
         wait_many(&mut self.items, None)
@@ -658,6 +686,18 @@ impl Compositor {
         {
             self.read_network();
         }
+        // `observed` has every signal the object shows, asked for or not.
+        if self
+            .gate_item
+            .is_some_and(|i| self.items[i].observed & self.items[i].signals != 0)
+            && self.gate.ready(&mut self.eng)
+        {
+            self.store.flush_now();
+            self.exit = Some(0);
+        }
+        // As early as the timer is armed.
+        let late = Instant::now().as_nanos() + self.late_ema;
+        self.gate.give_up(&mut self.eng, late);
         if self.items[1].observed & signals::READABLE != 0 {
             self.accept();
         }
@@ -754,6 +794,9 @@ impl Compositor {
                 Err(_) => return,
             };
             let pid = peer.pid;
+            if self.gate.is_greeter() {
+                continue;
+            }
             // What one person types and copies is not for another's programs, root's included.
             if process::whoami().is_ok_and(|me| me.uid != peer.uid) {
                 println!("compositor: refused a client of another user (pid {pid})");
@@ -856,6 +899,17 @@ impl Compositor {
                     let hs = self.grant(&command);
                     launch(&command, hs)
                 }
+                HostAction::CheckPassword { name, password } => {
+                    self.gate.check(&mut self.eng, name, password)
+                }
+                HostAction::CreateAccount { name, password } => {
+                    self.gate.create(&mut self.eng, name, password)
+                }
+                HostAction::SignOut => {
+                    self.store.flush_now();
+                    println!("compositor: sign out");
+                    self.exit = Some(0);
+                }
                 HostAction::ScanWifi => self.net.scan(),
                 HostAction::NetworkSettings => {
                     let hs = self.grant(SETTINGS);
@@ -905,6 +959,7 @@ impl Compositor {
         if self.clients.iter().any(|c| c.dead) {
             self.reap(now);
         }
+        self.gate.say(&self.eng);
         if let Some(c) = self.eng.take_cursor() {
             self.upload_cursor(c);
         }

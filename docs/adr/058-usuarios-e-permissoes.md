@@ -47,3 +47,11 @@ O SORAOS não tem usuários: qualquer programa lê e troca qualquer arquivo de `
 - `POWER` é o direito de desligar; `MANAGE` num recurso ficou só com o volume da máquina.
 - A sessão de uma pessoa não recebe `NET_ADMIN` nem o controle de serviços: até haver `sudo`, Rede e Acesso remoto são só leitura para ela (decisão do dono do projeto, 29/12).
 - O compositor aceita só programas do próprio usuário.
+
+## Tela de login
+
+- **O compositor desenha, o `authd` confere, o `init` decide quem entra.** O compositor de login roda como root, sem aceitar programas e só com `MANAGE | POWER`, e termina quando alguém entra.
+- **Só "senha certa" abre.** Sem `authd`, sem resposta em 60 s ou com espera por erros, nada abre.
+- **O nome de serviço `auth` é só do root, no kernel.** Sem isso, com o `authd` morto, um programa comum respondia no lugar dele e destravava a tela (achado do cético, 30/12/2026). O kernel é o único que sabe quem registra, e assim a regra vale também para o `passwd`.
+- **O `init` reinicia o `authd`** sempre que ele termina e nunca desiste: sem ele ninguém entra.
+- **Conta sem senha** não tem como travar nem sair, porque não teria como voltar. Se o desktop dela cai, volta sozinho.

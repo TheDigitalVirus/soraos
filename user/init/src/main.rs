@@ -41,6 +41,19 @@
 //! now (`RELOAD_SSHD`: stop, start again, backoff reset). init never blocks on a client and
 //! bounds the work each one can cause per wake-up (see the manager's docs).
 //!
+//! **Who the desktop is for** ([`entry`]). Without `/data` there are no accounts and it is
+//! root's, as it is with `nologin` on the command line (tests). Else the account named in
+//! `/data/etc/autologin` enters without being asked. Else the compositor runs first as the
+//! **greeter** (as root, taking no programs): the first-account screen while no account has a
+//! password, the login screen after. It writes the name of who got in to a channel only it
+//! has, and ends; init starts that person's desktop. When a person's desktop ends — signed
+//! out, or crashed, so that crashing it opens nothing — every process of theirs is killed and
+//! the login comes back. An account without a password (only `autologin` lets one in) could not
+//! pass the login: it is decided again who enters, as at boot.
+//!
+//! **The password checker** (`/bin/authd`) is started when there is a `/data`, and again
+//! whenever it ends ([`Checker`]): without it nobody gets in or unlocks.
+//!
 //! A session receives the display, the input queue and a duplicate of the root resource (so
 //! the desktop's power menu can power off / reboot, and the launcher can hand reduced
 //! duplicates to the apps `apps.conf` names: `secrets` for the Agent), and as arguments the values of its flag
@@ -54,7 +67,8 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 
-use sora_rt::abi::{UserSpec, obj, rights, signals};
+use sora_rt::abi::{UserSpec, obj, rights, signals, state};
+use sora_rt::channel::Channel;
 use sora_rt::handle::{self, wait_item};
 use sora_rt::initctl::manager::{Manager, Program};
 use sora_rt::process::{self, Command, Process};
@@ -96,20 +110,68 @@ const PERSON_ROOT_RIGHTS: u32 =
     rights::BASIC | rights::MANAGE | rights::OPEN_PROCESS | rights::SECRETS | rights::POWER;
 const _: () = assert!(PERSON_ROOT_RIGHTS & (rights::SET_USER | rights::NET_ADMIN) == 0);
 
-/// The account the desktop enters as without asking: its name in `/data/etc/autologin`,
-/// which only root writes. `None` (the desktop is root's, as before there were accounts)
-/// without the file; also when it names no account, which is said.
-fn person() -> Option<Person> {
-    let name = sora_rt::fs::read_to_string("/data/etc/autologin").ok()?;
-    let name = name.trim();
+/// The greeter draws the screen, asks `authd` and, the first time, makes the account: the
+/// volume and turning the machine off. Nothing that opens or reads what is anybody's.
+const GREETER_ROOT_RIGHTS: u32 = rights::BASIC | rights::MANAGE | rights::POWER;
+
+/// Who the desktop is started for.
+enum Who {
+    /// Nobody in particular: there are no accounts to be had.
+    Root,
+    Person(Person),
+    /// The screen that finds out, with the name already typed.
+    Greeter {
+        first: bool,
+        name: alloc::string::String,
+    },
+}
+
+/// See the module docs.
+fn entry(args: &[&str]) -> Who {
+    let data = sora_rt::fs::stat("/data").is_ok_and(|m| m.is_dir());
+    if value(args, "nologin").is_some() || !data {
+        return Who::Root;
+    }
+    let autologin = sora_rt::fs::read_to_string("/data/etc/autologin").ok();
+    if let Some(name) = autologin.as_deref().map(str::trim) {
+        match person(name) {
+            Some(p) => return Who::Person(p),
+            None => println!("init: autologin names '{name}', which is no account"),
+        }
+    }
+    let files = authd::accounts(authd::DIR).and_then(|a| Ok((a, authd::shadow(authd::DIR)?)));
+    match files {
+        Ok((accounts, shadow)) => {
+            let users = accounts.users();
+            let mut can = users.iter().filter(|u| shadow.get(&u.name).is_some());
+            match (can.next(), can.next()) {
+                // One who can get in: the name is typed already.
+                (Some(u), None) => greeter(false, &u.name),
+                (Some(_), Some(_)) => greeter(false, ""),
+                (None, _) => greeter(true, users.first().map_or("", |u| &u.name)),
+            }
+        }
+        // Files that cannot be read open nothing, and are not written over.
+        Err(e) => {
+            println!("init: {e}");
+            greeter(false, "")
+        }
+    }
+}
+
+fn greeter(first: bool, name: &str) -> Who {
+    Who::Greeter {
+        first,
+        name: name.into(),
+    }
+}
+
+/// The account `name`, ready to start programs as.
+fn person(name: &str) -> Option<Person> {
     let cred = authd::accounts(authd::DIR)
         .inspect_err(|e| println!("init: {e}"))
         .ok()?
-        .cred(name, 1);
-    let Some(cred) = cred else {
-        println!("init: autologin names '{name}', which is no account");
-        return None;
-    };
+        .cred(name, 1)?;
     let mut user = UserSpec {
         uid: cred.uid().0,
         gid: cred.gid().0,
@@ -122,15 +184,109 @@ fn person() -> Option<Person> {
         *to = from.0;
         user.count += 1;
     }
+    // An account without a password could not unlock its own screen, nor sign in again.
+    let lockable = authd::shadow(authd::DIR).is_ok_and(|s| s.get(name).is_some());
     Some(Person {
         name: name.into(),
         user,
+        lockable,
     })
+}
+
+/// Kills every process of `uid`: a person's programs end with their session. Again and again,
+/// for one may be starting another meanwhile.
+fn end_processes(root: &Option<Handle>, uid: u16) {
+    let Some(root) = root else { return };
+    for _ in 0..200 {
+        let Ok(list) = sysinfo::processes() else {
+            break;
+        };
+        let mut left = false;
+        for p in list
+            .iter()
+            .filter(|p| p.uid == u32::from(uid) && p.state != state::EXITED)
+        {
+            left = true;
+            if let Ok(p) = Process::open(root, p.pid, rights::BASIC | rights::MANAGE) {
+                let _ = p.kill();
+            }
+        }
+        if !left {
+            return;
+        }
+        sora_rt::time::sleep(Duration::from_millis(10));
+    }
+    println!("init: cannot end every program of uid {uid}");
+}
+
+/// `/bin/authd`, kept running.
+struct Checker {
+    proc: Option<Process>,
+    started: Instant,
+    /// Ends without [`Checker::STEADY`] of running before, for the next delay.
+    ends: u32,
+    /// When to start it again.
+    again: Option<Instant>,
+}
+
+impl Checker {
+    /// Running this long, it did not fail at starting.
+    const STEADY: Duration = Duration::from_secs(60);
+
+    fn start() -> Checker {
+        let mut c = Checker {
+            proc: None,
+            started: Instant::now(),
+            ends: 0,
+            again: None,
+        };
+        c.spawn();
+        c
+    }
+
+    fn spawn(&mut self) {
+        self.started = Instant::now();
+        self.again = None;
+        match Command::new("/bin/authd").spawn() {
+            Ok(p) => self.proc = Some(p),
+            Err(e) => {
+                println!("init: cannot start authd: {:?}", e);
+                self.later();
+            }
+        }
+    }
+
+    /// Starts it again after 1, 2, 4, 8, then every 16 s. Never given up: nobody could get in.
+    fn later(&mut self) {
+        let wait = 1 << self.ends.min(4);
+        self.ends = self.ends.saturating_add(1);
+        self.again = Some(Instant::now() + Duration::from_secs(wait));
+        println!("init: starting authd again in {wait} s");
+    }
+
+    /// Looks whether it ended, and whether it is time to start it.
+    fn service(&mut self) {
+        if let Some(code) = self.proc.as_ref().and_then(|p| p.try_wait().ok().flatten()) {
+            self.proc = None;
+            println!("init: authd ended ({code})");
+            if self.started.elapsed() >= Checker::STEADY {
+                self.ends = 0;
+            }
+            self.later();
+        }
+        if self.again.is_some_and(|t| t <= Instant::now()) {
+            self.spawn();
+            if self.proc.is_some() {
+                println!("init: authd started again");
+            }
+        }
+    }
 }
 
 struct Person {
     name: alloc::string::String,
     user: UserSpec,
+    lockable: bool,
 }
 
 /// Session started when no flag of [`SESSIONS`] is given (`nogui` and the kernel's own
@@ -328,10 +484,14 @@ fn pick_session<'a>(args: &[&'a str]) -> Option<(&'static str, Vec<&'a str>)> {
 }
 
 struct Running {
-    /// Whose it is; `None`: root's.
-    person: Option<Person>,
+    /// Whose it is.
+    who: Who,
+    /// A greeter's word of who got in.
+    answer: Option<Channel>,
     program: &'static str,
     args: Vec<alloc::string::String>,
+    /// Started before: the boot animation is over.
+    again: bool,
     proc: Option<Process>,
     restarts: Vec<Instant>,
 }
@@ -339,33 +499,57 @@ struct Running {
 impl Running {
     fn start(&mut self, dev: &Devices, mgr: &Option<Manager>) {
         // The boot animation is for the boot: a session that comes back shows itself at once.
-        let again = (!self.restarts.is_empty()).then_some("nosplash");
+        let again = (self.again || !self.restarts.is_empty()).then_some("nosplash");
+        self.again = true;
+        self.answer = None;
         let mut cmd = Command::new(self.program)
             .args(self.args.iter().map(|s| s.as_str()))
             .args(again);
         cmd = dev.lend(cmd);
         // Everything but starting programs as somebody else, which is init's alone.
-        let grant = match self.person {
-            Some(_) => PERSON_ROOT_RIGHTS,
-            None => SESSION_ROOT_RIGHTS,
+        let grant = match self.who {
+            Who::Person(_) => PERSON_ROOT_RIGHTS,
+            Who::Greeter { .. } => GREETER_ROOT_RIGHTS,
+            Who::Root => SESSION_ROOT_RIGHTS,
         };
         if let Some(r) = dev.root.as_ref().and_then(|r| r.duplicate(grant).ok()) {
             cmd = cmd.handle(r);
         }
-        match (&self.person, dev.root.as_ref()) {
-            (Some(p), Some(root)) => {
-                let home = alloc::format!("/data/home/{}", p.name);
+        let home;
+        match &self.who {
+            Who::Person(p) => {
+                // Never root's desktop for want of the right to start a person's.
+                let Some(root) = dev.root.as_ref() else {
+                    return;
+                };
+                home = alloc::format!("/data/home/{}", p.name);
                 cmd = cmd
                     .user(root, p.user)
                     .env("HOME", &home)
                     .env("USER", &p.name)
                     .current_dir(&home);
+                if p.lockable {
+                    cmd = cmd.env("LOCKABLE", "1");
+                }
             }
-            // Never root's desktop for want of the right to start a person's.
-            (Some(_), None) => return,
+            Who::Greeter { first, name } => {
+                let Ok((mine, theirs)) = Channel::create() else {
+                    println!("init: no channel for the greeter");
+                    return;
+                };
+                let write_only = rights::TRANSFER | rights::WRITE | rights::WAIT;
+                let Ok(theirs) = theirs.as_handle().duplicate(write_only) else {
+                    return;
+                };
+                self.answer = Some(mine);
+                cmd = cmd
+                    .handle(theirs)
+                    .env("GREETER", if *first { "first" } else { "login" })
+                    .env("USER", name);
+            }
             // Service control, which the session may hand on (the launcher, to `services`
             // apps).
-            (None, _) => {
+            Who::Root => {
                 if let Some(c) = mgr
                     .as_ref()
                     .and_then(|m| m.capability(rights::DUPLICATE).ok())
@@ -385,16 +569,51 @@ impl Running {
 
     /// Called when the session exited: restarts it if it failed (non-zero exit, killed,
     /// faulted) unless it keeps dying.
-    fn exited(&mut self, dev: &Devices, mgr: &Option<Manager>) {
+    fn exited(&mut self, dev: &Devices, mgr: &Option<Manager>, args: &[&str]) {
         let code = self
             .proc
             .take()
             .and_then(|p| p.try_wait().ok().flatten())
             .unwrap_or(0);
-        if code == 0 {
+        if let Who::Person(p) = &self.who {
+            // Signed out, or fallen: either way the next to use the machine says who they are.
+            println!("init: the session of {} ended ({code})", p.name);
+            end_processes(&dev.root, p.user.uid);
+            // The files as they are now: the password may have been set in the session.
+            let none = authd::shadow(authd::DIR).is_ok_and(|s| s.get(&p.name).is_none());
+            self.who = if none {
+                entry(args)
+            } else {
+                greeter(false, &p.name)
+            };
+            if let Who::Person(p) = &self.who {
+                // Straight back in, but not for ever if it keeps falling.
+                println!("init: session of {} (uid {})", p.name, p.user.uid);
+                self.start_again(dev, mgr, code);
+            } else {
+                self.restarts.clear();
+                self.start(dev, mgr);
+            }
+            return;
+        }
+        if code == 0
+            && let Some(p) = self.signed_in()
+        {
+            println!("init: session of {} (uid {})", p.name, p.user.uid);
+            self.who = Who::Person(p);
+            self.restarts.clear();
+            self.start(dev, mgr);
+            return;
+        }
+        if code == 0 && matches!(self.who, Who::Root) {
             println!("init: {} finished", self.program);
             return;
         }
+        self.start_again(dev, mgr, code);
+    }
+
+    /// Starts the session that ended with `code` again, unless it keeps dying.
+    fn start_again(&mut self, dev: &Devices, mgr: &Option<Manager>, code: i64) {
         let now = Instant::now();
         self.restarts.retain(|t| now - *t < RESTART_WINDOW);
         if self.restarts.len() as u32 >= MAX_RESTARTS {
@@ -410,6 +629,14 @@ impl Running {
         println!("init: {} exited with {}, restarting", self.program, code);
         self.restarts.push(now);
         self.start(dev, mgr);
+    }
+
+    /// Who the greeter that just ended let in.
+    fn signed_in(&mut self) -> Option<Person> {
+        let channel = self.answer.take()?;
+        let mut name = Vec::new();
+        channel.read(&mut name, &mut Vec::new()).ok()?;
+        person(core::str::from_utf8(&name).ok()?)
     }
 }
 
@@ -450,19 +677,20 @@ fn main() {
             println!("init: cannot finish the folders: {:?}", e);
         }
     }
-    // The password checker, before anything that may ask it. Held, not watched: it only ends
-    // if it cannot run, and then passwords cannot be set until the next boot.
-    let _authd = sora_rt::fs::stat("/data")
+    // The password checker, before anything that may ask it.
+    let mut checker = sora_rt::fs::stat("/data")
         .is_ok_and(|m| m.is_dir())
-        .then(|| Command::new("/bin/authd").spawn())
-        .and_then(|r| {
-            r.inspect_err(|e| println!("init: cannot start authd: {:?}", e))
-                .ok()
-        });
+        .then(Checker::start);
     let mut session = pick_session(&args)
         .filter(|_| dev.display.is_some())
         .map(|(program, a)| Running {
-            person: (program == "/bin/compositor").then(person).flatten(),
+            who: if program == "/bin/compositor" {
+                entry(&args)
+            } else {
+                Who::Root
+            },
+            answer: None,
+            again: false,
             program,
             // The flag's values, then the kernel command line (boot options).
             args: a
@@ -475,7 +703,7 @@ fn main() {
         });
     let mut sshd = sshd_manager(&args);
     if let Some(s) = session.as_mut() {
-        if let Some(p) = &s.person {
+        if let Who::Person(p) = &s.who {
             println!("init: session of {} (uid {})", p.name, p.user.uid);
         }
         s.start(&dev, &sshd);
@@ -519,14 +747,24 @@ fn main() {
         if let Some(p) = session.as_ref().and_then(|s| s.proc.as_ref()) {
             items.push(wait_item(p, signals::TERMINATED));
         }
+        if let Some(p) = checker.as_ref().and_then(|c| c.proc.as_ref()) {
+            items.push(wait_item(p, signals::TERMINATED));
+        }
         if let Some(m) = &sshd {
             m.wait_items(&mut items);
         }
+        let again = checker.as_ref().and_then(|c| c.again);
         if items.is_empty() {
-            sora_rt::time::sleep(Duration::from_secs(3600));
+            // Nothing to watch but, perhaps, the time to start authd again.
+            let hour = Instant::now() + Duration::from_secs(3600);
+            sora_rt::time::sleep(again.map_or(hour, |t| t.min(hour)) - Instant::now());
+            if let Some(c) = checker.as_mut() {
+                c.service();
+            }
             continue;
         }
         let deadline = sshd.as_ref().and_then(|m| m.deadline());
+        let deadline = [deadline, again].into_iter().flatten().min();
         match handle::wait_many(&mut items, deadline) {
             Ok(_) | Err(sora_rt::Error::TIMED_OUT) => {}
             Err(e) => {
@@ -548,6 +786,12 @@ fn main() {
                     && s.proc.as_ref().is_some_and(bad)
                 {
                     s.proc = None;
+                }
+                if let Some(c) = checker.as_mut()
+                    && c.proc.as_ref().is_some_and(bad)
+                {
+                    c.proc = None;
+                    c.later();
                 }
                 if shell.as_ref().is_some_and(bad) {
                     println!("init: lost the shell, powering off");
@@ -571,7 +815,10 @@ fn main() {
                 .iter()
                 .any(|it| it.handle == p.raw() && it.observed & signals::TERMINATED != 0)
         {
-            s.exited(&dev, &sshd);
+            s.exited(&dev, &sshd, &args);
+        }
+        if let Some(c) = checker.as_mut() {
+            c.service();
         }
         if let Some(m) = sshd.as_mut() {
             m.service();
