@@ -147,7 +147,8 @@ This is a demonstration, not a product.
   Ethernet) have never run on the real chip.
 - IPv4 only; TLS 1.3 client only; no web browser.
 - Sound is output only. WiFi needs one particular USB stick (MT7601U), open or WPA2 networks only.
-- There are accounts and file permissions, but no login screen yet.
+- There are accounts, a login screen and file permissions, but no `sudo` yet: a person's desktop
+  only shows the network and remote login settings.
 - The cryptography follows the constructions of audited libraries and is heavily tested, but
   it has not been audited itself. Do not trust it with real secrets.
 - The shell is bash-like, not bash: no arrays, and variables are never split into words.

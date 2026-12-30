@@ -147,8 +147,8 @@ impl Session {
         let dir = crate::root().join("target").join("vibeos");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let mut sock = dir.join(format!("qmp-{}.sock", std::process::id()));
-        if sock.as_os_str().len() > 100 {
-            // sun_path is 104 bytes on macOS.
+        if sock.as_os_str().len() > 100 || sock.starts_with("/mnt") {
+            // sun_path is 104 bytes on macOS; a Windows drive under WSL2 takes no sockets.
             sock = std::env::temp_dir().join(format!("vibeos-qmp-{}.sock", std::process::id()));
         }
         let _ = std::fs::remove_file(&sock);
@@ -156,8 +156,14 @@ impl Session {
             "-qmp".into(),
             format!("unix:{},server=on,wait=off", sock.display()),
         ];
+        // Sessions go straight to root's desktop, as before there were accounts, unless they
+        // are about logging in (`login`, which the guest ignores).
+        let mut append = so.append.clone();
+        if !append.split_whitespace().any(|a| a == "login") {
+            append.push_str(" nologin");
+        }
         let mut machine =
-            crate::Target::build(o)?.machine(o, Display::Headless, &so.append, |cfg| {
+            crate::Target::build(o)?.machine(o, Display::Headless, &append, |cfg| {
                 cfg.extra.extend(qmp);
             })?;
         // x86_64 adds the firmware's start and the loader reading the system image.

@@ -40,9 +40,16 @@ pub fn validate_name(name: &[u8]) -> KResult<()> {
     Ok(())
 }
 
-/// Registers `name`; returns the listener endpoint.
-pub fn register(name: &[u8]) -> KResult<Arc<Channel>> {
+/// Names only root may register. Whoever answers as `auth` (`/bin/authd`) says which passwords
+/// are right, and the name is free whenever that program is not running.
+const ROOTS: &[&[u8]] = &[b"auth"];
+
+/// Registers `name` for a process of `owner`; returns the listener endpoint.
+pub fn register(name: &[u8], owner: &Cred) -> KResult<Arc<Channel>> {
     validate_name(name)?;
+    if ROOTS.contains(&name) && !owner.is_root() {
+        return Err(Error::ACCESS);
+    }
     let (kernel_end, listener) = Channel::create();
     let stale = {
         let mut reg = REGISTRY.lock();

@@ -715,18 +715,22 @@ pub(crate) enum MenuItem {
     Dark,
     Layout,
     Motion,
+    Lock,
+    SignOut,
     Restart,
     PowerOff,
     Settings,
 }
 
-const MENU: [Option<MenuItem>; 8] = [
+const MENU: [Option<MenuItem>; 10] = [
     Some(MenuItem::Volume),
     Some(MenuItem::Dark),
     Some(MenuItem::Layout),
     Some(MenuItem::Motion),
     Some(MenuItem::Settings),
     None,
+    Some(MenuItem::Lock),
+    Some(MenuItem::SignOut),
     Some(MenuItem::Restart),
     Some(MenuItem::PowerOff),
 ];
@@ -746,6 +750,9 @@ pub(crate) struct Menu {
     pub s: Scale,
     /// There is a sound device: the volume has a row.
     pub sound: bool,
+    /// Somebody's session: it can be signed out of, and locked if there is a password.
+    pub signout: bool,
+    pub lock: bool,
 }
 
 /// Values shown in the menu.
@@ -758,13 +765,22 @@ pub(crate) struct MenuState {
 
 impl Menu {
     pub fn new() -> Menu {
-        Menu { open: false, rect: Rect::EMPTY, hover: None, sel: None, cache: Surface::new(0, 0), dirty: true, s: Scale::ONE, sound: false }
+        Menu { open: false, rect: Rect::EMPTY, hover: None, sel: None, cache: Surface::new(0, 0), dirty: true, s: Scale::ONE, sound: false, signout: false, lock: false }
     }
 
-    fn rows(s: Scale, sound: bool) -> impl Iterator<Item = (usize, Option<MenuItem>, Rect)> {
+    fn shown(m: Option<MenuItem>, sound: bool, signout: bool, lock: bool) -> bool {
+        match m {
+            Some(MenuItem::Volume) => sound,
+            Some(MenuItem::SignOut) => signout,
+            Some(MenuItem::Lock) => lock,
+            _ => true,
+        }
+    }
+
+    fn rows(s: Scale, sound: bool, signout: bool, lock: bool) -> impl Iterator<Item = (usize, Option<MenuItem>, Rect)> {
         let pad = s.px(M_PAD);
         let mut y = pad;
-        let there = move |(_, m): &(usize, &Option<MenuItem>)| sound || **m != Some(MenuItem::Volume);
+        let there = move |(_, m): &(usize, &Option<MenuItem>)| Menu::shown(**m, sound, signout, lock);
         MENU.iter().enumerate().filter(there).map(move |(i, m)| {
             let h = s.px(if m.is_some() { M_ROW } else { M_SEP });
             let r = Rect::new(pad, y, s.px(M_W) - 2 * pad, h);
@@ -775,7 +791,7 @@ impl Menu {
 
     /// The volume's row (menu-local).
     pub fn volume_row(s: Scale, sound: bool) -> Option<Rect> {
-        Menu::rows(s, sound).find(|(_, m, _)| *m == Some(MenuItem::Volume)).map(|(_, _, r)| r)
+        Menu::rows(s, sound, false, false).find(|(_, m, _)| *m == Some(MenuItem::Volume)).map(|(_, _, r)| r)
     }
 
     /// Its slider's track.
@@ -784,7 +800,7 @@ impl Menu {
     }
 
     pub fn size(&self) -> Size {
-        let h: i32 = Menu::rows(self.s, self.sound).map(|(_, _, r)| r.h).sum();
+        let h: i32 = Menu::rows(self.s, self.sound, self.signout, self.lock).map(|(_, _, r)| r.h).sum();
         Size::new(self.s.px(M_W), h + 2 * self.s.px(M_PAD))
     }
 
@@ -802,7 +818,7 @@ impl Menu {
             return None;
         }
         let l = Point::new(p.x - self.rect.x, p.y - self.rect.y);
-        Some(Menu::rows(self.s, self.sound).find(|(_, m, r)| m.is_some() && r.contains(l)).map(|(i, _, _)| i))
+        Some(Menu::rows(self.s, self.sound, self.signout, self.lock).find(|(_, m, r)| m.is_some() && r.contains(l)).map(|(i, _, _)| i))
     }
 
     pub fn item(i: usize) -> Option<MenuItem> {
@@ -815,7 +831,7 @@ impl Menu {
         let mut i = self.sel.map_or(if d > 0 { -1 } else { n }, |s| s as i32);
         for _ in 0..n {
             i = (i + d).rem_euclid(n);
-            if MENU[i as usize].is_some_and(|m| self.sound || m != MenuItem::Volume) {
+            if MENU[i as usize].is_some_and(|m| Menu::shown(Some(m), self.sound, self.signout, self.lock)) {
                 break;
             }
         }
@@ -832,7 +848,7 @@ pub(crate) fn render_menu(m: &mut Menu, st: &MenuState, look: &Look, g: &mut Gly
     }
     let colors = look.ui.colors;
     let (hover, sel) = (m.hover, m.sel);
-    let (scale, sound) = (m.s, m.sound);
+    let (scale, sound, signout, lock) = (m.s, m.sound, m.signout, m.lock);
     let mut c = m.cache.canvas();
     c.clear(Color::TRANSPARENT);
     let (px, pxf) = (|v: i32| look.px(v), |v: f32| look.pxf(v));
@@ -840,7 +856,7 @@ pub(crate) fn render_menu(m: &mut Menu, st: &MenuState, look: &Look, g: &mut Gly
     let full = Rect::new(0, 0, size.w, size.h);
     c.fill_rounded_rect(full, pxf(14.0), look.popup_bg);
     c.stroke_rounded_rect(full, pxf(14.0), lw as f32, look.popup_border);
-    for (i, item, r) in Menu::rows(scale, sound) {
+    for (i, item, r) in Menu::rows(scale, sound, signout, lock) {
         let Some(item) = item else {
             c.fill_rect(Rect::new(r.x + px(8), r.y + (r.h - lw + 1) / 2, r.w - px(16), lw), look.border);
             continue;
@@ -863,6 +879,8 @@ pub(crate) fn render_menu(m: &mut Menu, st: &MenuState, look: &Look, g: &mut Gly
             MenuItem::Layout => (Icon::More, "Keyboard layout"),
             MenuItem::Motion => (Icon::Eye, "Reduce motion"),
             MenuItem::Settings => (Icon::Settings, "All settings\u{2026}"),
+            MenuItem::Lock => (Icon::Lock, "Lock"),
+            MenuItem::SignOut => (Icon::ArrowRight, "Sign out"),
             MenuItem::Restart => (Icon::Refresh, "Restart"),
             MenuItem::PowerOff => (Icon::Power, "Shut down"),
         };

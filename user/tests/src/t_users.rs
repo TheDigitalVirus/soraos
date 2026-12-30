@@ -484,6 +484,7 @@ fn processes_and_services() {
         return;
     };
     // A service learns who connected from the kernel, not from the client.
+    check!(service::register("auth").is_ok(), "root may");
     let l = service::register("utest.users").expect("register");
     let root = crate::child("block", &[], Vec::new(), None);
     let opener = res
@@ -523,6 +524,9 @@ fn open_processes(args: &[&str]) {
     check!(opened.info().is_ok_and(|i| i.uid == u32::from(BOB)));
     let _ = mine.kill();
     let _ = mine.wait();
+    // Whoever answers as `auth` says which passwords are right.
+    check_eq!(service::register("auth").err(), Some(Error::ACCESS));
+    check!(service::register("utest.bobs").is_ok());
     let _ = service::connect("utest.users").expect("connect");
 }
 

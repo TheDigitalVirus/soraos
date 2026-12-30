@@ -624,7 +624,7 @@ fn service_register(ptr: u64, len: u64) -> SysResult {
     if !p.with_handles(|t| t.has_room(1)) {
         return Err(Error::LIMIT);
     }
-    let l = service::register(&name)?;
+    let l = service::register(&name, p.cred())?;
     add(&p, l, service::LISTENER_RIGHTS)
 }
 

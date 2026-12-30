@@ -139,11 +139,13 @@ dependencies = [
 name = "compositor"
 version = "0.1.0"
 dependencies = [
+ "authd",
  "sora-gfx",
  "sora-intro",
  "sora-proto",
  "sora-rt",
  "sora-ui",
+ "sora-users",
  "sora-wallpaper",
  "sora-wm",
 ]
