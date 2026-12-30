@@ -22,10 +22,10 @@
 
 | Check | Obrigatório | O que faz |
 |---|---|---|
-| `ci-ok` | sim | crates de terceiros (ADR-047), rustfmt e clippy nos arquivos alterados, testes no host, build |
+| `ci-ok` | sim | crates de terceiros (ADR-047) e testes no host |
 | `pr-title` | sim | título (e commits de `hotfix/*` e `bugfix/*`) em Conventional Commits |
 | `pr-source-check` | sim | a tabela acima |
-| `qemu-ok` | ainda não | `cargo xtask test`; para `release` e `main`, também `--release`, e2e e fstest |
+| `qemu-ok` | ainda não | `cargo xtask test` em aarch64 e x86_64; para `release` e `main`, também `--release` |
 
 `qemu-ok` fica de fora até se ver quantas vezes ele fica vermelho nas máquinas do GitHub: o
 `irqwatch` e alguns prazos já são instáveis (`docs/mesa/licoes.md`). Para torná-lo obrigatório,

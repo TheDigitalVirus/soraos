@@ -41,8 +41,10 @@ fn needle_matches(block: &[u8]) -> bool {
 // before freeing it, and never allocates.
 unsafe impl GlobalAlloc for Scan {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        // Zeroed: a fresh block may hold what an earlier one left (the key the test itself
+        // built and freed), which `dealloc` would count as a leak of the record layer.
         // SAFETY: forwarded with the caller's layout.
-        unsafe { System.alloc(l) }
+        unsafe { System.alloc_zeroed(l) }
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
         if ARMED.load(SeqCst) {

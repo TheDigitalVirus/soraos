@@ -497,9 +497,16 @@ static STARVE_STOP: AtomicBool = AtomicBool::new(false);
 static STARVE_DONE: AtomicBool = AtomicBool::new(false);
 static STARVE_WRITES: AtomicU64 = AtomicU64::new(0);
 
-/// Writer A writes 4 KiB of short lines again and again; meanwhile writer B writes `b`. B must
-/// finish while A goes on (no writer starves another), and the waiting writers must not be
-/// woken more than a few times per write whatever A does.
+/// A write by one of [`busy_writer_and`]'s writers. Each call lines up and is woken on its
+/// own, so the wake-ups allowed are counted per call, not per writer.
+fn counted_write(b: &[u8]) {
+    assert_eq!(write_bytes(b), b.len());
+    STARVE_WRITES.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Writer A writes 4 KiB of short lines again and again; meanwhile writer B writes `b`, both
+/// through [`counted_write`]. B must finish while A goes on (no writer starves another), and the
+/// waiting writers must not be woken more than a few times per write whatever A does.
 fn busy_writer_and(b: fn()) {
     if !ASYNC.load(Ordering::Acquire) {
         crate::kprint!("  console output is synchronous here, skipped\n");
@@ -515,8 +522,7 @@ fn busy_writer_and(b: fn()) {
             chunk[l * 64 + 63] = b'\n';
         }
         while !STARVE_STOP.load(Ordering::Acquire) {
-            assert_eq!(write_bytes(&chunk), 4096);
-            STARVE_WRITES.fetch_add(1, Ordering::Relaxed);
+            counted_write(&chunk);
         }
     })
     .expect("spawn");
@@ -527,7 +533,6 @@ fn busy_writer_and(b: fn()) {
     let t0 = Instant::now();
     let bt = crate::sched::spawn("ktest-otherwriter", move || {
         b();
-        STARVE_WRITES.fetch_add(1, Ordering::Relaxed);
         STARVE_DONE.store(true, Ordering::Release);
     })
     .expect("spawn");
@@ -550,8 +555,10 @@ fn busy_writer_and(b: fn()) {
     a.join();
     bt.join();
     assert!(drained(10000), "console never drained");
+    // A 4 KiB write is woken at most three times: once for its turn, twice for room (it waits
+    // for a quarter of the user part at a time). One more write may be under way.
     assert!(
-        wakes <= 4 * (writes + 1),
+        wakes <= 3 * (writes + 1),
         "{wakes} wake-ups of waiting writers for {writes} writes"
     );
 }
@@ -561,7 +568,7 @@ ktest!(
         busy_writer_and(|| {
             let mut l = alloc::vec![b'b'; 8192];
             l[8191] = b'\n';
-            assert_eq!(write_bytes(&l), l.len());
+            counted_write(&l);
         });
     }
 );
@@ -571,9 +578,9 @@ ktest!(
         busy_writer_and(|| {
             let l = alloc::vec![b'c'; 4096];
             for _ in 0..4 {
-                assert_eq!(write_bytes(&l), l.len());
+                counted_write(&l);
             }
-            assert_eq!(write_bytes(b"\n"), 1);
+            counted_write(b"\n");
         });
     }
 );
@@ -761,11 +768,23 @@ static SYNC_PROGRESS: AtomicUsize = AtomicUsize::new(0);
 static SYNC_FINISHED: AtomicBool = AtomicBool::new(false);
 static SYNC_LOCK: crate::sync::SpinLock<u32> = crate::sync::SpinLock::new(0);
 const SYNC_LINES: usize = 400;
+/// Lines the interrupted thread has logged, that count when [`sync_irq_line`] last logged, and
+/// how many lines it logged.
+static SYNC_THREAD_LINES: AtomicUsize = AtomicUsize::new(0);
+static SYNC_IRQ_SEEN: AtomicUsize = AtomicUsize::new(usize::MAX);
+static SYNC_IRQ_LINES: AtomicUsize = AtomicUsize::new(0);
 
-/// Timer callback (IRQ context), every 300 us until stopped.
+/// Timer callback (IRQ context), every 300 us until stopped. Logs at most one line per line of
+/// the thread: the thread, holding the transmitter, writes until the ring is empty, which never
+/// comes if lines are queued faster than the UART takes them (2.6 ms a line seen under KVM).
 fn sync_irq_line(_: usize) {
-    crate::info!("console-sync: a line from a timer interrupt");
-    SYNC_PROGRESS.fetch_add(1, Ordering::Relaxed);
+    let lines = SYNC_THREAD_LINES.load(Ordering::Relaxed);
+    // Nothing after the stop: a later line would write out one left queued, and hide it.
+    if !SYNC_STOP.load(Ordering::Acquire) && SYNC_IRQ_SEEN.swap(lines, Ordering::Relaxed) != lines {
+        crate::info!("console-sync: a line from a timer interrupt");
+        SYNC_IRQ_LINES.fetch_add(1, Ordering::Relaxed);
+        SYNC_PROGRESS.fetch_add(1, Ordering::Relaxed);
+    }
     if SYNC_STOP.load(Ordering::Acquire) {
         SYNC_ARMED.store(false, Ordering::Release);
     } else {
@@ -881,12 +900,23 @@ ktest!(
             crate::sched::spawn_on(cpu, "ktest-sync", || {
                 SYNC_STOP.store(false, Ordering::Release);
                 SYNC_ARMED.store(true, Ordering::Release);
+                SYNC_THREAD_LINES.store(0, Ordering::Relaxed);
+                SYNC_IRQ_SEEN.store(usize::MAX, Ordering::Relaxed);
+                SYNC_IRQ_LINES.store(0, Ordering::Relaxed);
                 timer::add(
                     Instant::now() + Duration::from_micros(300),
                     TimerAction::Call(sync_irq_line, 0),
                 );
-                for i in 0..SYNC_LINES {
+                // Ends on a line during which the interrupt logged: no later line carries what
+                // it queued, so this thread must have written it (`synchronously` checks).
+                for i in 0.. {
+                    assert!(i < 2 * SYNC_LINES, "no interrupt logged during a line");
+                    let before = SYNC_IRQ_LINES.load(Ordering::Relaxed);
                     crate::info!("console-sync: thread line {i}, interrupts enabled");
+                    if i >= SYNC_LINES && SYNC_IRQ_LINES.load(Ordering::Relaxed) != before {
+                        break;
+                    }
+                    SYNC_THREAD_LINES.fetch_add(1, Ordering::Relaxed);
                     SYNC_PROGRESS.fetch_add(1, Ordering::Relaxed);
                 }
                 SYNC_STOP.store(true, Ordering::Release);
@@ -897,6 +927,9 @@ ktest!(
             .expect("spawn")
             .join();
         });
+        let lines = SYNC_IRQ_LINES.load(Ordering::Relaxed);
+        let thread = SYNC_THREAD_LINES.load(Ordering::Relaxed) + 1;
+        crate::kprint!("  {lines} lines from the interrupt, {thread} from the thread\n");
     }
 );
 

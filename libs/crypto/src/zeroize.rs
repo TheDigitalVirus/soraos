@@ -262,10 +262,13 @@ mod tests {
     use crate::testing::{copy_dead_stack, paint_stack};
 
     const REGION: usize = 64 * 1024;
+    /// Painted beyond [`REGION`]: `copy_dead_stack` reads below its own frame, which may end
+    /// lower than the painted buffer; an unpainted byte there would read as used.
+    const PAINTED: usize = REGION + 4096;
 
     /// Bytes of stack `f` used below the caller: paint, run, see how deep the paint is gone.
     fn depth(f: impl Fn()) -> usize {
-        paint_stack::<REGION>(0xa5);
+        paint_stack::<PAINTED>(0xa5);
         f();
         let mut seen = std::vec![0u8; REGION];
         // SAFETY: the test thread's stack (1 MiB or more) has REGION bytes below this frame.
@@ -320,7 +323,9 @@ mod tests {
         }
         // And the scrub itself overwrites what it claims.
         let d = depth(super::scrub_stack);
-        assert!(d >= STACK_SCRUB_BYTES, "scrub reached {d}");
+        // Depths are counted from `copy_dead_stack`'s frame, a few words below the scrub's own
+        // (8184 of 8192 measured on x86_64).
+        assert!(d + 64 >= STACK_SCRUB_BYTES, "scrub reached {d}");
         // The per-record AEAD work fits the record scrub with the same margin.
         let mut g = crate::aead::Aes256Gcm::unkeyed();
         g.set_key(&[9; 32]);
