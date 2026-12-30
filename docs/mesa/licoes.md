@@ -23,7 +23,7 @@ Falham às vezes em TCG, por tempo. Constar aqui explica um vermelho, não o apa
 
 | Teste | O que se mediu |
 |---|---|
-| `console::tests::a_busy_writer_does_not_starve_text_without_newlines` | 3 falhas em 8, antes e depois da mudança suspeita; 30-31 despertares, limite 28 |
+| `console::tests::a_busy_writer_does_not_starve_text_without_newlines` | Só o prazo de 1,5 s ("starved"), em KVM x86_64: 1238 a 1452 ms com o console intacto (30/12) |
 | `sched::tests::second_woken_thread_preempts_once_due` | ~12 ms contra 8 na suíte completa; ~3 ms isolado |
 | `periodic_sleeper_not_delayed_by_spinners` | Acima de 5 ms em duas rodadas, x86_64 |
 | `timers_fire_on_time_for_moving_threads` | p99 de 15,5 ms contra 15, uma vez |
@@ -103,3 +103,5 @@ Houve ainda uma rodada do cético de 17 min, interrompida antes do veredito.
 - Erro ignorado com `unwrap_or` esconde um estado sem saída: o som que falhava no meio parava o relógio, e o vídeo congelava sem explicação (26/12, revisão do vídeo).
 - Interrupção que chega atrasada pode vir de novo, sem nada novo: "pelo menos um" fazia o driver de som escrever para sempre no trecho que estava tocando (26/12, revisão do som).
 - Prazo que só mata sistema travado precisa de folga sobre a suíte inteira, e a suíte cresce. Com 240 s, a aarch64 em TCG (2 CPUs) levava de 217 a 224 s; numa máquina 10% mais lenta passou do prazo sem nenhum teste falhar, e o US3 já commitado também levou 243 s. O dono do projeto aprovou 360 s (29/12).
+- Falha "por tempo" pode ser conta errada. `a_busy_writer_does_not_starve_text_without_newlines` contava como uma as cinco escritas de um escritor: em KVM falhava 5 de 5, sempre com 29 despertares contra 28. Ao corrigir a contagem, reveja também o limite: o fator 4 compensava o erro e, mantido, deixava passar um console que acorda 30% mais. Ficou 3 (30/12, cético).
+- Carga de teste com ritmo fixo supõe a velocidade da máquina. Uma linha por interrupção a cada 300 us enchia a serial em KVM (2,6 ms por linha) e a thread que a esvaziava nunca terminava: 22 mil linhas da interrupção para 1 da thread em 60 s. Amarre a carga ao progresso de quem é testado; ficou em 2,3 s (30/12, `synchronous_lines_from_an_interrupt_handler_and_its_thread`).
