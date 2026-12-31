@@ -363,6 +363,9 @@ pub struct QemuConfig {
     pub initrd: Option<PathBuf>,
     pub append: String,
     pub accel: Accel,
+    /// TCG, one CPU: the guest's clock advances 2 ns per instruction, and in real time while it
+    /// sleeps (devices answer in real time: a clock that skips ahead makes their timeouts expire).
+    pub icount: bool,
     pub smp: u32,
     pub mem_mb: u32,
     pub display: Display,
@@ -508,6 +511,15 @@ impl QemuConfig {
         match self.accel {
             Accel::Hvf => c.args(["-accel", "hvf", "-cpu", "host"]),
             Accel::Kvm => c.args(["-accel", "kvm", "-cpu", "host"]),
+            // QEMU refuses `thread=multi` with `-icount`.
+            Accel::Tcg if self.icount => c.args([
+                "-accel",
+                "tcg,thread=single",
+                "-icount",
+                "shift=1,sleep=on",
+                "-cpu",
+                "cortex-a72",
+            ]),
             Accel::Tcg => c.args(["-accel", "tcg,thread=multi", "-cpu", "cortex-a72"]),
         };
         c.arg("-smp").arg(self.smp.to_string());

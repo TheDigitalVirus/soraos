@@ -10,11 +10,12 @@
 //! wakeup on that CPU). Sections over [`REPORT_NS`] are logged even under the bound, and the
 //! runner prints the longest.
 //!
-//! The bound is generous (10 ms on HVF, 15 ms under TCG): the guest cannot tell its own work
-//! from time the host takes, so a host stall (QEMU's thread descheduled, a device exit that takes
-//! milliseconds on a loaded host) counts as masked time; a tight bound would fail healthy runs.
-//! It catches work that grows without limit; the tight checks of particular paths live in
-//! dedicated tests that repeat a measurement before failing (`test::irqoff`).
+//! The bound is 15 ms where the guest's clock counts instructions (`cargo xtask test` on aarch64
+//! under TCG), and 100 ms elsewhere: by any other clock the guest cannot tell its own work from
+//! time the host takes, so a host stall (QEMU's thread descheduled, a page of guest memory the
+//! host has yet to find, a device exit on a loaded host) counts as masked time, and a tight bound
+//! fails healthy runs. It catches work that grows without limit; the tight checks of particular
+//! paths live in dedicated tests that repeat a measurement before failing (`test::irqoff`).
 //!
 //! Cost: self-test builds are what every benchmark measures, so a section pays only what it
 //! must. A guard opened with IRQs already masked (nested) reads nothing; one that masks them

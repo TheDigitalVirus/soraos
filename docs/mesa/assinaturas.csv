@@ -17,3 +17,4 @@ quando,commit,arvore,motivo
 2026-12-30T15:34:59-03:00,b62ecb4,3216ad70298f00da0bb9bd77080f74eeca8085eb,"so testes, dados de teste e config do CI; sora-crypto e sora-tls passam no host; sem cetico e sem portoes"
 2026-12-30T17:15:51-03:00,1396192,8f23d25e61f629e77adb20434742cd2cbb419bb6,resgate da tela de login: sem cetico e sem portoes
 2026-12-30T18:43:41-03:00,1396192,aff7440f740e4fce49f60688aaf282aa69c3bad5,tela de login com os seis pontos do cetico corrigidos: sem novo cetico e sem portoes
+2026-12-31T13:04:46-03:00,5d65773,e3e80ecdc76d2c32fb1396297b5b3b904ce48310,irqwatch e unmap em etapas: limite de 100 ms aprovado; sem aceite do cetico e sem portoes

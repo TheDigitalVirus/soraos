@@ -34,6 +34,11 @@ pub const MMAP_END: usize = if limits::USER_END < USER_END {
 };
 /// Unmapped gap kept around kernel-placed mappings.
 pub const GUARD: usize = 16 * PAGE_SIZE;
+/// Most pages, and most regions, [`Vm::unmap`] takes out under one hold of the lock (interrupts
+/// are masked meanwhile). Under TCG a page costs about 0.5 us, and a region about 12 us (its own
+/// TLB invalidation): a step stays under 0.3 ms.
+pub const UNMAP_STEP_PAGES: usize = 512;
+const UNMAP_STEP_REGIONS: usize = 8;
 
 struct Region {
     len: usize,
@@ -46,6 +51,8 @@ struct Region {
     stack: bool,
     /// Pages of this region currently mapped in the page table.
     resident: usize,
+    /// Which mapping made it ([`Inner::maps`] then); the pieces of a split keep it.
+    born: u64,
 }
 
 impl Region {
@@ -66,6 +73,7 @@ impl Region {
             max_prot,
             stack,
             resident: 0,
+            born: 0,
         }
     }
 }
@@ -82,6 +90,7 @@ impl Clone for Region {
             max_prot: self.max_prot,
             stack: self.stack,
             resident: self.resident,
+            born: self.born,
         }
     }
 }
@@ -110,6 +119,8 @@ struct Inner {
     regions: BTreeMap<usize, Region>,
     next: usize,
     resident: usize,
+    /// Mappings made so far.
+    maps: u64,
 }
 
 pub struct Vm {
@@ -267,6 +278,49 @@ impl Inner {
         n
     }
 
+    /// Takes out what is mapped from `at` up to `end`, up to [`UNMAP_STEP_PAGES`] pages and
+    /// [`UNMAP_STEP_REGIONS`] regions (moved to `removed`); returns where it stopped. Mappings
+    /// made since `before` ([`Inner::maps`] then) stay.
+    fn unmap_step(
+        &mut self,
+        mut at: usize,
+        end: usize,
+        before: u64,
+        removed: &mut alloc::vec::Vec<Region>,
+    ) -> usize {
+        let mut pages = UNMAP_STEP_PAGES;
+        for _ in 0..UNMAP_STEP_REGIONS {
+            if self.find(at).is_none() {
+                // Over the hole, to the next region.
+                match self.regions.range(at..end).next() {
+                    Some((&s, _)) => at = s,
+                    None => return end,
+                }
+            }
+            let Some((s, r)) = self.find(at) else {
+                return end;
+            };
+            if r.born >= before {
+                at = end.min(s + r.len);
+                if at == end {
+                    break;
+                }
+                continue;
+            }
+            let stop = end.min(s + r.len).min(at + pages * PAGE_SIZE);
+            self.split_at(at);
+            self.split_at(stop);
+            removed.push(self.regions.remove(&at).expect("region"));
+            self.unmap_pages(at, stop);
+            pages -= (stop - at) / PAGE_SIZE;
+            at = stop;
+            if at == end || pages == 0 {
+                break;
+            }
+        }
+        at
+    }
+
     /// Splits the region containing `at` (if any) so a region boundary falls on `at`.
     fn split_at(&mut self, at: usize) {
         let Some((s, r)) = self.find(at) else { return };
@@ -299,6 +353,7 @@ impl Vm {
                 regions: BTreeMap::new(),
                 next: MMAP_BASE,
                 resident: 0,
+                maps: 0,
             }),
             user_root,
         })
@@ -359,6 +414,12 @@ impl Vm {
             i = j;
         }
         m
+    }
+
+    /// Is there a mapping at `addr` (its page resident or not)?
+    #[cfg(feature = "selftest")]
+    pub fn mapped_at(&self, addr: usize) -> bool {
+        self.inner.lock().find(addr).is_some()
     }
 
     pub fn region_count(&self) -> usize {
@@ -427,12 +488,29 @@ impl Vm {
             }
             r.resident = n;
         }
+        r.born = g.maps;
+        g.maps += 1;
         g.regions.insert(start, r);
         Ok(start)
     }
 
     /// Unmaps `[addr, addr+len)`; partial regions are trimmed or split.
+    ///
+    /// Done in bounded steps with interrupts open in between, so the process's other threads may
+    /// see part of the range gone. What they map meanwhile stays, wherever it is: only mappings
+    /// made before the first step are taken out.
     pub fn unmap(&self, addr: usize, len: usize) -> KResult<()> {
+        self.unmap_with(addr, len, || {})
+    }
+
+    /// [`unmap`](Self::unmap), calling `between` after each step but the last, the lock free (the
+    /// self-tests act there as another thread would).
+    pub(super) fn unmap_with(
+        &self,
+        addr: usize,
+        len: usize,
+        mut between: impl FnMut(),
+    ) -> KResult<()> {
         if !addr.is_multiple_of(PAGE_SIZE) || len == 0 {
             return Err(Error::INVALID);
         }
@@ -443,34 +521,41 @@ impl Vm {
         if addr < limits::USER_MIN || end > MMAP_END {
             return Err(Error::INVALID);
         }
-        let removed = {
-            let mut g = self.inner.lock();
-            if g.aspace.is_none() {
+        let mut before = None;
+        let mut at = addr;
+        loop {
+            at = self.unmap_some(at, end, &mut before)?;
+            if at >= end {
                 return Ok(());
             }
+            between();
+        }
+    }
+
+    /// One step of [`unmap`](Self::unmap) over what is left, `[at, end)`; returns where the next
+    /// one starts (`end`: done). The first, which can be refused, sets `before`.
+    fn unmap_some(&self, at: usize, end: usize, before: &mut Option<u64>) -> KResult<usize> {
+        let mut removed = alloc::vec::Vec::with_capacity(UNMAP_STEP_REGIONS);
+        let next = {
+            let mut g = self.inner.lock();
+            if g.aspace.is_none() {
+                return Ok(end);
+            }
             // A hole strictly inside one region is the only unmap that adds a region; split
-            // pieces count against the mapping limit (each region is kernel heap).
-            if g.regions.len() >= limits::MAPPINGS_PER_PROCESS
-                && g.find(addr)
-                    .is_some_and(|(s, r)| s < addr && end < s + r.len)
+            // pieces count against the mapping limit (each region is kernel heap). The first
+            // step leaves that region behind: the later ones add none.
+            if before.is_none()
+                && g.regions.len() >= limits::MAPPINGS_PER_PROCESS
+                && g.find(at).is_some_and(|(s, r)| s < at && end < s + r.len)
             {
                 return Err(Error::LIMIT);
             }
-            g.split_at(addr);
-            g.split_at(end);
-            let keys: alloc::vec::Vec<usize> =
-                g.regions.range(addr..end).map(|(&k, _)| k).collect();
-            let mut removed = alloc::vec::Vec::new();
-            for k in keys {
-                let r = g.regions.remove(&k).expect("region");
-                g.unmap_pages(k, k + r.len);
-                removed.push(r);
-            }
-            removed
+            let before = *before.get_or_insert(g.maps);
+            g.unmap_step(at, end, before, &mut removed)
         };
         // VMO references dropped outside the lock (may free frames).
         drop(removed);
-        Ok(())
+        Ok(next)
     }
 
     /// Changes the protection of the fully mapped range `[addr, addr+len)`.

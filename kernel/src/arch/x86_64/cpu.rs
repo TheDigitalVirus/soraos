@@ -210,17 +210,6 @@ pub fn midr() -> u64 {
     u64::from(__cpuid(1).eax)
 }
 
-/// Whether this is QEMU's TCG, what the gates' time bounds are calibrated for: the hypervisor
-/// vendor leaf says `TCGTCGTCGTCG`.
-#[cfg(feature = "selftest")]
-pub fn is_tcg_gate_model() -> bool {
-    let id = __cpuid(0x4000_0000);
-    let tcg = u32::from_le_bytes(*b"TCGT");
-    id.ebx == tcg
-        && id.ecx == u32::from_le_bytes(*b"CGTC")
-        && id.edx == u32::from_le_bytes(*b"GTCG")
-}
-
 crate::ktest!(
     fn percpu_block_read_through_gs_on_every_cpu() {
         use crate::{percpu, sched};

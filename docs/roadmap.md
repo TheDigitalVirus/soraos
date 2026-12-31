@@ -46,10 +46,9 @@ registra:
 
 - **Segurança:** investigar `sora-crypto stack_depth`.
 - Consertar os testes no host de `.github/ci/known-failures.txt`.
-- Testes instáveis em TCG (`docs/mesa/licoes.md`): `irqwatch`, limites do escalonador, console.
-  O check `qemu-ok` do CI só vira obrigatório quando isso estiver medido.
-- Criar as branches `develop` e `release` e aplicar os rulesets, ou ajustar o
-  `CONTRIBUTING.md`.
+- Testes instáveis em TCG (`docs/mesa/licoes.md`): limites do escalonador, console.
+  O check `qemu-ok` do CI é obrigatório desde 31/12/2026.
+- O ruleset `gitflow` aceita squash em `main` e `release`; o `CONTRIBUTING.md` pede merge commit.
 - Atualizar o `CLAUDE.md` e o estado dos ADRs.
 - Terminar a troca dos nomes `vibeOS`/`vibe` que restam em textos, caminhos e no `$USER`.
 

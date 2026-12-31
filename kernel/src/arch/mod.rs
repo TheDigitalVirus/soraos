@@ -57,10 +57,8 @@ pub mod cpu {
     // completes this CPU's TLB and cache maintenance before a thread migrates.
     pub use super::imp::cpu::dcache_clean_poc as clean_dcache_to_memory;
     pub use super::imp::cpu::dsb_ish as maintenance_barrier;
-    // CPU model, for the boot log and the calibration of self-test bounds.
+    // CPU model, for the boot log.
     pub use super::imp::cpu::{MODEL_ID_NAME, midr as model_id};
-    #[cfg(feature = "selftest")]
-    pub use super::imp::cpu::is_tcg_gate_model;
 }
 
 /// The `e_machine` of the executables user space runs.

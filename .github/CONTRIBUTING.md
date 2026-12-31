@@ -25,12 +25,11 @@
 | `ci-ok` | sim | crates de terceiros (ADR-047) e testes no host |
 | `pr-title` | sim | título (e commits de `hotfix/*` e `bugfix/*`) em Conventional Commits |
 | `pr-source-check` | sim | a tabela acima |
-| `qemu-ok` | ainda não | `cargo xtask test` em aarch64 e x86_64; para `release` e `main`, também `--release` |
+| `qemu-ok` | sim | `cargo xtask test` em aarch64 e x86_64; para `release` e `main`, também `--release` |
 
-`qemu-ok` fica de fora até se ver quantas vezes ele fica vermelho nas máquinas do GitHub: o
-`irqwatch` e alguns prazos já são instáveis (`docs/mesa/licoes.md`). Para torná-lo obrigatório,
-acrescente `{ "context": "qemu-ok", "integration_id": 15368 }` aos arquivos de `rulesets/` e atualize
-o ruleset em Settings -> Rules. Ele não substitui os portões locais da mesa.
+`qemu-ok` é obrigatório desde 31/12/2026. Ele não substitui os portões locais da mesa: não roda
+`e2e` nem `fstest`. As regras ativas estão em `rulesets/gitflow.json`; quem as mudar em
+Settings -> Rules atualiza também esse arquivo.
 
 As falhas conhecidas dos testes no host estão em [`ci/known-failures.txt`](ci/known-failures.txt).
 
