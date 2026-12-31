@@ -27,6 +27,8 @@ pub use super::super::mapping::{MapError, MapFlags};
 
 pub const PAGE_SIZE: usize = 4096;
 const ENTRIES: usize = 512;
+/// What one last-level table covers.
+const TABLE_SPAN: usize = ENTRIES * PAGE_SIZE;
 const SIZE_2M: usize = 2 << 20;
 const SIZE_1G: usize = 1 << 30;
 /// First PML4 entry of the upper (kernel) half.
@@ -455,11 +457,36 @@ impl PageTable {
         Ok(())
     }
 
-    /// Number of 4 KiB pages mapped in `[va, va+len)` (empty subtrees skipped whole).
+    /// How many pages the last-level table that covers `va` maps (`None`: no such table).
+    fn table_count(&self, va: usize) -> Option<usize> {
+        let mut table = self.root.as_usize() as u64;
+        let mut e = 0;
+        for l in 0..3 {
+            e = read_entry(table, index(va, l));
+            if e & P == 0 || (l > 0 && e & PS != 0) {
+                return None;
+            }
+            table = e & ADDR_MASK;
+        }
+        Some(((e & COUNT_MASK) >> COUNT_SHIFT) as usize)
+    }
+
+    /// Number of 4 KiB pages mapped in `[va, va+len)`. Empty subtrees are skipped whole and, in
+    /// user tables, a last-level table inside the range answers with its own count: callers hold
+    /// a lock with interrupts masked, however large the range.
     pub fn count_mapped(&self, va: VirtAddr, len: usize) -> usize {
         let (mut v, end) = (va.as_usize(), va.as_usize() + len);
         let mut n = 0;
         while v < end {
+            if !self.kernel
+                && v & (TABLE_SPAN - 1) == 0
+                && end - v >= TABLE_SPAN
+                && let Some(mapped) = self.table_count(v)
+            {
+                n += mapped;
+                v += TABLE_SPAN;
+                continue;
+            }
             match self.walk_or_hole(v) {
                 Err(span) => v = (v & !(span - 1)).saturating_add(span),
                 Ok((_, _, level)) => {

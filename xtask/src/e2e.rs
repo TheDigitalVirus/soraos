@@ -333,14 +333,20 @@ fn run_arch(args: &[String]) -> Result<ExitCode, String> {
     let quiet = own.iter().any(|(k, _)| k == "--quiet");
     // The desktop scenarios look at the light theme, so they ask for it; the dark default is
     // the settings scenario's to check.
-    let phases: [(&str, &str, &str, Phase); 10] = [
+    let phases: [(&str, &str, &str, Phase); 11] = [
         ("kernel", "gfxdemo", "gfxdemo: ready", run),
         ("user", "ugfx", "ugfx: ready", crate::e2e_user::run),
         (
             "account",
-            "wmlog theme=light",
+            "login wmlog debugkeys theme=light",
             "compositor: ready",
             crate::e2e_account::run,
+        ),
+        (
+            "login",
+            "login wmlog debugkeys theme=light",
+            "compositor: ready",
+            crate::e2e_login::run,
         ),
         (
             "desktop",
@@ -397,7 +403,7 @@ fn run_arch(args: &[String]) -> Result<ExitCode, String> {
         && o != "ssh"
     {
         return Err(format!(
-            "--only takes kernel, user, account, desktop, terminal, apps, files, editor, settings, boot, wallpaper, sound, video, display, net, netui, agent or ssh, not '{o}'"
+            "--only takes kernel, user, account, login, desktop, terminal, apps, files, editor, settings, boot, wallpaper, sound, video, display, net, netui, agent or ssh, not '{o}'"
         ));
     }
     // One directory per architecture: the screenshots of one stay beside the other's.
@@ -414,6 +420,11 @@ fn run_arch(args: &[String]) -> Result<ExitCode, String> {
         let mut common = crate::parse(&rest)?;
         if name == "account" {
             common.disk = Some(crate::e2e_account::prepare_disk(&out)?);
+        }
+        if name == "login" {
+            common.disk = Some(crate::e2e_login::prepare_disk(&out)?);
+            // Several desktops and password checks, under emulation too.
+            common.timeout.get_or_insert(400);
         }
         if name == "terminal" {
             // The shell's working directory and the files its programs write there.

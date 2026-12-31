@@ -12,3 +12,9 @@ quando,commit,arvore,motivo
 2026-12-28T21:49:06-03:00,72fc835,9e644a53fb90b00989ec7dfca294b723648a81eb,"US2: sem cetico, portoes verdes; Pedro pediu no chat em 28/12/2026 (""Por enquanto nao vamos chamar o cetico, faca o commit""), registrado pelo Claude em nome dele"
 2026-12-29T01:49:29-03:00,2ccb03e,fc01a7af62f155177f7e7b1fc6f4bd91a93f98ef,"US3: sem cetico, portoes verdes; Pedro pediu no chat em 29/12/2026 (""Faca o commit, sem o cetico, vamos para o US4""), registrado pelo Claude em nome dele"
 2026-12-29T10:18:14-03:00,cd06f89,14dc5c7905cd75d3f34663884681826e0f75866e,"US4: sem cetico, portoes verdes"
+2026-12-29T18:01:32-03:00,d25424e,b7cde17e422a8b921d40fd9de13efe4494bd5037,so CI; portao x86_64 falha em teste intermitente conhecido
+2026-12-29T18:10:42-03:00,c709fd0,a2ff1aebd6f1925af23c99a4373b5d3669690dfa,so CI: instala o nightly do userspace x86_64
+2026-12-30T15:34:59-03:00,b62ecb4,3216ad70298f00da0bb9bd77080f74eeca8085eb,"so testes, dados de teste e config do CI; sora-crypto e sora-tls passam no host; sem cetico e sem portoes"
+2026-12-30T17:15:51-03:00,1396192,8f23d25e61f629e77adb20434742cd2cbb419bb6,resgate da tela de login: sem cetico e sem portoes
+2026-12-30T18:43:41-03:00,1396192,aff7440f740e4fce49f60688aaf282aa69c3bad5,tela de login com os seis pontos do cetico corrigidos: sem novo cetico e sem portoes
+2026-12-31T13:04:46-03:00,5d65773,e3e80ecdc76d2c32fb1396297b5b3b904ce48310,irqwatch e unmap em etapas: limite de 100 ms aprovado; sem aceite do cetico e sem portoes

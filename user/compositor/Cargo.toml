@@ -16,3 +16,5 @@ sora-proto = { workspace = true }
 sora-wm = { workspace = true }
 sora-wallpaper = { workspace = true }
 sora-intro = { workspace = true }
+sora-users = { workspace = true }
+authd = { workspace = true }

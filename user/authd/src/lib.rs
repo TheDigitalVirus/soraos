@@ -71,6 +71,17 @@ pub fn save_shadow(dir: &str, shadow: &Shadow) -> core::result::Result<(), Strin
 
 /// Sends `request` to the service `name` and waits for the answer. The message is erased.
 pub fn ask(name: &str, request: &Request<'_>) -> Result<Reply> {
+    let channel = send(name, request)?;
+    let until = Instant::now() + Duration::from_secs(60);
+    channel
+        .as_handle()
+        .wait(signals::READABLE | signals::PEER_CLOSED, Some(until))?;
+    receive(&channel)
+}
+
+/// The sending half of [`ask`], for a program that may not block: the answer is there when the
+/// channel is `READABLE` ([`receive`]).
+pub fn send(name: &str, request: &Request<'_>) -> Result<Channel> {
     let channel: Channel = service::connect(name)?;
     let mut message = alloc::vec![0; REQUEST_MAX];
     let sent = match request.encode(&mut message) {
@@ -79,10 +90,10 @@ pub fn ask(name: &str, request: &Request<'_>) -> Result<Reply> {
     };
     wipe(&mut message);
     sent?;
-    let until = Instant::now() + Duration::from_secs(60);
-    channel
-        .as_handle()
-        .wait(signals::READABLE | signals::PEER_CLOSED, Some(until))?;
+    Ok(channel)
+}
+
+pub fn receive(channel: &Channel) -> Result<Reply> {
     let mut answer = Vec::new();
     channel.read(&mut answer, &mut Vec::new())?;
     Reply::decode(&answer).ok_or(Error::BAD_STATE)

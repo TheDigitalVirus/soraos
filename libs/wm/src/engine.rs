@@ -128,6 +128,10 @@ pub struct Engine {
     pub(crate) net_popup: NetPopup,
     pub(crate) switcher: Switcher,
     pub(crate) clipboard: String,
+    /// The screen in front of the desktop ([`Engine::open_gate`]).
+    pub(crate) gate: Option<crate::gate::Gate>,
+    /// Whose session this is ([`Engine::set_session`]).
+    pub(crate) user: Option<String>,
 
     pub(crate) now: u64,
     /// Panel visibility at the last frame (it hides under a top fullscreen window).
@@ -264,6 +268,8 @@ impl Engine {
             net_popup: NetPopup::new(),
             switcher: Switcher::new(),
             clipboard: String::new(),
+            gate: None,
+            user: None,
             now: 0,
             panel_was_hidden: false,
             damage: Region::new(),
@@ -459,6 +465,7 @@ impl Engine {
         self.net_popup.dirty = true;
         self.switcher.dirty = true;
         self.indicator.dirty = true;
+        self.gate_changed();
         let ids: Vec<ClientId> = self.clients.iter().filter(|c| c.greeted).map(|c| c.id).collect();
         for c in ids {
             self.send(c, Event::ThemeChanged { dark });
@@ -476,6 +483,7 @@ impl Engine {
     pub fn set_layout(&mut self, l: Layout) {
         if l != self.kbd.layout() {
             self.kbd.set_layout(l);
+            self.gate_changed();
             self.dirty_panel();
             self.menu.dirty = true;
             self.net_popup.dirty = true;
@@ -953,7 +961,7 @@ impl Engine {
     /// Is the panel on screen (it hides under a fullscreen window)? The host only needs to
     /// sample [`Engine::set_status`] data while it is.
     pub fn panel_visible(&self) -> bool {
-        !self.panel_hidden()
+        self.gate.is_none() && !self.panel_hidden()
     }
 
     /// Screen rect of a window's taskbar button, if it has one.

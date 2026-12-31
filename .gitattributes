@@ -1,0 +1,3 @@
+# Test data fetched from outside is checked byte by byte (SHA256SUMS): never convert line endings.
+libs/tls/tests/data/** -text
+libs/crypto/tests/vectors/** -text

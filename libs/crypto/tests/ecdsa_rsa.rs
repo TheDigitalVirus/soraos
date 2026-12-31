@@ -1253,8 +1253,11 @@ fn timings() {
 fn stack_depth() {
     use sora_crypto::testing::{copy_dead_stack, paint_stack};
     const REGION: usize = 48 * 1024;
+    // More than is read: `copy_dead_stack` starts below its own frame, which may end lower
+    // than the painted buffer.
+    const PAINTED: usize = REGION + 4096;
     fn depth(f: &dyn Fn()) -> usize {
-        paint_stack::<REGION>(0xa5);
+        paint_stack::<PAINTED>(0xa5);
         f();
         let mut seen = vec![0u8; REGION];
         // SAFETY: test threads have megabytes of stack below this frame.

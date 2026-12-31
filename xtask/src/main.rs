@@ -14,6 +14,7 @@ mod e2e_display;
 mod e2e_display_fixed;
 mod e2e_editor;
 mod e2e_files;
+mod e2e_login;
 mod e2e_net;
 mod e2e_netui;
 mod e2e_remote;
@@ -180,6 +181,9 @@ options:
   --agent-origin URL    run, with --agent-key: send that key only to this https://host[:port]
                         instead of the provider's own API
   --timeout SECS        kill QEMU after SECS (test default 120, 360 with software emulation)
+  --icount on|off       test, aarch64: the guest's clock counts instructions, so a pause of this
+                        computer is not taken for a slow guest. On by default with software
+                        emulation and one CPU, and only possible there
   --qemu-log FILE       TCG: log interrupts and guest errors to FILE
   -- ARGS...            extra raw QEMU arguments
 ";
@@ -195,6 +199,8 @@ struct Opts {
     append: String,
     timeout: Option<u64>,
     qemu_log: Option<String>,
+    /// `test --icount`: asked for, refused, or (`None`) left to [`use_icount`].
+    icount: Option<bool>,
     extra: Vec<String>,
     disk: Option<String>,
     disk_bus: DiskBus,
@@ -244,6 +250,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
         append: String::new(),
         timeout: None,
         qemu_log: None,
+        icount: None,
         extra: Vec::new(),
         disk: None,
         disk_bus: DiskBus::Virtio,
@@ -620,6 +627,7 @@ fn qemu_config(o: &Opts, kernel: PathBuf, display: Display, append: &str) -> Qem
         initrd: Some(userland::image_path(&root(), o.release)).filter(|p| p.exists()),
         append: cmdline,
         accel,
+        icount: false,
         smp: o.smp,
         mem_mb: o.mem_mb,
         display,
@@ -934,6 +942,12 @@ fn test(o: &Opts, arch: Arch) -> Result<bool, String> {
         append.push_str(" nics=3");
     }
     let mut cfg = qemu_config(o, kernel, Display::Headless, &append);
+    cfg.icount = use_icount(o.icount, x86.is_some(), cfg.accel, cfg.smp)?;
+    // Only by that clock is a long section with interrupts masked surely the kernel's own doing
+    // (`sync::irqwatch`): a tight bound there, the kernel's loose one elsewhere.
+    if cfg.icount && !o.append.contains("irqoff=") {
+        cfg.append.push_str(" irqoff=15000");
+    }
     cfg.second_nic = !o.no_net;
     let drives = disk::test_drives()?;
     // Fake keys for this run in the test disk's secret store, bound to the front (or to a
@@ -991,7 +1005,8 @@ fn test(o: &Opts, arch: Arch) -> Result<bool, String> {
     };
     let timeout = Duration::from_secs(o.timeout.unwrap_or(default_secs));
     eprintln!(
-        "xtask: testing {arch_name} with {accel:?}, {} CPU(s), {machine}, timeout {}s",
+        "xtask: testing {arch_name} with {accel:?}{}, {} CPU(s), {machine}, timeout {}s",
+        if cfg.icount { " (icount)" } else { "" },
         cfg.smp,
         timeout.as_secs()
     );
@@ -1228,6 +1243,43 @@ pub(crate) fn take_arch(args: &[String]) -> Result<(Arch, Vec<String>), String> 
     Ok((arch, rest))
 }
 
+/// Removes `--icount on|off` from the options (`test` only: the other commands refuse it).
+fn take_icount(args: &[String]) -> Result<(Option<bool>, Vec<String>), String> {
+    let mut icount = None;
+    let mut rest = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--icount" => {
+                icount = match it.next().map(String::as_str) {
+                    Some("on") => Some(true),
+                    Some("off") => Some(false),
+                    other => return Err(format!("--icount wants on or off, not {other:?}")),
+                }
+            }
+            // What follows is QEMU's.
+            "--" => {
+                rest.push(a.clone());
+                rest.extend(it.by_ref().cloned());
+            }
+            _ => rest.push(a.clone()),
+        }
+    }
+    Ok((icount, rest))
+}
+
+/// Whether the suite's guest counts instructions for its clock (QEMU's `-icount`), so that what
+/// it measures is its own work and not the pauses of this computer. That needs software
+/// emulation, and one CPU: with more, they would take turns on one host thread. Not on x86_64
+/// (KVM where there is one, and not tried with software emulation).
+fn use_icount(asked: Option<bool>, x86: bool, accel: Accel, smp: u32) -> Result<bool, String> {
+    let can = !x86 && accel == Accel::Tcg && smp == 1;
+    if asked == Some(true) && !can {
+        return Err("--icount on: only for aarch64 with software emulation and one CPU".into());
+    }
+    Ok(asked.unwrap_or(true) && can)
+}
+
 /// The parity rule (plan v5): a change counts only when the gates pass on every architecture.
 /// The x86_64 boot gates are quick, so they go first; then the test suite on each.
 fn test_arches(o: &Opts, arch: Arch) -> Result<ExitCode, String> {
@@ -1282,10 +1334,12 @@ fn main() -> ExitCode {
     }
     // `--arch aarch64|x86_64|all`: which architectures' gates `test` runs. The other commands
     // take one architecture, with the common options.
-    let (arch, rest) = if cmd != "test" {
-        (Arch::All, args[1..].to_vec())
+    let (arch, icount, rest) = if cmd != "test" {
+        (Arch::All, None, args[1..].to_vec())
     } else {
-        match take_arch(&args[1..]) {
+        let taken = take_icount(&args[1..])
+            .and_then(|(icount, rest)| take_arch(&rest).map(|(arch, rest)| (arch, icount, rest)));
+        match taken {
             Ok(v) => v,
             Err(e) => {
                 eprintln!("xtask: {e}");
@@ -1294,7 +1348,7 @@ fn main() -> ExitCode {
         }
     };
     let opts = match parse(&rest) {
-        Ok(o) => o,
+        Ok(o) => Opts { icount, ..o },
         Err(e) => {
             eprintln!("xtask: {e}\n\n{USAGE}");
             return ExitCode::FAILURE;
@@ -1322,10 +1376,41 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::agent_key_allowed;
+    use super::{Accel, agent_key_allowed, take_icount, use_icount};
 
     fn args(s: &str) -> Vec<String> {
         s.split_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn icount_only_where_it_works() {
+        let on = |x86, accel, smp| use_icount(None, x86, accel, smp);
+        assert_eq!(on(false, Accel::Tcg, 1), Ok(true));
+        for (x86, accel, smp) in [
+            (false, Accel::Tcg, 2),
+            (false, Accel::Hvf, 1),
+            (false, Accel::Kvm, 1),
+            (true, Accel::Tcg, 1),
+            (true, Accel::Kvm, 1),
+        ] {
+            assert_eq!(on(x86, accel, smp), Ok(false));
+            assert!(use_icount(Some(true), x86, accel, smp).is_err());
+            assert_eq!(use_icount(Some(false), x86, accel, smp), Ok(false));
+        }
+        assert_eq!(use_icount(Some(true), false, Accel::Tcg, 1), Ok(true));
+        assert_eq!(use_icount(Some(false), false, Accel::Tcg, 1), Ok(false));
+    }
+
+    #[test]
+    fn icount_option_is_taken_out() {
+        let (v, rest) = take_icount(&args("--release --icount off --smp 1")).unwrap();
+        assert_eq!((v, rest), (Some(false), args("--release --smp 1")));
+        // After `--` the arguments are QEMU's.
+        let (v, rest) = take_icount(&args("--icount on -- --icount x")).unwrap();
+        assert_eq!((v, rest), (Some(true), args("-- --icount x")));
+        assert!(take_icount(&args("--icount")).is_err());
+        assert!(take_icount(&args("--icount 1")).is_err());
+        assert_eq!(take_icount(&args("--tcg")).unwrap().0, None);
     }
 
     #[test]

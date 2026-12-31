@@ -144,6 +144,7 @@ pub mod apps;
 mod clients;
 mod cursor;
 mod engine;
+mod gate;
 mod input;
 pub mod keymap;
 mod look;
@@ -161,6 +162,7 @@ use alloc::vec::Vec;
 
 pub use cursor::{CursorImage, CursorKind, CursorSet};
 pub use engine::{Engine, Stats, WindowInfo};
+pub use gate::{GateAnswer, GateKind, Password};
 pub use keymap::{KeyEvent, Keyboard, Layout};
 pub use net::{Cable, NetworkStatus, Wifi, WifiNetwork};
 pub use sora_gfx::{Point, Rect, Region, Size};
@@ -307,6 +309,22 @@ pub enum HostAction {
         /// The command.
         command: String,
     },
+    /// Is this the password of `name`? Answer with [`Engine::gate_answer`].
+    CheckPassword {
+        /// The account.
+        name: String,
+        /// What was typed.
+        password: Password,
+    },
+    /// Make the first account, then answer with [`Engine::gate_answer`].
+    CreateAccount {
+        /// The name asked for.
+        name: String,
+        /// Its password.
+        password: Password,
+    },
+    /// End the session and go back to the login.
+    SignOut,
     /// Power the machine off.
     PowerOff,
     /// Reboot.

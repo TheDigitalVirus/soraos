@@ -8,6 +8,14 @@ runs:
       shell: bash
       run: rustup toolchain install
 
+    # Só o userspace x86_64 usa nightly (ADR-047). A versão vem do xtask, para não existir em dois lugares.
+    - name: Nightly do userspace x86_64
+      shell: bash
+      run: |
+        nightly=$(sed -n 's/^const NIGHTLY: &str = "\([^"]*\)".*/\1/p' xtask/src/userx86.rs)
+        [[ -n $nightly ]] || { echo "::error::NIGHTLY não encontrado em xtask/src/userx86.rs."; exit 1; }
+        rustup toolchain install "$nightly" --profile minimal --component rust-src
+
     - name: QEMU e firmware
       shell: bash
       run: |

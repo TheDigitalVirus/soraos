@@ -100,7 +100,7 @@ impl Engine {
         Hit::Desktop
     }
 
-    fn set_cursor(&mut self, k: Option<CursorKind>) {
+    pub(crate) fn set_cursor(&mut self, k: Option<CursorKind>) {
         if self.cursor != k {
             if self.sw_cursor {
                 self.damage.add(self.cursor_rect());
@@ -137,6 +137,10 @@ impl Engine {
 
     /// Updates hover highlights, enter/leave/motion and the cursor for the pointer position.
     fn hover(&mut self) {
+        if self.gate.is_some() {
+            self.cursor_to_arrow();
+            return;
+        }
         let p = self.pointer;
         let hit = self.hit(p);
         let held = match self.grab {
@@ -289,6 +293,15 @@ impl Engine {
     pub fn pointer_button(&mut self, now: u64, button: Button, pressed: bool) {
         self.now = self.now.max(now);
         let bit = button_bit(button);
+        if self.gate.is_some() {
+            if (self.buttons & bit != 0) != pressed {
+                self.buttons ^= bit;
+                if button == Button::Left {
+                    self.gate_button(pressed);
+                }
+            }
+            return;
+        }
         if pressed {
             if self.buttons & bit != 0 {
                 return;
@@ -308,6 +321,9 @@ impl Engine {
     /// notch is typically 48 px), delivered to the window under the pointer.
     pub fn pointer_scroll(&mut self, now: u64, dx: i32, dy: i32) {
         self.now = self.now.max(now);
+        if self.gate.is_some() {
+            return;
+        }
         let target = match self.grab {
             Grab::Client { win } => Some(win),
             Grab::None => match self.hit(self.pointer) {
@@ -443,6 +459,21 @@ impl Engine {
                     }
                     _ => {}
                 }
+            }
+        }
+    }
+
+    /// Tells the window the pointer is held on that every button went up.
+    pub(crate) fn let_go_of_buttons(&mut self) {
+        if !matches!(self.grab, Grab::Client { .. }) {
+            return;
+        }
+        use Button::*;
+        for b in [Left, Right, Middle, Back, Forward] {
+            let bit = button_bit(b);
+            if self.buttons & bit != 0 {
+                self.buttons &= !bit;
+                self.release(b);
             }
         }
     }
@@ -718,6 +749,11 @@ impl Engine {
                     self.actions.push_back(HostAction::Launch { command: a.command.clone() });
                 }
             }
+            Some(MenuItem::Lock) => self.lock(),
+            Some(MenuItem::SignOut) => {
+                self.close_menu();
+                self.actions.push_back(HostAction::SignOut);
+            }
             Some(MenuItem::Restart) => {
                 self.close_menu();
                 self.actions.push_back(HostAction::Reboot);
@@ -760,6 +796,16 @@ impl Engine {
     pub(crate) fn key_event(&mut self, ev: KeyEvent) {
         let pressed = ev.state != KeyState::Released;
         let modifier = is_modifier(ev.key);
+        if self.gate.is_some() {
+            // A key that goes down here comes up here, even if the lock opened meanwhile.
+            if !pressed {
+                self.take_consumed(ev.code);
+            } else if !modifier {
+                self.consume(ev.code);
+            }
+            self.gate_key(&ev);
+            return;
+        }
         // Logo tapped alone toggles the launcher.
         if ev.key == Key::Logo {
             if ev.state == KeyState::Pressed {
@@ -859,6 +905,12 @@ impl Engine {
             return true;
         }
         match ev.key {
+            Key::Char('l') if logo && self.menu.lock => {
+                if ev.state == KeyState::Pressed {
+                    self.lock();
+                }
+                true
+            }
             Key::Tab if alt && !ctrl => {
                 if ev.state == KeyState::Pressed {
                     self.open_switcher();

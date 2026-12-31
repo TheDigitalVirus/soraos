@@ -298,9 +298,3 @@ pub fn io_barrier() {
 /// Name of the register `midr` reads, for the boot log.
 pub const MODEL_ID_NAME: &str = "MIDR";
 
-/// Is this the CPU model the gates emulate under TCG (Cortex-A72)? Timing bounds of the
-/// self-tests are calibrated for it.
-pub fn is_tcg_gate_model() -> bool {
-    const CORTEX_A72: u64 = 0x410f_d080;
-    midr() & 0xff0f_fff0 == CORTEX_A72
-}

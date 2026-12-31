@@ -294,6 +294,7 @@ impl Engine {
             };
             render_panel(&mut self.panel, &st, &look, &mut self.glyphs, &mut self.icons);
         }
+        self.prepare_gate();
         if self.launcher.open && self.launcher.dirty {
             render_launcher(&mut self.launcher, &self.apps, &look, &mut self.glyphs, &mut self.icons);
         }
@@ -324,6 +325,27 @@ impl Engine {
         }
         let panel_hidden = self.panel_hidden();
         let cursor = if self.sw_cursor { self.cursor.map(|k| (self.cursors.get(k), self.pointer)) } else { None };
+        // A screen in front of the desktop: nothing of the session is painted, not even
+        // under it.
+        if let Some(g) = &self.gate {
+            let (px, pxf) = (|v: i32| self.look.px(v), |v: f32| self.look.pxf(v));
+            let reach = self.overlay_reach();
+            for r in damage.iter() {
+                target.set_clip(*r);
+                target.fill_rect(*r, self.look.content_bg);
+                target.blit(&self.wallpaper.view(), *r, r.origin(), BlitMode::Copy);
+                if g.rect.outset(reach).intersects(r) {
+                    target.draw_shadow(self.shadows.get(pxf(18.0), px(30)), g.rect.translate(0, px(10)), self.look.popup_shadow);
+                    blit_overlay(target, &g.cache, g.rect.origin(), 255);
+                }
+                if let Some((img, p)) = cursor {
+                    let at = Point::new(p.x - img.hotspot.x, p.y - img.hotspot.y);
+                    target.blit(&img.view(), Rect::new(0, 0, img.width, img.height), at, BlitMode::Over);
+                }
+            }
+            target.reset_clip();
+            return;
+        }
         let scene = Scene {
             wins: &self.wins,
             wallpaper: &self.wallpaper,

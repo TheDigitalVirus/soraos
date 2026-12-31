@@ -4,7 +4,9 @@
 //! * `init` says whose session it starts;
 //! * a command typed in the Terminal runs as `ana`, starts in `/data/home/ana` and cannot
 //!   write what is root's (seen from the serial console, which is root's);
-//! * a program root starts is not let into ana's desktop.
+//! * a program root starts is not let into ana's desktop;
+//! * she has no password, so there is no login for her to pass: when her desktop falls it
+//!   comes back by itself.
 //!
 //! Screenshots: `target/e2e/account-*.png`.
 
@@ -122,6 +124,22 @@ pub fn run(s: &mut Session, out: &Path) -> Result<Report, String> {
         s.wait_serial("compositor: refused a client of another user", wait)
             .is_ok(),
         || "a program of root's was not refused by ana's desktop".into(),
+    );
+
+    s.chord(&["ctrl", "alt", "shift", "f12"])?;
+    s.wait_serial("init: the session of ana ended", wait)?;
+    let from = s.position();
+    r.check(
+        s.wait_serial("init: session of ana (uid 1000)", wait)
+            .is_ok()
+            && s.wait_serial("compositor: ready", wait).is_ok(),
+        || "ana, who has no password, did not get her desktop back".into(),
+    );
+    r.check(
+        !s.serial_lines()[from..]
+            .iter()
+            .any(|l| l.contains("compositor: greeter")),
+        || "ana was asked for a password she does not have".into(),
     );
     Ok(r)
 }

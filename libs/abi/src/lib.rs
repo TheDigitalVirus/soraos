@@ -138,8 +138,9 @@ pub mod sys {
     /// `service_register(name, len) -> listener_h`. Registers a named service. The listener is
     /// a read-only channel endpoint: each connection arrives as a message with 8 bytes (client
     /// pid, LE) and one handle (the server end of the new channel). Closing the listener
-    /// unregisters the name. Errors: `ALREADY_EXISTS`, `INVALID` (name: 1..=
-    /// `limits::SERVICE_NAME_MAX` bytes of `[a-zA-Z0-9._-]`).
+    /// unregisters the name. Errors: `ALREADY_EXISTS`, `ACCESS` (`auth`, which checks passwords,
+    /// is for root only), `INVALID` (name: 1..=`limits::SERVICE_NAME_MAX` bytes of
+    /// `[a-zA-Z0-9._-]`).
     pub const SERVICE_REGISTER: u64 = 35;
     /// `service_connect(name, len) -> channel_h`. Connects to a registered service. Errors:
     /// `NOT_FOUND`, `SHOULD_WAIT` (listener backlog full).
