@@ -3,7 +3,7 @@ name: ci
 # Dois resultados agregados:
 #   ci-ok    crates de terceiros e testes no host. Obrigatório.
 #   qemu-ok  cargo xtask test em aarch64 e x86_64; em PR para release e main, também em release.
-#            Ainda não é obrigatório: ver .github/CONTRIBUTING.md.
+#            Obrigatório.
 # Sem filtro de caminhos no gatilho: um check obrigatório que não roda trava a PR para sempre.
 on:
   pull_request:

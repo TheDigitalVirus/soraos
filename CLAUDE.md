@@ -719,7 +719,10 @@ cargo test -p sora-tls --release -- --ignored --test-threads 1   # + openssl s_s
 ```
 
 `--arch x86_64` runs `build`, `run`, `screenshot` and `fstest` on the x86_64 port (always UEFI, virtio-pci);
-`test` and `e2e` run both architectures unless `--arch` names one. `cargo xtask <cmd> --tcg` forces software emulation; `--release` selects the release profile; `--uefi` boots
+`test` and `e2e` run both architectures unless `--arch` names one. `cargo xtask <cmd> --tcg` forces software emulation; `test --icount on|off`: the guest's clock counts instructions, so a pause of the host is not taken for a slow
+kernel (default on for aarch64 with software emulation and one CPU, the only place it works; the watchdog of
+sections with IRQs masked, `sync::irqwatch`, then fails the run past 15 ms, elsewhere past 100 ms and logs what is
+over 1 ms); `--release` selects the release profile; `--uefi` boots
 through EDK2 from the disk image; `--no-rng` boots without virtio-rng (the CSPRNG must fail closed);
 `--gpu virtio|ramfb|fb|none` picks the display device (`fb` = `ramfb`; on x86_64 it is a standard VGA card
 whose UEFI framebuffer is the display); `--input virtio|ps2|usb` picks the keyboard and pointer (`ps2` is x86_64 only;
