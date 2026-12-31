@@ -41,6 +41,8 @@ const SOUND: &[u8] = include_bytes!("../../../libs/audio/tests/sounds/aac.m4a");
 /// Six seconds of both.
 const LONG: &[u8] = include_bytes!("../../../xtask/fixtures/film.mp4");
 const EACH: Duration = Duration::from_millis(40);
+/// The most sound that a device has taken and not played yet: four periods of 10 ms.
+const HELD: Duration = Duration::from_millis(40);
 
 fn file(name: &str, bytes: &[u8]) -> String {
     let path = alloc::format!("/data/video-{name}");
@@ -145,9 +147,17 @@ fn pauses_and_places() {
         let get = |p: &mut Player| next(p, soon).map(|f| number(&all, &f));
         check!(get(&mut p).is_some(), "{name}: no first picture");
         p.pause(true).expect("pause");
-        // What was due already; then nothing, and nobody is woken.
-        while next(&mut p, EACH).is_some() {}
+        // What the device holds is still heard, and nothing after it; without sound nothing goes on.
+        let paused = p.position();
+        let most = p.sound().map_or(Duration::ZERO, |_| HELD);
+        // Waiting for only as long as that lasts would be a race with its end.
+        while next(&mut p, HELD * 5).is_some() {}
         let at = p.position();
+        check!(
+            at >= paused && at - paused <= most,
+            "{name}: paused at {paused:?}, went on to {at:?}"
+        );
+        // Then nothing, and nobody is woken.
         check_eq!(
             next(&mut p, EACH * 5).map(|f| number(&all, &f)),
             None,
